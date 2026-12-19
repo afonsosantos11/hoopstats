@@ -175,6 +175,90 @@ def create_manual_event(
     return get_event(conn, cur.lastrowid)
 
 
+def update_event(conn: sqlite3.Connection, event_id: int, changes: dict) -> dict:
+    allowed = {"status", "payload", "start_s", "end_s", "player_id", "team_id"}
+    unknown = set(changes) - allowed
+    if unknown:
+        raise Invalid(f"unknown field(s): {', '.join(sorted(unknown))}")
+    row = conn.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
+    if row is None:
+        raise NotFound(f"event {event_id} not found")
+    game = get_game(conn, row["game_id"])
+    game_teams = _game_team_ids(game)
+
+    payload = json.loads(row["payload_json"])
+    if "payload" in changes:
+        payload = validate_payload(row["type"], changes["payload"])
+    start_s = changes.get("start_s", row["start_s"])
+    end_s = changes.get("end_s", row["end_s"])
+    _check_span(start_s, end_s)
+
+    player_id = row["player_id"]
+    team_id = row["team_id"]
+    if "player_id" in changes:
+        player_id = changes["player_id"]
+        if player_id is not None:
+            player = conn.execute("SELECT team_id FROM players WHERE id = ?", (player_id,)).fetchone()
+            if player is None or player["team_id"] not in game_teams:
+                raise Invalid(f"player {player_id} does not belong to either team in game {game['id']}")
+            team_id = player["team_id"]
+
+    effective_player_id = player_id
+    if effective_player_id is None and row["source"] == "auto" and row["track_id"] is not None:
+        effective_player_id = resolve_segment_player(conn, row["track_id"], start_s)
+    effective_player_team = None
+    if effective_player_id is not None:
+        player = conn.execute("SELECT team_id FROM players WHERE id = ?", (effective_player_id,)).fetchone()
+        effective_player_team = player["team_id"] if player is not None else None
+
+    if "team_id" in changes:
+        team_id = changes["team_id"]
+        if team_id is not None:
+            if team_id not in game_teams:
+                raise Invalid(f"team {team_id} does not belong to game {game['id']}")
+            if effective_player_id is not None and team_id != effective_player_team:
+                raise Invalid("team does not match player's team")
+
+    effective_team_id = effective_player_team if effective_player_id is not None else team_id
+    if effective_team_id is None and row["source"] == "auto" and row["track_id"] is not None:
+        track = conn.execute("SELECT team_id FROM tracks WHERE id = ?", (row["track_id"],)).fetchone()
+        effective_team_id = track["team_id"] if track is not None else None
+
+    status = row["status"]
+    status_changed = "status" in changes
+    if status_changed:
+        status = changes["status"]
+        if status not in ("confirmed", "rejected"):
+            raise Invalid(f"invalid status {status!r}")
+        if status == "confirmed" and effective_player_id is None and effective_team_id is None:
+            raise Invalid("assign a player or team before confirming")
+
+    with conn:
+        conn.execute(
+            """
+            UPDATE events
+            SET status = ?, player_id = ?, team_id = ?, start_s = ?, end_s = ?,
+                payload_json = ?,
+                decided_at = CASE WHEN ? THEN datetime('now') ELSE decided_at END
+            WHERE id = ?
+            """,
+            (status, player_id, team_id, start_s, end_s, json.dumps(payload), status_changed, event_id),
+        )
+    return get_event(conn, event_id)
+
+
+def review_queue(conn: sqlite3.Connection, game_id: int) -> list[dict]:
+    def importance(event: dict) -> int:
+        if event["type"] == "shot":
+            return event["payload"]["points"]
+        if event["type"] == "free_throw":
+            return 1
+        return 0
+
+    pending = list_events(conn, game_id, status="pending")
+    return sorted(pending, key=lambda e: (-importance(e), e["start_s"], e["id"]))
+
+
 def replace_pending_auto_events(
     conn: sqlite3.Connection,
     game_id: int,
