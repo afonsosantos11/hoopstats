@@ -15,7 +15,9 @@ uv run pre-commit install   # once: runs the hooks on every commit
 
 To run real detection against footage, install the optional detector extra:
 `uv sync --extra cv` (not needed for tests; `tesseract` is optional for jersey
-reads).
+reads). The `cv` extra keeps the headless OpenCV wheel: `pyproject.toml` excludes
+`opencv-python` (pulled in by `ultralytics`) so only `opencv-python-headless` is
+installed and no GUI/GL libraries are required.
 
 ## Checks
 

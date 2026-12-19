@@ -45,3 +45,6 @@ ignore = ["E501"]
 
 [tool.ruff.lint.flake8-bugbear]
 extend-immutable-calls = ["fastapi.Depends", "fastapi.File"]
+
+[tool.uv]
+exclude-dependencies = ["opencv-python"]

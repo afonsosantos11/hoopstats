@@ -217,3 +217,69 @@ def test_rejected_other_team_identity_does_not_drop_events(conn):
     s2 = game_stats(conn, g["id"])
     ana = [r for r in s2["players"] if r["player_id"] == p1["id"]][0]
     assert ana["pts"] == 3 and s2["teams"]["home"]["pts"] == 3
+
+
+def test_auto_event_team_follows_track_team_correction(conn):
+    g, p1, p2 = _setup(conn)
+    t = tracks.create_track(conn, g["id"], "player", 0, 600, team_id=p1["team_id"])
+    events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [
+            CandidateEvent(
+                type="shot",
+                start_s=10,
+                confidence=0.9,
+                detector="d",
+                detector_version="1",
+                payload={"made": True, "points": 3},
+                track_id=t["id"],
+                team_id=p1["team_id"],
+            )
+        ],
+        {"shot": 0.85},
+    )
+    e = events.list_events(conn, g["id"])[0]
+    assert e["status"] == "confirmed" and e["team_id"] == p1["team_id"]
+    s1 = game_stats(conn, g["id"])
+    assert s1["teams"]["home"]["pts"] == 3 and s1["teams"]["away"]["pts"] == 0
+
+    tracks.set_track_team(conn, t["id"], p2["team_id"])
+    resolved = events.get_event(conn, e["id"])
+    assert resolved["team_id"] == p2["team_id"]
+    s2 = game_stats(conn, g["id"])
+    assert s2["teams"]["home"]["pts"] == 0 and s2["teams"]["away"]["pts"] == 3
+    assert events.update_event(conn, e["id"], {"payload": {"made": True, "points": 2}})["team_id"] == p2["team_id"]
+
+    # A resolved player still wins over the track team; clearing the track falls back to stored team.
+    tracks.assign_segment_player(conn, t["segments"][0]["id"], p1["id"])
+    tracks.set_track_team(conn, t["id"], p2["team_id"])
+    with_player = events.get_event(conn, e["id"])
+    assert (with_player["player_id"], with_player["team_id"]) == (p1["id"], p1["team_id"])
+
+
+def test_auto_event_team_falls_back_to_stored_when_track_team_cleared(conn):
+    g, p1, p2 = _setup(conn)
+    t = tracks.create_track(conn, g["id"], "player", 0, 600, team_id=p1["team_id"])
+    events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [
+            CandidateEvent(
+                type="shot",
+                start_s=10,
+                confidence=0.9,
+                detector="d",
+                detector_version="1",
+                payload={"made": True, "points": 2},
+                track_id=t["id"],
+                team_id=p1["team_id"],
+            )
+        ],
+        {"shot": 0.85},
+    )
+    e = events.list_events(conn, g["id"])[0]
+    tracks.set_track_team(conn, t["id"], p2["team_id"])
+    assert events.get_event(conn, e["id"])["team_id"] == p2["team_id"]
+    tracks.set_track_team(conn, t["id"], None)
+    assert events.get_event(conn, e["id"])["team_id"] == p1["team_id"]

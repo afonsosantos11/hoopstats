@@ -40,14 +40,23 @@ class PipelineWorker:
                 else:
                     runner.run_redetect(conn, self.settings, game_id)
             except Exception as exc:
-                state.fail_job(conn, game_id, str(exc) or exc.__class__.__name__)
+                message = str(exc).strip() or exc.__class__.__name__
+                try:
+                    state.fail_job(conn, game_id, message)
+                except Exception:
+                    pass  # the worker loop must survive a failed failure-record
             return True
         finally:
             conn.close()
 
     def _loop(self) -> None:
         while not self._stop.is_set():
-            if not self.run_once():
+            try:
+                idle = not self.run_once()
+            except Exception:
+                self._stop.wait(0.2)
+                continue
+            if idle:
                 self._wake.wait(0.2)
                 self._wake.clear()
 

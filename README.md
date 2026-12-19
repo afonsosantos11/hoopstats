@@ -31,8 +31,11 @@ See [the design doc](docs/superpowers/specs/2026-12-19-hoopstats-design.md) for 
 Requires Python 3.13, [uv](https://docs.astral.sh/uv/) and `ffmpeg`/`ffprobe` on
 `PATH`. For tracking real footage, install the YOLO detector with
 `uv sync --extra cv` (without it an analysis job fails with an error asking for
-the extra). `tesseract` is optional: it enables jersey-number reads, otherwise
-identity stays for manual review.
+the extra). The extra pulls `ultralytics`, which depends on `opencv-python`; the
+project excludes that package in `pyproject.toml` so the headless
+`opencv-python-headless` wheel stays installed (no GUI/GL libraries needed).
+`tesseract` is optional: it enables jersey-number reads, otherwise identity
+stays for manual review.
 
 On NixOS, `nix-shell` provides uv, ffmpeg, tesseract and the OpenCV library
 path:
@@ -50,23 +53,30 @@ The API covers teams and rosters, games and video upload, period markers, calibr
 ## Analysis
 
 - `POST /api/games/{id}/analysis` queues a background analysis job (`202`;
-  `422` without a video, `409` while a job is active).
+  `422` without a video, `409` while a job is active or when analysis is already
+  complete — use restart to run it again). Retrying a `failed` job clears the
+  partial automatic results and queues a full run from the start.
 - `GET /api/games/{id}/analysis` reports the job: `status` is `idle`, `queued`,
   `running`, `done` or `failed`; `stage` walks through `probe`,
   `calibrating`, `tracking`, `identity`, `detecting`, then `done`; `progress`
-  is 0–1 and `error` holds the failure message.
+  is 0–1 and `error` holds the failure message. On app startup leftover `queued`
+  jobs resume and `running` jobs interrupted by the restart are marked `failed`
+  so they can be retried.
 - `POST /api/games/{id}/analysis/restart` resets automatic results and queues a
-  fresh analysis (`202`; `409` while active). Video, rosters, manual events and
-  saved calibration presets are kept.
+  fresh analysis (`202`; `409` while active). Tracks, jersey reads, automatic
+  events and the stored `tracking.json` artifact are cleared; video, rosters,
+  manual events and saved calibration presets are kept.
 - Editing calibration (`PUT /api/games/{id}/calibration`) or changing a game's
   `court_standard` clears calibration-derived state (changing the court standard
   clears the calibration) and, when a tracking artifact exists, queues a
   `redetect` job that re-derives only pending automatic candidates from the
   stored `tracking.json`. Confirmed, rejected and manual events are never
-  touched.
+  touched; confirmed assists keep their link to a pending shot when that shot is
+  regenerated.
 - `GET /api/games/{id}/jersey-reads` exposes the jersey-number evidence behind
   identity suggestions, and `PUT /api/tracks/{id}` (body `{"team_id": int|null}`)
-  corrects a track's team.
+  corrects a track's team: that track's automatic events move to the corrected
+  team and an existing `tracking.json` is updated so later redetects keep it.
 
 After each analysis the game stores `capabilities` describing what the
 automatic detectors could do for this video: `calibration` (`available`,
@@ -76,9 +86,10 @@ automatic detectors could do for this video: `calibration` (`available`,
 steals, blocks, turnovers and fouls are always entered by hand).
 
 Known limits: tracking samples at 10 fps; a full job that fails is retried from
-the start (there is no stage-level resume); redetect reuses the stored tracking
-artifact; camera motion disables the automatic detectors for that video; and
-without `tesseract` jersey OCR is unavailable, leaving identity for review.
+the start after clearing partial automatic results (there is no stage-level
+resume); redetect reuses the stored tracking artifact; camera motion disables
+the automatic detectors for that video; and without `tesseract` jersey OCR is
+unavailable, leaving identity for review.
 
 ## Development
 

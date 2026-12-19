@@ -2,8 +2,8 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
 from hoopstats import tracks
-from hoopstats.api.deps import get_conn
-from hoopstats.pipeline import identity
+from hoopstats.api.deps import get_conn, get_settings
+from hoopstats.pipeline import identity, tracking
 
 router = APIRouter(prefix="/api")
 
@@ -17,7 +17,7 @@ class SplitIn(BaseModel):
 
 
 class TrackPut(BaseModel):
-    team_id: int | None = None
+    team_id: int | None
 
 
 @router.get("/games/{game_id}/tracks")
@@ -36,8 +36,12 @@ def split_segment(segment_id: int, body: SplitIn, conn=Depends(get_conn)):
 
 
 @router.put("/tracks/{track_id}")
-def put_track(track_id: int, body: TrackPut, conn=Depends(get_conn)):
-    return tracks.set_track_team(conn, track_id, body.team_id)
+def put_track(track_id: int, body: TrackPut, conn=Depends(get_conn), settings=Depends(get_settings)):
+    updated = tracks.set_track_team(conn, track_id, body.team_id)
+    artifact = tracking.load_artifact(settings, updated["game_id"])
+    if artifact is not None:
+        tracking.update_artifact_teams(settings, conn, updated["game_id"], artifact)
+    return updated
 
 
 @router.get("/games/{game_id}/jersey-reads")

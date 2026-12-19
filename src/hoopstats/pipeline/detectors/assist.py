@@ -1,7 +1,8 @@
 import bisect
 
+from hoopstats.pipeline import geometry
 from hoopstats.pipeline.detectors.base import DetectedEvent, DetectorContext
-from hoopstats.pipeline.geometry import box_center, point_in_box
+from hoopstats.pipeline.geometry import point_in_box
 
 DETECTOR_NAME = "possession-assist"
 DETECTOR_VERSION = "1"
@@ -33,13 +34,9 @@ def _box_at(times: list[float], boxes: list[Box], t: float) -> Box | None:
 
 
 def detect(ctx: DetectorContext, shots: list[DetectedEvent]) -> list[DetectedEvent]:
-    ball = next((t for t in ctx.tracks if t.kind == "ball" and len(t.boxes) >= 2), None)
-    if ball is None:
+    ball_samples = geometry.ball_positions(ctx.tracks)
+    if len(ball_samples) < 2:
         return []
-    ball_samples = []
-    for box in sorted(ball.boxes, key=lambda b: b[0]):
-        cx, cy = box_center((box[1], box[2], box[3], box[4]))
-        ball_samples.append((float(box[0]), cx, cy))
 
     players = []
     player_by_id = {}

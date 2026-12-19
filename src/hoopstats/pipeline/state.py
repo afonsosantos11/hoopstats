@@ -61,12 +61,16 @@ def get_processing(conn: sqlite3.Connection, game_id: int) -> dict:
     }
 
 
-def start_analysis(conn: sqlite3.Connection, game_id: int) -> dict:
+def start_analysis(conn: sqlite3.Connection, game_id: int, settings: Settings | None = None) -> dict:
     game = get_game(conn, game_id)
     _require_video(game)
     row = _processing_row(conn, game_id)
     if row is not None and row["status"] in ACTIVE_STATUSES:
         raise Conflict("analysis already in progress")
+    if row is not None and row["status"] == "done":
+        raise Conflict("analysis already complete; restart it to run again")
+    if row is not None and row["status"] == "failed":
+        reset_analysis(conn, game_id, settings)
     with conn:
         conn.execute(
             """
@@ -82,7 +86,7 @@ def start_analysis(conn: sqlite3.Connection, game_id: int) -> dict:
     return get_processing(conn, game_id)
 
 
-def reset_analysis(conn: sqlite3.Connection, game_id: int) -> dict:
+def reset_analysis(conn: sqlite3.Connection, game_id: int, settings: Settings | None = None) -> dict:
     game = get_game(conn, game_id)
     calibration = game["calibration"]
     status = "uploaded" if game["video_path"] is not None else "created"
@@ -109,17 +113,19 @@ def reset_analysis(conn: sqlite3.Connection, game_id: int) -> dict:
                 game_id,
             ),
         )
+    if settings is not None:
+        tracking_artifact_path(settings, game_id).unlink(missing_ok=True)
     return get_game(conn, game_id)
 
 
-def restart_analysis(conn: sqlite3.Connection, game_id: int) -> dict:
+def restart_analysis(conn: sqlite3.Connection, game_id: int, settings: Settings | None = None) -> dict:
     game = get_game(conn, game_id)
     _require_video(game)
     row = _processing_row(conn, game_id)
     if row is not None and row["status"] in ACTIVE_STATUSES:
         raise Conflict("analysis already in progress")
-    reset_analysis(conn, game_id)
-    return start_analysis(conn, game_id)
+    reset_analysis(conn, game_id, settings)
+    return start_analysis(conn, game_id, settings)
 
 
 def schedule_redetect(conn: sqlite3.Connection, settings: Settings, game_id: int) -> bool:
@@ -215,3 +221,20 @@ def fail_job(conn: sqlite3.Connection, game_id: int, error: str) -> dict:
         )
         conn.execute("UPDATE games SET status = 'failed' WHERE id = ?", (game_id,))
     return get_processing(conn, game_id)
+
+
+def recover_interrupted_jobs(conn: sqlite3.Connection) -> int:
+    with conn:
+        rows = conn.execute("SELECT game_id FROM processing WHERE status = 'running'").fetchall()
+        game_ids = [row["game_id"] for row in rows]
+        if game_ids:
+            conn.execute(
+                """
+                UPDATE processing
+                SET status = 'failed', error = ?, updated_at = datetime('now')
+                WHERE status = 'running'
+                """,
+                ("interrupted by server restart",),
+            )
+            conn.executemany("UPDATE games SET status = 'failed' WHERE id = ?", [(game_id,) for game_id in game_ids])
+    return len(game_ids)

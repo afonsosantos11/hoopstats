@@ -167,18 +167,15 @@ def detect(ctx: DetectorContext) -> list[DetectedEvent]:
     homography = ctx.calibration.get("homography")
     if not homography:
         return []
-    hoops = geometry.project_hoops(homography, ctx.court_standard, ctx.width, ctx.height)
+    try:
+        hoops = geometry.project_hoops(homography, ctx.court_standard, ctx.width, ctx.height)
+    except Invalid:
+        return []
     if not hoops:
         return []
-    ball = next((t for t in ctx.tracks if t.kind == "ball" and len(t.boxes) >= 2), None)
-    if ball is None:
+    ball_samples = geometry.ball_positions(ctx.tracks)
+    if len(ball_samples) < 2:
         return []
-
-    ball_samples = []
-    for box in sorted(ball.boxes, key=lambda b: b[0]):
-        t = float(box[0])
-        cx, cy = box_center((box[1], box[2], box[3], box[4]))
-        ball_samples.append((t, cx, cy))
 
     players = []
     for track in ctx.tracks:

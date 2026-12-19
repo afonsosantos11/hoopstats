@@ -5,7 +5,9 @@ from fastapi.responses import JSONResponse
 
 from hoopstats.api import calibration, events, games, identity, pipeline, rosters, stats
 from hoopstats.config import Settings
+from hoopstats.db import open_db
 from hoopstats.errors import Conflict, Invalid, NotFound
+from hoopstats.pipeline import state
 from hoopstats.pipeline.worker import PipelineWorker
 
 
@@ -15,6 +17,12 @@ def create_app(settings: Settings | None = None, *, worker: PipelineWorker | Non
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        conn = open_db(resolved_settings.data_dir)
+        try:
+            state.recover_interrupted_jobs(conn)
+        finally:
+            conn.close()
+        getattr(resolved_worker, "start", lambda: None)()
         yield
         getattr(resolved_worker, "stop", lambda: None)()
 

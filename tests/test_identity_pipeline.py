@@ -1,11 +1,12 @@
 import stat
+import subprocess
 
 import numpy as np
 import pytest
 
 from hoopstats import games, rosters, tracks
 from hoopstats.errors import Invalid, NotFound
-from hoopstats.pipeline import identity, tracking
+from hoopstats.pipeline import identity, state, tracking
 
 TSV = """level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext
 5\t1\t1\t1\t1\t1\t10\t10\t20\t30\t91\t23
@@ -193,7 +194,44 @@ def test_set_track_team_and_api(client, conn, settings):
     c2.close()
     r = client.put(f"/api/tracks/{t2['id']}", json={"team_id": a2["id"]})
     assert r.status_code == 200 and r.json()["team_id"] == a2["id"]
+    assert not state.tracking_artifact_path(settings, game["id"]).exists()  # no artifact yet, none created
+    assert client.put(f"/api/tracks/{t2['id']}", json={}).status_code == 422
     assert client.put(f"/api/tracks/{t2['id']}", json={"team_id": 99999}).status_code == 422
+
+    c3 = open_db(settings.data_dir)
+    tracking.update_artifact_teams(
+        settings,
+        c3,
+        game["id"],
+        tracking.TrackingArtifact(
+            fps=10.0,
+            width=640,
+            height=480,
+            frames=1,
+            tracks=[
+                tracking.ArtifactTrack(
+                    db_track_id=t2["id"], kind="player", team_id=a2["id"], boxes=[(0.0, 0, 0, 10, 10)]
+                )
+            ],
+        ),
+    )
+    c3.close()
+    r = client.put(f"/api/tracks/{t2['id']}", json={"team_id": h2["id"]})
+    assert r.status_code == 200 and r.json()["team_id"] == h2["id"]
+    assert tracking.load_artifact(settings, game["id"]).tracks[0].team_id == h2["id"]
+    r = client.put(f"/api/tracks/{t2['id']}", json={"team_id": None})
+    assert r.status_code == 200 and r.json()["team_id"] is None
+    assert tracking.load_artifact(settings, game["id"]).tracks[0].team_id is None
     reads = client.get(f"/api/games/{game['id']}/jersey-reads")
     assert reads.status_code == 200 and reads.json()[0]["number"] == "9"
     assert client.get("/api/games/999/jersey-reads").status_code == 404
+
+
+def test_tesseract_reader_times_out(monkeypatch):
+    def fake_run(cmd, **kwargs):
+        assert kwargs.get("timeout") == 15
+        raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+
+    monkeypatch.setattr(identity.subprocess, "run", fake_run)
+    reader = identity.TesseractJerseyReader("tesseract")
+    assert reader.read(np.zeros((30, 30, 3), np.uint8)) is None

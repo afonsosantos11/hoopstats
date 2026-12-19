@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 import numpy as np
@@ -5,6 +6,7 @@ import numpy as np
 from hoopstats import calibration
 from hoopstats.errors import Invalid
 from hoopstats.games import COURT_STANDARDS
+from hoopstats.pipeline.tracking import ArtifactTrack
 
 HOOP_DISTANCE_FROM_BASELINE = {"FIBA": 1.575, "NBA": 1.600}
 THREE_POINT_DISTANCE = {"FIBA": 6.75, "NBA": 7.24}
@@ -72,3 +74,23 @@ def point_in_box(
     x, y = point
     x0, y0, x1, y1 = expanded_box(box, margin_fraction)
     return x0 <= x <= x1 and y0 <= y <= y1
+
+
+def ball_positions(tracks: Iterable[ArtifactTrack]) -> list[tuple[float, float, float]]:
+    samples: list[tuple[float, float, float]] = []
+    for track in tracks:
+        if track.kind != "ball":
+            continue
+        for box in track.boxes:
+            t = float(box[0])
+            cx, cy = box_center((box[1], box[2], box[3], box[4]))
+            samples.append((t, cx, cy))
+    samples.sort(key=lambda sample: sample[0])
+    deduped: list[tuple[float, float, float]] = []
+    last_t: float | None = None
+    for sample in samples:
+        if last_t is not None and sample[0] == last_t:
+            continue
+        deduped.append(sample)
+        last_t = sample[0]
+    return deduped

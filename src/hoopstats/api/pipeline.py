@@ -1,21 +1,21 @@
 from fastapi import APIRouter, Depends, Request
 
-from hoopstats.api.deps import get_conn, get_worker
+from hoopstats.api.deps import get_conn, get_settings, get_worker
 from hoopstats.pipeline import state
 
 router = APIRouter(prefix="/api")
 
 
 @router.post("/games/{game_id}/analysis", status_code=202)
-def start_analysis(game_id: int, request: Request, conn=Depends(get_conn)):
-    result = state.start_analysis(conn, game_id)
+def start_analysis(game_id: int, request: Request, conn=Depends(get_conn), settings=Depends(get_settings)):
+    result = state.start_analysis(conn, game_id, settings)
     get_worker(request).notify()
     return result
 
 
 @router.post("/games/{game_id}/analysis/restart", status_code=202)
-def restart_analysis(game_id: int, request: Request, conn=Depends(get_conn)):
-    result = state.restart_analysis(conn, game_id)
+def restart_analysis(game_id: int, request: Request, conn=Depends(get_conn), settings=Depends(get_settings)):
+    result = state.restart_analysis(conn, game_id, settings)
     get_worker(request).notify()
     return result
 

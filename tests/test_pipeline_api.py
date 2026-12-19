@@ -7,6 +7,10 @@ class FakeWorker:
     def __init__(self):
         self.notified = 0
         self.stopped = 0
+        self.started = 0
+
+    def start(self):
+        self.started += 1
 
     def notify(self):
         self.notified += 1
@@ -91,3 +95,51 @@ def test_calibration_and_court_standard_edits_schedule_redetect(settings):
         assert r.status_code == 200 and r.json()["calibration"] is None
         assert client.app.state.worker.notified == 2
         assert client.get(f"/api/games/{g['id']}/analysis").json()["status"] == "queued"
+
+
+def test_analysis_on_done_game_conflicts_and_restart_requeues(settings):
+    client, _ = _app_with_worker(settings)
+    with client:
+        g, h, a = _game(client)
+        from hoopstats.db import open_db
+        from hoopstats.pipeline import state
+
+        conn = open_db(settings.data_dir)
+        games.save_video(conn, settings, g["id"], "clip.mp4", io.BytesIO(b"fake"))
+        state.start_analysis(conn, g["id"])
+        state.claim_next_job(conn)
+        state.finish_job(conn, g["id"])
+        conn.close()
+        r = client.post(f"/api/games/{g['id']}/analysis")
+        assert r.status_code == 409 and "restart" in r.json()["detail"]
+        assert client.post(f"/api/games/{g['id']}/analysis/restart").status_code == 202
+
+
+def test_startup_recovers_interrupted_jobs_and_starts_worker(settings):
+    from hoopstats import games, rosters
+    from hoopstats.db import open_db
+    from hoopstats.pipeline import state
+
+    conn = open_db(settings.data_dir)
+    h = rosters.create_team(conn, "H")
+    a = rosters.create_team(conn, "A")
+    g = games.create_game(conn, "G", h["id"], a["id"])
+    with conn:
+        conn.execute("UPDATE games SET video_path = ? WHERE id = ?", (f"games/{g['id']}/source.mp4", g["id"]))
+    state.start_analysis(conn, g["id"])
+    assert state.claim_next_job(conn) == (g["id"], "full")
+    conn.close()
+
+    client, worker = _app_with_worker(settings)
+    with client:
+        assert worker.started == 1
+        conn = open_db(settings.data_dir)
+        try:
+            proc = state.get_processing(conn, g["id"])
+            assert proc["status"] == "failed" and proc["error"].strip()
+            assert games.get_game(conn, g["id"])["status"] == "failed"
+        finally:
+            conn.close()
+        r = client.post(f"/api/games/{g['id']}/analysis")
+        assert r.status_code == 202 and r.json()["status"] == "queued"
+    assert client.app.state.worker.stopped == 1

@@ -1,7 +1,8 @@
 import bisect
 
+from hoopstats.pipeline import geometry
 from hoopstats.pipeline.detectors.base import DetectedEvent, DetectorContext
-from hoopstats.pipeline.geometry import box_center, point_in_box
+from hoopstats.pipeline.geometry import point_in_box
 
 DETECTOR_NAME = "possession-rebound"
 DETECTOR_VERSION = "1"
@@ -26,13 +27,9 @@ def _box_at(times: list[float], boxes: list[tuple], t: float) -> tuple | None:
 
 
 def detect(ctx: DetectorContext, shots: list[DetectedEvent]) -> list[DetectedEvent]:
-    ball = next((t for t in ctx.tracks if t.kind == "ball" and t.boxes), None)
-    if ball is None:
+    ball_samples = geometry.ball_positions(ctx.tracks)
+    if not ball_samples:
         return []
-    ball_samples = []
-    for box in sorted(ball.boxes, key=lambda b: b[0]):
-        cx, cy = box_center((box[1], box[2], box[3], box[4]))
-        ball_samples.append((float(box[0]), cx, cy))
 
     players = []
     for track in ctx.tracks:

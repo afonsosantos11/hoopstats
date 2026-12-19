@@ -28,9 +28,12 @@ def build_capabilities(
         bool(t.boxes) and statistics.median([b[4] - b[2] for b in t.boxes]) < tracking.FAR_PLAYER_MIN_MEDIAN_PX
         for t in player_tracks
     )
-    hoop_visible = calibration is not None and bool(
-        geometry.project_hoops(calibration["homography"], court_standard, width, height)
-    )
+    hoop_visible = False
+    if calibration is not None:
+        try:
+            hoop_visible = bool(geometry.project_hoops(calibration["homography"], court_standard, width, height))
+        except Invalid:
+            hoop_visible = False
     tracking_ok = bool(player_tracks) and ball_detected
     enabled = calibration is not None and not camera_moved and hoop_visible and tracking_ok
     return {
@@ -54,38 +57,36 @@ def build_capabilities(
 
 def exclude_decided(conn, game_id: int, candidates: list[CandidateEvent]) -> list[CandidateEvent]:
     rows = conn.execute(
-        "SELECT type, track_id, start_s FROM events "
+        "SELECT id, type, track_id, start_s FROM events "
         "WHERE game_id = ? AND source = 'auto' AND status IN ('confirmed', 'rejected')",
         (game_id,),
     ).fetchall()
-    decided = [(row["type"], row["track_id"], row["start_s"]) for row in rows]
-    dropped = {
-        i
-        for i, candidate in enumerate(candidates)
-        if any(
-            candidate.type == event_type and candidate.track_id == track_id and abs(candidate.start_s - start_s) <= 0.5
-            for event_type, track_id, start_s in decided
-        )
-    }
-    kept: list[CandidateEvent] = []
-    remap: dict[int, int] = {}
+    decided = [(row["id"], row["type"], row["track_id"], row["start_s"]) for row in rows]
+    dropped: dict[int, int] = {}
     for i, candidate in enumerate(candidates):
-        if i in dropped:
-            continue
-        # Drop relations to excluded shots and remap the remaining candidate indices.
-        if candidate.related_index is not None and candidate.related_index in dropped:
-            continue
-        remap[i] = len(kept)
-        kept.append(
-            replace(
-                candidate,
-                related_index=(
-                    remap.get(candidate.related_index, candidate.related_index)
-                    if candidate.related_index is not None
-                    else None
-                ),
-            )
-        )
+        matches = [
+            (abs(candidate.start_s - start_s), event_id)
+            for event_id, event_type, track_id, start_s in decided
+            if candidate.type == event_type
+            and candidate.track_id == track_id
+            and abs(candidate.start_s - start_s) <= 0.5
+        ]
+        if matches:
+            dropped[i] = min(matches)[1]
+    kept_indices = [i for i in range(len(candidates)) if i not in dropped]
+    kept_remap = {old_index: new_index for new_index, old_index in enumerate(kept_indices)}
+    kept: list[CandidateEvent] = []
+    for i in kept_indices:
+        candidate = candidates[i]
+        if candidate.related_index is not None:
+            idx = candidate.related_index
+            if idx in dropped:
+                candidate = replace(candidate, related_index=None, related_event_id=dropped[idx])
+            elif idx in kept_remap:
+                candidate = replace(candidate, related_index=kept_remap[idx])
+            else:
+                continue
+        kept.append(candidate)
     return kept
 
 

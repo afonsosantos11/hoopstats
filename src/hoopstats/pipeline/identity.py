@@ -94,8 +94,9 @@ class TesseractJerseyReader:
                     ],
                     capture_output=True,
                     text=True,
+                    timeout=15,
                 )
-            except OSError:
+            except (OSError, subprocess.TimeoutExpired):
                 return None
             if proc.returncode != 0:
                 return None

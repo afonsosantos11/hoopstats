@@ -163,3 +163,41 @@ def test_hoop_projection_and_boundaries():
     assert [h.side for h in visible] == ["left"]
     assert geometry.hoop_court_points("FIBA") == [(1.575, 7.5), (26.425, 7.5)]
     assert geometry.hoop_court_points("NBA") == [(1.6, 7.62), (27.05, 7.62)]
+
+
+def test_ball_positions_merges_sorts_and_dedupes_multiple_ball_tracks():
+    first = ArtifactTrack(
+        db_track_id=1, kind="ball", team_id=None, boxes=[(1.0, 100, 100, 110, 110), (0.0, 0, 0, 10, 10)]
+    )
+    second = ArtifactTrack(db_track_id=2, kind="ball", team_id=None, boxes=[(1.0, 0, 0, 10, 10), (2.0, 50, 50, 60, 60)])
+    player = ArtifactTrack(db_track_id=3, kind="player", team_id=10, boxes=[(0.5, 0, 0, 10, 10)])
+    got = geometry.ball_positions([first, second, player])
+    assert got == [(0.0, 5.0, 5.0), (1.0, 105.0, 105.0), (2.0, 55.0, 55.0)]
+    assert geometry.ball_positions([]) == []
+    assert geometry.ball_positions([player]) == []
+
+
+def test_made_shot_across_split_ball_tracks():
+    shooter, ball = _three_pt_made()
+    assert len(ball.boxes) > 4
+    early = ArtifactTrack(db_track_id=98, kind="ball", team_id=None, boxes=list(ball.boxes[:4]))
+    arc = ArtifactTrack(db_track_id=99, kind="ball", team_id=None, boxes=list(ball.boxes[4:]))
+    got = shot.detect(_ctx([shooter, early, arc]))
+    assert len(got) == 1
+    event = got[0]
+    assert event.payload["made"] is True and event.payload["points"] == 3
+    assert event.track_id == 1
+
+
+def test_non_invertible_homography_returns_no_candidates():
+    shooter, ball = _three_pt_made()
+    ctx = base.DetectorContext(
+        game_id=1,
+        duration_s=10.0,
+        court_standard="FIBA",
+        calibration={"source": "manual", "homography": [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]},
+        width=W,
+        height=H,
+        tracks=[shooter, ball],
+    )
+    assert shot.detect(ctx) == []

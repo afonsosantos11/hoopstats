@@ -169,7 +169,7 @@ def test_exclude_decided_suppresses_only_decided_auto_events(conn):
     assert [(c.start_s, c.track_id) for c in kept] == [(20.0, tr["id"]), (30.0, None)]
 
 
-def test_exclude_decided_drops_dependents_and_remaps_relations(conn):
+def test_exclude_decided_converts_and_remaps_relations(conn):
     from hoopstats.events import CandidateEvent
     from hoopstats.pipeline import runner
     from tests.helpers import make_candidate, setup_game
@@ -180,6 +180,7 @@ def test_exclude_decided_drops_dependents_and_remaps_relations(conn):
     events.replace_pending_auto_events(
         conn, g["id"], [make_candidate(**kw, start_s=10.0, confidence=0.95)], {"shot": 0.85}
     )  # auto-confirmed
+    confirmed_id = events.list_events(conn, g["id"])[0]["id"]
     decided_shot = make_candidate(**kw, start_s=10.0, confidence=0.95)
     kept_shot = make_candidate(**kw, start_s=20.0, confidence=0.9)
     kept_assist = CandidateEvent(
@@ -193,7 +194,7 @@ def test_exclude_decided_drops_dependents_and_remaps_relations(conn):
         team_id=p1["team_id"],
         related_index=1,
     )
-    dropped_assist = CandidateEvent(
+    related_assist = CandidateEvent(
         type="assist",
         start_s=10.0,
         confidence=0.7,
@@ -204,9 +205,10 @@ def test_exclude_decided_drops_dependents_and_remaps_relations(conn):
         team_id=p1["team_id"],
         related_index=0,
     )
-    kept = runner.exclude_decided(conn, g["id"], [decided_shot, kept_shot, kept_assist, dropped_assist])
-    assert [c.start_s for c in kept] == [20.0, 20.0]
-    assert kept[1].related_index == 0
+    kept = runner.exclude_decided(conn, g["id"], [decided_shot, kept_shot, kept_assist, related_assist])
+    assert [(c.type, c.start_s) for c in kept] == [("shot", 20.0), ("assist", 20.0), ("assist", 10.0)]
+    assert kept[1].related_index == 0 and kept[1].related_event_id is None
+    assert kept[2].related_index is None and kept[2].related_event_id == confirmed_id
 
 
 def test_set_video_meta_validates_and_persists(conn):
@@ -368,3 +370,203 @@ def test_build_capabilities_gates(settings):
         jersey_ocr=True,
     )
     assert hidden["hoop_visible"] is False and hidden["detectors"]["shot"] is False
+
+
+def test_retry_failed_partial_analysis_clears_and_does_not_duplicate(conn, settings):
+    g, h, a, ana, bea = _fixture_game(conn, settings)
+    _manual_calibration(conn, g["id"])
+    state.start_analysis(conn, g["id"])
+
+    def broken_reader():
+        raise RuntimeError("boom")
+
+    worker = PipelineWorker(settings, detector_factory=E2EDetector, jersey_reader_factory=broken_reader)
+    assert worker.run_once() is True
+    assert state.get_processing(conn, g["id"])["status"] == "failed"
+    artifact = state.tracking_artifact_path(settings, g["id"])
+    assert artifact.exists()
+    partial_tracks = tracks.list_tracks(conn, g["id"])
+    assert partial_tracks
+    player_track = next(t for t in partial_tracks if t["kind"] == "player")
+    # Seed additional leftovers that a partial failure could leave behind.
+    with conn:
+        conn.execute(
+            "INSERT INTO jersey_reads (track_id, number, confidence, at_s) VALUES (?, '23', 0.95, 1.0)",
+            (player_track["id"],),
+        )
+    events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [
+            events.CandidateEvent(
+                type="shot",
+                start_s=1.5,
+                confidence=0.2,
+                detector="d",
+                detector_version="1",
+                payload={"made": True, "points": 2},
+                track_id=player_track["id"],
+                team_id=h["id"],
+            )
+        ],
+        {"shot": 0.85},
+    )
+    games.set_capabilities(conn, g["id"], {"stale": True})
+
+    started = state.start_analysis(conn, g["id"], settings)
+    assert started["status"] == "queued" and started["error"] is None
+    assert events.list_events(conn, g["id"]) == []
+    assert tracks.list_tracks(conn, g["id"]) == []
+    assert conn.execute("SELECT COUNT(*) AS n FROM jersey_reads").fetchone()["n"] == 0
+    assert not artifact.exists()
+    assert games.get_game(conn, g["id"])["capabilities"] == {}
+
+    worker2 = PipelineWorker(settings, detector_factory=E2EDetector, jersey_reader_factory=ColorReader)
+    assert worker2.run_once() is True
+    assert state.get_processing(conn, g["id"])["status"] == "done"
+    assert len(tracks.list_tracks(conn, g["id"])) == 3
+    shots = events.list_events(conn, g["id"], type="shot")
+    assert len(shots) == 1 and shots[0]["status"] == "confirmed"
+    box = stats.game_stats(conn, g["id"])
+    assert box["teams"]["home"]["pts"] == 3 and box["teams"]["away"]["pts"] == 0
+
+
+def test_worker_records_whitespace_error_and_continues(conn, settings):
+    g, h, a, ana, bea = _fixture_game(conn, settings)
+    _manual_calibration(conn, g["id"])
+    state.start_analysis(conn, g["id"])
+
+    def broken_detector():
+        raise RuntimeError("   ")
+
+    worker = PipelineWorker(settings, detector_factory=broken_detector, jersey_reader_factory=identity.NullJerseyReader)
+    assert worker.run_once() is True
+    proc = state.get_processing(conn, g["id"])
+    assert proc["status"] == "failed" and proc["error"] == "RuntimeError"
+
+    g2, *_ = _fixture_game(conn, settings)
+    _manual_calibration(conn, g2["id"])
+    state.start_analysis(conn, g2["id"])
+    worker2 = PipelineWorker(settings, detector_factory=E2EDetector, jersey_reader_factory=ColorReader)
+    assert worker2.run_once() is True
+    assert state.get_processing(conn, g2["id"])["status"] == "done"
+
+
+def test_worker_survives_failure_while_recording_failure(conn, settings, monkeypatch):
+    g, h, a, ana, bea = _fixture_game(conn, settings)
+    _manual_calibration(conn, g["id"])
+    state.start_analysis(conn, g["id"])
+
+    def broken_detector():
+        raise RuntimeError("detector broke")
+
+    def broken_fail_job(*args, **kwargs):
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(state, "fail_job", broken_fail_job)
+    worker = PipelineWorker(settings, detector_factory=broken_detector, jersey_reader_factory=identity.NullJerseyReader)
+    assert worker.run_once() is True
+
+
+def test_worker_loop_survives_run_once_exception(settings):
+    worker = PipelineWorker(settings)
+    calls = []
+
+    def flaky():
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("boom")
+        return False
+
+    worker.run_once = flaky
+    worker.start()
+    try:
+        deadline = time.time() + 5
+        while len(calls) < 2 and time.time() < deadline:
+            time.sleep(0.02)
+        assert len(calls) >= 2
+    finally:
+        worker.stop()
+    worker.stop()  # idempotent
+
+
+def test_worker_start_processes_already_queued_job_without_notify(conn, settings):
+    g, h, a, ana, bea = _fixture_game(conn, settings)
+    _manual_calibration(conn, g["id"])
+    state.start_analysis(conn, g["id"])
+    worker = PipelineWorker(settings, detector_factory=E2EDetector, jersey_reader_factory=ColorReader)
+    worker.start()
+    try:
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            if state.get_processing(conn, g["id"])["status"] == "done":
+                break
+            time.sleep(0.05)
+        assert state.get_processing(conn, g["id"])["status"] == "done"
+    finally:
+        worker.stop()
+    worker.stop()
+
+
+def test_track_team_api_correction_survives_redetect(conn, settings):
+    from fastapi.testclient import TestClient
+
+    from hoopstats.api.app import create_app
+    from hoopstats.config import Settings
+
+    class IdleWorker:
+        def notify(self):
+            pass
+
+    g, h, a, ana, bea = _fixture_game(conn, settings)
+    _manual_calibration(conn, g["id"])
+    state.start_analysis(conn, g["id"])
+    strict = Settings(
+        data_dir=settings.data_dir,
+        thresholds={"shot": 0.99, "assist": 0.99, "rebound": 0.99},
+    )
+    worker = PipelineWorker(strict, detector_factory=E2EDetector, jersey_reader_factory=identity.NullJerseyReader)
+    assert worker.run_once() is True
+    assert state.get_processing(conn, g["id"])["status"] == "done"
+    shot = events.list_events(conn, g["id"], type="shot")[0]
+    assert shot["status"] == "pending"
+    original_team = shot["team_id"]
+    corrected_team = a["id"] if original_team == h["id"] else h["id"]
+    player_track = next(t for t in tracks.list_tracks(conn, g["id"]) if t["id"] == shot["track_id"])
+
+    with TestClient(create_app(settings, worker=IdleWorker())) as client:
+        r = client.put(f"/api/tracks/{player_track['id']}", json={"team_id": corrected_team})
+    assert r.status_code == 200 and r.json()["team_id"] == corrected_team
+    assert events.get_event(conn, shot["id"])["team_id"] == corrected_team
+    artifact = tracking.load_artifact(settings, g["id"])
+    assert [t.team_id for t in artifact.tracks if t.db_track_id == player_track["id"]] == [corrected_team]
+
+    assert state.schedule_redetect(conn, settings, g["id"]) is True
+    worker2 = PipelineWorker(strict, detector_factory=E2EDetector, jersey_reader_factory=identity.NullJerseyReader)
+    assert worker2.run_once() is True
+    assert state.get_processing(conn, g["id"])["status"] == "done"
+    new_shots = events.list_events(conn, g["id"], type="shot")
+    assert len(new_shots) == 1 and new_shots[0]["team_id"] == corrected_team
+    raw_team = conn.execute("SELECT team_id FROM events WHERE type = 'shot'").fetchone()["team_id"]
+    assert raw_team == corrected_team
+
+
+def test_build_capabilities_handles_non_invertible_homography(settings):
+    from hoopstats.pipeline import runner
+    from hoopstats.pipeline.tracking import ArtifactTrack
+
+    cal = {
+        "source": "manual",
+        "points": [],
+        "homography": [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]],
+        "preset_id": None,
+    }
+    tracks_ = [
+        ArtifactTrack(db_track_id=1, kind="player", team_id=1, boxes=[(0.0, 0, 0, 20, 30)]),
+        ArtifactTrack(db_track_id=2, kind="ball", team_id=None, boxes=[(0.0, 0, 0, 5, 5)]),
+    ]
+    caps = runner.build_capabilities(
+        calibration=cal, camera_moved=False, width=W, height=H, court_standard="FIBA", tracks=tracks_, jersey_ocr=False
+    )
+    assert caps["hoop_visible"] is False
+    assert caps["detectors"] == {"shot": False, "assist": False, "rebound": False}
