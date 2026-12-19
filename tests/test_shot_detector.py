@@ -1,0 +1,165 @@
+import pytest
+
+from hoopstats import calibration
+from hoopstats.pipeline import geometry
+from hoopstats.pipeline.detectors import base, shot
+from hoopstats.pipeline.tracking import ArtifactTrack
+
+W, H = 640, 420
+SCALE = 20.0
+OX, OY = 40.0, 40.0
+
+
+def _homography():
+    pts = [
+        {"u": OX, "v": OY, "x": 0, "y": 0},
+        {"u": OX + 28 * SCALE, "v": OY, "x": 28, "y": 0},
+        {"u": OX + 28 * SCALE, "v": OY + 15 * SCALE, "x": 28, "y": 15},
+        {"u": OX, "v": OY + 15 * SCALE, "x": 0, "y": 15},
+    ]
+    return calibration.compute_homography(pts)
+
+
+def _ctx(tracks, cal=True, standard="FIBA"):
+    return base.DetectorContext(
+        game_id=1,
+        duration_s=10.0,
+        court_standard=standard,
+        calibration={"source": "manual", "homography": _homography()} if cal else None,
+        width=W,
+        height=H,
+        tracks=tracks,
+    )
+
+
+def _player(x_court, y_court=7.5, tid=1, team_id=10, times=(0.0, 0.1, 0.2, 0.3, 0.4, 0.5)):
+    cx = OX + x_court * SCALE
+    y1 = OY + y_court * SCALE
+    x0, x1, y0 = cx - 15, cx + 15, y1 - 60
+    return ArtifactTrack(db_track_id=tid, kind="player", team_id=team_id, boxes=[(t, x0, y0, x1, y1) for t in times])
+
+
+def _ball(points, tid=99, kind="ball"):
+    return ArtifactTrack(
+        db_track_id=tid, kind=kind, team_id=None, boxes=[(t, cx - 3, cy - 3, cx + 3, cy + 3) for t, cx, cy in points]
+    )
+
+
+LEFT_HOOP = (OX + 1.575 * SCALE, OY + 7.5 * SCALE)  # (71.5, 190)
+RIGHT_HOOP = (OX + 26.425 * SCALE, OY + 7.5 * SCALE)  # (568.5, 190)
+
+
+def _three_pt_made():
+    shooter = _player(18.0, 7.5)
+    sx = OX + 18.0 * SCALE  # (400, 190); box x 385..415, y 130..190
+    pts = [
+        (0.0, sx, 160),
+        (0.2, sx, 160),
+        (0.4, sx, 160),
+        (0.5, sx, 160),
+        (0.6, 430, 130),
+        (0.7, 470, 115),
+        (0.8, 510, 130),
+        (0.9, 550, 170),
+        (1.0, RIGHT_HOOP[0], RIGHT_HOOP[1]),
+        (1.1, RIGHT_HOOP[0], RIGHT_HOOP[1] + 20),
+    ]
+    return shooter, _ball(pts)
+
+
+def test_made_three_pointer_with_clear_shooter():
+    shooter, ball = _three_pt_made()
+    got = shot.detect(_ctx([shooter, ball]))
+    assert len(got) == 1
+    ev = got[0]
+    assert ev.type == "shot" and ev.payload["made"] is True and ev.payload["points"] == 3
+    assert ev.payload["x"] == pytest.approx(18.0, abs=0.5) and ev.payload["y"] == pytest.approx(7.5, abs=0.5)
+    assert ev.track_id == 1 and ev.team_id == 10
+    assert ev.confidence == pytest.approx(0.98)
+    assert ev.start_s == pytest.approx(0.5) and ev.end_s == pytest.approx(1.0)
+    assert (ev.detector, ev.detector_version) == (shot.DETECTOR_NAME, shot.DETECTOR_VERSION)
+
+
+def test_pending_low_confidence_when_shooter_not_clearly_possessing():
+    shooter = _player(18.0, 7.5)
+    # Ball only inside expanded box (x=419 is between the box edge 415 and the expanded edge 421), not inside the box itself
+    pts = [
+        (0.0, 419, 160),
+        (0.2, 419, 160),
+        (0.4, 419, 160),
+        (0.5, 419, 160),
+        (0.6, 470, 120),
+        (0.7, 500, 110),
+        (0.8, 530, 130),
+        (0.9, 555, 170),
+        (1.0, RIGHT_HOOP[0], RIGHT_HOOP[1]),
+        (1.1, RIGHT_HOOP[0], RIGHT_HOOP[1] + 20),
+    ]
+    got = shot.detect(_ctx([shooter, _ball(pts)]))
+    assert len(got) == 1
+    assert got[0].confidence == pytest.approx(0.8)
+    assert got[0].confidence < 0.85
+
+
+def test_missed_shot_two_pointer():
+    shooter = _player(5.0, 7.5, tid=2)
+    sho, sy = OX + 5.0 * SCALE, LEFT_HOOP[1] - 20  # x=140, y=170
+    pts = [
+        (0.0, sho, sy),
+        (0.2, sho, sy),
+        (0.4, sho, sy),
+        (0.6, 110, 120),
+        (0.8, 80, 150),
+        (0.9, LEFT_HOOP[0] - 8, LEFT_HOOP[1] + 6),
+        (1.0, LEFT_HOOP[0] - 20, LEFT_HOOP[1] + 24),
+    ]
+    got = shot.detect(_ctx([shooter, _ball(pts)]))
+    assert len(got) == 1
+    ev = got[0]
+    assert ev.payload["made"] is False and ev.payload["points"] == 2
+    assert ev.track_id == 2
+
+
+def test_no_shooter_or_no_calibration_or_out_of_court():
+    _, ball = _three_pt_made()
+    assert shot.detect(_ctx([ball])) == []
+    shooter, ball = _three_pt_made()
+    assert shot.detect(_ctx([shooter, ball], cal=False)) == []
+    # shooter's feet map outside the court (y = 20 m > 15 m), so no location can be assigned
+    outside = ArtifactTrack(
+        db_track_id=3,
+        kind="player",
+        team_id=10,
+        boxes=[(t, 400 - 15, 380, 400 + 15, 440) for t in (0.0, 0.2, 0.4, 0.5)],
+    )
+    pts = [
+        (0.0, 400, 410),
+        (0.2, 400, 410),
+        (0.4, 400, 410),
+        (0.5, 400, 410),
+        (0.6, 430, 330),
+        (0.7, 470, 260),
+        (0.8, 510, 220),
+        (0.9, 550, 200),
+        (1.0, RIGHT_HOOP[0], RIGHT_HOOP[1]),
+        (1.1, RIGHT_HOOP[0], RIGHT_HOOP[1] + 20),
+    ]
+    assert shot.detect(_ctx([outside, _ball(pts)])) == []
+
+
+def test_hoop_projection_and_boundaries():
+    hoops = geometry.project_hoops(_homography(), "FIBA", W, H)
+    assert [(h.side, round(h.u, 1), round(h.v, 1)) for h in hoops] == [("left", 71.5, 190.0), ("right", 568.5, 190.0)]
+    assert all(4.0 <= h.radius_px <= 5.0 for h in hoops)
+    zoom = calibration.compute_homography(
+        [
+            {"u": 0, "v": 0, "x": 0, "y": 5},
+            {"u": 640, "v": 0, "x": 8, "y": 5},
+            {"u": 640, "v": 480, "x": 8, "y": 11},
+            {"u": 0, "v": 480, "x": 0, "y": 11},
+        ]
+    )
+    visible = geometry.project_hoops(zoom, "FIBA", W, H)
+    assert [h.side for h in visible] == ["left"]
+    assert geometry.hoop_court_points("FIBA") == [(1.575, 7.5), (26.425, 7.5)]
+    assert geometry.hoop_court_points("NBA") == [(1.6, 7.62), (27.05, 7.62)]
