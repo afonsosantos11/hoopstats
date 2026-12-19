@@ -122,3 +122,15 @@ def resolve_segment_player(conn: sqlite3.Connection, track_id: int, t: float) ->
         (track_id, t, t),
     ).fetchone()
     return None if row is None else row["player_id"]
+
+
+def set_track_team(conn: sqlite3.Connection, track_id: int, team_id: int | None) -> dict:
+    row = conn.execute("SELECT * FROM tracks WHERE id = ?", (track_id,)).fetchone()
+    if row is None:
+        raise NotFound(f"track {track_id} not found")
+    if team_id is not None and team_id not in game_team_ids(get_game(conn, row["game_id"])):
+        raise Invalid(f"team {team_id} does not belong to game {row['game_id']}")
+    with conn:
+        conn.execute("UPDATE tracks SET team_id = ? WHERE id = ?", (team_id, track_id))
+    updated = conn.execute("SELECT * FROM tracks WHERE id = ?", (track_id,)).fetchone()
+    return _track_dict(conn, updated)

@@ -3,6 +3,7 @@ from pydantic import BaseModel
 
 from hoopstats import tracks
 from hoopstats.api.deps import get_conn
+from hoopstats.pipeline import identity
 
 router = APIRouter(prefix="/api")
 
@@ -13,6 +14,10 @@ class SegmentPut(BaseModel):
 
 class SplitIn(BaseModel):
     at_s: float
+
+
+class TrackPut(BaseModel):
+    team_id: int | None = None
 
 
 @router.get("/games/{game_id}/tracks")
@@ -28,3 +33,13 @@ def assign_segment(segment_id: int, body: SegmentPut, conn=Depends(get_conn)):
 @router.post("/segments/{segment_id}/split")
 def split_segment(segment_id: int, body: SplitIn, conn=Depends(get_conn)):
     return {"segments": tracks.split_segment(conn, segment_id, body.at_s)}
+
+
+@router.put("/tracks/{track_id}")
+def put_track(track_id: int, body: TrackPut, conn=Depends(get_conn)):
+    return tracks.set_track_team(conn, track_id, body.team_id)
+
+
+@router.get("/games/{game_id}/jersey-reads")
+def list_jersey_reads(game_id: int, conn=Depends(get_conn)):
+    return identity.list_jersey_reads(conn, game_id)
