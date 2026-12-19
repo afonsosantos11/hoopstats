@@ -1,0 +1,137 @@
+import sqlite3
+
+from hoopstats.events import list_events
+from hoopstats.games import get_game
+from hoopstats.rosters import get_team
+
+STAT_FIELDS = ("pts", "fgm", "fga", "tpm", "tpa", "ftm", "fta", "reb", "ast", "stl", "blk", "tov", "pf")
+
+_COUNT_FIELD = {
+    "rebound": "reb",
+    "assist": "ast",
+    "steal": "stl",
+    "block": "blk",
+    "turnover": "tov",
+    "foul": "pf",
+}
+
+
+def _new_stats() -> dict:
+    return {field: 0 for field in STAT_FIELDS}
+
+
+def _apply(stats: dict, event: dict) -> None:
+    payload = event["payload"]
+    if event["type"] == "shot":
+        stats["fga"] += 1
+        if payload["points"] == 3:
+            stats["tpa"] += 1
+        if payload["made"]:
+            stats["fgm"] += 1
+            stats["pts"] += payload["points"]
+            if payload["points"] == 3:
+                stats["tpm"] += 1
+    elif event["type"] == "free_throw":
+        stats["fta"] += 1
+        if payload["made"]:
+            stats["ftm"] += 1
+            stats["pts"] += 1
+    elif event["type"] in _COUNT_FIELD:
+        stats[_COUNT_FIELD[event["type"]]] += 1
+
+
+def _minutes(conn: sqlite3.Connection, game_id: int) -> dict[int, float]:
+    rows = conn.execute(
+        """
+        SELECT ts.player_id, ts.start_s, ts.end_s
+        FROM track_segments ts
+        JOIN tracks t ON t.id = ts.track_id
+        WHERE t.game_id = ? AND t.kind = 'player' AND ts.player_id IS NOT NULL
+        ORDER BY ts.player_id, ts.start_s, ts.end_s
+        """,
+        (game_id,),
+    ).fetchall()
+    intervals: dict[int, list[tuple[float, float]]] = {}
+    for row in rows:
+        intervals.setdefault(row["player_id"], []).append((row["start_s"], row["end_s"]))
+    totals: dict[int, float] = {}
+    for player_id, spans in intervals.items():
+        total = 0.0
+        cur_start, cur_end = spans[0]
+        for start, end in spans[1:]:
+            if start <= cur_end:
+                cur_end = max(cur_end, end)
+            else:
+                total += cur_end - cur_start
+                cur_start, cur_end = start, end
+        total += cur_end - cur_start
+        totals[player_id] = total / 60.0
+    return totals
+
+
+def game_stats(conn: sqlite3.Connection, game_id: int) -> dict:
+    game = get_game(conn, game_id)
+    home = get_team(conn, game["home_team_id"])
+    away = get_team(conn, game["away_team_id"])
+
+    players: list[dict] = []
+    player_by_id: dict[int, dict] = {}
+    for team in (home, away):
+        for player in sorted(team["players"], key=lambda p: p["id"]):
+            row = {
+                "player_id": player["id"],
+                "name": player["name"],
+                "number": player["number"],
+                "team_id": player["team_id"],
+                "minutes": 0.0,
+                **_new_stats(),
+            }
+            players.append(row)
+            player_by_id[player["id"]] = row
+
+    minutes = _minutes(conn, game_id)
+    for player_id, row in player_by_id.items():
+        row["minutes"] = minutes.get(player_id, 0.0)
+
+    teams = {
+        "home": {"team_id": home["id"], "name": home["name"], **_new_stats()},
+        "away": {"team_id": away["id"], "name": away["name"], **_new_stats()},
+    }
+    team_by_id = {home["id"]: teams["home"], away["id"]: teams["away"]}
+
+    shots = []
+    for event in list_events(conn, game_id, status="confirmed"):
+        player_row = player_by_id.get(event["player_id"])
+        team_id = player_row["team_id"] if player_row is not None else event["team_id"]
+        team_row = team_by_id.get(team_id)
+        if player_row is not None:
+            _apply(player_row, event)
+        if team_row is not None:
+            _apply(team_row, event)
+        if event["type"] == "shot":
+            payload = event["payload"]
+            if payload.get("x") is not None and payload.get("y") is not None:
+                shots.append(
+                    {
+                        "event_id": event["id"],
+                        "player_id": event["player_id"],
+                        "team_id": event["team_id"],
+                        "made": payload["made"],
+                        "points": payload["points"],
+                        "x": payload["x"],
+                        "y": payload["y"],
+                        "start_s": event["start_s"],
+                    }
+                )
+
+    pending_count = conn.execute(
+        "SELECT COUNT(*) FROM events WHERE game_id = ? AND status = 'pending'",
+        (game_id,),
+    ).fetchone()[0]
+
+    return {
+        "players": players,
+        "teams": teams,
+        "shots": shots,
+        "pending_count": pending_count,
+    }

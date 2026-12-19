@@ -1,7 +1,7 @@
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from hoopstats.api import calibration, events, games, identity, rosters
+from hoopstats.api import calibration, events, games, identity, rosters, stats
 from hoopstats.api.deps import get_conn, get_settings
 from hoopstats.config import Settings
 from hoopstats.errors import Conflict, Invalid, NotFound
@@ -32,6 +32,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(calibration.router)
     app.include_router(identity.router)
     app.include_router(events.router)
+    app.include_router(stats.router)
 
     return app
 
