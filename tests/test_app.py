@@ -1,3 +1,5 @@
+import threading
+
 from hoopstats.db import open_db
 
 
@@ -7,6 +9,23 @@ def test_open_db_creates_schema(settings):
     assert {"teams", "players", "camera_presets", "games", "tracks", "track_segments", "events"} <= tables
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     conn.close()
+
+
+def test_open_db_usable_from_other_thread(settings):
+    conn = open_db(settings.data_dir)
+    errors = []
+
+    def query():
+        try:
+            conn.execute("SELECT 1").fetchone()
+        except Exception as e:
+            errors.append(e)
+
+    t = threading.Thread(target=query)
+    t.start()
+    t.join()
+    conn.close()
+    assert not errors, errors
 
 
 def test_health(client):
