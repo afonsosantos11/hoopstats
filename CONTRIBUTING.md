@@ -4,12 +4,18 @@ Thanks for taking a look at HoopStats. Issues and pull requests are welcome.
 
 ## Setup
 
-You need Python 3.13 and [uv](https://docs.astral.sh/uv/).
+You need Python 3.13, [uv](https://docs.astral.sh/uv/) and `ffmpeg`/`ffprobe` on
+`PATH`. On NixOS, run `nix-shell` first to get uv, ffmpeg, tesseract and the
+OpenCV library path.
 
 ```bash
 uv sync
 uv run pre-commit install   # once: runs the hooks on every commit
 ```
+
+To run real detection against footage, install the optional detector extra:
+`uv sync --extra cv` (not needed for tests; `tesseract` is optional for jersey
+reads).
 
 ## Checks
 
