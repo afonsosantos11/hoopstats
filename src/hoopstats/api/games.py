@@ -1,9 +1,10 @@
-from fastapi import APIRouter, Depends, File, UploadFile
+from fastapi import APIRouter, Depends, File, Request, UploadFile
 from pydantic import BaseModel
 
 from hoopstats import games
-from hoopstats.api.deps import get_conn, get_settings
+from hoopstats.api.deps import get_conn, get_settings, get_worker
 from hoopstats.errors import Invalid
+from hoopstats.pipeline import state
 
 router = APIRouter(prefix="/api")
 
@@ -46,14 +47,26 @@ def get_game(game_id: int, conn=Depends(get_conn)):
 
 
 @router.patch("/games/{game_id}")
-def update_game(game_id: int, body: GamePatch, conn=Depends(get_conn)):
+def update_game(
+    game_id: int,
+    body: GamePatch,
+    request: Request,
+    conn=Depends(get_conn),
+    settings=Depends(get_settings),
+):
     updates = {}
     for field in body.model_fields_set:
         value = getattr(body, field)
         if value is None:
             raise Invalid(f"{field} cannot be null")
         updates[field] = value
-    return games.update_game(conn, game_id, **updates)
+    standard_changed = (
+        "court_standard" in updates and updates["court_standard"] != games.get_game(conn, game_id)["court_standard"]
+    )
+    result = games.update_game(conn, game_id, **updates)
+    if standard_changed and state.schedule_redetect(conn, settings, game_id):
+        get_worker(request).notify()
+    return result
 
 
 @router.post("/games/{game_id}/video")

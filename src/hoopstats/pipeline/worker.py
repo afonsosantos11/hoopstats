@@ -1,0 +1,75 @@
+import threading
+
+from hoopstats.config import Settings
+from hoopstats.db import open_db
+from hoopstats.pipeline import detect, identity, runner, state
+
+
+class PipelineWorker:
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        detector_factory=detect.default_detector_factory,
+        jersey_reader_factory=identity.default_jersey_reader,
+    ) -> None:
+        self.settings = settings
+        self._detector_factory = detector_factory
+        self._jersey_reader_factory = jersey_reader_factory
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._wake = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def run_once(self) -> bool:
+        conn = open_db(self.settings.data_dir)
+        try:
+            job = state.claim_next_job(conn)
+            if job is None:
+                return False
+            game_id, kind = job
+            try:
+                if kind == "full":
+                    runner.run_analysis(
+                        conn,
+                        self.settings,
+                        game_id,
+                        detector_factory=self._detector_factory,
+                        jersey_reader_factory=self._jersey_reader_factory,
+                    )
+                else:
+                    runner.run_redetect(conn, self.settings, game_id)
+            except Exception as exc:
+                state.fail_job(conn, game_id, str(exc) or exc.__class__.__name__)
+            return True
+        finally:
+            conn.close()
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            if not self.run_once():
+                self._wake.wait(0.2)
+                self._wake.clear()
+
+    def start(self) -> None:
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return
+            self._stop.clear()
+            self._thread = threading.Thread(target=self._loop, daemon=True)
+            self._thread.start()
+
+    def notify(self) -> None:
+        self.start()
+        self._wake.set()
+
+    def stop(self) -> None:
+        with self._lock:
+            self._stop.set()
+            self._wake.set()
+            thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=5)
+        with self._lock:
+            if self._thread is thread and not (thread is not None and thread.is_alive()):
+                self._thread = None

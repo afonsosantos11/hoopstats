@@ -257,15 +257,15 @@ def store_tracks(conn, game_id: int, result: TrackingResult) -> None:
         track.db_track_id = created["id"]
 
 
-def write_artifact(settings: Settings, game_id: int, result: TrackingResult) -> Path:
+def _write_artifact_file(settings: Settings, game_id: int, artifact: TrackingArtifact) -> Path:
     path = artifact_path(settings, game_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "version": 1,
-        "fps": float(result.fps),
-        "width": int(result.width),
-        "height": int(result.height),
-        "frames": int(result.frames),
+        "fps": float(artifact.fps),
+        "width": int(artifact.width),
+        "height": int(artifact.height),
+        "frames": int(artifact.frames),
         "tracks": [
             {
                 "db_track_id": t.db_track_id,
@@ -273,8 +273,7 @@ def write_artifact(settings: Settings, game_id: int, result: TrackingResult) -> 
                 "team_id": t.team_id,
                 "boxes": [[float(v) for v in box] for box in t.boxes],
             }
-            for t in result.tracks
-            if t.db_track_id is not None
+            for t in artifact.tracks
         ],
     }
     tmp = path.with_name(f".{path.name}.tmp")
@@ -285,6 +284,38 @@ def write_artifact(settings: Settings, game_id: int, result: TrackingResult) -> 
         tmp.unlink(missing_ok=True)
         raise
     return path
+
+
+def write_artifact(settings: Settings, game_id: int, result: TrackingResult) -> Path:
+    artifact = TrackingArtifact(
+        fps=float(result.fps),
+        width=int(result.width),
+        height=int(result.height),
+        frames=int(result.frames),
+        tracks=[
+            ArtifactTrack(t.db_track_id, t.kind, t.team_id, list(t.boxes))
+            for t in result.tracks
+            if t.db_track_id is not None
+        ],
+    )
+    return _write_artifact_file(settings, game_id, artifact)
+
+
+def update_artifact_teams(settings: Settings, conn, game_id: int, artifact: TrackingArtifact) -> TrackingArtifact:
+    rows = conn.execute("SELECT id, team_id FROM tracks WHERE game_id = ?", (game_id,)).fetchall()
+    current = {row["id"]: row["team_id"] for row in rows}
+    updated = TrackingArtifact(
+        fps=artifact.fps,
+        width=artifact.width,
+        height=artifact.height,
+        frames=artifact.frames,
+        tracks=[
+            ArtifactTrack(t.db_track_id, t.kind, current.get(t.db_track_id, t.team_id), t.boxes)
+            for t in artifact.tracks
+        ],
+    )
+    _write_artifact_file(settings, game_id, updated)
+    return updated
 
 
 def load_artifact(settings: Settings, game_id: int) -> TrackingArtifact | None:

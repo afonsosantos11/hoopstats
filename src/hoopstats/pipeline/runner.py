@@ -1,0 +1,199 @@
+import statistics
+from dataclasses import replace
+
+from hoopstats import calibration, events, games
+from hoopstats.config import Settings
+from hoopstats.errors import Invalid
+from hoopstats.events import CandidateEvent
+from hoopstats.pipeline import court, detect, detectors, geometry, identity, state, tracking, video
+from hoopstats.pipeline.detectors import DetectorContext
+from hoopstats.pipeline.tracking import ArtifactTrack
+
+MANUAL_ONLY_EVENTS = ["free_throw", "steal", "block", "turnover", "foul"]
+
+
+def build_capabilities(
+    *,
+    calibration: dict | None,
+    camera_moved: bool,
+    width: int,
+    height: int,
+    court_standard: str,
+    tracks: list[ArtifactTrack],
+    jersey_ocr: bool,
+) -> dict:
+    player_tracks = [t for t in tracks if t.kind == "player"]
+    ball_detected = any(t.kind == "ball" for t in tracks)
+    far_players_small = any(
+        bool(t.boxes) and statistics.median([b[4] - b[2] for b in t.boxes]) < tracking.FAR_PLAYER_MIN_MEDIAN_PX
+        for t in player_tracks
+    )
+    hoop_visible = calibration is not None and bool(
+        geometry.project_hoops(calibration["homography"], court_standard, width, height)
+    )
+    tracking_ok = bool(player_tracks) and ball_detected
+    enabled = calibration is not None and not camera_moved and hoop_visible and tracking_ok
+    return {
+        "calibration": {
+            "available": calibration is not None,
+            "source": calibration.get("source") if calibration is not None else None,
+            "quality": calibration.get("quality") if calibration is not None else None,
+        },
+        "camera_moved": bool(camera_moved),
+        "hoop_visible": hoop_visible,
+        "tracking": {
+            "player_tracks": len(player_tracks),
+            "ball_detected": ball_detected,
+            "far_players_small": far_players_small,
+        },
+        "jersey_ocr": bool(jersey_ocr),
+        "detectors": {"shot": enabled, "assist": enabled, "rebound": enabled},
+        "manual_only": list(MANUAL_ONLY_EVENTS),
+    }
+
+
+def exclude_decided(conn, game_id: int, candidates: list[CandidateEvent]) -> list[CandidateEvent]:
+    rows = conn.execute(
+        "SELECT type, track_id, start_s FROM events "
+        "WHERE game_id = ? AND source = 'auto' AND status IN ('confirmed', 'rejected')",
+        (game_id,),
+    ).fetchall()
+    decided = [(row["type"], row["track_id"], row["start_s"]) for row in rows]
+    dropped = {
+        i
+        for i, candidate in enumerate(candidates)
+        if any(
+            candidate.type == event_type and candidate.track_id == track_id and abs(candidate.start_s - start_s) <= 0.5
+            for event_type, track_id, start_s in decided
+        )
+    }
+    kept: list[CandidateEvent] = []
+    remap: dict[int, int] = {}
+    for i, candidate in enumerate(candidates):
+        if i in dropped:
+            continue
+        # Drop relations to excluded shots and remap the remaining candidate indices.
+        if candidate.related_index is not None and candidate.related_index in dropped:
+            continue
+        remap[i] = len(kept)
+        kept.append(
+            replace(
+                candidate,
+                related_index=(
+                    remap.get(candidate.related_index, candidate.related_index)
+                    if candidate.related_index is not None
+                    else None
+                ),
+            )
+        )
+    return kept
+
+
+def run_analysis(
+    conn,
+    settings: Settings,
+    game_id: int,
+    *,
+    detector_factory=detect.default_detector_factory,
+    jersey_reader_factory=identity.default_jersey_reader,
+) -> None:
+    state.mark_stage(conn, game_id, "probe", 0.05)
+    game = games.get_game(conn, game_id)
+    if game["video_path"] is None:
+        raise Invalid("no video uploaded")
+    path = settings.data_dir / game["video_path"]
+    info = video.probe_video(path)
+    games.set_video_meta(conn, game_id, duration_s=info.duration_s, fps=info.fps)
+
+    state.mark_stage(conn, game_id, "calibrating", 0.15)
+    if game["calibration"] is None:
+        frame = video.extract_frame(path, info.duration_s / 2, info.width, info.height)
+        detection = court.detect_court(frame, game["court_standard"])
+        if detection is not None and detection.quality >= court.AUTO_CALIBRATION_MIN_QUALITY:
+            calibration.store_auto_calibration(
+                conn,
+                game_id,
+                detection.points,
+                detection.homography,
+                quality=detection.quality,
+            )
+    times = list(dict.fromkeys((i + 0.5) * info.duration_s / 6 for i in range(6)))
+    motion_frames = [video.extract_frame(path, t, info.width, info.height) for t in times]
+    moved = court.detect_camera_motion(motion_frames)
+
+    state.mark_stage(conn, game_id, "tracking", 0.3)
+    detector = detector_factory()
+    result = tracking.track_video(
+        video.iter_frames(path, tracking.TRACK_FPS, info.width, info.height),
+        detector,
+        fps=tracking.TRACK_FPS,
+        width=info.width,
+        height=info.height,
+    )
+    tracking.classify_teams(result, home_team_id=game["home_team_id"], away_team_id=game["away_team_id"])
+    tracking.store_tracks(conn, game_id, result)
+    tracking.write_artifact(settings, game_id, result)
+
+    state.mark_stage(conn, game_id, "identity", 0.8)
+    reader = jersey_reader_factory()
+    identity.record_reads_from_tracks(conn, game_id, result, reader)
+    identity.auto_assign_identities(conn, game_id)
+    artifact = tracking.load_artifact(settings, game_id)
+    artifact = tracking.update_artifact_teams(settings, conn, game_id, artifact)
+
+    state.mark_stage(conn, game_id, "detecting", 0.9)
+    game = games.get_game(conn, game_id)
+    caps = build_capabilities(
+        calibration=game["calibration"],
+        camera_moved=moved,
+        width=artifact.width,
+        height=artifact.height,
+        court_standard=game["court_standard"],
+        tracks=artifact.tracks,
+        jersey_ocr=bool(getattr(reader, "available", False)),
+    )
+    ctx = DetectorContext(
+        game_id=game_id,
+        duration_s=game["duration_s"],
+        court_standard=game["court_standard"],
+        calibration=game["calibration"],
+        width=artifact.width,
+        height=artifact.height,
+        tracks=artifact.tracks,
+    )
+    candidates = detectors.run_all(ctx) if caps["detectors"]["shot"] else []
+    candidates = exclude_decided(conn, game_id, candidates)
+    events.replace_pending_auto_events(conn, game_id, candidates, settings.thresholds)
+    games.set_capabilities(conn, game_id, caps)
+    state.finish_job(conn, game_id)
+
+
+def run_redetect(conn, settings: Settings, game_id: int) -> None:
+    game = games.get_game(conn, game_id)
+    artifact = tracking.load_artifact(settings, game_id)
+    if artifact is None:
+        raise Invalid("no tracking data; run analysis first")
+    old = game["capabilities"]
+    caps = build_capabilities(
+        calibration=game["calibration"],
+        camera_moved=bool(old.get("camera_moved", False)),
+        width=artifact.width,
+        height=artifact.height,
+        court_standard=game["court_standard"],
+        tracks=artifact.tracks,
+        jersey_ocr=bool(old.get("jersey_ocr", False)),
+    )
+    ctx = DetectorContext(
+        game_id=game_id,
+        duration_s=game["duration_s"],
+        court_standard=game["court_standard"],
+        calibration=game["calibration"],
+        width=artifact.width,
+        height=artifact.height,
+        tracks=artifact.tracks,
+    )
+    candidates = detectors.run_all(ctx) if caps["detectors"]["shot"] else []
+    candidates = exclude_decided(conn, game_id, candidates)
+    events.replace_pending_auto_events(conn, game_id, candidates, settings.thresholds)
+    games.set_capabilities(conn, game_id, caps)
+    state.finish_job(conn, game_id)
