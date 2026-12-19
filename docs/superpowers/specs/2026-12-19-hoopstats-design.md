@@ -74,8 +74,9 @@ Phase 1 (this design) delivers approach 1; approach 2 is not built now.
 
 ### User flow
 
-1. **New game**: pick video file, enter/fetch two teams and rosters (teams
-   and players are saved and reusable), optional court standard.
+1. **New game**: pick video file, enter two teams and rosters (a saved
+   team can be picked; no external roster provider in v1), optional court
+   standard.
 2. **Processing** runs in the background with visible per-stage progress.
 3. **Setup screen** (only what couldn't be decided automatically):
    - Camera/court calibration: auto-detected; if it fails, click court
@@ -107,9 +108,12 @@ Phase 1 (this design) delivers approach 1; approach 2 is not built now.
    from uniform colour (two clusters, user-correctable). Capability flags
    computed here (hoop visible, far-side player size, tracking quality).
 4. **Identity**: jersey-number reading on track crops produces per-track
-   candidates with confidence. Strong unique matches auto-assign a track to
-   a roster player; the rest go to identity review. Every event on a track
-   inherits that player.
+   candidates with confidence. Strong unique matches auto-assign a player to
+   a time range of the track; the rest go to identity review. Identity is
+   assigned per **track segment** (track + time range): if a track switches
+   from one player to another, it is split into segments, each with its own
+   player. Auto events take their player from the segment they fall in;
+   manual events carry the player explicitly.
 5. **Event detectors** behind one plugin interface: each takes tracking +
    calibration artifacts and returns candidate events with confidence,
    timestamp/range, player(s) and type-specific payload.
@@ -124,9 +128,25 @@ Phase 1 (this design) delivers approach 1; approach 2 is not built now.
 6. **Confirmation/arbitration**: detector candidates above the
    auto-confirm confidence threshold become `confirmed`; the rest become
    `pending` and enter the review queue. Thresholds live in config.
-   Re-processing never overwrites user decisions.
 7. **Stats derivation**: always computed from `confirmed` events; never
    stored as independent numbers.
+
+### Corrections, reprocessing and frozen values
+
+- **Confirmed means frozen**: for a confirmed event, its facts (made/missed,
+  points, court location, time, player chosen for a manual event) do not
+  change when calibration, court standard or rosters are edited later. The
+  player of an auto event is the exception: it follows its track segment's
+  identity, so reassigning a segment moves all confirmed events in it.
+- **Calibration or court-standard edits** re-derive calibration-dependent
+  fields and regenerate all `pending` auto candidates from stored tracking
+  artifacts (no video re-analysis). `confirmed`, `rejected` and manual
+  events are never touched.
+- **No partial tracking re-run in v1.** "Start analysis over" is an explicit,
+  destructive action: clears auto candidate events, tracking/identity
+  assignments and calibration auto-detection, keeps the video, rosters,
+  manual events and saved camera presets, and runs the pipeline fresh.
+  Everything else is either the initial run or a pending-only re-derivation.
 
 ### Data model (shape, not final schema)
 
@@ -135,9 +155,11 @@ Phase 1 (this design) delivers approach 1; approach 2 is not built now.
   capability flags, period markers, processing status.
 - `CameraPreset` — named calibration (points/homography) for a venue and
   camera spot.
-- `Track` — game-scoped tracked object (player/ball/referee/other), team,
-  assigned player, jersey-read evidence, time ranges. Per-frame data lives
-  in compact files (e.g. parquet/npz), not in the DB.
+- `Track` — game-scoped tracked object (player/ball/referee/other), team
+  candidate, time ranges. Per-frame data lives in compact files (e.g.
+  parquet/npz), not in the DB.
+- `TrackSegment` — time range of a track with an assigned player (or
+  unassigned) and jersey-read evidence.
 - `Event` — game, type, player/team, period, video start/end time, status
   (`pending` / `confirmed` / `rejected`), source (`auto` / `manual`),
   confidence, detector + model version, type-specific payload (e.g. shot:
@@ -177,7 +199,9 @@ Phase 1 (this design) delivers approach 1; approach 2 is not built now.
   candidates are always pending.
 - When auto calibration fails, manual corners unblock the pipeline; saved
   presets can be reused.
-- Re-running processing preserves confirmed/rejected/manual decisions.
+- Recomputing after calibration edits, and "start analysis over", preserve
+  all confirmed, rejected and manual events (start over resets auto results
+  and identity assignments only).
 - Reviewing one full game takes minutes, not an hour.
 
 ## Known risks and limits
