@@ -64,10 +64,27 @@ CREATE TABLE IF NOT EXISTS events (
   start_s REAL NOT NULL,
   end_s REAL,
   payload_json TEXT NOT NULL,
+  related_event_id INTEGER REFERENCES events(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   decided_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_events_game ON events(game_id, status);
+CREATE TABLE IF NOT EXISTS processing (
+  game_id INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  stage TEXT,
+  status TEXT NOT NULL,
+  progress REAL NOT NULL DEFAULT 0,
+  error TEXT,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS jersey_reads (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  number TEXT NOT NULL,
+  confidence REAL NOT NULL,
+  at_s REAL NOT NULL
+);
 """
 
 
@@ -80,4 +97,8 @@ def open_db(data_dir: Path) -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout = 5000")
     conn.executescript(SCHEMA)
+    cols = {row["name"] for row in conn.execute("PRAGMA table_info(events)")}
+    if "related_event_id" not in cols:
+        conn.execute("ALTER TABLE events ADD COLUMN related_event_id INTEGER REFERENCES events(id) ON DELETE SET NULL")
+        conn.commit()
     return conn

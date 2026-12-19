@@ -25,6 +25,7 @@ class CandidateEvent:
     end_s: float | None = None
     track_id: int | None = None
     team_id: int | None = None
+    related_index: int | None = None
 
 
 class _ShotPayload(BaseModel):
@@ -101,6 +102,7 @@ def effective_event(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
         "start_s": row["start_s"],
         "end_s": row["end_s"],
         "payload": json.loads(row["payload_json"]),
+        "related_event_id": row["related_event_id"],
         "period": period_at(game["periods"], row["start_s"]),
     }
 
@@ -280,19 +282,31 @@ def replace_pending_auto_events(
             raise Invalid(f"team {candidate.team_id} does not belong to game {game_id}")
         validated.append((candidate, payload))
 
+    for position, (candidate, _) in enumerate(validated):
+        idx = candidate.related_index
+        if idx is None:
+            continue
+        if isinstance(idx, bool) or not isinstance(idx, int) or not 0 <= idx < len(validated) or idx == position:
+            raise Invalid("invalid related_index")
+        if candidate.type not in ("assist", "rebound"):
+            raise Invalid("only assist and rebound candidates can reference another event")
+        if validated[idx][0].type != "shot":
+            raise Invalid("assist/rebound candidates must reference a shot")
+
     counts = {"confirmed": 0, "pending": 0}
     with conn:
         conn.execute(
             "DELETE FROM events WHERE game_id = ? AND source = 'auto' AND status = 'pending'",
             (game_id,),
         )
+        ids: list[int] = []
         for candidate, payload in validated:
             cur = conn.execute(
                 """
                 INSERT INTO events
                     (game_id, type, status, source, confidence, detector, detector_version,
-                     track_id, player_id, team_id, start_s, end_s, payload_json)
-                VALUES (?, ?, 'pending', 'auto', ?, ?, ?, ?, NULL, ?, ?, ?, ?)
+                     track_id, player_id, team_id, start_s, end_s, payload_json, related_event_id)
+                VALUES (?, ?, 'pending', 'auto', ?, ?, ?, ?, NULL, ?, ?, ?, ?, NULL)
                 """,
                 (
                     game_id,
@@ -307,15 +321,32 @@ def replace_pending_auto_events(
                     json.dumps(payload),
                 ),
             )
-            row = conn.execute("SELECT * FROM events WHERE id = ?", (cur.lastrowid,)).fetchone()
-            effective = effective_event(conn, row)
-            threshold = thresholds.get(candidate.type, DEFAULT_THRESHOLD)
-            resolvable = effective["player_id"] is not None or effective["team_id"] is not None
-            status = "confirmed" if candidate.confidence >= threshold and resolvable else "pending"
-            if status == "confirmed":
+            ids.append(cur.lastrowid)
+        for position, (candidate, _) in enumerate(validated):
+            if candidate.related_index is not None:
                 conn.execute(
-                    "UPDATE events SET status = 'confirmed', decided_at = datetime('now') WHERE id = ?",
-                    (cur.lastrowid,),
+                    "UPDATE events SET related_event_id = ? WHERE id = ?",
+                    (ids[candidate.related_index], ids[position]),
                 )
-            counts[status] += 1
+
+        final_statuses: dict[int, str] = {}
+        for relational in (False, True):
+            for position, (candidate, _) in enumerate(validated):
+                if (candidate.related_index is not None) != relational:
+                    continue
+                row = conn.execute("SELECT * FROM events WHERE id = ?", (ids[position],)).fetchone()
+                effective = effective_event(conn, row)
+                threshold = thresholds.get(candidate.type, DEFAULT_THRESHOLD)
+                resolvable = effective["player_id"] is not None or effective["team_id"] is not None
+                confirmed = candidate.confidence >= threshold and resolvable
+                if relational:
+                    confirmed = confirmed and final_statuses[candidate.related_index] == "confirmed"
+                status = "confirmed" if confirmed else "pending"
+                final_statuses[position] = status
+                if confirmed:
+                    conn.execute(
+                        "UPDATE events SET status = 'confirmed', decided_at = datetime('now') WHERE id = ?",
+                        (ids[position],),
+                    )
+                counts[status] += 1
     return counts
