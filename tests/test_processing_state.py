@@ -1,0 +1,150 @@
+import pytest
+
+from hoopstats import calibration, events, games, rosters, tracks
+from hoopstats.errors import Conflict, Invalid, NotFound
+from hoopstats.pipeline import state
+
+
+def _game_with_video(conn, settings):
+    n = conn.execute("SELECT COUNT(*) AS n FROM teams").fetchone()["n"]
+    h = rosters.create_team(conn, f"H{n}")
+    a = rosters.create_team(conn, f"A{n}")
+    p = rosters.add_player(conn, h["id"], "Ana", "23")
+    g = games.create_game(conn, "G", h["id"], a["id"])
+    with conn:
+        conn.execute(
+            "UPDATE games SET video_path = ?, status = 'uploaded' WHERE id = ?",
+            (f"games/{g['id']}/source.mp4", g["id"]),
+        )
+    return g, h, a, p
+
+
+def test_start_get_finish_and_failure(conn, settings):
+    g, h, a, p = _game_with_video(conn, settings)
+    assert state.get_processing(conn, g["id"])["status"] == "idle"
+    started = state.start_analysis(conn, g["id"])
+    assert started["kind"] == "full" and started["status"] == "queued" and started["progress"] == 0.0
+    assert games.get_game(conn, g["id"])["status"] == "processing"
+    with pytest.raises(Conflict):
+        state.start_analysis(conn, g["id"])
+    job = state.claim_next_job(conn)
+    assert job == (g["id"], "full")
+    assert state.claim_next_job(conn) is None
+    cur = state.get_processing(conn, g["id"])
+    assert (cur["status"], cur["stage"]) == ("running", "probe")
+    state.mark_stage(conn, g["id"], "tracking", 0.35)
+    assert state.get_processing(conn, g["id"])["stage"] == "tracking"
+    with pytest.raises(Invalid):
+        state.mark_stage(conn, g["id"], "bogus", 0.4)
+    with pytest.raises(Invalid):
+        state.mark_stage(conn, g["id"], "tracking", 1.5)
+    done = state.finish_job(conn, g["id"])
+    assert (done["status"], done["stage"], done["progress"]) == ("done", "done", 1.0)
+    assert games.get_game(conn, g["id"])["status"] == "ready"
+
+    g2, *_ = _game_with_video(conn, settings)
+    state.start_analysis(conn, g2["id"])
+    state.claim_next_job(conn)
+    failed = state.fail_job(conn, g2["id"], "video tools not available")
+    assert failed["status"] == "failed" and failed["error"] == "video tools not available"
+    assert games.get_game(conn, g2["id"])["status"] == "failed"
+
+
+def test_unknown_game(conn, settings):
+    with pytest.raises(NotFound):
+        state.start_analysis(conn, 999)
+    with pytest.raises(NotFound):
+        state.get_processing(conn, 999)
+    with pytest.raises(NotFound):
+        state.reset_analysis(conn, 999)
+
+
+def test_start_requires_video(conn, settings):
+    h = rosters.create_team(conn, "H")
+    a = rosters.create_team(conn, "A")
+    g = games.create_game(conn, "G", h["id"], a["id"])
+    with pytest.raises(Invalid):
+        state.start_analysis(conn, g["id"])
+
+
+def test_restart_resets_auto_results_and_keeps_manual(conn, settings):
+    import json
+
+    g, h, a, p = _game_with_video(conn, settings)
+    manual = events.create_manual_event(conn, g["id"], "rebound", 5, {}, player_id=p["id"])
+    track = tracks.create_track(conn, g["id"], "player", 0, 100, team_id=h["id"])
+    tracks.assign_segment_player(conn, track["segments"][0]["id"], p["id"])
+    events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [
+            events.CandidateEvent(
+                type="shot",
+                start_s=10,
+                confidence=0.9,
+                detector="d",
+                detector_version="1",
+                payload={"made": True, "points": 2},
+                track_id=track["id"],
+            )
+        ],
+        {"shot": 0.85},
+    )
+    auto_cal = {
+        "source": "auto",
+        "points": [],
+        "homography": [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+        "preset_id": None,
+        "quality": 0.9,
+    }
+    with conn:
+        conn.execute(
+            "INSERT INTO jersey_reads (track_id, number, confidence, at_s) VALUES (?, '23', 0.95, 1.0)", (track["id"],)
+        )
+        conn.execute("UPDATE games SET calibration_json = ? WHERE id = ?", (json.dumps(auto_cal), g["id"]))
+    games.set_capabilities(conn, g["id"], {"calibration": {"available": True}})
+
+    queued = state.restart_analysis(conn, g["id"])
+    assert queued["status"] == "queued" and queued["kind"] == "full"
+    remaining = events.list_events(conn, g["id"])
+    assert [e["id"] for e in remaining] == [manual["id"]]
+    assert tracks.list_tracks(conn, g["id"]) == []
+    assert conn.execute("SELECT COUNT(*) AS n FROM jersey_reads").fetchone()["n"] == 0
+    game = games.get_game(conn, g["id"])
+    assert game["capabilities"] == {} and game["status"] == "processing"
+    assert game["calibration"] is None and game["duration_s"] is None and game["fps"] is None
+    assert game["video_path"] == f"games/{g['id']}/source.mp4"
+
+
+def test_reset_keeps_manual_calibration_and_preset(conn, settings):
+    g, h, a, p = _game_with_video(conn, settings)
+    square = [
+        {"u": 100, "v": 500, "x": 0, "y": 0},
+        {"u": 900, "v": 500, "x": 28, "y": 0},
+        {"u": 900, "v": 100, "x": 28, "y": 15},
+        {"u": 100, "v": 100, "x": 0, "y": 15},
+    ]
+    calibration.set_game_calibration(conn, g["id"], points=square)
+    state.reset_analysis(conn, g["id"])
+    game = games.get_game(conn, g["id"])
+    assert game["calibration"] is not None and game["calibration"]["source"] == "manual"
+    preset = calibration.create_preset(conn, "Cam", "FIBA", square)
+    calibration.set_game_calibration(conn, g["id"], preset_id=preset["id"])
+    state.reset_analysis(conn, g["id"])
+    assert games.get_game(conn, g["id"])["calibration"]["source"] == "preset"
+
+
+def test_schedule_redetect(conn, settings):
+    g, h, a, p = _game_with_video(conn, settings)
+    assert state.schedule_redetect(conn, settings, g["id"]) is False  # no artifact
+    state.tracking_artifact_path(settings, g["id"]).parent.mkdir(parents=True, exist_ok=True)
+    state.tracking_artifact_path(settings, g["id"]).write_text("{}")
+    assert state.schedule_redetect(conn, settings, g["id"]) is True
+    cur = state.get_processing(conn, g["id"])
+    assert (cur["kind"], cur["status"], cur["stage"]) == ("redetect", "queued", "detecting")
+    assert games.get_game(conn, g["id"])["status"] == "processing"
+    assert state.schedule_redetect(conn, settings, g["id"]) is False  # queued already
+    state.claim_next_job(conn)
+    assert state.schedule_redetect(conn, settings, g["id"]) is False  # running already
+    state.finish_job(conn, g["id"])
+    assert state.schedule_redetect(conn, settings, g["id"]) is True

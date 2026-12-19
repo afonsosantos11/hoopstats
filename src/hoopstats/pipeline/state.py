@@ -1,0 +1,217 @@
+import json
+import math
+import sqlite3
+from pathlib import Path
+
+from hoopstats.config import Settings
+from hoopstats.errors import Conflict, Invalid, NotFound
+from hoopstats.games import game_dir, get_game
+
+PIPELINE_STAGES = ("probe", "calibrating", "tracking", "identity", "detecting")
+JOB_KINDS = ("full", "redetect")
+ACTIVE_STATUSES = ("queued", "running")
+TRACKING_ARTIFACT_FILENAME = "tracking.json"
+
+
+def tracking_artifact_path(settings: Settings, game_id: int) -> Path:
+    return game_dir(settings, game_id) / TRACKING_ARTIFACT_FILENAME
+
+
+def _row_dict(row: sqlite3.Row) -> dict:
+    return {
+        "game_id": row["game_id"],
+        "kind": row["kind"],
+        "stage": row["stage"],
+        "status": row["status"],
+        "progress": row["progress"],
+        "error": row["error"],
+        "updated_at": row["updated_at"],
+    }
+
+
+def _processing_row(conn: sqlite3.Connection, game_id: int) -> sqlite3.Row | None:
+    return conn.execute("SELECT * FROM processing WHERE game_id = ?", (game_id,)).fetchone()
+
+
+def _require_processing_row(conn: sqlite3.Connection, game_id: int) -> sqlite3.Row:
+    row = _processing_row(conn, game_id)
+    if row is None:
+        raise NotFound(f"processing for game {game_id} not found")
+    return row
+
+
+def _require_video(game: dict) -> None:
+    if game["video_path"] is None:
+        raise Invalid("no video uploaded")
+
+
+def get_processing(conn: sqlite3.Connection, game_id: int) -> dict:
+    get_game(conn, game_id)
+    row = _processing_row(conn, game_id)
+    if row is not None:
+        return _row_dict(row)
+    return {
+        "game_id": game_id,
+        "kind": None,
+        "stage": None,
+        "status": "idle",
+        "progress": 0.0,
+        "error": None,
+        "updated_at": None,
+    }
+
+
+def start_analysis(conn: sqlite3.Connection, game_id: int) -> dict:
+    game = get_game(conn, game_id)
+    _require_video(game)
+    row = _processing_row(conn, game_id)
+    if row is not None and row["status"] in ACTIVE_STATUSES:
+        raise Conflict("analysis already in progress")
+    with conn:
+        conn.execute(
+            """
+            INSERT INTO processing (game_id, kind, stage, status, progress, error, updated_at)
+            VALUES (?, 'full', NULL, 'queued', 0, NULL, datetime('now'))
+            ON CONFLICT(game_id) DO UPDATE SET
+                kind = 'full', stage = NULL, status = 'queued', progress = 0,
+                error = NULL, updated_at = datetime('now')
+            """,
+            (game_id,),
+        )
+        conn.execute("UPDATE games SET status = 'processing' WHERE id = ?", (game_id,))
+    return get_processing(conn, game_id)
+
+
+def reset_analysis(conn: sqlite3.Connection, game_id: int) -> dict:
+    game = get_game(conn, game_id)
+    calibration = game["calibration"]
+    status = "uploaded" if game["video_path"] is not None else "created"
+    with conn:
+        conn.execute("DELETE FROM events WHERE game_id = ? AND source = 'auto'", (game_id,))
+        conn.execute(
+            "DELETE FROM jersey_reads WHERE track_id IN (SELECT id FROM tracks WHERE game_id = ?)",
+            (game_id,),
+        )
+        conn.execute("DELETE FROM tracks WHERE game_id = ?", (game_id,))
+        conn.execute("DELETE FROM processing WHERE game_id = ?", (game_id,))
+        clear_auto = calibration is not None and calibration.get("source") == "auto"
+        conn.execute(
+            """
+            UPDATE games
+            SET capabilities_json = '{}', calibration_json = ?, camera_preset_id = ?,
+                duration_s = NULL, fps = NULL, status = ?
+            WHERE id = ?
+            """,
+            (
+                None if clear_auto else (json.dumps(calibration) if calibration is not None else None),
+                None if clear_auto else game["camera_preset_id"],
+                status,
+                game_id,
+            ),
+        )
+    return get_game(conn, game_id)
+
+
+def restart_analysis(conn: sqlite3.Connection, game_id: int) -> dict:
+    game = get_game(conn, game_id)
+    _require_video(game)
+    row = _processing_row(conn, game_id)
+    if row is not None and row["status"] in ACTIVE_STATUSES:
+        raise Conflict("analysis already in progress")
+    reset_analysis(conn, game_id)
+    return start_analysis(conn, game_id)
+
+
+def schedule_redetect(conn: sqlite3.Connection, settings: Settings, game_id: int) -> bool:
+    game = get_game(conn, game_id)
+    if game["video_path"] is None or not tracking_artifact_path(settings, game_id).is_file():
+        return False
+    row = _processing_row(conn, game_id)
+    if row is not None and row["status"] in ACTIVE_STATUSES:
+        return False
+    with conn:
+        conn.execute(
+            """
+            INSERT INTO processing (game_id, kind, stage, status, progress, error, updated_at)
+            VALUES (?, 'redetect', 'detecting', 'queued', 0, NULL, datetime('now'))
+            ON CONFLICT(game_id) DO UPDATE SET
+                kind = 'redetect', stage = 'detecting', status = 'queued', progress = 0,
+                error = NULL, updated_at = datetime('now')
+            """,
+            (game_id,),
+        )
+        conn.execute("UPDATE games SET status = 'processing' WHERE id = ?", (game_id,))
+    return True
+
+
+def claim_next_job(conn: sqlite3.Connection) -> tuple[int, str] | None:
+    with conn:
+        row = conn.execute(
+            "SELECT game_id, kind FROM processing WHERE status = 'queued' ORDER BY updated_at, game_id LIMIT 1"
+        ).fetchone()
+        if row is None:
+            return None
+        game_id, kind = row["game_id"], row["kind"]
+        stage = "probe" if kind == "full" else "detecting"
+        conn.execute(
+            """
+            UPDATE processing
+            SET status = 'running', stage = ?, progress = 0, error = NULL, updated_at = datetime('now')
+            WHERE game_id = ?
+            """,
+            (stage, game_id),
+        )
+        conn.execute("UPDATE games SET status = 'processing' WHERE id = ?", (game_id,))
+    return (game_id, kind)
+
+
+def mark_stage(conn: sqlite3.Connection, game_id: int, stage: str, progress: float) -> dict:
+    _require_processing_row(conn, game_id)
+    if stage not in PIPELINE_STAGES:
+        raise Invalid(f"unknown pipeline stage {stage!r}")
+    if (
+        isinstance(progress, bool)
+        or not isinstance(progress, (int, float))
+        or not math.isfinite(progress)
+        or not 0 <= progress <= 1
+    ):
+        raise Invalid("progress must be a finite number between 0 and 1")
+    with conn:
+        conn.execute(
+            "UPDATE processing SET stage = ?, progress = ?, updated_at = datetime('now') WHERE game_id = ?",
+            (stage, float(progress), game_id),
+        )
+    return get_processing(conn, game_id)
+
+
+def finish_job(conn: sqlite3.Connection, game_id: int) -> dict:
+    _require_processing_row(conn, game_id)
+    with conn:
+        conn.execute(
+            """
+            UPDATE processing
+            SET status = 'done', stage = 'done', progress = 1.0, error = NULL, updated_at = datetime('now')
+            WHERE game_id = ?
+            """,
+            (game_id,),
+        )
+        conn.execute("UPDATE games SET status = 'ready' WHERE id = ?", (game_id,))
+    return get_processing(conn, game_id)
+
+
+def fail_job(conn: sqlite3.Connection, game_id: int, error: str) -> dict:
+    _require_processing_row(conn, game_id)
+    if not isinstance(error, str) or not error.strip():
+        raise Invalid("error must not be empty")
+    message = error.strip()[:1000]
+    with conn:
+        conn.execute(
+            """
+            UPDATE processing
+            SET status = 'failed', error = ?, updated_at = datetime('now')
+            WHERE game_id = ?
+            """,
+            (message, game_id),
+        )
+        conn.execute("UPDATE games SET status = 'failed' WHERE id = ?", (game_id,))
+    return get_processing(conn, game_id)
