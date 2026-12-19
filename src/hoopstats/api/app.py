@@ -1,7 +1,7 @@
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from hoopstats.api import rosters
+from hoopstats.api import games, rosters
 from hoopstats.api.deps import get_conn, get_settings
 from hoopstats.config import Settings
 from hoopstats.errors import Conflict, Invalid, NotFound
@@ -28,6 +28,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"status": "ok"}
 
     app.include_router(rosters.router)
+    app.include_router(games.router)
 
     return app
 
