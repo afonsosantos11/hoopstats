@@ -1,0 +1,82 @@
+import sqlite3
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS teams (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS players (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  team_id INTEGER NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  number TEXT NOT NULL,
+  UNIQUE (team_id, number)
+);
+CREATE TABLE IF NOT EXISTS camera_presets (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  court_standard TEXT NOT NULL,
+  points_json TEXT NOT NULL,
+  homography_json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS games (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  home_team_id INTEGER NOT NULL REFERENCES teams(id),
+  away_team_id INTEGER NOT NULL REFERENCES teams(id),
+  court_standard TEXT NOT NULL DEFAULT 'FIBA',
+  video_path TEXT,
+  duration_s REAL,
+  fps REAL,
+  status TEXT NOT NULL DEFAULT 'created',
+  capabilities_json TEXT NOT NULL DEFAULT '{}',
+  periods_json TEXT NOT NULL DEFAULT '[]',
+  calibration_json TEXT,
+  camera_preset_id INTEGER REFERENCES camera_presets(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS tracks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  team_id INTEGER REFERENCES teams(id) ON DELETE SET NULL
+);
+CREATE TABLE IF NOT EXISTS track_segments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  start_s REAL NOT NULL,
+  end_s REAL NOT NULL,
+  player_id INTEGER REFERENCES players(id) ON DELETE SET NULL
+);
+CREATE TABLE IF NOT EXISTS events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+  type TEXT NOT NULL,
+  status TEXT NOT NULL,
+  source TEXT NOT NULL,
+  confidence REAL,
+  detector TEXT,
+  detector_version TEXT,
+  track_id INTEGER REFERENCES tracks(id) ON DELETE SET NULL,
+  player_id INTEGER REFERENCES players(id) ON DELETE SET NULL,
+  team_id INTEGER REFERENCES teams(id) ON DELETE SET NULL,
+  start_s REAL NOT NULL,
+  end_s REAL,
+  payload_json TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  decided_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_events_game ON events(game_id, status);
+"""
+
+
+def open_db(data_dir: Path) -> sqlite3.Connection:
+    data_dir = Path(data_dir)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(data_dir / "hoopstats.db")
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.executescript(SCHEMA)
+    return conn
