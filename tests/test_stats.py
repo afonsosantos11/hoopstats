@@ -1,0 +1,219 @@
+import pytest
+
+from hoopstats import events, games, rosters, tracks
+from hoopstats.errors import Invalid
+from hoopstats.events import CandidateEvent
+from hoopstats.stats import STAT_FIELDS, game_stats
+
+
+def _setup(conn):
+    h = rosters.create_team(conn, "Home")
+    a = rosters.create_team(conn, "Away")
+    g = games.create_game(conn, "G", h["id"], a["id"])
+    p1 = rosters.add_player(conn, h["id"], "Ana", "23")
+    p2 = rosters.add_player(conn, a["id"], "Bea", "11")
+    return g, p1, p2
+
+
+def test_box_score_team_totals_and_shots(conn):
+    g, p1, p2 = _setup(conn)
+    rosters.add_player(conn, p1["team_id"], "Cid", "5")
+
+    def mk(*args, **kwargs):
+        return events.create_manual_event(conn, g["id"], *args, **kwargs)
+
+    mk("shot", 10, {"made": True, "points": 3, "x": 5, "y": 6}, player_id=p1["id"])
+    mk("shot", 20, {"made": False, "points": 2}, player_id=p1["id"])
+    mk("shot", 30, {"made": True, "points": 2, "x": 7, "y": 6}, player_id=p2["id"])
+    mk("free_throw", 40, {"made": True}, player_id=p1["id"])
+    mk("free_throw", 45, {"made": False}, player_id=p1["id"])
+    mk("rebound", 50, {}, player_id=p1["id"])
+    mk("assist", 55, {}, player_id=p1["id"])
+    mk("steal", 56, {}, player_id=p2["id"])
+    mk("block", 57, {}, player_id=p1["id"])
+    mk("turnover", 58, {}, team_id=p1["team_id"])
+    mk("foul", 59, {}, player_id=p2["id"])
+
+    t = tracks.create_track(conn, g["id"], "player", 0, 600, team_id=p1["team_id"])
+    tracks.assign_segment_player(conn, t["segments"][0]["id"], p1["id"])
+    events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [
+            CandidateEvent(
+                type="shot",
+                start_s=61,
+                confidence=0.1,
+                detector="d",
+                detector_version="1",
+                payload={"made": True, "points": 3},
+                track_id=t["id"],
+            )
+        ],
+        {"shot": 0.85},
+    )
+    pending = events.list_events(conn, g["id"], status="pending")[0]
+    events.update_event(conn, pending["id"], {"status": "rejected"})
+    events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [
+            CandidateEvent(
+                type="rebound",
+                start_s=70,
+                confidence=0.1,
+                detector="d",
+                detector_version="1",
+                payload={},
+                track_id=t["id"],
+            )
+        ],
+        {"shot": 0.85},
+    )
+
+    stats = game_stats(conn, g["id"])
+    rows = {r["number"]: r for r in stats["players"]}
+    assert [r["number"] for r in stats["players"]] == ["23", "5", "11"]
+    zero = {k: 0 for k in STAT_FIELDS}
+    assert {k: rows["23"][k] for k in STAT_FIELDS} == {
+        **zero,
+        "pts": 4,
+        "fgm": 1,
+        "fga": 2,
+        "tpm": 1,
+        "tpa": 1,
+        "ftm": 1,
+        "fta": 2,
+        "reb": 1,
+        "ast": 1,
+        "blk": 1,
+    }
+    assert {k: rows["5"][k] for k in STAT_FIELDS} == zero
+    assert {k: rows["11"][k] for k in STAT_FIELDS} == {**zero, "pts": 2, "fgm": 1, "fga": 1, "stl": 1, "pf": 1}
+    home, away = stats["teams"]["home"], stats["teams"]["away"]
+    assert {k: home[k] for k in STAT_FIELDS} == {
+        **zero,
+        "pts": 4,
+        "fgm": 1,
+        "fga": 2,
+        "tpm": 1,
+        "tpa": 1,
+        "ftm": 1,
+        "fta": 2,
+        "reb": 1,
+        "ast": 1,
+        "blk": 1,
+        "tov": 1,
+    }
+    assert {k: away[k] for k in STAT_FIELDS} == {**zero, "pts": 2, "fgm": 1, "fga": 1, "stl": 1, "pf": 1}
+    assert [(s["points"], s["made"], s["x"]) for s in stats["shots"]] == [(3, True, 5.0), (2, True, 7.0)]
+    assert stats["pending_count"] == 1
+
+
+def test_minutes_union(conn):
+    g, p1, p2 = _setup(conn)
+    t1 = tracks.create_track(conn, g["id"], "player", 0, 100, team_id=p1["team_id"])
+    t2 = tracks.create_track(conn, g["id"], "player", 50, 150, team_id=p1["team_id"])
+    tracks.assign_segment_player(conn, t1["segments"][0]["id"], p1["id"])
+    tracks.assign_segment_player(conn, t2["segments"][0]["id"], p1["id"])
+    stats = game_stats(conn, g["id"])
+    by_id = {r["player_id"]: r for r in stats["players"]}
+    assert by_id[p1["id"]]["minutes"] == pytest.approx(150 / 60)
+    assert by_id[p2["id"]]["minutes"] == 0
+
+
+def test_auto_event_moves_from_team_to_player(conn):
+    g, p1, p2 = _setup(conn)
+    t = tracks.create_track(conn, g["id"], "player", 0, 600, team_id=p1["team_id"])
+    events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [
+            CandidateEvent(
+                type="shot",
+                start_s=10,
+                confidence=0.9,
+                detector="d",
+                detector_version="1",
+                payload={"made": True, "points": 3},
+                track_id=t["id"],
+            )
+        ],
+        {"shot": 0.85},
+    )
+    s1 = game_stats(conn, g["id"])
+    ana = [r for r in s1["players"] if r["player_id"] == p1["id"]][0]
+    assert ana["pts"] == 0 and s1["teams"]["home"]["pts"] == 3
+    tracks.assign_segment_player(conn, t["segments"][0]["id"], p1["id"])
+    s2 = game_stats(conn, g["id"])
+    ana = [r for r in s2["players"] if r["player_id"] == p1["id"]][0]
+    assert ana["pts"] == 3 and s2["teams"]["home"]["pts"] == 3 and s2["shots"] == []
+
+
+def test_pending_excluded_and_counted(conn):
+    g, p1, p2 = _setup(conn)
+    t = tracks.create_track(conn, g["id"], "player", 0, 600)
+    events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [
+            CandidateEvent(
+                type="shot",
+                start_s=10,
+                confidence=0.2,
+                detector="d",
+                detector_version="1",
+                payload={"made": True, "points": 2, "x": 1, "y": 2},
+                track_id=t["id"],
+            )
+        ],
+        {"shot": 0.85},
+    )
+    s = game_stats(conn, g["id"])
+    assert s["pending_count"] == 1 and s["shots"] == [] and all(r["pts"] == 0 for r in s["players"])
+    assert s["teams"]["home"]["pts"] == 0 and s["teams"]["away"]["pts"] == 0
+
+
+def test_stats_api(client):
+    h = client.post("/api/teams", json={"name": "H"}).json()
+    a = client.post("/api/teams", json={"name": "A"}).json()
+    p = client.post(f"/api/teams/{h['id']}/players", json={"name": "Ana", "number": "23"}).json()
+    g = client.post("/api/games", json={"title": "G", "home_team_id": h["id"], "away_team_id": a["id"]}).json()
+    client.post(
+        f"/api/games/{g['id']}/events",
+        json={"type": "shot", "start_s": 10, "player_id": p["id"], "payload": {"made": True, "points": 3}},
+    )
+    r = client.get(f"/api/games/{g['id']}/stats")
+    assert r.status_code == 200 and r.json()["teams"]["home"]["pts"] == 3
+    assert client.get("/api/games/999/stats").status_code == 404
+
+
+def test_rejected_other_team_identity_does_not_drop_events(conn):
+    g, p1, p2 = _setup(conn)
+    other = rosters.create_team(conn, "Other")
+    p3 = rosters.add_player(conn, other["id"], "Cy", "1")
+    t = tracks.create_track(conn, g["id"], "player", 0, 600, team_id=p1["team_id"])
+    with pytest.raises(Invalid):
+        tracks.assign_segment_player(conn, t["segments"][0]["id"], p3["id"])
+    events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [
+            CandidateEvent(
+                type="shot",
+                start_s=10,
+                confidence=0.9,
+                detector="d",
+                detector_version="1",
+                payload={"made": True, "points": 3},
+                track_id=t["id"],
+            )
+        ],
+        {"shot": 0.85},
+    )
+    s1 = game_stats(conn, g["id"])
+    assert s1["teams"]["home"]["pts"] == 3
+    tracks.assign_segment_player(conn, t["segments"][0]["id"], p1["id"])
+    s2 = game_stats(conn, g["id"])
+    ana = [r for r in s2["players"] if r["player_id"] == p1["id"]][0]
+    assert ana["pts"] == 3 and s2["teams"]["home"]["pts"] == 3

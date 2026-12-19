@@ -1,0 +1,124 @@
+import math
+import sqlite3
+
+from hoopstats.errors import Invalid, NotFound
+from hoopstats.games import game_team_ids, get_game
+
+TRACK_KINDS = ("player", "ball", "referee", "other")
+
+
+def _segment_dict(row: sqlite3.Row) -> dict:
+    return {
+        "id": row["id"],
+        "track_id": row["track_id"],
+        "start_s": row["start_s"],
+        "end_s": row["end_s"],
+        "player_id": row["player_id"],
+    }
+
+
+def _track_segments(conn: sqlite3.Connection, track_id: int) -> list[dict]:
+    rows = conn.execute(
+        "SELECT * FROM track_segments WHERE track_id = ? ORDER BY start_s, id",
+        (track_id,),
+    ).fetchall()
+    return [_segment_dict(row) for row in rows]
+
+
+def _track_dict(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
+    return {
+        "id": row["id"],
+        "game_id": row["game_id"],
+        "kind": row["kind"],
+        "team_id": row["team_id"],
+        "segments": _track_segments(conn, row["id"]),
+    }
+
+
+def create_track(
+    conn: sqlite3.Connection,
+    game_id: int,
+    kind: str,
+    start_s: float,
+    end_s: float,
+    team_id: int | None = None,
+) -> dict:
+    game = get_game(conn, game_id)
+    if kind not in TRACK_KINDS:
+        raise Invalid(f"unknown track kind {kind!r}")
+    if not math.isfinite(start_s) or not math.isfinite(end_s):
+        raise Invalid("track bounds must be finite")
+    if start_s < 0:
+        raise Invalid("start_s must be >= 0")
+    if end_s <= start_s:
+        raise Invalid("end_s must be greater than start_s")
+    if team_id is not None and team_id not in game_team_ids(game):
+        raise Invalid(f"team {team_id} does not belong to game {game_id}")
+    with conn:
+        cur = conn.execute(
+            "INSERT INTO tracks (game_id, kind, team_id) VALUES (?, ?, ?)",
+            (game_id, kind, team_id),
+        )
+        conn.execute(
+            "INSERT INTO track_segments (track_id, start_s, end_s) VALUES (?, ?, ?)",
+            (cur.lastrowid, start_s, end_s),
+        )
+    row = conn.execute("SELECT * FROM tracks WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return _track_dict(conn, row)
+
+
+def list_tracks(conn: sqlite3.Connection, game_id: int) -> list[dict]:
+    if conn.execute("SELECT 1 FROM games WHERE id = ?", (game_id,)).fetchone() is None:
+        raise NotFound(f"game {game_id} not found")
+    rows = conn.execute("SELECT * FROM tracks WHERE game_id = ? ORDER BY id", (game_id,)).fetchall()
+    return [_track_dict(conn, row) for row in rows]
+
+
+def get_segment(conn: sqlite3.Connection, segment_id: int) -> dict:
+    row = conn.execute("SELECT * FROM track_segments WHERE id = ?", (segment_id,)).fetchone()
+    if row is None:
+        raise NotFound(f"segment {segment_id} not found")
+    return _segment_dict(row)
+
+
+def assign_segment_player(conn: sqlite3.Connection, segment_id: int, player_id: int) -> dict:
+    segment = get_segment(conn, segment_id)
+    track = conn.execute("SELECT * FROM tracks WHERE id = ?", (segment["track_id"],)).fetchone()
+    if track["kind"] != "player":
+        raise Invalid("only player tracks can be assigned a player")
+    player = conn.execute("SELECT team_id FROM players WHERE id = ?", (player_id,)).fetchone()
+    if player is None:
+        raise NotFound(f"player {player_id} not found")
+    game = get_game(conn, track["game_id"])
+    if player["team_id"] not in game_team_ids(game):
+        raise Invalid(f"player {player_id} does not belong to either team in game {track['game_id']}")
+    with conn:
+        conn.execute(
+            "UPDATE track_segments SET player_id = ? WHERE id = ?",
+            (player_id, segment_id),
+        )
+    return get_segment(conn, segment_id)
+
+
+def split_segment(conn: sqlite3.Connection, segment_id: int, at_s: float) -> list[dict]:
+    segment = get_segment(conn, segment_id)
+    if not segment["start_s"] < at_s < segment["end_s"]:
+        raise Invalid("split time must be strictly inside the segment")
+    with conn:
+        conn.execute(
+            "UPDATE track_segments SET end_s = ? WHERE id = ?",
+            (at_s, segment_id),
+        )
+        cur = conn.execute(
+            "INSERT INTO track_segments (track_id, start_s, end_s, player_id) VALUES (?, ?, ?, ?)",
+            (segment["track_id"], at_s, segment["end_s"], segment["player_id"]),
+        )
+    return [get_segment(conn, segment_id), get_segment(conn, cur.lastrowid)]
+
+
+def resolve_segment_player(conn: sqlite3.Connection, track_id: int, t: float) -> int | None:
+    row = conn.execute(
+        "SELECT player_id FROM track_segments WHERE track_id = ? AND start_s <= ? AND ? < end_s LIMIT 1",
+        (track_id, t, t),
+    ).fetchone()
+    return None if row is None else row["player_id"]

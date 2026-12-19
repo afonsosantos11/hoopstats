@@ -1,0 +1,71 @@
+from fastapi import APIRouter, Depends, File, UploadFile
+from pydantic import BaseModel
+
+from hoopstats import games
+from hoopstats.api.deps import get_conn, get_settings
+from hoopstats.errors import Invalid
+
+router = APIRouter(prefix="/api")
+
+
+class GameIn(BaseModel):
+    title: str
+    home_team_id: int
+    away_team_id: int
+    court_standard: str = "FIBA"
+
+
+class GamePatch(BaseModel):
+    title: str | None = None
+    court_standard: str | None = None
+
+
+class PeriodIn(BaseModel):
+    label: str
+    start_s: float
+    end_s: float
+
+
+class PeriodsIn(BaseModel):
+    periods: list[PeriodIn]
+
+
+@router.post("/games", status_code=201)
+def create_game(body: GameIn, conn=Depends(get_conn)):
+    return games.create_game(conn, body.title, body.home_team_id, body.away_team_id, body.court_standard)
+
+
+@router.get("/games")
+def list_games(conn=Depends(get_conn)):
+    return games.list_games(conn)
+
+
+@router.get("/games/{game_id}")
+def get_game(game_id: int, conn=Depends(get_conn)):
+    return games.get_game(conn, game_id)
+
+
+@router.patch("/games/{game_id}")
+def update_game(game_id: int, body: GamePatch, conn=Depends(get_conn)):
+    updates = {}
+    for field in body.model_fields_set:
+        value = getattr(body, field)
+        if value is None:
+            raise Invalid(f"{field} cannot be null")
+        updates[field] = value
+    return games.update_game(conn, game_id, **updates)
+
+
+@router.post("/games/{game_id}/video")
+def upload_video(
+    game_id: int,
+    file: UploadFile = File(...),
+    conn=Depends(get_conn),
+    settings=Depends(get_settings),
+):
+    return games.save_video(conn, settings, game_id, file.filename or "video.mp4", file.file)
+
+
+@router.put("/games/{game_id}/periods")
+def set_periods(game_id: int, body: PeriodsIn, conn=Depends(get_conn)):
+    return games.set_periods(conn, game_id, [period.model_dump() for period in body.periods])
