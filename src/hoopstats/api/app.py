@@ -1,14 +1,34 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from hoopstats.api import calibration, events, games, identity, rosters, stats
+from hoopstats.api import calibration, events, games, identity, pipeline, rosters, stats
 from hoopstats.config import Settings
+from hoopstats.db import open_db
 from hoopstats.errors import Conflict, Invalid, NotFound
+from hoopstats.pipeline import state
+from hoopstats.pipeline.worker import PipelineWorker
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
-    app = FastAPI()
-    app.state.settings = settings or Settings.from_env()
+def create_app(settings: Settings | None = None, *, worker: PipelineWorker | None = None) -> FastAPI:
+    resolved_settings = settings or Settings.from_env()
+    resolved_worker = worker or PipelineWorker(resolved_settings)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        conn = open_db(resolved_settings.data_dir)
+        try:
+            state.recover_interrupted_jobs(conn)
+        finally:
+            conn.close()
+        getattr(resolved_worker, "start", lambda: None)()
+        yield
+        getattr(resolved_worker, "stop", lambda: None)()
+
+    app = FastAPI(lifespan=lifespan)
+    app.state.settings = resolved_settings
+    app.state.worker = resolved_worker
 
     @app.exception_handler(NotFound)
     def not_found(request: Request, exc: NotFound):
@@ -32,6 +52,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(identity.router)
     app.include_router(events.router)
     app.include_router(stats.router)
+    app.include_router(pipeline.router)
 
     return app
 

@@ -1,8 +1,9 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
 from hoopstats import calibration
-from hoopstats.api.deps import get_conn
+from hoopstats.api.deps import get_conn, get_settings, get_worker
+from hoopstats.pipeline import state
 
 router = APIRouter(prefix="/api")
 
@@ -38,6 +39,15 @@ def list_presets(conn=Depends(get_conn)):
 
 
 @router.put("/games/{game_id}/calibration")
-def set_game_calibration(game_id: int, body: CalibrationIn, conn=Depends(get_conn)):
+def set_game_calibration(
+    game_id: int,
+    body: CalibrationIn,
+    request: Request,
+    conn=Depends(get_conn),
+    settings=Depends(get_settings),
+):
     points = None if body.points is None else [point.model_dump() for point in body.points]
-    return calibration.set_game_calibration(conn, game_id, points=points, preset_id=body.preset_id)
+    result = calibration.set_game_calibration(conn, game_id, points=points, preset_id=body.preset_id)
+    if state.schedule_redetect(conn, settings, game_id):
+        get_worker(request).notify()
+    return result

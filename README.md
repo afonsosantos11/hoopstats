@@ -11,9 +11,10 @@ angle, so the pipeline is **assisted-auto**: it does everything it can
 automatically, never guesses silently, and stops at each uncertain call in a
 small review queue. Stats are derived from confirmed events only.
 
-> **Status:** the core service (Plan 1 of 3) is implemented: data model, HTTP
-> API, review workflow and derived stats. The computer-vision pipeline
-> (Plan 2) and web UI (Plan 3) are next.
+> **Status:** the core service (Plan 1 of 3) and processing pipeline (Plan 2
+> of 3) are implemented: data model, HTTP API, review workflow, derived stats,
+> background video analysis, tracking, identity suggestions and automatic
+> event detectors. The web UI (Plan 3) is next.
 
 ## How it works
 
@@ -27,16 +28,68 @@ See [the design doc](docs/superpowers/specs/2026-12-19-hoopstats-design.md) for 
 
 ## Quickstart
 
-Requires Python 3.13 and [uv](https://docs.astral.sh/uv/).
+Requires Python 3.13, [uv](https://docs.astral.sh/uv/) and `ffmpeg`/`ffprobe` on
+`PATH`. For tracking real footage, install the YOLO detector with
+`uv sync --extra cv` (without it an analysis job fails with an error asking for
+the extra). The extra pulls `ultralytics`, which depends on `opencv-python`; the
+project excludes that package in `pyproject.toml` so the headless
+`opencv-python-headless` wheel stays installed (no GUI/GL libraries needed).
+`tesseract` is optional: it enables jersey-number reads, otherwise identity
+stays for manual review.
+
+On NixOS, `nix-shell` provides uv, ffmpeg, tesseract and the OpenCV library
+path:
 
 ```bash
-uv sync
+nix-shell
+uv sync --extra cv
 uv run uvicorn hoopstats.api.app:app --reload
 ```
 
 Open <http://127.0.0.1:8000/docs> for the interactive API docs. Data (SQLite database and uploaded videos) goes to `data/` by default; set `HOOPSTATS_DATA_DIR` to change it.
 
-The API covers teams and rosters, games and video upload, period markers, calibration presets, tracks and segments, manual and automatic events, the review queue, and derived stats (`GET /api/games/{id}/stats`).
+The API covers teams and rosters, games and video upload, period markers, calibration presets, tracks and segments, manual and automatic events, the review queue, derived stats (`GET /api/games/{id}/stats`), and background analysis.
+
+## Analysis
+
+- `POST /api/games/{id}/analysis` queues a background analysis job (`202`;
+  `422` without a video, `409` while a job is active or when analysis is already
+  complete — use restart to run it again). Retrying a `failed` job clears the
+  partial automatic results and queues a full run from the start.
+- `GET /api/games/{id}/analysis` reports the job: `status` is `idle`, `queued`,
+  `running`, `done` or `failed`; `stage` walks through `probe`,
+  `calibrating`, `tracking`, `identity`, `detecting`, then `done`; `progress`
+  is 0–1 and `error` holds the failure message. On app startup leftover `queued`
+  jobs resume and `running` jobs interrupted by the restart are marked `failed`
+  so they can be retried.
+- `POST /api/games/{id}/analysis/restart` resets automatic results and queues a
+  fresh analysis (`202`; `409` while active). Tracks, jersey reads, automatic
+  events and the stored `tracking.json` artifact are cleared; video, rosters,
+  manual events and saved calibration presets are kept.
+- Editing calibration (`PUT /api/games/{id}/calibration`) or changing a game's
+  `court_standard` clears calibration-derived state (changing the court standard
+  clears the calibration) and, when a tracking artifact exists, queues a
+  `redetect` job that re-derives only pending automatic candidates from the
+  stored `tracking.json`. Confirmed, rejected and manual events are never
+  touched; confirmed assists keep their link to a pending shot when that shot is
+  regenerated.
+- `GET /api/games/{id}/jersey-reads` exposes the jersey-number evidence behind
+  identity suggestions, and `PUT /api/tracks/{id}` (body `{"team_id": int|null}`)
+  corrects a track's team: that track's automatic events move to the corrected
+  team and an existing `tracking.json` is updated so later redetects keep it.
+
+After each analysis the game stores `capabilities` describing what the
+automatic detectors could do for this video: `calibration` (`available`,
+`source`, `quality`), `camera_moved`, `hoop_visible`, `tracking`
+(`player_tracks`, `ball_detected`, `far_players_small`), `jersey_ocr`,
+`detectors` (`shot`, `assist`, `rebound`), and `manual_only` (free throws,
+steals, blocks, turnovers and fouls are always entered by hand).
+
+Known limits: tracking samples at 10 fps; a full job that fails is retried from
+the start after clearing partial automatic results (there is no stage-level
+resume); redetect reuses the stored tracking artifact; camera motion disables
+the automatic detectors for that video; and without `tesseract` jersey OCR is
+unavailable, leaving identity for review.
 
 ## Development
 
@@ -59,6 +112,13 @@ src/hoopstats/
 ├── tracks.py                       # tracks, segments, identity, splits
 ├── events.py                       # manual/auto events, thresholds, review queue
 ├── stats.py                        # box score, team totals, shot chart, minutes
+├── pipeline/
+│   ├── state.py, worker.py         # DB-backed job queue; in-process background worker
+│   ├── video.py, court.py          # ffmpeg probe/frames; court and camera-motion detection
+│   ├── detect.py, tracking.py      # pluggable YOLO detector, tracker, team clusters, artifact
+│   ├── identity.py, geometry.py    # jersey reads and auto-assignment; hoop projection helpers
+│   ├── runner.py                   # analysis and redetect orchestration, capabilities
+│   └── detectors/                  # shot, assist and rebound rules over tracking data
 └── api/                            # FastAPI app, shared deps, one router per domain
 tests/                              # pytest integration tests against SQLite + TestClient
 docs/superpowers/                   # design spec and implementation plans
@@ -67,8 +127,8 @@ docs/superpowers/                   # design spec and implementation plans
 ## Roadmap
 
 1. **Core service** — data, review workflow, derived stats, HTTP API (done).
-2. **Processing pipeline** — video probe, automatic court calibration, player/ball tracking, jersey-number identity suggestions, shot/assist/rebound detectors, background worker (plan not written yet).
-3. **Web UI** — game list and upload, setup screen, timeline review, stats and shot chart.
+2. **Processing pipeline** — video probe, automatic court calibration, player/ball tracking, jersey-number identity suggestions, shot/assist/rebound detectors, background worker (done).
+3. **Web UI** — game list and upload, setup screen, timeline review, stats and shot chart (next).
 
 ## License
 

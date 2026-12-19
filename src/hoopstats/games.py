@@ -91,14 +91,36 @@ def update_game(
         raise Invalid(f"unknown court standard {court_standard!r}")
     if title is None and court_standard is None:
         return game
+    clear_calibration = court_standard is not None and court_standard != game["court_standard"]
     with conn:
         conn.execute(
-            "UPDATE games SET title = ?, court_standard = ? WHERE id = ?",
+            """
+            UPDATE games
+            SET title = ?, court_standard = ?,
+                calibration_json = CASE WHEN ? THEN NULL ELSE calibration_json END,
+                camera_preset_id = CASE WHEN ? THEN NULL ELSE camera_preset_id END
+            WHERE id = ?
+            """,
             (
                 game["title"] if title is None else title,
                 game["court_standard"] if court_standard is None else court_standard,
+                clear_calibration,
+                clear_calibration,
                 game_id,
             ),
+        )
+    return get_game(conn, game_id)
+
+
+def set_video_meta(conn: sqlite3.Connection, game_id: int, *, duration_s: float, fps: float) -> dict:
+    get_game(conn, game_id)
+    for name, value in (("duration_s", duration_s), ("fps", fps)):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+            raise Invalid(f"{name} must be a finite positive number")
+    with conn:
+        conn.execute(
+            "UPDATE games SET duration_s = ?, fps = ? WHERE id = ?",
+            (float(duration_s), float(fps), game_id),
         )
     return get_game(conn, game_id)
 

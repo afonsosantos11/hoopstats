@@ -18,5 +18,6 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --locked
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: uv run pre-commit run --all-files --show-diff-on-failure
       - run: uv run pytest -q

@@ -44,3 +44,24 @@ def test_health(client):
     r = client.get("/api/health")
     assert r.status_code == 200
     assert r.json() == {"status": "ok"}
+
+
+def test_open_db_adds_relation_column_to_old_db(tmp_path):
+    import sqlite3
+
+    from hoopstats.db import open_db
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    old = sqlite3.connect(data_dir / "hoopstats.db")
+    old.execute(
+        "CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, game_id INTEGER NOT NULL, type TEXT NOT NULL, status TEXT NOT NULL, source TEXT NOT NULL, start_s REAL NOT NULL, payload_json TEXT NOT NULL)"
+    )
+    old.commit()
+    old.close()
+    conn = open_db(data_dir)
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(events)")}
+    assert "related_event_id" in cols
+    tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert {"processing", "jersey_reads"} <= tables
+    conn.close()

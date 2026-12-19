@@ -2,7 +2,16 @@
 name = "hoopstats"
 version = "0.1.0"
 requires-python = ">=3.13"
-dependencies = ["fastapi>=0.115", "uvicorn>=0.30", "numpy>=2.0", "python-multipart>=0.0.9"]
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "numpy>=2.0",
+    "python-multipart>=0.0.9",
+    "opencv-python-headless>=4.10",
+]
+
+[project.optional-dependencies]
+cv = ["ultralytics>=8.3"]
 
 [dependency-groups]
 dev = [
@@ -36,3 +45,6 @@ ignore = ["E501"]
 
 [tool.ruff.lint.flake8-bugbear]
 extend-immutable-calls = ["fastapi.Depends", "fastapi.File"]
+
+[tool.uv]
+exclude-dependencies = ["opencv-python"]
