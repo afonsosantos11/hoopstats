@@ -1,3 +1,5 @@
+import subprocess
+import sys
 import threading
 
 from hoopstats.db import open_db
@@ -26,6 +28,15 @@ def test_open_db_usable_from_other_thread(settings):
     t.join()
     conn.close()
     assert not errors, errors
+
+
+def test_rosters_router_imports_without_app():
+    result = subprocess.run(
+        [sys.executable, "-c", "import hoopstats.api.rosters"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_health(client):

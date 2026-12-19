@@ -60,3 +60,13 @@ def test_roster_api(client):
     assert client.patch(f"/api/players/{r.json()['id']}", json={"number": "10"}).json()["number"] == "10"
     assert client.post("/api/teams/999/players", json={"name": "P", "number": "1"}).status_code == 404
     assert client.post("/api/teams", json={"name": ""}).status_code == 422
+
+
+def test_roster_api_patch_edge_cases(client):
+    t = client.post("/api/teams", json={"name": "A"}).json()
+    p = client.post(f"/api/teams/{t['id']}/players", json={"name": "P", "number": "9"}).json()
+    assert client.patch(f"/api/players/{p['id']}", json={"name": None}).status_code == 422
+    assert client.patch(f"/api/players/{p['id']}", json={"number": None}).status_code == 422
+    r = client.patch(f"/api/players/{p['id']}", json={})
+    assert r.status_code == 200 and r.json() == p
+    assert client.patch("/api/players/999", json={"name": "X"}).status_code == 404
