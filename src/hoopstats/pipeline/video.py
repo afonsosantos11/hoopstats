@@ -1,0 +1,168 @@
+import json
+import math
+import subprocess
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from hoopstats.errors import Invalid
+
+
+@dataclass(frozen=True)
+class VideoInfo:
+    duration_s: float
+    fps: float
+    width: int
+    height: int
+
+
+def _run(cmd: list[str], *, text: bool = False):
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=text)
+    except FileNotFoundError:
+        raise Invalid("ffmpeg/ffprobe not found on PATH") from None
+    if result.returncode != 0:
+        stderr = result.stderr if text else result.stderr.decode(errors="replace")
+        raise Invalid(f"video command failed: {stderr.strip()[:300]}")
+    return result.stdout
+
+
+def probe_video(path: Path) -> VideoInfo:
+    path = Path(path)
+    if not path.is_file():
+        raise Invalid("video file not found")
+    output = _run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=width,height,avg_frame_rate:format=duration",
+            "-of",
+            "json",
+            str(path),
+        ],
+        text=True,
+    )
+    try:
+        meta = json.loads(output)
+        stream = meta["streams"][0]
+        width = int(stream["width"])
+        height = int(stream["height"])
+        num, den = (int(part) for part in str(stream["avg_frame_rate"]).split("/"))
+        if den == 0:
+            raise ValueError("zero frame rate denominator")
+        fps = num / den
+        duration_raw = (meta.get("format") or {}).get("duration")
+        if duration_raw in (None, "N/A"):
+            duration_raw = stream.get("duration")
+        duration_s = float(duration_raw)
+    except (json.JSONDecodeError, KeyError, IndexError, TypeError, ValueError, ZeroDivisionError):
+        raise Invalid("could not read video metadata") from None
+    if not (
+        width > 0 and height > 0 and math.isfinite(fps) and fps > 0 and math.isfinite(duration_s) and duration_s > 0
+    ):
+        raise Invalid("could not read video metadata")
+    return VideoInfo(duration_s=duration_s, fps=fps, width=width, height=height)
+
+
+def extract_frame(path: Path, at_s: float, width: int, height: int) -> np.ndarray:
+    if not math.isfinite(at_s) or at_s < 0:
+        raise Invalid("frame time must be a finite non-negative number")
+    output = _run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-ss",
+            str(float(at_s)),
+            "-i",
+            str(path),
+            "-frames:v",
+            "1",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "bgr24",
+            "-",
+        ]
+    )
+    frame_size = width * height * 3
+    if len(output) != frame_size:
+        raise Invalid("could not extract frame")
+    return np.frombuffer(output, np.uint8).reshape(height, width, 3).copy()
+
+
+def _read_exact(stream, size: int) -> bytearray:
+    buf = bytearray()
+    while len(buf) < size:
+        chunk = stream.read(size - len(buf))
+        if not chunk:
+            break
+        buf.extend(chunk)
+    return buf
+
+
+def iter_frames(
+    path: Path,
+    fps: float,
+    width: int,
+    height: int,
+    *,
+    max_frames: int | None = None,
+) -> Iterator[tuple[int, float, np.ndarray]]:
+    if not math.isfinite(fps) or fps <= 0:
+        raise Invalid("fps must be a finite positive number")
+    try:
+        proc = subprocess.Popen(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-i",
+                str(path),
+                "-vf",
+                f"fps={fps}",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "bgr24",
+                "-",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+    except FileNotFoundError:
+        raise Invalid("ffmpeg/ffprobe not found on PATH") from None
+    frame_size = width * height * 3
+    idx = 0
+    reached_limit = False
+    try:
+        while max_frames is None or idx < max_frames:
+            buf = _read_exact(proc.stdout, frame_size)
+            if len(buf) < frame_size:
+                break
+            frame = np.frombuffer(buf, np.uint8).reshape(height, width, 3).copy()
+            yield idx, idx / fps, frame
+            idx += 1
+        else:
+            reached_limit = True
+        if not reached_limit:
+            proc.wait()
+            if proc.returncode != 0:
+                stderr = proc.stderr.read().decode(errors="replace").strip()[:300]
+                raise Invalid(f"video command failed: {stderr}")
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        proc.stdout.close()
+        proc.stderr.close()
