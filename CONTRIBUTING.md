@@ -32,4 +32,4 @@ CI runs the same two commands on every pull request.
 
 - Keep changes focused: one concern per PR.
 - Add or update tests for behavior changes.
-- If a change alters a design decision, update the matching note in `docs/superpowers/specs/`.
+- If a change alters user-facing behavior or a design decision, update `README.md` to match.

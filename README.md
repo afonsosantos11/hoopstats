@@ -11,10 +11,10 @@ angle, so the pipeline is **assisted-auto**: it does everything it can
 automatically, never guesses silently, and stops at each uncertain call in a
 small review queue. Stats are derived from confirmed events only.
 
-> **Status:** the core service (Plan 1 of 3) and processing pipeline (Plan 2
-> of 3) are implemented: data model, HTTP API, review workflow, derived stats,
-> background video analysis, tracking, identity suggestions and automatic
-> event detectors. The web UI (Plan 3) is next.
+> **Status:** the core service and the processing pipeline are implemented:
+> data model, HTTP API, review workflow, derived stats, background video
+> analysis, tracking, identity suggestions and automatic event detectors. The
+> web UI is next.
 
 ## How it works
 
@@ -23,8 +23,6 @@ small review queue. Stats are derived from confirmed events only.
 - **Identity follows track segments.** A tracked player can be split into segments and reassigned when a track switches players; its confirmed events move with it. Manual overrides win.
 - **Confirmed facts are frozen.** Correcting calibration, court standard or rosters never rewrites a confirmed event's facts (made/missed, points, spot, time); only the player follows the segment it belongs to.
 - **Calibration is per game.** Court corners map the frame to court coordinates (FIBA or NBA). Saved camera presets make repeat games at the same venue a one-click setup.
-
-See [the design doc](docs/superpowers/specs/2026-12-19-hoopstats-design.md) for the full picture.
 
 ## Quickstart
 
@@ -121,7 +119,6 @@ src/hoopstats/
 │   └── detectors/                  # shot, assist and rebound rules over tracking data
 └── api/                            # FastAPI app, shared deps, one router per domain
 tests/                              # pytest integration tests against SQLite + TestClient
-docs/superpowers/                   # design spec and implementation plans
 ```
 
 ## Roadmap
