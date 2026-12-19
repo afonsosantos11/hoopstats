@@ -1,13 +1,17 @@
 import pytest
-from hoopstats import events, games, rosters, tracks
+
+from hoopstats import events, tracks
 from hoopstats.errors import Invalid, NotFound
-from tests.helpers import make_candidate, setup_game as _setup
+from tests.helpers import make_candidate
+from tests.helpers import setup_game as _setup
 
 
 def test_confirm_requires_player_or_team(conn):
     g, p1, p2 = _setup(conn)
     track = tracks.create_track(conn, g["id"], "player", 0, 600)
-    events.replace_pending_auto_events(conn, g["id"], [make_candidate(track_id=track["id"], confidence=0.2, start_s=10)], {"shot": 0.85})
+    events.replace_pending_auto_events(
+        conn, g["id"], [make_candidate(track_id=track["id"], confidence=0.2, start_s=10)], {"shot": 0.85}
+    )
     e = events.list_events(conn, g["id"])[0]
     with pytest.raises(Invalid):
         events.update_event(conn, e["id"], {"status": "confirmed"})
@@ -27,7 +31,9 @@ def test_player_override_vs_segment(conn):
     track = tracks.create_track(conn, g["id"], "player", 0, 600, team_id=p1["team_id"])
     seg = track["segments"][0]["id"]
     tracks.assign_segment_player(conn, seg, p1["id"])
-    events.replace_pending_auto_events(conn, g["id"], [make_candidate(track_id=track["id"], confidence=0.2, start_s=10)], {"shot": 0.85})
+    events.replace_pending_auto_events(
+        conn, g["id"], [make_candidate(track_id=track["id"], confidence=0.2, start_s=10)], {"shot": 0.85}
+    )
     e = events.list_events(conn, g["id"])[0]
     u = events.update_event(conn, e["id"], {"player_id": p2["id"], "status": "confirmed"})
     assert (u["player_id"], u["team_id"]) == (p2["id"], p2["team_id"])
@@ -43,10 +49,15 @@ def test_split_and_reassign_moves_events_by_segment(conn):
     track = tracks.create_track(conn, g["id"], "player", 0, 600, team_id=p1["team_id"])
     seg = track["segments"][0]["id"]
     tracks.assign_segment_player(conn, seg, p1["id"])
-    events.replace_pending_auto_events(conn, g["id"], [
-        make_candidate(track_id=track["id"], confidence=0.2, start_s=10),
-        make_candidate(track_id=track["id"], confidence=0.2, start_s=300),
-    ], {"shot": 0.85})
+    events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [
+            make_candidate(track_id=track["id"], confidence=0.2, start_s=10),
+            make_candidate(track_id=track["id"], confidence=0.2, start_s=300),
+        ],
+        {"shot": 0.85},
+    )
     for e in events.review_queue(conn, g["id"]):
         events.update_event(conn, e["id"], {"status": "confirmed"})
     left, right = tracks.split_segment(conn, seg, 300)
@@ -84,17 +95,27 @@ def test_review_queue_order(conn):
     track = tracks.create_track(conn, g["id"], "player", 0, 600, team_id=p1["team_id"])
     tracks.assign_segment_player(conn, track["segments"][0]["id"], p1["id"])
     tid = track["id"]
-    events.replace_pending_auto_events(conn, g["id"], [
-        make_candidate(type="assist", payload={}, track_id=tid, confidence=0.1, start_s=5),
-        make_candidate(payload={"made": False, "points": 2}, track_id=tid, confidence=0.1, start_s=50),
-        make_candidate(payload={"made": True, "points": 3}, track_id=tid, confidence=0.1, start_s=60),
-        make_candidate(type="free_throw", payload={"made": True}, track_id=tid, confidence=0.1, start_s=70),
-        make_candidate(payload={"made": True, "points": 2}, track_id=tid, confidence=0.1, start_s=80),
-        make_candidate(type="rebound", payload={}, track_id=tid, confidence=0.1, start_s=40),
-    ], {"shot": 0.85})
+    events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [
+            make_candidate(type="assist", payload={}, track_id=tid, confidence=0.1, start_s=5),
+            make_candidate(payload={"made": False, "points": 2}, track_id=tid, confidence=0.1, start_s=50),
+            make_candidate(payload={"made": True, "points": 3}, track_id=tid, confidence=0.1, start_s=60),
+            make_candidate(type="free_throw", payload={"made": True}, track_id=tid, confidence=0.1, start_s=70),
+            make_candidate(payload={"made": True, "points": 2}, track_id=tid, confidence=0.1, start_s=80),
+            make_candidate(type="rebound", payload={}, track_id=tid, confidence=0.1, start_s=40),
+        ],
+        {"shot": 0.85},
+    )
     q = events.review_queue(conn, g["id"])
     assert [(e["type"], e["start_s"]) for e in q] == [
-        ("shot", 60.0), ("shot", 50.0), ("shot", 80.0), ("free_throw", 70.0), ("assist", 5.0), ("rebound", 40.0)
+        ("shot", 60.0),
+        ("shot", 50.0),
+        ("shot", 80.0),
+        ("free_throw", 70.0),
+        ("assist", 5.0),
+        ("rebound", 40.0),
     ]
 
 

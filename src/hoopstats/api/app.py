@@ -2,7 +2,6 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from hoopstats.api import calibration, events, games, identity, rosters, stats
-from hoopstats.api.deps import get_conn, get_settings
 from hoopstats.config import Settings
 from hoopstats.errors import Conflict, Invalid, NotFound
 

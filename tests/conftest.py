@@ -1,5 +1,6 @@
 import pytest
 from fastapi.testclient import TestClient
+
 from hoopstats.api.app import create_app
 from hoopstats.config import Settings
 from hoopstats.db import open_db

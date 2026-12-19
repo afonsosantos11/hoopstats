@@ -13,7 +13,12 @@ def setup_game(conn):
 
 def make_candidate(*, confidence=0.9, start_s=10.0, type="shot", payload=None, track_id=None, team_id=None):
     return CandidateEvent(
-        type=type, start_s=start_s, confidence=confidence, detector="test", detector_version="1",
+        type=type,
+        start_s=start_s,
+        confidence=confidence,
+        detector="test",
+        detector_version="1",
         payload={"made": True, "points": 2} if payload is None else payload,
-        track_id=track_id, team_id=team_id,
+        track_id=track_id,
+        team_id=team_id,
     )

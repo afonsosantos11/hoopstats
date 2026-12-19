@@ -1,6 +1,7 @@
 import io
 
 import pytest
+
 from hoopstats import games, rosters
 from hoopstats.errors import Invalid, NotFound
 
@@ -47,10 +48,14 @@ def test_periods_validation_and_lookup(conn):
     with pytest.raises(Invalid):
         games.set_periods(conn, g["id"], [{"label": "Q1", "start_s": 100, "end_s": 50}])
     with pytest.raises(Invalid):
-        games.set_periods(conn, g["id"], [
-            {"label": "Q1", "start_s": 0, "end_s": 600},
-            {"label": "Q2", "start_s": 599, "end_s": 1200},
-        ])
+        games.set_periods(
+            conn,
+            g["id"],
+            [
+                {"label": "Q1", "start_s": 0, "end_s": 600},
+                {"label": "Q2", "start_s": 599, "end_s": 1200},
+            ],
+        )
     with pytest.raises(Invalid):
         games.set_periods(conn, g["id"], [{"label": "", "start_s": 0, "end_s": 600}])
     valid = [{"label": "Q1", "start_s": 0.0, "end_s": 600.0}]
@@ -90,13 +95,21 @@ def test_game_api_and_video_upload(client, settings):
 
     r3 = client.put(f"/api/games/{gid}/periods", json={"periods": [{"label": "Q1", "start_s": 0, "end_s": 600}]})
     assert r3.status_code == 200 and r3.json()["periods"][0]["label"] == "Q1"
-    assert client.put(f"/api/games/{gid}/periods", json={"periods": [{"label": "Q1", "start_s": 1, "end_s": 0}]}).status_code == 422
-    assert client.put(f"/api/games/{gid}/periods", json={"periods": [{"label": "Q1", "start_s": -1, "end_s": 600}]}).status_code == 422
+    assert (
+        client.put(
+            f"/api/games/{gid}/periods", json={"periods": [{"label": "Q1", "start_s": 1, "end_s": 0}]}
+        ).status_code
+        == 422
+    )
+    assert (
+        client.put(
+            f"/api/games/{gid}/periods", json={"periods": [{"label": "Q1", "start_s": -1, "end_s": 600}]}
+        ).status_code
+        == 422
+    )
     for token in ("NaN", "Infinity", "-Infinity"):
         body = f'{{"periods": [{{"label": "Q1", "start_s": {token}, "end_s": 600}}]}}'
-        bad_period = client.put(
-            f"/api/games/{gid}/periods", content=body, headers={"content-type": "application/json"}
-        )
+        bad_period = client.put(f"/api/games/{gid}/periods", content=body, headers={"content-type": "application/json"})
         assert bad_period.status_code == 422
         resp = client.get(f"/api/games/{gid}")
         assert resp.status_code == 200 and resp.json()["periods"][0]["label"] == "Q1"

@@ -1,4 +1,5 @@
 import pytest
+
 from hoopstats import games, rosters, tracks
 from hoopstats.db import open_db
 from hoopstats.errors import Invalid, NotFound
@@ -57,7 +58,7 @@ def test_identity_api(client, settings):
     p = client.post(f"/api/teams/{h['id']}/players", json={"name": "Ana", "number": "23"}).json()
     g = client.post("/api/games", json={"title": "G", "home_team_id": h["id"], "away_team_id": a["id"]}).json()
     conn = open_db(settings.data_dir)
-    t = tracks.create_track(conn, g["id"], "player", 0, 600)
+    tracks.create_track(conn, g["id"], "player", 0, 600)
     conn.close()
     seg_id = client.get(f"/api/games/{g['id']}/tracks").json()[0]["segments"][0]["id"]
     r = client.put(f"/api/segments/{seg_id}", json={"player_id": p["id"]})
@@ -66,7 +67,10 @@ def test_identity_api(client, settings):
     p3 = client.post(f"/api/teams/{other['id']}/players", json={"name": "Cy", "number": "1"}).json()
     assert client.put(f"/api/segments/{seg_id}", json={"player_id": p3["id"]}).status_code == 422
     split = client.post(f"/api/segments/{seg_id}/split", json={"at_s": 300}).json()
-    assert [(s["start_s"], s["end_s"], s["player_id"]) for s in split["segments"]] == [(0, 300, p["id"]), (300, 600, p["id"])]
+    assert [(s["start_s"], s["end_s"], s["player_id"]) for s in split["segments"]] == [
+        (0, 300, p["id"]),
+        (300, 600, p["id"]),
+    ]
     assert client.put("/api/segments/999", json={"player_id": p["id"]}).status_code == 404
 
 

@@ -78,8 +78,7 @@ def create_preset(
     try:
         with conn:
             cur = conn.execute(
-                "INSERT INTO camera_presets (name, court_standard, points_json, homography_json) "
-                "VALUES (?, ?, ?, ?)",
+                "INSERT INTO camera_presets (name, court_standard, points_json, homography_json) VALUES (?, ?, ?, ?)",
                 (name, court_standard, json.dumps(clean), json.dumps(homography)),
             )
     except sqlite3.IntegrityError as exc:

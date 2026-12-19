@@ -1,4 +1,5 @@
 import pytest
+
 from hoopstats import rosters
 from hoopstats.errors import Conflict, Invalid, NotFound
 

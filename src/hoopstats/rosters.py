@@ -50,10 +50,7 @@ def get_team(conn: sqlite3.Connection, team_id: int) -> dict:
 
 def list_teams(conn: sqlite3.Connection) -> list[dict]:
     teams = conn.execute("SELECT id, name FROM teams ORDER BY id").fetchall()
-    return [
-        {"id": team["id"], "name": team["name"], "players": _team_players(conn, team["id"])}
-        for team in teams
-    ]
+    return [{"id": team["id"], "name": team["name"], "players": _team_players(conn, team["id"])} for team in teams]
 
 
 def add_player(conn: sqlite3.Connection, team_id: int, name: str, number: str) -> dict:
@@ -79,9 +76,7 @@ def update_player(
     name: str | None = None,
     number: str | None = None,
 ) -> dict:
-    row = conn.execute(
-        "SELECT id, team_id, name, number FROM players WHERE id = ?", (player_id,)
-    ).fetchone()
+    row = conn.execute("SELECT id, team_id, name, number FROM players WHERE id = ?", (player_id,)).fetchone()
     if row is None:
         raise NotFound(f"player {player_id} not found")
     if name is not None:
