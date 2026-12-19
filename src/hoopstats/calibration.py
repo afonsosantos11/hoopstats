@@ -97,6 +97,56 @@ def list_presets(conn: sqlite3.Connection) -> list[dict]:
     return [_preset_dict(row) for row in rows]
 
 
+def _clean_homography(homography: object) -> list[list[float]]:
+    if not isinstance(homography, (list, tuple)) or len(homography) != 3:
+        raise Invalid("homography must be a 3x3 matrix")
+    clean = []
+    for row in homography:
+        if not isinstance(row, (list, tuple)) or len(row) != 3:
+            raise Invalid("homography must be a 3x3 matrix")
+        values = []
+        for value in row:
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise Invalid("homography values must be numbers")
+            value = float(value)
+            if not math.isfinite(value):
+                raise Invalid("homography values must be finite")
+            values.append(value)
+        clean.append(values)
+    return clean
+
+
+def store_auto_calibration(
+    conn: sqlite3.Connection,
+    game_id: int,
+    points: list[dict],
+    homography: list[list[float]],
+    *,
+    quality: float,
+) -> dict:
+    get_game(conn, game_id)
+    if isinstance(quality, bool) or not isinstance(quality, (int, float)):
+        raise Invalid("quality must be a number")
+    quality = float(quality)
+    if not math.isfinite(quality) or not 0.0 <= quality <= 1.0:
+        raise Invalid("quality must be finite and between 0 and 1")
+    clean_points = _clean_points(points)
+    clean_homography = _clean_homography(homography)
+    calibration = {
+        "source": "auto",
+        "points": clean_points,
+        "homography": clean_homography,
+        "preset_id": None,
+        "quality": quality,
+    }
+    with conn:
+        conn.execute(
+            "UPDATE games SET calibration_json = ?, camera_preset_id = NULL WHERE id = ?",
+            (json.dumps(calibration), game_id),
+        )
+    return get_game(conn, game_id)
+
+
 def set_game_calibration(
     conn: sqlite3.Connection,
     game_id: int,
