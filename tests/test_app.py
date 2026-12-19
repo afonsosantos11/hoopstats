@@ -10,6 +10,7 @@ def test_open_db_creates_schema(settings):
     tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"teams", "players", "camera_presets", "games", "tracks", "track_segments", "events"} <= tables
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
     conn.close()
 
 

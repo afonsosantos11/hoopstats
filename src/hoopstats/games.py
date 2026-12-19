@@ -1,4 +1,5 @@
 import json
+import math
 import re
 import sqlite3
 from pathlib import Path
@@ -60,6 +61,10 @@ def create_game(
     return get_game(conn, cur.lastrowid)
 
 
+def game_team_ids(game: dict) -> tuple[int, int]:
+    return (game["home_team_id"], game["away_team_id"])
+
+
 def get_game(conn: sqlite3.Connection, game_id: int) -> dict:
     row = conn.execute("SELECT * FROM games WHERE id = ?", (game_id,)).fetchone()
     if row is None:
@@ -111,6 +116,10 @@ def set_periods(conn: sqlite3.Connection, game_id: int, periods: list[dict]) -> 
             raise Invalid("period needs label, start_s and end_s") from exc
         if not isinstance(raw_label, str) or not raw_label.strip():
             raise Invalid("period label must not be empty")
+        if not math.isfinite(start) or not math.isfinite(end):
+            raise Invalid("period times must be finite")
+        if start < 0:
+            raise Invalid("period start_s must be >= 0")
         if end <= start:
             raise Invalid("period end_s must be greater than start_s")
         if prev_end is not None and start < prev_end:
@@ -145,24 +154,30 @@ def save_video(
     if not SUFFIX_RE.fullmatch(suffix):
         suffix = ".mp4"
     video_path = f"games/{game_id}/source{suffix}"
-    target = settings.data_dir / video_path
+    target = game_dir(settings, game_id) / f"source{suffix}"
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(f".{target.name}.upload")
     copied = 0
-    with tmp.open("wb") as out:
-        while chunk := stream.read(1024 * 1024):
-            out.write(chunk)
-            copied += len(chunk)
-    if copied == 0:
+    try:
+        with tmp.open("wb") as out:
+            while chunk := stream.read(1024 * 1024):
+                out.write(chunk)
+                copied += len(chunk)
+        if copied == 0:
+            raise Invalid("video file is empty")
+        tmp.replace(target)
+    except BaseException:
         tmp.unlink(missing_ok=True)
-        raise Invalid("video file is empty")
-    tmp.replace(target)
+        raise
     status = "uploaded" if game["status"] in ("created", "uploaded") else game["status"]
     with conn:
         conn.execute(
             "UPDATE games SET video_path = ?, status = ? WHERE id = ?",
             (video_path, status, game_id),
         )
+    old_path = game["video_path"]
+    if old_path is not None and old_path != video_path:
+        (settings.data_dir / old_path).unlink(missing_ok=True)
     return get_game(conn, game_id)
 
 

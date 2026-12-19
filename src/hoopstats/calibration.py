@@ -105,7 +105,7 @@ def set_game_calibration(
     points: list[dict] | None = None,
     preset_id: int | None = None,
 ) -> dict:
-    get_game(conn, game_id)
+    game = get_game(conn, game_id)
     if (points is None) == (preset_id is None):
         raise Invalid("provide exactly one of points or preset_id")
     if preset_id is not None:
@@ -113,6 +113,10 @@ def set_game_calibration(
         if row is None:
             raise NotFound(f"preset {preset_id} not found")
         preset = _preset_dict(row)
+        if preset["court_standard"] != game["court_standard"]:
+            raise Invalid(
+                f"preset court standard {preset['court_standard']!r} does not match game {game['court_standard']!r}"
+            )
         calibration = {
             "source": "preset",
             "points": preset["points"],

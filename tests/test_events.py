@@ -84,3 +84,20 @@ def test_auto_player_follows_segment(conn):
     assert (e["player_id"], e["team_id"]) == (None, p1["team_id"])
     tracks.assign_segment_player(conn, track["segments"][0]["id"], p1["id"])
     assert events.get_event(conn, e["id"])["player_id"] == p1["id"]
+
+
+def test_manual_event_rejects_non_finite_payload(conn):
+    g, p1, p2 = _setup(conn)
+    for bad in (
+        {"made": True, "points": 2, "x": float("nan")},
+        {"made": True, "points": 2, "y": float("nan")},
+        {"made": True, "points": 2, "x": float("inf")},
+        {"made": True, "points": 2, "y": float("-inf")},
+    ):
+        with pytest.raises(Invalid):
+            events.create_manual_event(conn, g["id"], "shot", 10, bad, player_id=p1["id"])
+    assert events.list_events(conn, g["id"]) == []
+    valid = events.create_manual_event(
+        conn, g["id"], "shot", 10, {"made": True, "points": 2, "x": 1.0, "y": 2.0}, player_id=p1["id"]
+    )
+    assert valid["payload"]["x"] == 1.0

@@ -1,6 +1,6 @@
 import pytest
 from hoopstats import events, games, rosters, tracks
-from hoopstats.errors import NotFound
+from hoopstats.errors import Invalid, NotFound
 from hoopstats.events import CandidateEvent
 from hoopstats.stats import STAT_FIELDS, game_stats
 
@@ -94,3 +94,24 @@ def test_stats_api(client):
     r = client.get(f"/api/games/{g['id']}/stats")
     assert r.status_code == 200 and r.json()["teams"]["home"]["pts"] == 3
     assert client.get("/api/games/999/stats").status_code == 404
+
+
+def test_rejected_other_team_identity_does_not_drop_events(conn):
+    g, p1, p2 = _setup(conn)
+    other = rosters.create_team(conn, "Other")
+    p3 = rosters.add_player(conn, other["id"], "Cy", "1")
+    t = tracks.create_track(conn, g["id"], "player", 0, 600, team_id=p1["team_id"])
+    with pytest.raises(Invalid):
+        tracks.assign_segment_player(conn, t["segments"][0]["id"], p3["id"])
+    events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [CandidateEvent(type="shot", start_s=10, confidence=0.9, detector="d", detector_version="1", payload={"made": True, "points": 3}, track_id=t["id"])],
+        {"shot": 0.85},
+    )
+    s1 = game_stats(conn, g["id"])
+    assert s1["teams"]["home"]["pts"] == 3
+    tracks.assign_segment_player(conn, t["segments"][0]["id"], p1["id"])
+    s2 = game_stats(conn, g["id"])
+    ana = [r for r in s2["players"] if r["player_id"] == p1["id"]][0]
+    assert ana["pts"] == 3 and s2["teams"]["home"]["pts"] == 3

@@ -41,6 +41,10 @@ def test_presets_and_game_calibration(conn):
     g2 = calibration.set_game_calibration(conn, g["id"], preset_id=preset["id"])
     assert g2["calibration"]["source"] == "preset" and g2["camera_preset_id"] == preset["id"]
     assert g2["calibration"]["points"] == SQUARE
+    nba_preset = calibration.create_preset(conn, "NBA Cam", "NBA", SQUARE)
+    with pytest.raises(Invalid):
+        calibration.set_game_calibration(conn, g["id"], preset_id=nba_preset["id"])
+    assert games.get_game(conn, g["id"])["camera_preset_id"] == preset["id"]
     g3 = calibration.set_game_calibration(conn, g["id"], points=SQUARE)
     assert g3["calibration"]["source"] == "manual" and g3["camera_preset_id"] is None
     with pytest.raises(Invalid):
@@ -60,5 +64,12 @@ def test_calibration_api(client):
     pid = p.json()["id"]
     r = client.put(f"/api/games/{g['id']}/calibration", json={"preset_id": pid})
     assert r.status_code == 200 and r.json()["calibration"]["source"] == "preset"
+    nba = client.post("/api/presets", json={"name": "NBA Cam", "court_standard": "NBA", "points": SQUARE})
+    assert nba.status_code == 201
+    mismatch = client.put(f"/api/games/{g['id']}/calibration", json={"preset_id": nba.json()["id"]})
+    assert mismatch.status_code == 422
+    assert client.get(f"/api/games/{g['id']}").json()["camera_preset_id"] == pid
+    manual = client.put(f"/api/games/{g['id']}/calibration", json={"points": SQUARE})
+    assert manual.status_code == 200 and manual.json()["calibration"]["source"] == "manual"
     assert client.put(f"/api/games/{g['id']}/calibration", json={"points": SQUARE[:2]}).status_code == 422
     assert client.put(f"/api/games/{g['id']}/calibration", json={}).status_code == 422

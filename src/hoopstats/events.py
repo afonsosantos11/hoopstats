@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from hoopstats.config import DEFAULT_THRESHOLD
 from hoopstats.errors import Invalid, NotFound
-from hoopstats.games import get_game, period_at
+from hoopstats.games import game_team_ids, get_game, period_at
 from hoopstats.tracks import resolve_segment_player
 
 EVENT_TYPES = ("shot", "free_throw", "rebound", "assist", "steal", "block", "turnover", "foul")
@@ -28,7 +28,7 @@ class CandidateEvent:
 
 
 class _ShotPayload(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     made: bool
     points: Literal[2, 3]
     x: float | None = None
@@ -36,12 +36,12 @@ class _ShotPayload(BaseModel):
 
 
 class _FreeThrowPayload(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     made: bool
 
 
 class _EmptyPayload(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
 
 def _check_number(value: object, name: str) -> float:
@@ -71,10 +71,6 @@ def validate_payload(type: str, payload: dict) -> dict:
         return model.model_validate(payload).model_dump()
     except ValidationError as exc:
         raise Invalid(f"invalid {type} payload: {exc}") from exc
-
-
-def _game_team_ids(game: dict) -> tuple[int, int]:
-    return (game["home_team_id"], game["away_team_id"])
 
 
 def effective_event(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
@@ -153,7 +149,7 @@ def create_manual_event(
     _check_span(start_s, end_s)
     if player_id is None and team_id is None:
         raise Invalid("player_id or team_id is required")
-    game_teams = _game_team_ids(game)
+    game_teams = game_team_ids(game)
     if player_id is not None:
         player = conn.execute("SELECT team_id FROM players WHERE id = ?", (player_id,)).fetchone()
         if player is None or player["team_id"] not in game_teams:
@@ -184,7 +180,7 @@ def update_event(conn: sqlite3.Connection, event_id: int, changes: dict) -> dict
     if row is None:
         raise NotFound(f"event {event_id} not found")
     game = get_game(conn, row["game_id"])
-    game_teams = _game_team_ids(game)
+    game_teams = game_team_ids(game)
 
     payload = json.loads(row["payload_json"])
     if "payload" in changes:
@@ -230,8 +226,8 @@ def update_event(conn: sqlite3.Connection, event_id: int, changes: dict) -> dict
         status = changes["status"]
         if status not in ("confirmed", "rejected"):
             raise Invalid(f"invalid status {status!r}")
-        if status == "confirmed" and effective_player_id is None and effective_team_id is None:
-            raise Invalid("assign a player or team before confirming")
+    if status == "confirmed" and effective_player_id is None and effective_team_id is None:
+        raise Invalid("assign a player or team before confirming")
 
     with conn:
         conn.execute(
@@ -266,7 +262,7 @@ def replace_pending_auto_events(
     thresholds: dict[str, float],
 ) -> dict:
     game = get_game(conn, game_id)
-    game_teams = _game_team_ids(game)
+    game_teams = game_team_ids(game)
     validated: list[tuple[CandidateEvent, dict]] = []
     for candidate in candidates:
         payload = validate_payload(candidate.type, candidate.payload)

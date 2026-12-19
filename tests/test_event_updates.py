@@ -65,6 +65,9 @@ def test_edits_and_validation(conn):
     with pytest.raises(Invalid):
         events.update_event(conn, e["id"], {"payload": {"made": True, "points": 5}})
     with pytest.raises(Invalid):
+        events.update_event(conn, e["id"], {"payload": {"made": True, "points": 2, "x": float("nan")}})
+    assert events.get_event(conn, e["id"])["payload"]["points"] == 2
+    with pytest.raises(Invalid):
         events.update_event(conn, e["id"], {"player_id": 999})
     with pytest.raises(Invalid):
         events.update_event(conn, e["id"], {"team_id": p2["team_id"]})
@@ -93,3 +96,24 @@ def test_review_queue_order(conn):
     assert [(e["type"], e["start_s"]) for e in q] == [
         ("shot", 60.0), ("shot", 50.0), ("shot", 80.0), ("free_throw", 70.0), ("assist", 5.0), ("rebound", 40.0)
     ]
+
+
+def test_confirmed_event_cannot_clear_both_attributions(conn):
+    g, p1, p2 = _setup(conn)
+    e = events.create_manual_event(conn, g["id"], "shot", 10, {"made": True, "points": 2}, player_id=p1["id"])
+    with pytest.raises(Invalid):
+        events.update_event(conn, e["id"], {"player_id": None, "team_id": None})
+    row = events.get_event(conn, e["id"])
+    assert (row["player_id"], row["team_id"], row["status"]) == (p1["id"], p1["team_id"], "confirmed")
+    team_only = events.update_event(conn, e["id"], {"player_id": None})
+    assert (team_only["player_id"], team_only["team_id"]) == (None, p1["team_id"])
+
+    track = tracks.create_track(conn, g["id"], "player", 0, 600)
+    events.replace_pending_auto_events(
+        conn, g["id"], [make_candidate(track_id=track["id"], confidence=0.2, start_s=10)], {"shot": 0.85}
+    )
+    pending = events.list_events(conn, g["id"], status="pending")[0]
+    same = events.update_event(conn, pending["id"], {"player_id": None, "team_id": None})
+    assert (same["status"], same["player_id"], same["team_id"]) == ("pending", None, None)
+    rejected = events.update_event(conn, pending["id"], {"status": "rejected", "player_id": None, "team_id": None})
+    assert rejected["status"] == "rejected" and rejected["player_id"] is None and rejected["team_id"] is None

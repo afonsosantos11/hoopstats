@@ -62,6 +62,39 @@ def test_identity_api(client, settings):
     seg_id = client.get(f"/api/games/{g['id']}/tracks").json()[0]["segments"][0]["id"]
     r = client.put(f"/api/segments/{seg_id}", json={"player_id": p["id"]})
     assert r.status_code == 200 and r.json()["player_id"] == p["id"]
+    other = client.post("/api/teams", json={"name": "Other"}).json()
+    p3 = client.post(f"/api/teams/{other['id']}/players", json={"name": "Cy", "number": "1"}).json()
+    assert client.put(f"/api/segments/{seg_id}", json={"player_id": p3["id"]}).status_code == 422
     split = client.post(f"/api/segments/{seg_id}/split", json={"at_s": 300}).json()
     assert [(s["start_s"], s["end_s"], s["player_id"]) for s in split["segments"]] == [(0, 300, p["id"]), (300, 600, p["id"])]
     assert client.put("/api/segments/999", json={"player_id": p["id"]}).status_code == 404
+
+
+def test_track_rejects_non_finite_bounds(conn):
+    h, a, g = _game(conn)
+    for start_s, end_s in (
+        (float("nan"), 10),
+        (0, float("nan")),
+        (float("inf"), 10),
+        (0, float("inf")),
+        (float("-inf"), 10),
+        (0, float("-inf")),
+    ):
+        with pytest.raises(Invalid):
+            tracks.create_track(conn, g["id"], "player", start_s, end_s)
+    assert tracks.list_tracks(conn, g["id"]) == []
+
+
+def test_track_and_segment_reject_other_team_identity(conn):
+    h, a, g = _game(conn)
+    other = rosters.create_team(conn, "Other")
+    p = rosters.add_player(conn, h["id"], "Ana", "23")
+    p3 = rosters.add_player(conn, other["id"], "Cy", "1")
+    with pytest.raises(Invalid):
+        tracks.create_track(conn, g["id"], "player", 0, 10, team_id=other["id"])
+    track = tracks.create_track(conn, g["id"], "player", 0, 600)
+    seg = track["segments"][0]["id"]
+    with pytest.raises(Invalid):
+        tracks.assign_segment_player(conn, seg, p3["id"])
+    assigned = tracks.assign_segment_player(conn, seg, p["id"])
+    assert assigned["player_id"] == p["id"]

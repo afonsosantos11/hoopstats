@@ -1,6 +1,8 @@
+import math
 import sqlite3
 
 from hoopstats.errors import Invalid, NotFound
+from hoopstats.games import game_team_ids, get_game
 
 TRACK_KINDS = ("player", "ball", "referee", "other")
 
@@ -41,16 +43,17 @@ def create_track(
     end_s: float,
     team_id: int | None = None,
 ) -> dict:
-    if conn.execute("SELECT 1 FROM games WHERE id = ?", (game_id,)).fetchone() is None:
-        raise NotFound(f"game {game_id} not found")
+    game = get_game(conn, game_id)
     if kind not in TRACK_KINDS:
         raise Invalid(f"unknown track kind {kind!r}")
+    if not math.isfinite(start_s) or not math.isfinite(end_s):
+        raise Invalid("track bounds must be finite")
     if start_s < 0:
         raise Invalid("start_s must be >= 0")
     if end_s <= start_s:
         raise Invalid("end_s must be greater than start_s")
-    if team_id is not None and conn.execute("SELECT 1 FROM teams WHERE id = ?", (team_id,)).fetchone() is None:
-        raise Invalid(f"team {team_id} not found")
+    if team_id is not None and team_id not in game_team_ids(game):
+        raise Invalid(f"team {team_id} does not belong to game {game_id}")
     with conn:
         cur = conn.execute(
             "INSERT INTO tracks (game_id, kind, team_id) VALUES (?, ?, ?)",
@@ -83,8 +86,12 @@ def assign_segment_player(conn: sqlite3.Connection, segment_id: int, player_id: 
     track = conn.execute("SELECT * FROM tracks WHERE id = ?", (segment["track_id"],)).fetchone()
     if track["kind"] != "player":
         raise Invalid("only player tracks can be assigned a player")
-    if conn.execute("SELECT 1 FROM players WHERE id = ?", (player_id,)).fetchone() is None:
+    player = conn.execute("SELECT team_id FROM players WHERE id = ?", (player_id,)).fetchone()
+    if player is None:
         raise NotFound(f"player {player_id} not found")
+    game = get_game(conn, track["game_id"])
+    if player["team_id"] not in game_team_ids(game):
+        raise Invalid(f"player {player_id} does not belong to either team in game {track['game_id']}")
     with conn:
         conn.execute(
             "UPDATE track_segments SET player_id = ? WHERE id = ?",

@@ -1,3 +1,5 @@
+import io
+
 import pytest
 from hoopstats import games, rosters
 from hoopstats.errors import Invalid, NotFound
@@ -51,6 +53,20 @@ def test_periods_validation_and_lookup(conn):
         ])
     with pytest.raises(Invalid):
         games.set_periods(conn, g["id"], [{"label": "", "start_s": 0, "end_s": 600}])
+    valid = [{"label": "Q1", "start_s": 0.0, "end_s": 600.0}]
+    games.set_periods(conn, g["id"], valid)
+    for bad_start, bad_end in (
+        (float("nan"), 600),
+        (0, float("nan")),
+        (float("inf"), 600),
+        (0, float("inf")),
+        (float("-inf"), 600),
+        (0, float("-inf")),
+        (-1, 600),
+    ):
+        with pytest.raises(Invalid):
+            games.set_periods(conn, g["id"], [{"label": "Q1", "start_s": bad_start, "end_s": bad_end}])
+    assert games.get_game(conn, g["id"])["periods"] == valid
     assert games.set_periods(conn, g["id"], [])["periods"] == []
 
 
@@ -75,3 +91,43 @@ def test_game_api_and_video_upload(client, settings):
     r3 = client.put(f"/api/games/{gid}/periods", json={"periods": [{"label": "Q1", "start_s": 0, "end_s": 600}]})
     assert r3.status_code == 200 and r3.json()["periods"][0]["label"] == "Q1"
     assert client.put(f"/api/games/{gid}/periods", json={"periods": [{"label": "Q1", "start_s": 1, "end_s": 0}]}).status_code == 422
+    assert client.put(f"/api/games/{gid}/periods", json={"periods": [{"label": "Q1", "start_s": -1, "end_s": 600}]}).status_code == 422
+    for token in ("NaN", "Infinity", "-Infinity"):
+        body = f'{{"periods": [{{"label": "Q1", "start_s": {token}, "end_s": 600}}]}}'
+        bad_period = client.put(
+            f"/api/games/{gid}/periods", content=body, headers={"content-type": "application/json"}
+        )
+        assert bad_period.status_code == 422
+        resp = client.get(f"/api/games/{gid}")
+        assert resp.status_code == 200 and resp.json()["periods"][0]["label"] == "Q1"
+        assert client.get(f"/api/games/{gid}/events").status_code == 200
+    assert client.put(f"/api/games/{gid}/periods", json={"periods": []}).status_code == 200
+
+
+def test_save_video_cleans_up_on_failure_and_replaces_old_file(conn, settings):
+    h, a = _teams(conn)
+    g = games.create_game(conn, "G", h["id"], a["id"])
+    first = games.save_video(conn, settings, g["id"], "first.mp4", io.BytesIO(b"old"))
+    assert first["video_path"] == f"games/{g['id']}/source.mp4"
+    folder = settings.data_dir / "games" / str(g["id"])
+
+    class FlakyStream:
+        def __init__(self):
+            self.calls = 0
+
+        def read(self, size=-1):
+            self.calls += 1
+            if self.calls == 1:
+                return b"partial"
+            raise OSError("boom")
+
+    with pytest.raises(OSError):
+        games.save_video(conn, settings, g["id"], "second.mov", FlakyStream())
+    assert games.get_game(conn, g["id"])["video_path"] == f"games/{g['id']}/source.mp4"
+    assert (folder / "source.mp4").read_bytes() == b"old"
+    assert not any(path.name.endswith(".upload") for path in folder.iterdir())
+
+    second = games.save_video(conn, settings, g["id"], "second.mov", io.BytesIO(b"new"))
+    assert second["video_path"] == f"games/{g['id']}/source.mov"
+    assert (folder / "source.mov").read_bytes() == b"new"
+    assert not (folder / "source.mp4").exists()
