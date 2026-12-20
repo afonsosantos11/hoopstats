@@ -51,3 +51,42 @@ jobs:
           CHROME_BIN="$(find "$HOME/.cache/ms-playwright" -type f -name chrome | head -1)"
           export CHROME_BIN
           bash tests/e2e/run.sh
+
+  sonar:
+    runs-on: ubuntu-latest
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL || 'https://sonarcloud.io' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Note missing SONAR_TOKEN
+        if: env.SONAR_TOKEN == ''
+        run: echo "::notice title=SonarQube scan skipped::Add a SONAR_TOKEN repository secret (SonarQube Cloud) to enable analysis."
+      - uses: astral-sh/setup-uv@v5
+        if: env.SONAR_TOKEN != ''
+        with:
+          enable-cache: true
+      - uses: actions/setup-node@v4
+        if: env.SONAR_TOKEN != ''
+        with:
+          node-version: 22
+      - if: env.SONAR_TOKEN != ''
+        run: uv sync --locked
+      - if: env.SONAR_TOKEN != ''
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Python tests with coverage
+        if: env.SONAR_TOKEN != ''
+        run: uv run pytest -q --cov=hoopstats --cov-report=xml:coverage.xml
+      - name: Frontend tests with coverage
+        if: env.SONAR_TOKEN != ''
+        run: node --test --experimental-test-coverage --test-reporter=lcov --test-reporter-destination=lcov.info tests/js/*.test.mjs
+      - name: SonarQube scan
+        if: env.SONAR_TOKEN != ''
+        uses: SonarSource/sonarqube-scan-action@v9.0.0
+        with:
+          args: >-
+            -Dsonar.qualitygate.wait=true
+            -Dsonar.python.coverage.reportPaths=coverage.xml
+            -Dsonar.javascript.lcov.reportPaths=lcov.info

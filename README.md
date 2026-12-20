@@ -158,8 +158,28 @@ bash tests/e2e/run.sh            # browser e2e suite (needs CHROME_BIN and ffmpe
 The browser e2e suite (`tests/e2e/`) seeds a temporary data directory with a
 generated video, starts uvicorn, drives headless Chromium over CDP, and covers
 the review flow, undo/edit, manual calls, calibration, deletes and mobile
-layout. CI runs three jobs: the Python checks, the Node frontend tests and the
-e2e suite.
+layout.
+
+### CI, SonarQube and branch protection
+
+`.github/workflows/ci.yml` runs four jobs: `check` (pre-commit + pytest),
+`frontend` (JS syntax checks + Node unit tests), `e2e` (Playwright Chromium +
+the browser suite) and `sonar`.
+
+- **SonarQube** (`sonar-project.properties`, `SonarSource/sonarqube-scan-action`):
+  create the project on SonarQube Cloud (key `afonsosantos11_hoopstats`,
+  organization `afonsosantos11` — edit the file if yours differ) and add a
+  `SONAR_TOKEN` repository secret. For a self-hosted SonarQube Server also set
+  a `SONAR_HOST_URL` repository variable (it defaults to
+  `https://sonarcloud.io`). The job runs Python coverage (`coverage.xml`) and
+  JS coverage (`lcov.info` from the Node test reporter), waits for the quality
+  gate and fails if it does not pass. Without `SONAR_TOKEN` the job skips the
+  scan and leaves a notice, so forks and fresh clones stay green.
+- **Branch protection** on `main`: pull request required (0 approvals so the
+  sole maintainer can merge their own PRs), the `check`, `frontend`, `e2e` and
+  `sonar` checks must pass on an up-to-date branch, conversations must be
+  resolved, force pushes and branch deletion are disabled. Admin enforcement is
+  off for now so a maintainer can bypass in an emergency.
 
 Ruff (lint + format, configured in `pyproject.toml`) and the pre-commit hooks are what CI runs, together with the test suite.
 
