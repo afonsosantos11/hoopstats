@@ -94,6 +94,11 @@ def get_video(game_id: int, conn=Depends(get_conn), settings=Depends(get_setting
     return FileResponse(path, media_type=media_type)
 
 
+@router.delete("/games/{game_id}", status_code=204)
+def delete_game(game_id: int, conn=Depends(get_conn), settings=Depends(get_settings)):
+    games.delete_game(conn, settings, game_id)
+
+
 @router.put("/games/{game_id}/periods")
 def set_periods(game_id: int, body: PeriodsIn, conn=Depends(get_conn)):
     return games.set_periods(conn, game_id, [period.model_dump() for period in body.periods])

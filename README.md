@@ -63,23 +63,37 @@ analysis on **Setup**.
   the track segment, and manual tags (FT made/miss, rebound, steal, block,
   turnover, foul). Keys: `C` confirm, `R` reject, `N`/`P` step through the queue,
   `Z` undo the last decision. Confirming or scratching shows a toast with
-  **Undo**, and a **Recently decided** list keeps the last few calls
-  reversible: undoing returns an automatic candidate to `pending` (it leaves
-  the stats and goes back to the queue). Manual events stay confirmed and
-  cannot be returned to pending.
+  **Undo**, and a **Recently decided** list keeps the last calls reversible and
+  editable: undoing returns an automatic candidate to `pending` (it leaves the
+  stats and goes back to the queue). Re-opening a shot also re-opens the
+  auto-confirmed assist/rebound calls linked to it, and a re-opened call is
+  kept as-is across a redetect (no duplicate, no silent loss). **Edit** on a
+  decided call opens a panel for player, time, made/missed, points and court
+  spot. Manual tags added to the current call are listed with a × to remove
+  them (the toast also offers Undo), and **Add a call by hand** opens a small
+  form (type, player, time) for calls the detectors missed, even when the queue
+  is empty. While an analysis job is running, Review shows its stage and
+  progress.
 - **Stats** is the box score, team comparison and shot chart computed from
   confirmed events, with a note when pending calls are not counted yet.
 - **Setup** covers the analysis job (start, retry, restart, progress, error and
-  stored capabilities), video upload, court standard, periods, calibration
-  (shows the current source/quality, applies saved presets and saves the
-  current calibration as a new preset) and identity (per-segment player
-  assignment with jersey reads as context).
-- **Games** lists games and manages teams and rosters.
+  stored capabilities), game title, video upload, court standard, periods,
+  calibration (current source/quality, saved presets, saving the current
+  calibration as a preset, and **manual four-point calibration**: capture a
+  frame from the video, click the four court corners in order and save) and
+  identity (per-segment player assignment with jersey reads as context).
+- **Games** lists games with their analysis state and pending count, creates
+  games, manages teams and rosters, and deletes games, teams and players
+  (with a confirm prompt).
 
-Not wired into the UI yet: drawing a manual four-point calibration on a video
-frame (auto calibration and saved presets are available), editing a confirmed
-event, undoing or deleting a manual event, and deleting games or teams. Those
-remain API-only or don't exist yet.
+API additions for the UI: `GET /api/config`, `GET /api/games/{id}/video` (range
+capable), `DELETE /api/games/{id}` (also removes the game's files),
+`DELETE /api/teams/{id}` (409 while a game uses the team),
+`DELETE /api/players/{id}` and `DELETE /api/events/{id}` (manual events only).
+
+Not wired into the UI yet: editing a manual event (remove it and add it again),
+editing or deleting saved camera presets, and more than four calibration
+points.
 
 `GET /api/games/{id}/video` streams the uploaded file with HTTP range support
 for the `<video>` element, and `GET /api/config` exposes the detection
@@ -163,7 +177,7 @@ tests/                              # pytest integration tests against SQLite + 
 
 1. **Core service** — data, review workflow, derived stats, HTTP API (done).
 2. **Processing pipeline** — video probe, automatic court calibration, player/ball tracking, jersey-number identity suggestions, shot/assist/rebound detectors, background worker (done).
-3. **Web UI** — first pass implemented: games and upload, setup (analysis, periods, calibration, identity), review with footage, confidence gauge and undo, stats and shot chart. Next: manual four-point calibration on a video frame, editing confirmed/manual events, manual events outside the queue, delete flows.
+3. **Web UI** — implemented: games and upload, setup (analysis, periods, calibration incl. manual four-point picking, identity), review with footage, confidence gauge, undo, edit, manual calls, stats and shot chart, delete flows. Next: editing manual events, managing saved presets.
 
 ## License
 

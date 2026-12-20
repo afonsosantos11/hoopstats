@@ -1,6 +1,7 @@
 import json
 import math
 import re
+import shutil
 import sqlite3
 from pathlib import Path
 from typing import BinaryIO
@@ -220,3 +221,10 @@ def set_capabilities(conn: sqlite3.Connection, game_id: int, capabilities: dict)
             (json.dumps(capabilities), game_id),
         )
     return get_game(conn, game_id)
+
+
+def delete_game(conn: sqlite3.Connection, settings: Settings, game_id: int) -> None:
+    get_game(conn, game_id)
+    with conn:
+        conn.execute("DELETE FROM games WHERE id = ?", (game_id,))
+    shutil.rmtree(game_dir(settings, game_id), ignore_errors=True)

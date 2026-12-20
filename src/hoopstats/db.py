@@ -66,7 +66,8 @@ CREATE TABLE IF NOT EXISTS events (
   payload_json TEXT NOT NULL,
   related_event_id INTEGER REFERENCES events(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  decided_at TEXT
+  decided_at TEXT,
+  reopened_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_events_game ON events(game_id, status);
 CREATE TABLE IF NOT EXISTS processing (
@@ -100,5 +101,7 @@ def open_db(data_dir: Path) -> sqlite3.Connection:
     cols = {row["name"] for row in conn.execute("PRAGMA table_info(events)")}
     if "related_event_id" not in cols:
         conn.execute("ALTER TABLE events ADD COLUMN related_event_id INTEGER REFERENCES events(id) ON DELETE SET NULL")
-        conn.commit()
+    if "reopened_at" not in cols:
+        conn.execute("ALTER TABLE events ADD COLUMN reopened_at TEXT")
+    conn.commit()
     return conn

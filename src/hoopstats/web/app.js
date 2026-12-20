@@ -112,7 +112,8 @@
     teams: [], games: [], thresholds: {}, view: 'games', gameId: null,
     game: null, stats: null, queue: [], events: [], analysis: null,
     tracks: [], reads: [], presets: [], selectedId: null, lastDecidedId: null,
-    gamesFormOpen: false, busy: false,
+    gamesFormOpen: false, busy: false, editId: null, manualOpen: false, summaries: {},
+    cal: { open: false, dataUrl: null, width: 0, height: 0, clicks: [] },
   };
   let renderSeq = 0;
   let pollTimer = null;
@@ -250,8 +251,108 @@
         const who = p ? p.name : teamName(eventTeamId(e));
         return '<span class="dd-decideditem"><span class="dd-decidedtxt">' + esc(eventLabel(e)) + ' · ' + esc(who) +
           ' <em class="' + (e.status === 'confirmed' ? 'posted' : 'scratched') + '">' + (e.status === 'confirmed' ? 'Posted' : 'Scratched') + '</em></span>' +
-          '<button type="button" class="dd-btn line small" data-act="undo-event" data-id="' + e.id + '" aria-label="Undo ' + esc(eventLabel(e)) + ' by ' + esc(who) + '">Undo</button></span>';
+          '<span class="dd-decidedbtns"><button type="button" class="dd-btn line small" data-act="edit-event" data-id="' + e.id + '" aria-label="Edit ' + esc(eventLabel(e)) + ' by ' + esc(who) + '">Edit</button>' +
+          '<button type="button" class="dd-btn line small" data-act="undo-event" data-id="' + e.id + '" aria-label="Undo ' + esc(eventLabel(e)) + ' by ' + esc(who) + '">Undo</button></span></span>';
       }).join('') + '</div>';
+  }
+
+  // ---------- edit a decided call ----------
+  function editPanel() {
+    const ev = state.editId != null ? (state.events || []).find((e) => e.id === state.editId) : null;
+    if (!ev) { state.editId = null; return ''; }
+    const p = ev.payload || {};
+    const who = playerInfo(ev.player_id);
+    let fields = '';
+    if (ev.type === 'shot') {
+      fields = '<label class="dd-field"><span>Result</span><select name="made"><option value="true"' + (p.made ? ' selected' : '') + '>Made</option><option value="false"' + (!p.made ? ' selected' : '') + '>Missed</option></select></label>' +
+        '<label class="dd-field"><span>Points</span><select name="points"><option value="2"' + (p.points === 2 ? ' selected' : '') + '>2</option><option value="3"' + (p.points === 3 ? ' selected' : '') + '>3</option></select></label>' +
+        '<label class="dd-field"><span>Court x (m)</span><input name="x" inputmode="decimal" value="' + (typeof p.x === 'number' ? p.x : '') + '" placeholder="optional"></label>' +
+        '<label class="dd-field"><span>Court y (m)</span><input name="y" inputmode="decimal" value="' + (typeof p.y === 'number' ? p.y : '') + '" placeholder="optional"></label>';
+    } else if (ev.type === 'free_throw') {
+      fields = '<label class="dd-field"><span>Result</span><select name="made"><option value="true"' + (p.made ? ' selected' : '') + '>Made</option><option value="false"' + (!p.made ? ' selected' : '') + '>Missed</option></select></label>';
+    }
+    return '<section class="dd-card dd-edit" aria-label="Edit call">' +
+      '<div class="dd-cardhead"><h2>Edit ' + esc(eventLabel(ev)) + '</h2><span>' + esc(who ? who.name : teamName(eventTeamId(ev))) + ' · ' + (ev.status === 'confirmed' ? 'Posted' : 'Scratched') + '</span></div>' +
+      '<form class="dd-form" data-form="edit-event" data-id="' + ev.id + '">' +
+        '<div class="dd-formrow">' +
+          '<label class="dd-field"><span>Player</span><select name="player_id"><option value="">Track segment default</option>' + rosterOptions(ev.player_id) + '</select></label>' +
+          '<label class="dd-field"><span>Time (m:ss)</span><input name="start_s" value="' + fmtTime(ev.start_s) + '" required></label>' +
+          fields +
+        '</div>' +
+        '<div class="dd-checkrow"><button class="dd-btn ink small" type="submit">Save changes</button>' +
+          '<button class="dd-btn line small" type="button" data-act="edit-close">Cancel</button>' +
+          '<span class="dd-formnote">Status stays ' + (ev.status === 'confirmed' ? 'posted' : 'scratched') + (ev.source === 'manual' ? ' · manual event' : '') + '.</span></div>' +
+      '</form></section>';
+  }
+
+  // ---------- add a manual call anywhere ----------
+  const MANUAL_CALLS = [
+    ['shot_2_made', '2PT made'], ['shot_2_miss', '2PT missed'], ['shot_3_made', '3PT made'], ['shot_3_miss', '3PT missed'],
+    ['ft_made', 'Free throw made'], ['ft_miss', 'Free throw missed'], ['rebound', 'Rebound'], ['assist', 'Assist'],
+    ['steal', 'Steal'], ['block', 'Block'], ['turnover', 'Turnover'], ['foul', 'Foul'],
+  ];
+  function manualCall(type, payload) {
+    if (type === 'shot') return { type, payload };
+    if (type === 'free_throw') return { type, payload };
+    return { type, payload: {} };
+  }
+  function manualAddForm() {
+    if (!state.manualOpen) return '';
+    const opts = MANUAL_CALLS.map(([v, l]) => '<option value="' + v + '">' + l + '</option>').join('');
+    return '<section class="dd-card dd-addcall" aria-label="Add a call by hand">' +
+      '<div class="dd-cardhead"><h2>Add a call by hand</h2><span>For calls the detectors missed</span></div>' +
+      '<form class="dd-form" data-form="add-call">' +
+        '<div class="dd-formrow">' +
+          '<label class="dd-field"><span>Call</span><select name="kind">' + opts + '</select></label>' +
+          '<label class="dd-field"><span>Player</span><select name="player_id" required>' + rosterOptions(null) + '</select></label>' +
+          '<label class="dd-field"><span>Time in video (m:ss)</span><input name="start_s" value="0:00" required></label>' +
+        '</div>' +
+        '<div class="dd-checkrow"><button class="dd-btn ink small" type="submit">' + icon('plus') + 'Add call</button>' +
+          '<button type="button" class="dd-btn line small" data-act="manual-toggle">Cancel</button></div>' +
+      '</form></section>';
+  }
+
+  // ---------- manual calibration on a video frame ----------
+  function calCorners() {
+    const d = courtDims((currentGame() || {}).court_standard);
+    return [[0, 0], [d.L, 0], [d.L, d.W], [0, d.W]];
+  }
+  function calCornerNames() {
+    const g = currentGame();
+    const d = courtDims(g ? g.court_standard : 'FIBA');
+    const f = (n) => String(Number(n.toFixed(2)));
+    return ['Baseline left (0, 0)', 'Baseline right (' + f(d.L) + ', 0)', 'Far right (' + f(d.L) + ', ' + f(d.W) + ')', 'Far left (0, ' + f(d.W) + ')'];
+  }
+  function calibrationEditor() {
+    const c = state.cal || {};
+    if (!c.open) return '';
+    if (!c.dataUrl) {
+      return '<div class="dd-caleditor"><p class="dd-calhint">Scrub the video below to a frame where the whole court is visible (or leave it at the start if the frame is clear), then capture it.</p>' +
+        '<video class="dd-calvid" controls preload="metadata" playsinline src="/api/games/' + state.gameId + '/video" aria-label="Game video for picking a calibration frame"></video>' +
+        '<div class="dd-checkrow"><button type="button" class="dd-btn ink small" data-act="cal-capture">Capture this frame</button>' +
+        '<button type="button" class="dd-btn line small" data-act="cal-close">Cancel</button></div></div>';
+    }
+    const names = calCornerNames();
+    const corners = calCorners();
+    const marks = c.clicks.map((pt, i) => '<span class="dd-calpt" style="left:' + ((pt.u / c.width) * 100).toFixed(2) + '%;top:' + ((pt.v / c.height) * 100).toFixed(2) + '%"><b>' + (i + 1) + '</b></span>').join('');
+    let hint;
+    if (c.clicks.length < 4) {
+      const nx = corners[c.clicks.length];
+      hint = 'Click corner ' + (c.clicks.length + 1) + ' of 4: <strong>' + esc(names[c.clicks.length]) + '</strong> — that is court (' + nx[0] + ' m, ' + nx[1] + ' m).';
+    } else {
+      hint = 'All four corners placed. Saving re-derives pending calls when tracking data exists; confirmed and scratched calls stay as they are.';
+    }
+    return '<div class="dd-caleditor">' +
+      '<p class="dd-calhint">' + hint + '</p>' +
+      '<div class="dd-calstage" data-act="cal-click" role="button" tabindex="0" aria-label="Captured frame. Click to place the next court corner.">' +
+        '<img src="' + c.dataUrl + '" alt="Captured video frame for manual court calibration" draggable="false" width="' + c.width + '" height="' + c.height + '">' + marks + '</div>' +
+      '<ol class="dd-calcornerlist">' + names.map((n, i) => '<li' + (i < c.clicks.length ? ' class="done"' : '') + '><b>' + (i + 1) + '</b> ' + esc(n) + '</li>').join('') + '</ol>' +
+      '<div class="dd-checkrow">' +
+        '<button type="button" class="dd-btn ink small" data-act="cal-save"' + (c.clicks.length === 4 ? '' : ' disabled') + '>Save calibration</button>' +
+        '<button type="button" class="dd-btn line small" data-act="cal-undo"' + (c.clicks.length ? '' : ' disabled') + '>Undo point</button>' +
+        '<button type="button" class="dd-btn line small" data-act="cal-retake">Retake frame</button>' +
+        '<button type="button" class="dd-btn line small" data-act="cal-close">Cancel</button>' +
+      '</div></div>';
   }
 
   // ---------- data loading ----------
@@ -407,6 +508,10 @@
       : '<div class="dd-sidesec"><div class="dd-sechead"><h3>Identity</h3><span>Resolved automatically</span></div>' +
           '<div class="dd-identity"><small>Tracked as <strong>' + esc(p ? p.name : 'player #' + cur.player_id) + '</strong>' + (cur.track_id != null ? ' on track #' + cur.track_id : '') + '. Change it on the Setup screen.</small></div></div>';
 
+    const manualHere = (state.events || []).filter((e) => e.source === 'manual' && Math.abs(e.start_s - cur.start_s) < 0.01 &&
+      (cur.player_id != null ? e.player_id === cur.player_id : (e.team_id != null && eventTeamId(cur) != null && e.team_id === eventTeamId(cur))));
+    const logged = manualHere.length ? '<div class="dd-logged">' + manualHere.map((e) =>
+      '<span class="dd-manualtag">' + esc(eventLabel(e)) + '<button type="button" data-act="delete-event" data-id="' + e.id + '" aria-label="Remove manual ' + esc(eventLabel(e)) + '">×</button></span>').join('') + '</div>' : '';
     const manualKinds = [['ft_made', 'FT made'], ['ft_miss', 'FT miss'], ['rebound', 'Rebound'], ['steal', 'Steal'], ['block', 'Block'], ['turnover', 'Turnover'], ['foul', 'Foul']];
     const canManual = !!p || (eventTeamId(cur) != null);
     const tags = manualKinds.map(([k, label]) =>
@@ -421,7 +526,7 @@
         '<p class="dd-courtcap">' + (focus ? 'Filled dots are makes, rings are misses. The outlined spot is where this call was projected.' : 'Confirmed shots so far. This call has no court spot.') + '</p></div>' +
       identity +
       '<div class="dd-sidesec"><div class="dd-sechead"><h3>Add by hand' + (p ? ' <span>for ' + esc(p.name) + '</span>' : '') + '</h3></div>' +
-        (canManual ? '' : '<p class="dd-note">Assign a player or team first.</p>') +
+        (canManual ? '' : '<p class="dd-note">Assign a player or team first.</p>') + logged +
         '<div class="dd-tags">' + tags + '</div></div>' +
     '</aside>';
 
@@ -431,13 +536,18 @@
   function reviewView() {
     const g = currentGame();
     if (!g) return '<div class="dd-page"><div class="dd-empty"><h1>No game selected.</h1><p>Create a game and upload a video to start reviewing calls.</p><div class="dd-emptybtns"><a class="dd-btn ink" href="#/games">Open games</a></div></div></div>';
+    const an = state.analysis;
+    const anActive = an && (an.status === 'queued' || an.status === 'running');
+    const anNote = anActive ? '<p class="dd-empty-note"><span class="dd-pill warn">Analyzing' + (an.stage ? ' · ' + esc(an.stage) : '') + ' · ' + Math.round((an.progress || 0) * 100) + '%</span> New calls will appear here as the detectors finish.</p>' : '';
     const cur = currentPending();
     if (!cur) {
       return '<div class="dd-flow">' +
         '<section class="dd-empty"><span class="dd-emptyic" aria-hidden="true">' + icon('check') + '</span>' +
           '<h1>All caught up.</h1><p>Every pending call for ' + esc(g.title) + ' has been posted or scratched, and the box score already reflects each decision.</p>' +
-          '<div class="dd-emptybtns"><a class="dd-btn ink" href="#/g/' + g.id + '/stats">Open box score</a><a class="dd-btn line" href="#/g/' + g.id + '/setup">Setup</a><a class="dd-btn line" href="#/games">All games</a></div></section>' +
-        decidedList() +
+          '<div class="dd-emptybtns"><a class="dd-btn ink" href="#/g/' + g.id + '/stats">Open box score</a><a class="dd-btn line" href="#/g/' + g.id + '/setup">Setup</a>' +
+            '<button type="button" class="dd-btn line" data-act="manual-toggle">' + icon('plus') + 'Add a call by hand</button><a class="dd-btn line" href="#/games">All games</a></div>' +
+          anNote + '</section>' +
+        manualAddForm() + editPanel() + decidedList() +
       '</div>';
     }
     const p = playerInfo(cur.player_id);
@@ -461,6 +571,7 @@
     return '<div class="dd-desk">' +
       '<div class="dd-left">' +
         '<div class="dd-meta"><span class="dd-metaplain"><span>' + clock + '</span><span class="dd-metasep" aria-hidden="true"></span><span>Call ' + idx + ' of ' + state.queue.length + '</span></span>' +
+          (anActive ? '<span class="dd-pill warn">Analyzing' + (an.stage ? ' · ' + esc(an.stage) : '') + ' · ' + Math.round((an.progress || 0) * 100) + '%</span>' : '') +
           '<span class="dd-metascore" aria-label="Score: ' + esc(home ? home.name : 'Home') + ' ' + scoreHome + ', ' + esc(away ? away.name : 'Away') + ' ' + scoreAway + '">' + esc((home ? home.name : 'Home').slice(0, 3).toUpperCase()) + ' <b>' + scoreHome + '</b><i>–</i><b>' + scoreAway + '</b> ' + esc((away ? away.name : 'Away').slice(0, 3).toUpperCase()) + '</span></div>' +
         '<h1 class="dd-title">' + title + '</h1>' +
         '<p class="dd-sub">' + sub + '</p>' +
@@ -473,7 +584,8 @@
         '</div>' +
         queueRow(cur) +
         decidedList() +
-        '<p class="dd-keys"><kbd>C</kbd> confirm · <kbd>R</kbd> reject · <kbd>N</kbd>/<kbd>P</kbd> step · <kbd>Z</kbd> undo</p>' +
+        '<p class="dd-keys"><kbd>C</kbd> confirm · <kbd>R</kbd> reject · <kbd>N</kbd>/<kbd>P</kbd> step · <kbd>Z</kbd> undo<button type="button" class="dd-textbtn dd-addcallbtn" data-act="manual-toggle">' + icon('plus') + 'Add a call by hand</button></p>' +
+        manualAddForm() + editPanel() +
       '</div>' + ev.side +
     '</div>';
   }
@@ -603,6 +715,10 @@
     return '<section class="dd-card" aria-label="Video and periods">' +
       '<div class="dd-cardhead"><h2>Video &amp; game</h2><span>' + (g.duration_s ? fmtTime(g.duration_s) + ' · ' + g.fps + ' fps' : 'No video metadata yet') + '</span></div>' +
       '<div class="dd-cardbody">' +
+        '<form class="dd-inline" data-form="edit-title" style="margin-bottom:10px">' +
+          '<input type="text" name="title" value="' + esc(g.title) + '" aria-label="Game title" required style="flex:1 1 200px">' +
+          '<button class="dd-btn line small" type="submit">Save title</button>' +
+        '</form>' +
         '<p><strong>' + (fileName ? esc(fileName) : 'No video uploaded') + '</strong>' + (fileName && g.duration_s ? ' · ' + fmtTime(g.duration_s) : '') + '</p>' +
         '<form class="dd-inline" data-form="upload-video" style="margin-top:8px">' +
           '<input class="dd-file" type="file" name="file" accept="video/*" required aria-label="Video file">' +
@@ -657,6 +773,12 @@
         (cal ? '<p>' + cal.points.length + ' court points mapped' + (cal.preset_id ? ' · preset #' + cal.preset_id : '') + '.</p>' : '') +
       '</div>' +
       '<div class="dd-cardbody" style="padding-top:0">' +
+        '<h3 class="dd-subhead">Manual calibration</h3>' +
+        (g.video_path
+          ? '<div class="dd-checkrow"><button type="button" class="dd-btn line small" data-act="cal-open">' + icon('court') + 'Pick 4 corners on a frame</button>' +
+            '<span class="dd-formnote">Capture a video frame and click the four court corners.</span></div>'
+          : '<p class="dd-formnote">Upload a video first to calibrate from a frame.</p>') +
+        calibrationEditor() +
         '<h3 class="dd-subhead">Saved presets · ' + esc(g.court_standard) + '</h3>' + presetForm + saveForm +
       '</div></section>';
   }
@@ -694,7 +816,7 @@
     const home = gameSideTeam(g, 'home'), away = gameSideTeam(g, 'away');
     const pend = state.stats ? state.stats.pending_count : 0;
     return '<div class="dd-page">' +
-      '<div class="dd-pagehead"><div><h1>Setup</h1><p>' + esc(g.title) + ' · ' + esc(g.court_standard) + ' court · ' + esc(home ? home.name : 'Home') + ' vs ' + esc(away ? away.name : 'Away') + '</p></div>' +
+      '<div class="dd-pagehead"><div><h1>Setup</h1><p>' + esc(g.title) + ' · ' + esc(g.court_standard) + ' court' + (g.title !== (home ? home.name : 'Home') + ' vs ' + (away ? away.name : 'Away') ? ' · ' + esc(home ? home.name : 'Home') + ' vs ' + esc(away ? away.name : 'Away') : '') + '</p></div>' +
         '<a class="dd-btn line small" href="#/g/' + g.id + '/review">Back to review' + (pend ? ' · ' + pend + ' open' : '') + '</a></div>' +
       '<div class="dd-setup">' +
         '<div class="dd-setupcol">' + analysisCard() + videoCard() + '</div>' +
@@ -704,6 +826,16 @@
 
   // ---------- games view ----------
   function gameBadge(g) {
+    const sm = state.summaries[g.id];
+    if (sm) {
+      if (sm.status === 'queued' || sm.status === 'running') return ['processing', 'Analyzing' + (sm.progress ? ' · ' + Math.round(sm.progress * 100) + '%' : '')];
+      if (sm.status === 'failed') return ['failed', 'Analysis failed'];
+      if (sm.status === 'done') return ['ready', sm.pending ? 'Ready · ' + sm.pending + ' pending' : 'Ready to review'];
+      if (sm.status === 'idle') {
+        if (g.status === 'ready' || sm.pending > 0) return ['ready', sm.pending ? 'Ready · ' + sm.pending + ' pending' : 'Ready to review'];
+        return g.video_path ? ['setup', 'Video uploaded — analysis not run'] : ['setup', 'Setup needed'];
+      }
+    }
     const map = {
       created: ['setup', 'Setup needed'],
       uploaded: ['setup', 'Video uploaded'],
@@ -736,18 +868,23 @@
     const list = games.length ? games.map((g) => {
       const home = teamOf(g.home_team_id), away = teamOf(g.away_team_id);
       const [cls, label] = gameBadge(g);
-      const href = '#/g/' + g.id + (g.status === 'ready' || g.status === 'processing' ? '/review' : '/setup');
-      return '<li><a class="dd-grow" href="' + href + '">' +
+      const sm = state.summaries[g.id];
+      const ready = (sm && (sm.status === 'done' || sm.pending > 0)) || g.status === 'ready' || g.status === 'processing';
+      const href = '#/g/' + g.id + (ready ? '/review' : '/setup');
+      return '<li class="dd-growwrap"><a class="dd-grow" href="' + href + '">' +
         '<span class="dd-gthumb ph" aria-hidden="true">' + icon('film') + '</span>' +
         '<span class="dd-gmain"><h3>' + esc(g.title) + '</h3><p>' + esc(home ? home.name : 'Home') + ' vs ' + esc(away ? away.name : 'Away') + ' · ' + esc(fmtDate(g.created_at)) + ' · ' + esc(g.court_standard) + '</p>' +
         '<span class="dd-badge ' + cls + '"><i></i>' + label + '</span></span>' +
-        '<span class="dd-arrow" aria-hidden="true">' + icon('right') + '</span></a></li>';
+        '<span class="dd-arrow" aria-hidden="true">' + icon('right') + '</span></a>' +
+        '<button type="button" class="dd-iconbtn dd-del" data-act="delete-game" data-id="' + g.id + '" aria-label="Delete game ' + esc(g.title) + '">' + icon('x') + '</button></li>';
     }).join('') : '<li><div class="dd-gempty"><b>No games yet.</b><span>Add two teams and their rosters on the right, then create a game and upload your footage.</span></div></li>';
     const teams = state.teams.map((t) => {
       const side = currentGame() ? (t.id === currentGame().home_team_id ? 'home' : t.id === currentGame().away_team_id ? 'away' : '') : '';
       return '<div class="dd-teamblock">' +
-        '<div class="dd-teamname' + (side ? ' ' + side : '') + '"><i aria-hidden="true"></i>' + esc(t.name) + '<small>' + (t.players || []).length + ' player' + ((t.players || []).length === 1 ? '' : 's') + '</small></div>' +
-        '<div class="dd-rosterc">' + ((t.players || []).length ? t.players.map((p) => '<span><b>#' + esc(p.number) + '</b> ' + esc(p.name) + '</span>').join('') : '<span class="none">No players yet</span>') + '</div>' +
+        '<div class="dd-teamname' + (side ? ' ' + side : '') + '"><i aria-hidden="true"></i>' + esc(t.name) + '<small>' + (t.players || []).length + ' player' + ((t.players || []).length === 1 ? '' : 's') + '</small>' +
+          '<button type="button" class="dd-iconbtn dd-del" data-act="delete-team" data-id="' + t.id + '" aria-label="Delete team ' + esc(t.name) + '">' + icon('x') + '</button></div>' +
+        '<div class="dd-rosterc">' + ((t.players || []).length ? t.players.map((p) => '<span><b>#' + esc(p.number) + '</b> ' + esc(p.name) +
+          '<button type="button" class="dd-chipx" data-act="delete-player" data-id="' + p.id + '" aria-label="Remove ' + esc(p.name) + ' from ' + esc(t.name) + '">×</button></span>').join('') : '<span class="none">No players yet</span>') + '</div>' +
         '<form class="dd-inline" data-form="add-player" data-team="' + t.id + '">' +
           '<input type="text" name="name" placeholder="Player name" aria-label="Player name for ' + esc(t.name) + '" required>' +
           '<input type="text" name="number" placeholder="#" aria-label="Jersey number for ' + esc(t.name) + '" required style="flex:0 0 64px;width:64px">' +
@@ -784,6 +921,11 @@
   }
 
   function afterPaint() {
+    if (state.view === 'games') {
+      const running = state.games.some((g) => { const sm = state.summaries[g.id]; return sm && (sm.status === 'queued' || sm.status === 'running'); });
+      if (running) pollTimer = setTimeout(async () => { if (state.view !== 'games') return; await loadSummaries(); if (state.view === 'games') paint(); }, 2000);
+      return;
+    }
     if (state.view === 'setup') { schedulePoll(); return; }
     if (state.view !== 'review') return;
     const v = $('.dd-video');
@@ -795,25 +937,48 @@
       };
       if (v.readyState >= 1) seek(); else v.addEventListener('loadedmetadata', seek, { once: true });
     }
+    schedulePoll();
   }
 
   function schedulePoll() {
     clearTimeout(pollTimer);
     const a = state.analysis;
-    if (state.view !== 'setup' || !a || (a.status !== 'queued' && a.status !== 'running')) return;
+    const view = state.view;
+    if ((view !== 'setup' && view !== 'review') || !a || (a.status !== 'queued' && a.status !== 'running')) return;
     pollTimer = setTimeout(async () => {
       const gid = state.gameId;
       try {
-        const [analysis, game, stats, queue] = await Promise.all([
-          api('/games/' + gid + '/analysis'), api('/games/' + gid), api('/games/' + gid + '/stats'), api('/games/' + gid + '/review'),
+        const [analysis, game, stats, queue, events] = await Promise.all([
+          api('/games/' + gid + '/analysis'), api('/games/' + gid), api('/games/' + gid + '/stats'),
+          api('/games/' + gid + '/review'), api('/games/' + gid + '/events'),
         ]);
-        if (state.gameId !== gid || state.view !== 'setup') return;
-        state.analysis = analysis; state.game = game; state.stats = stats; state.queue = queue || [];
-        if (analysis.status === 'queued' || analysis.status === 'running') { paint(); return; }
-        if (analysis.status === 'done') { toast('Analysis complete', 'ok'); await refreshGame(); await render(); }
-        else { toast('Analysis failed' + (analysis.error ? ': ' + analysis.error : ''), 'bad'); await refreshGame(); await render(); }
+        if (state.gameId !== gid || state.view !== view) return;
+        const prevStatus = state.analysis ? state.analysis.status : null;
+        const prevPending = state.stats ? state.stats.pending_count : null;
+        state.analysis = analysis; state.game = game; state.stats = stats; state.queue = queue || []; state.events = events || [];
+        const active = analysis.status === 'queued' || analysis.status === 'running';
+        if (active) {
+          if (view === 'setup' || prevStatus !== analysis.status || prevPending !== state.stats.pending_count) paint();
+          schedulePoll();
+          return;
+        }
+        if (analysis.status === 'done') toast('Analysis complete', 'ok');
+        else toast('Analysis failed' + (analysis.error ? ': ' + analysis.error : ''), 'bad');
+        await refreshGame();
+        await render();
       } catch (err) { schedulePoll(); }
     }, 1400);
+  }
+
+  async function loadSummaries() {
+    const out = {};
+    await Promise.all((state.games || []).map(async (g) => {
+      try {
+        const [st, an] = await Promise.all([api('/games/' + g.id + '/stats'), api('/games/' + g.id + '/analysis')]);
+        out[g.id] = { pending: st.pending_count, status: an.status, stage: an.stage, progress: an.progress };
+      } catch (err) { out[g.id] = null; }
+    }));
+    state.summaries = out;
   }
 
   async function render() {
@@ -832,8 +997,11 @@
           await loadGame(gid);
         }
       }
+      if (view === 'games') await loadSummaries();
       if (seq !== renderSeq) return;
       state.view = view; state.gameId = gid;
+      if (view !== 'review') { state.editId = null; state.manualOpen = false; }
+      if (view !== 'setup') state.cal = { open: false, dataUrl: null, width: 0, height: 0, clicks: [] };
       if (view === 'games') { state.game = null; state.stats = null; state.queue = []; state.events = []; state.analysis = null; state.tracks = []; state.reads = []; state.selectedId = null; }
       const want = view === 'games' ? '#/games' : '#/g/' + gid + '/' + view;
       if (location.hash !== want) { try { history.replaceState(null, '', want); } catch (err) { /* ignore */ } }
@@ -921,9 +1089,9 @@
     try {
       const body = { type: def[0], start_s: cur.start_s, payload: def[1] };
       if (playerId != null) body.player_id = playerId; else body.team_id = teamId;
-      await api('/games/' + state.gameId + '/events', { method: 'POST', body: JSON.stringify(body) });
+      const created = await api('/games/' + state.gameId + '/events', { method: 'POST', body: JSON.stringify(body) });
       const p = playerInfo(playerId);
-      toast('Logged ' + eventLabel({ type: def[0], payload: def[1] }) + ' for ' + (p ? p.name : teamName(teamId)) + ' (manual)', 'ok');
+      toast('Logged ' + eventLabel({ type: def[0], payload: def[1] }) + ' for ' + (p ? p.name : teamName(teamId)) + ' (manual)', 'ok', { label: 'Undo', act: 'delete-event', id: created.id });
       await refreshGame();
       await render();
     } catch (err) { toast(err.message || 'Could not add the event', 'bad'); }
@@ -938,6 +1106,68 @@
       await refreshGame();
       await render();
     } catch (err) { toast(err.message || 'Could not start the analysis', 'bad'); }
+  }
+
+  async function deleteEvent(id) {
+    if (!id || state.busy) return;
+    state.busy = true;
+    try {
+      await api('/events/' + id, { method: 'DELETE' });
+      toast('Manual event removed', 'ok');
+      await refreshGame();
+      await render();
+    } catch (err) { toast(err.message || 'Could not remove the event', 'bad'); }
+    finally { state.busy = false; }
+  }
+
+  async function deleteGame(id) {
+    const g = state.games.find((x) => x.id === id);
+    if (!window.confirm('Delete "' + (g ? g.title : 'this game') + '"? Its video, tracks, calls and stats are removed.')) return;
+    try {
+      await api('/games/' + id, { method: 'DELETE' });
+      if (state.gameId === id) { state.gameId = null; state.game = null; state.stats = null; state.queue = []; state.events = []; state.analysis = null; state.selectedId = null; state.lastDecidedId = null; state.editId = null; }
+      state.gamesFormOpen = false;
+      state.view = 'games';
+      if (location.hash !== '#/games') location.hash = '#/games';
+      toast('Game deleted', 'ok');
+      await render();
+    } catch (err) { toast(err.message || 'Could not delete the game', 'bad'); }
+  }
+
+  async function deleteTeam(id) {
+    const t = teamOf(id);
+    if (!window.confirm('Delete team "' + (t ? t.name : id) + '" and its roster?')) return;
+    try {
+      await api('/teams/' + id, { method: 'DELETE' });
+      toast('Team deleted', 'ok');
+      await render();
+    } catch (err) { toast(err.message || 'Could not delete the team', 'bad'); }
+  }
+
+  async function deletePlayer(id) {
+    const p = playerInfo(id);
+    if (!window.confirm('Remove ' + (p ? p.name : 'this player') + ' from the roster?')) return;
+    try {
+      await api('/players/' + id, { method: 'DELETE' });
+      toast('Player removed', 'ok');
+      await render();
+    } catch (err) { toast(err.message || 'Could not remove the player', 'bad'); }
+  }
+
+  function closeCal() { state.cal = { open: false, dataUrl: null, width: 0, height: 0, clicks: [] }; }
+
+  async function saveManualCalibration() {
+    const c = state.cal;
+    if (!c || c.clicks.length !== 4) { toast('Place all four corners first.', 'bad'); return; }
+    const corners = calCorners();
+    const points = c.clicks.map((pt, i) => ({ u: pt.u, v: pt.v, x: corners[i][0], y: corners[i][1] }));
+    try {
+      await api('/games/' + state.gameId + '/calibration', { method: 'PUT', body: JSON.stringify({ points }) });
+      closeCal();
+      toast('Manual calibration saved', 'ok');
+      await refreshGame();
+      await render();
+    } catch (err) { toast(err.message || 'Could not save the calibration', 'bad'); }
   }
 
   async function submitHandler(e) {
@@ -1009,6 +1239,57 @@
         toast('Preset "' + name + '" saved', 'ok');
         await refreshGame();
         await render();
+      } else if (kind === 'edit-title') {
+        const title = String(fd.get('title') || '').trim();
+        if (!title) { toast('Give the game a title.', 'bad'); return; }
+        await api('/games/' + state.gameId, { method: 'PATCH', body: JSON.stringify({ title }) });
+        toast('Title saved', 'ok');
+        await refreshGame();
+        await render();
+      } else if (kind === 'edit-event') {
+        const id = Number(form.dataset.id);
+        const ev = (state.events || []).find((x) => x.id === id);
+        if (!ev) { toast('That call no longer exists.', 'bad'); return; }
+        const start = parseClock(fd.get('start_s'));
+        if (!isFinite(start)) { toast('Enter the time as seconds or m:ss.', 'bad'); return; }
+        const body = { start_s: start, player_id: fd.get('player_id') ? Number(fd.get('player_id')) : null };
+        if (ev.type === 'shot' || ev.type === 'free_throw') {
+          const payload = { made: String(fd.get('made')) === 'true' };
+          if (ev.type === 'shot') {
+            payload.points = Number(fd.get('points'));
+            const xs = String(fd.get('x') || '').trim(), ys = String(fd.get('y') || '').trim();
+            const x = xs === '' ? null : Number(xs), y = ys === '' ? null : Number(ys);
+            if ((x !== null && !isFinite(x)) || (y !== null && !isFinite(y)) || (x === null) !== (y === null)) {
+              toast('Give both court x and y as numbers, or leave both empty.', 'bad');
+              return;
+            }
+            payload.x = x; payload.y = y;
+          }
+          body.payload = payload;
+        }
+        await api('/events/' + id, { method: 'PATCH', body: JSON.stringify(body) });
+        state.editId = null;
+        toast('Call updated', 'ok');
+        await refreshGame();
+        await render();
+      } else if (kind === 'add-call') {
+        const sel = String(fd.get('kind') || '');
+        const playerId = Number(fd.get('player_id'));
+        const start = parseClock(fd.get('start_s'));
+        if (!isFinite(start)) { toast('Enter the time as seconds or m:ss.', 'bad'); return; }
+        const defs = {
+          shot_2_made: ['shot', { made: true, points: 2 }], shot_2_miss: ['shot', { made: false, points: 2 }],
+          shot_3_made: ['shot', { made: true, points: 3 }], shot_3_miss: ['shot', { made: false, points: 3 }],
+          ft_made: ['free_throw', { made: true }], ft_miss: ['free_throw', { made: false }],
+          rebound: ['rebound', {}], assist: ['assist', {}], steal: ['steal', {}], block: ['block', {}], turnover: ['turnover', {}], foul: ['foul', {}],
+        };
+        const def = defs[sel];
+        if (!def) return;
+        const created = await api('/games/' + state.gameId + '/events', { method: 'POST', body: JSON.stringify({ type: def[0], start_s: start, player_id: playerId, payload: def[1] }) });
+        state.manualOpen = false;
+        toast('Added ' + eventLabel(created) + ' by hand', 'ok', { label: 'Undo', act: 'delete-event', id: created.id });
+        await refreshGame();
+        await render();
       }
     } catch (err) { toast(err.message || 'Something went wrong', 'bad'); }
   }
@@ -1026,8 +1307,58 @@
       await decide(el.dataset.decision);
     } else if (act === 'undo-event') {
       await undoEvent(Number(el.dataset.id));
+    } else if (act === 'delete-event') {
+      await deleteEvent(Number(el.dataset.id));
+    } else if (act === 'edit-event') {
+      state.editId = Number(el.dataset.id); state.manualOpen = false;
+      await render();
+    } else if (act === 'edit-close') {
+      state.editId = null;
+      await render();
     } else if (act === 'manual') {
       await addManual(el.dataset.kind);
+    } else if (act === 'manual-toggle') {
+      state.manualOpen = !state.manualOpen; state.editId = null;
+      await render();
+    } else if (act === 'delete-game') {
+      await deleteGame(Number(el.dataset.id));
+    } else if (act === 'delete-team') {
+      await deleteTeam(Number(el.dataset.id));
+    } else if (act === 'delete-player') {
+      await deletePlayer(Number(el.dataset.id));
+    } else if (act === 'cal-open') {
+      state.cal = { open: true, dataUrl: null, width: 0, height: 0, clicks: [] };
+      await render();
+    } else if (act === 'cal-close') {
+      closeCal();
+      await render();
+    } else if (act === 'cal-retake') {
+      state.cal = { open: true, dataUrl: null, width: 0, height: 0, clicks: [] };
+      await render();
+    } else if (act === 'cal-capture') {
+      const v = $('.dd-calvid');
+      if (!v || !v.videoWidth) { toast('Wait for the video to load (or press play briefly), then capture again.', 'bad'); return; }
+      const cv = document.createElement('canvas');
+      cv.width = v.videoWidth; cv.height = v.videoHeight;
+      try { cv.getContext('2d').drawImage(v, 0, 0); } catch (err) { toast('Could not read this frame from the video.', 'bad'); return; }
+      state.cal.dataUrl = cv.toDataURL('image/jpeg', 0.86);
+      state.cal.width = v.videoWidth; state.cal.height = v.videoHeight; state.cal.clicks = [];
+      await render();
+    } else if (act === 'cal-click') {
+      const c = state.cal;
+      const img = el.querySelector('img');
+      if (!c.open || !img || c.clicks.length >= 4) return;
+      const r = img.getBoundingClientRect();
+      const u = ((e.clientX - r.left) / r.width) * c.width;
+      const v = ((e.clientY - r.top) / r.height) * c.height;
+      if (u < 0 || v < 0 || u > c.width || v > c.height) return;
+      c.clicks.push({ u, v });
+      await render();
+    } else if (act === 'cal-undo') {
+      if (state.cal.clicks.length) state.cal.clicks.pop();
+      await render();
+    } else if (act === 'cal-save') {
+      await saveManualCalibration();
     } else if (act === 'new-game-toggle') {
       state.gamesFormOpen = !state.gamesFormOpen;
       await render();

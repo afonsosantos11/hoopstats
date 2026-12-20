@@ -58,3 +58,8 @@ def review_queue(game_id: int, conn=Depends(get_conn)):
 def update_event(event_id: int, body: EventPatch, conn=Depends(get_conn)):
     changes = {k: getattr(body, k) for k in body.model_fields_set}
     return events.update_event(conn, event_id, changes)
+
+
+@router.delete("/events/{event_id}", status_code=204)
+def delete_event(event_id: int, conn=Depends(get_conn)):
+    events.delete_manual_event(conn, event_id)

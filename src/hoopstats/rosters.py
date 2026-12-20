@@ -99,3 +99,22 @@ def update_player(
         "name": row["name"] if name is None else name,
         "number": row["number"] if number is None else number,
     }
+
+
+def delete_team(conn: sqlite3.Connection, team_id: int) -> None:
+    if conn.execute("SELECT 1 FROM teams WHERE id = ?", (team_id,)).fetchone() is None:
+        raise NotFound(f"team {team_id} not found")
+    used = conn.execute(
+        "SELECT 1 FROM games WHERE home_team_id = ? OR away_team_id = ? LIMIT 1", (team_id, team_id)
+    ).fetchone()
+    if used is not None:
+        raise Conflict(f"team {team_id} is used by a game")
+    with conn:
+        conn.execute("DELETE FROM teams WHERE id = ?", (team_id,))
+
+
+def delete_player(conn: sqlite3.Connection, player_id: int) -> None:
+    if conn.execute("SELECT 1 FROM players WHERE id = ?", (player_id,)).fetchone() is None:
+        raise NotFound(f"player {player_id} not found")
+    with conn:
+        conn.execute("DELETE FROM players WHERE id = ?", (player_id,))

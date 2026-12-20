@@ -603,3 +603,41 @@ body { font-family: 'Inter', system-ui, -apple-system, sans-serif; -webkit-font-
 .dd-flow .dd-decided { margin-top: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 10px 14px; }
 @media (hover: hover) and (pointer: fine) { .toast .toast-act:hover { background: rgba(255, 255, 255, .16); } }
 @media (prefers-reduced-motion: reduce) { .toast .toast-act { transition: none; } .toast .toast-act:active { transform: none; } }
+
+/* delete controls, edit/add panels, calibration picker */
+.dd-growwrap { display: flex; align-items: center; gap: 2px; padding-right: 8px; }
+.dd-growwrap .dd-grow { flex: 1 1 auto; min-width: 0; }
+.dd-iconbtn.dd-del { color: var(--dim); flex: none; }
+.dd-iconbtn.dd-del:hover { color: var(--red); background: var(--red-soft); }
+.dd-teamname .dd-iconbtn { width: 26px; height: 26px; flex: none; }
+.dd-chipx { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; color: var(--muted); font-size: 13px; line-height: 1; flex: none; }
+.dd-chipx:hover { background: var(--red-soft); color: var(--red); }
+.dd-decidedbtns { display: inline-flex; align-items: center; gap: 5px; flex: none; }
+.dd-edit, .dd-addcall { margin-top: 14px; }
+.dd-flow .dd-edit, .dd-flow .dd-addcall { text-align: left; margin-top: 14px; }
+.dd-logged { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 7px; }
+.dd-manualtag { display: inline-flex; align-items: center; gap: 2px; height: 26px; padding: 0 3px 0 9px; border-radius: 999px; background: #f6f6f3; border: 1px solid var(--line); font-size: 12px; font-weight: 550; color: var(--ink2); white-space: nowrap; }
+.dd-manualtag button { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; color: var(--muted); font-size: 13px; line-height: 1; }
+.dd-manualtag button:hover { background: var(--red-soft); color: var(--red); }
+.dd-addcallbtn { display: inline-flex; align-items: center; gap: 4px; margin-left: 10px; font-size: 11.5px; }
+.dd-addcallbtn .ic { width: 12px; height: 12px; stroke-width: 2.2; }
+.dd-empty-note { margin-top: 12px; font-size: 12.5px; color: var(--muted); display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.dd-meta { flex-wrap: wrap; }
+.dd-meta .dd-pill { flex: none; }
+.dd-caleditor { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.dd-calhint { font-size: 12.5px; color: var(--ink2); line-height: 1.45; }
+.dd-calhint strong { color: var(--ink); font-weight: 650; }
+.dd-calvid { display: block; width: 100%; max-height: 260px; border-radius: 14px; background: #101214; }
+.dd-calstage { position: relative; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); cursor: crosshair; background: #101214; line-height: 0; user-select: none; }
+.dd-calstage img { display: block; width: 100%; height: auto; pointer-events: none; }
+.dd-calpt { position: absolute; width: 24px; height: 24px; margin: -12px 0 0 -12px; border-radius: 50%; background: var(--accent); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 11.5px; font-weight: 700; box-shadow: 0 0 0 2px #fff, 0 2px 6px rgba(0, 0, 0, .35); pointer-events: none; line-height: 1; }
+.dd-calcornerlist { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; font-size: 11.5px; color: var(--muted); }
+.dd-calcornerlist li { display: flex; align-items: center; gap: 6px; }
+.dd-calcornerlist b { width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--line2); display: inline-flex; align-items: center; justify-content: center; font-size: 10px; color: var(--muted); flex: none; }
+.dd-calcornerlist li.done { color: var(--ink2); }
+.dd-calcornerlist li.done b { background: var(--accent); border-color: var(--accent); color: #fff; }
+@media (hover: hover) and (pointer: fine) {
+  .dd-chipx:hover { background: var(--red-soft); color: var(--red); }
+  .dd-manualtag button:hover { background: var(--red-soft); color: var(--red); }
+}
+@media (max-width: 640px) { .dd-calcornerlist { grid-template-columns: 1fr; } }

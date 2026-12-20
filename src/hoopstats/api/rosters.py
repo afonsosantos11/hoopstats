@@ -46,3 +46,13 @@ def update_player(player_id: int, body: PlayerPatch, conn=Depends(get_conn)):
             raise Invalid(f"{field} cannot be null")
         updates[field] = value
     return rosters.update_player(conn, player_id, **updates)
+
+
+@router.delete("/teams/{team_id}", status_code=204)
+def delete_team(team_id: int, conn=Depends(get_conn)):
+    rosters.delete_team(conn, team_id)
+
+
+@router.delete("/players/{player_id}", status_code=204)
+def delete_player(player_id: int, conn=Depends(get_conn)):
+    rosters.delete_player(conn, player_id)

@@ -107,6 +107,7 @@ def effective_event(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
         "related_event_id": row["related_event_id"],
         "period": period_at(game["periods"], row["start_s"]),
         "decided_at": row["decided_at"],
+        "reopened_at": row["reopened_at"],
     }
 
 
@@ -246,12 +247,45 @@ def update_event(conn: sqlite3.Connection, event_id: int, changes: dict) -> dict
             UPDATE events
             SET status = ?, player_id = ?, team_id = ?, start_s = ?, end_s = ?,
                 payload_json = ?,
-                decided_at = CASE WHEN ? THEN CASE WHEN ? = 'pending' THEN NULL ELSE datetime('now') END ELSE decided_at END
+                decided_at = CASE WHEN ? THEN CASE WHEN ? = 'pending' THEN NULL ELSE datetime('now') END ELSE decided_at END,
+                reopened_at = CASE WHEN ? THEN CASE WHEN ? = 'pending' THEN datetime('now') ELSE NULL END ELSE reopened_at END
             WHERE id = ?
             """,
-            (status, player_id, team_id, start_s, end_s, json.dumps(payload), status_changed, status, event_id),
+            (
+                status,
+                player_id,
+                team_id,
+                start_s,
+                end_s,
+                json.dumps(payload),
+                status_changed,
+                status,
+                status_changed,
+                status,
+                event_id,
+            ),
         )
+        if status_changed and status == "pending" and row["type"] == "shot":
+            # Re-opening a shot also re-opens the auto-confirmed calls that depend on it.
+            conn.execute(
+                """
+                UPDATE events
+                SET status = 'pending', decided_at = NULL, reopened_at = datetime('now')
+                WHERE related_event_id = ? AND source = 'auto' AND status = 'confirmed'
+                """,
+                (event_id,),
+            )
     return get_event(conn, event_id)
+
+
+def delete_manual_event(conn: sqlite3.Connection, event_id: int) -> None:
+    row = conn.execute("SELECT source FROM events WHERE id = ?", (event_id,)).fetchone()
+    if row is None:
+        raise NotFound(f"event {event_id} not found")
+    if row["source"] != "manual":
+        raise Invalid("only manual events can be deleted")
+    with conn:
+        conn.execute("DELETE FROM events WHERE id = ?", (event_id,))
 
 
 def review_queue(conn: sqlite3.Connection, game_id: int) -> list[dict]:
@@ -321,7 +355,7 @@ def replace_pending_auto_events(
         pending_rows = conn.execute(
             """
             SELECT id, type, track_id, start_s FROM events
-            WHERE game_id = ? AND source = 'auto' AND status = 'pending'
+            WHERE game_id = ? AND source = 'auto' AND status = 'pending' AND reopened_at IS NULL
             """,
             (game_id,),
         ).fetchall()
@@ -341,7 +375,7 @@ def replace_pending_auto_events(
                     links_to_repair.append((row["id"], old["type"], old["track_id"], old["start_s"]))
 
         conn.execute(
-            "DELETE FROM events WHERE game_id = ? AND source = 'auto' AND status = 'pending'",
+            "DELETE FROM events WHERE game_id = ? AND source = 'auto' AND status = 'pending' AND reopened_at IS NULL",
             (game_id,),
         )
         ids: list[int] = []
