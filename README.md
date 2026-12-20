@@ -11,10 +11,10 @@ angle, so the pipeline is **assisted-auto**: it does everything it can
 automatically, never guesses silently, and stops at each uncertain call in a
 small review queue. Stats are derived from confirmed events only.
 
-> **Status:** the core service and the processing pipeline are implemented:
-> data model, HTTP API, review workflow, derived stats, background video
-> analysis, tracking, identity suggestions and automatic event detectors. The
-> web UI is next.
+> **Status:** the core service, the processing pipeline and a first pass of the
+> web UI are implemented: data model, HTTP API, review workflow, derived stats,
+> background video analysis, tracking, identity suggestions, automatic event
+> detectors, and a Daylight Desk web interface for games, review, stats and setup.
 
 ## How it works
 
@@ -44,9 +44,41 @@ uv sync --extra cv
 uv run uvicorn hoopstats.api.app:app --reload
 ```
 
-Open <http://127.0.0.1:8000/docs> for the interactive API docs. Data (SQLite database and uploaded videos) goes to `data/` by default; set `HOOPSTATS_DATA_DIR` to change it.
+Open <http://127.0.0.1:8000/> for the web UI and <http://127.0.0.1:8000/docs> for the interactive API docs. Data (SQLite database and uploaded videos) goes to `data/` by default; set `HOOPSTATS_DATA_DIR` to change it.
 
 The API covers teams and rosters, games and video upload, period markers, calibration presets, tracks and segments, manual and automatic events, the review queue, derived stats (`GET /api/games/{id}/stats`), and background analysis.
+
+## Web UI
+
+The web UI is served by the same FastAPI process from `src/hoopstats/web/`
+(plain HTML/CSS/JS, no build step; Inter is embedded so it works offline). It
+starts empty: add two teams and their rosters on **Games**, create a game,
+then upload the video, set periods, pick or save calibration and run the
+analysis on **Setup**.
+
+- **Review** shows one pending call at a time with the footage seeked to it, a
+  confidence gauge against the auto-confirm threshold for that event type
+  (`GET /api/config`), queue cards, and the evidence panel on the right: facts,
+  the shot chart with the call's release outlined, identity assignment through
+  the track segment, and manual tags (FT made/miss, rebound, steal, block,
+  turnover, foul). Keys: `C` confirm, `R` reject, `N`/`P` step through the queue.
+- **Stats** is the box score, team comparison and shot chart computed from
+  confirmed events, with a note when pending calls are not counted yet.
+- **Setup** covers the analysis job (start, retry, restart, progress, error and
+  stored capabilities), video upload, court standard, periods, calibration
+  (shows the current source/quality, applies saved presets and saves the
+  current calibration as a new preset) and identity (per-segment player
+  assignment with jersey reads as context).
+- **Games** lists games and manages teams and rosters.
+
+Not wired into the UI yet: drawing a manual four-point calibration on a video
+frame (auto calibration and saved presets are available), undoing a confirmed
+or rejected call, editing a confirmed event, and deleting games or teams.
+Those remain API-only for now.
+
+`GET /api/games/{id}/video` streams the uploaded file with HTTP range support
+for the `<video>` element, and `GET /api/config` exposes the detection
+thresholds.
 
 ## Analysis
 
@@ -117,7 +149,8 @@ src/hoopstats/
 │   ├── identity.py, geometry.py    # jersey reads and auto-assignment; hoop projection helpers
 │   ├── runner.py                   # analysis and redetect orchestration, capabilities
 │   └── detectors/                  # shot, assist and rebound rules over tracking data
-└── api/                            # FastAPI app, shared deps, one router per domain
+├── api/                            # FastAPI app, shared deps, one router per domain
+└── web/                            # Daylight Desk UI: index.html, app.css, app.js, fonts.css
 tests/                              # pytest integration tests against SQLite + TestClient
 ```
 
@@ -125,7 +158,7 @@ tests/                              # pytest integration tests against SQLite + 
 
 1. **Core service** — data, review workflow, derived stats, HTTP API (done).
 2. **Processing pipeline** — video probe, automatic court calibration, player/ball tracking, jersey-number identity suggestions, shot/assist/rebound detectors, background worker (done).
-3. **Web UI** — game list and upload, setup screen, timeline review, stats and shot chart (next).
+3. **Web UI** — first pass implemented: games and upload, setup (analysis, periods, calibration, identity), review with footage and confidence gauge, stats and shot chart. Next: manual four-point calibration on a video frame, call undo and confirmed-event editing, delete flows.
 
 ## License
 

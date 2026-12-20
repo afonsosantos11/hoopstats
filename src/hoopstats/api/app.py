@@ -1,7 +1,9 @@
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from hoopstats.api import calibration, events, games, identity, pipeline, rosters, stats
 from hoopstats.config import Settings
@@ -9,6 +11,8 @@ from hoopstats.db import open_db
 from hoopstats.errors import Conflict, Invalid, NotFound
 from hoopstats.pipeline import state
 from hoopstats.pipeline.worker import PipelineWorker
+
+WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
 
 def create_app(settings: Settings | None = None, *, worker: PipelineWorker | None = None) -> FastAPI:
@@ -46,6 +50,10 @@ def create_app(settings: Settings | None = None, *, worker: PipelineWorker | Non
     def health():
         return {"status": "ok"}
 
+    @app.get("/api/config")
+    def config():
+        return {"thresholds": dict(resolved_settings.thresholds)}
+
     app.include_router(rosters.router)
     app.include_router(games.router)
     app.include_router(calibration.router)
@@ -53,6 +61,12 @@ def create_app(settings: Settings | None = None, *, worker: PipelineWorker | Non
     app.include_router(events.router)
     app.include_router(stats.router)
     app.include_router(pipeline.router)
+
+    @app.get("/", include_in_schema=False)
+    def index():
+        return FileResponse(WEB_DIR / "index.html")
+
+    app.mount("/ui", StaticFiles(directory=WEB_DIR), name="ui")
 
     return app
 
