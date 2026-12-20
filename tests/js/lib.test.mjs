@@ -1,0 +1,103 @@
+// Frontend unit tests for the pure browser helpers (src/hoopstats/web/lib.js).
+// Run with: node --test tests/js/
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const lib = require('../../src/hoopstats/web/lib.js');
+
+test('esc escapes HTML special characters', () => {
+  assert.equal(lib.esc(`<b>"A" & 'B'</b>`), '&lt;b&gt;&quot;A&quot; &amp; &#39;B&#39;&lt;/b&gt;');
+  assert.equal(lib.esc(null), '');
+  assert.equal(lib.esc(0), '0');
+});
+
+test('fmtTime formats seconds as mm:ss and handles junk', () => {
+  assert.equal(lib.fmtTime(0), '00:00');
+  assert.equal(lib.fmtTime(59), '00:59');
+  assert.equal(lib.fmtTime(60), '01:00');
+  assert.equal(lib.fmtTime(3599.9), '59:59');
+  assert.equal(lib.fmtTime(462), '07:42');
+  assert.equal(lib.fmtTime(null), '—');
+  assert.equal(lib.fmtTime('abc'), '—');
+  assert.equal(lib.fmtTime(-5), '00:00');
+});
+
+test('parseClock accepts m:ss and plain seconds', () => {
+  assert.equal(lib.parseClock('10:00'), 600);
+  assert.equal(lib.parseClock('0:12'), 12);
+  assert.equal(lib.parseClock('1:05.5'), 65.5);
+  assert.equal(lib.parseClock('75'), 75);
+  assert.equal(lib.parseClock(' 0:07 '), 7);
+  assert.ok(Number.isNaN(lib.parseClock('1:60')));
+  assert.ok(Number.isNaN(lib.parseClock('abc')));
+  assert.ok(Number.isNaN(lib.parseClock('')));
+  assert.ok(Number.isNaN(lib.parseClock(null)));
+});
+
+test('fmtMin formats decimal minutes and pct rounds percentages', () => {
+  assert.equal(lib.fmtMin(30.2), '30:12');
+  assert.equal(lib.fmtMin(0), '0:00');
+  assert.equal(lib.fmtMin(undefined), '0:00');
+  assert.equal(lib.pct(3, 4), 75);
+  assert.equal(lib.pct(0, 0), 0);
+});
+
+test('eventLabel describes every event type', () => {
+  assert.equal(lib.eventLabel({ type: 'shot', payload: { made: true, points: 3 } }), '3PT made');
+  assert.equal(lib.eventLabel({ type: 'shot', payload: { made: false, points: 2 } }), '2PT missed');
+  assert.equal(lib.eventLabel({ type: 'free_throw', payload: { made: false } }), 'Free throw missed');
+  assert.equal(lib.eventLabel({ type: 'free_throw', payload: { made: true } }), 'Free throw made');
+  for (const [type, label] of [['rebound', 'Rebound'], ['assist', 'Assist'], ['steal', 'Steal'], ['block', 'Block'], ['turnover', 'Turnover'], ['foul', 'Foul']]) {
+    assert.equal(lib.eventLabel({ type, payload: {} }), label);
+  }
+  assert.equal(lib.eventLabel({ type: 'weird' }), 'weird');
+  assert.equal(lib.eventLabel({}), 'Event');
+});
+
+test('manualCallDef maps the picker values to API payloads', () => {
+  assert.deepEqual(lib.manualCallDef('shot_3_made'), { type: 'shot', payload: { made: true, points: 3 } });
+  assert.deepEqual(lib.manualCallDef('shot_2_miss'), { type: 'shot', payload: { made: false, points: 2 } });
+  assert.deepEqual(lib.manualCallDef('ft_miss'), { type: 'free_throw', payload: { made: false } });
+  assert.deepEqual(lib.manualCallDef('steal'), { type: 'steal', payload: {} });
+  assert.equal(lib.manualCallDef('nope'), null);
+  // returns a fresh payload each time
+  const a = lib.manualCallDef('rebound');
+  a.payload.x = 1;
+  assert.deepEqual(lib.manualCallDef('rebound').payload, {});
+  assert.equal(Object.keys(lib.MANUAL_DEFS).length, 12);
+});
+
+test('courtDims returns FIBA and NBA dimensions', () => {
+  assert.deepEqual(lib.courtDims('FIBA'), { L: 28, W: 15, paintL: 5.8, paintW: 4.9, ftR: 1.8, arcR: 6.75, corner: 0.9, hoopOff: 1.575 });
+  assert.equal(lib.courtDims('NBA').L, 28.65);
+  assert.equal(lib.courtDims('NBA').W, 15.24);
+  assert.equal(lib.courtDims(undefined).L, 28);
+});
+
+test('courtSVG draws made/missed shots per team, focus ring and escaped label', () => {
+  const svg = lib.courtSVG({
+    standard: 'FIBA',
+    homeTeamId: 1,
+    label: 'Shots <vs> Away',
+    shots: [
+      { x: 24.5, y: 4.2, made: true, team_id: 1 },
+      { x: 5.2, y: 7.4, made: false, team_id: 2 },
+      { x: null, y: 2, made: true, team_id: 1 },
+      { x: NaN, y: 2, made: true, team_id: 1 },
+    ],
+    focus: { x: 23.6, y: 11.8, made: true, team: 'home' },
+  });
+  assert.match(svg, /class="court-svg"/);
+  assert.match(svg, /viewBox="-5 -5 290 160"/);
+  assert.match(svg, /aria-label="Shots &lt;vs&gt; Away"/);
+  assert.match(svg, /class="shot made home" cx="245\.0" cy="42\.0"/);
+  assert.match(svg, /class="shot miss away" cx="52\.0" cy="74\.0"/);
+  assert.equal((svg.match(/class="shot /g) || []).length, 2);
+  assert.match(svg, /class="focus-halo" cx="236\.0" cy="118\.0"/);
+  assert.match(svg, /class="focus-dot home"/);
+  const nba = lib.courtSVG({ standard: 'NBA', homeTeamId: 1, shots: [], focus: { x: 10, y: 5, made: false } });
+  assert.match(nba, /viewBox="-5 -5 296\.5 162\.4"/);
+  assert.match(nba, /class="focus-miss"/);
+});

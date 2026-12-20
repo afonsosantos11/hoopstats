@@ -69,15 +69,20 @@ analysis on **Setup**.
   auto-confirmed assist/rebound calls linked to it, and a re-opened call is
   kept as-is across a redetect (no duplicate, no silent loss). **Edit** on a
   decided call opens a panel for player, time, made/missed, points and court
-  spot. Manual tags added to the current call are listed with a × to remove
+  spot. Recently decided lists four calls with a **Show all** toggle for the
+  full history; a **Manual calls** panel lists every manual event with Edit and
+  Delete. Manual tags added to the current call are listed with a × to remove
   them (the toast also offers Undo), and **Add a call by hand** opens a small
   form (type, player, time) for calls the detectors missed, even when the queue
   is empty. While an analysis job is running, Review shows its stage and
-  progress.
+  progress. The `<video>` element is kept across call switches and panel
+  re-renders, so its position survives; it only seeks when the selected call
+  changes and pauses when you leave Review.
 - **Stats** is the box score, team comparison and shot chart computed from
   confirmed events, with a note when pending calls are not counted yet.
-- **Setup** covers the analysis job (start, retry, restart, progress, error and
-  stored capabilities), game title, video upload, court standard, periods,
+- **Setup** covers the analysis job (start, retry, restart with a confirmation
+  prompt before clearing automatic results, progress, error and stored
+  capabilities), game title, video upload, court standard, periods,
   calibration (current source/quality, saved presets, saving the current
   calibration as a preset, and **manual four-point calibration**: capture a
   frame from the video, click the four court corners in order and save) and
@@ -91,9 +96,8 @@ capable), `DELETE /api/games/{id}` (also removes the game's files),
 `DELETE /api/teams/{id}` (409 while a game uses the team),
 `DELETE /api/players/{id}` and `DELETE /api/events/{id}` (manual events only).
 
-Not wired into the UI yet: editing a manual event (remove it and add it again),
-editing or deleting saved camera presets, and more than four calibration
-points.
+Not wired into the UI yet: editing or deleting saved camera presets, and more
+than four calibration points.
 
 `GET /api/games/{id}/video` streams the uploaded file with HTTP range support
 for the `<video>` element, and `GET /api/config` exposes the detection
@@ -147,7 +151,15 @@ uv sync
 uv run pre-commit install        # format/lint/sanity checks on every commit
 uv run pre-commit run --all-files
 uv run pytest -q
+node --test tests/js/*.test.mjs  # frontend unit tests for src/hoopstats/web/lib.js
+bash tests/e2e/run.sh            # browser e2e suite (needs CHROME_BIN and ffmpeg)
 ```
+
+The browser e2e suite (`tests/e2e/`) seeds a temporary data directory with a
+generated video, starts uvicorn, drives headless Chromium over CDP, and covers
+the review flow, undo/edit, manual calls, calibration, deletes and mobile
+layout. CI runs three jobs: the Python checks, the Node frontend tests and the
+e2e suite.
 
 Ruff (lint + format, configured in `pyproject.toml`) and the pre-commit hooks are what CI runs, together with the test suite.
 

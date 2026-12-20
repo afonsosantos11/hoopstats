@@ -3,9 +3,8 @@
 (function () {
   'use strict';
 
-  // ---------- tiny helpers ----------
-  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const pad2 = (n) => String(n).padStart(2, '0');
+  // Pure helpers live in lib.js so Node unit tests can cover them (tests/js).
+  const { esc, fmtTime, parseClock, fmtMin, pct, eventLabel, courtDims, courtSVG, manualCallDef } = window.HS_LIB;
   const $ = (sel, root) => (root || document).querySelector(sel);
 
   const ICON_PATHS = {
@@ -26,93 +25,20 @@
   };
   const icon = (name) => '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICON_PATHS[name] || ICON_PATHS.ball) + '</svg>';
 
-  function fmtTime(sec) {
-    if (sec == null || !isFinite(Number(sec))) return '—';
-    const s = Math.max(0, Math.floor(Number(sec)));
-    return pad2(Math.floor(s / 60)) + ':' + pad2(s % 60);
-  }
-  function parseClock(value) {
-    const text = String(value == null ? '' : value).trim();
-    if (/^\d+(\.\d+)?$/.test(text)) return Number(text);
-    const m = /^(\d+):([0-5]?\d(?:\.\d+)?)$/.exec(text);
-    return m ? Number(m[1]) * 60 + Number(m[2]) : NaN;
-  }
-  function fmtMin(mins) { const s = Math.round((Number(mins) || 0) * 60); return Math.floor(s / 60) + ':' + pad2(s % 60); }
   function fmtDate(iso) {
     if (!iso) return '';
     const d = new Date(String(iso).replace(' ', 'T') + (/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? '' : 'Z'));
     if (isNaN(d.getTime())) return String(iso);
     return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
   }
-  function pct(made, att) { return att ? Math.round((made / att) * 100) : 0; }
-
-  function eventLabel(ev) {
-    const p = ev.payload || {};
-    switch (ev.type) {
-      case 'shot': return (p.points === 3 ? '3PT' : '2PT') + ' ' + (p.made ? 'made' : 'missed');
-      case 'free_throw': return 'Free throw ' + (p.made ? 'made' : 'missed');
-      case 'rebound': return 'Rebound';
-      case 'assist': return 'Assist';
-      case 'steal': return 'Steal';
-      case 'block': return 'Block';
-      case 'turnover': return 'Turnover';
-      case 'foul': return 'Foul';
-      default: return String(ev.type || 'Event');
-    }
-  }
-
-  function courtDims(standard) {
-    return standard === 'NBA'
-      ? { L: 28.65, W: 15.24, paintL: 5.79, paintW: 4.88, ftR: 1.83, arcR: 7.24, corner: 0.91, hoopOff: 1.6 }
-      : { L: 28, W: 15, paintL: 5.8, paintW: 4.9, ftR: 1.8, arcR: 6.75, corner: 0.9, hoopOff: 1.575 };
-  }
-  function courtSVG(opts) {
-    const g = state.game || {};
-    const d = courtDims(opts.standard || g.court_standard);
-    const L = d.L * 10, W = d.W * 10, S = 10;
-    const half = W / 2, paintW = d.paintW * S, paintL = d.paintL * S;
-    const cR = d.arcR * S, dx = Math.sqrt(cR * cR - Math.pow(half - d.corner * S, 2));
-    const lc = d.hoopOff * S, rc = L - d.hoopOff * S;
-    const ct = d.corner * S, cb = W - ct, ftR = d.ftR * S, py = (W - paintW) / 2;
-    const lines =
-      '<rect x="0" y="0" width="' + L + '" height="' + W + '"/>' +
-      '<path d="M' + L / 2 + ' 0 V' + W + '"/>' +
-      '<circle cx="' + L / 2 + '" cy="' + half + '" r="' + 1.8 * S + '"/><circle cx="' + L / 2 + '" cy="' + half + '" r="2.4" class="cl-fill"/>' +
-      '<rect x="0" y="' + py + '" width="' + paintL + '" height="' + paintW + '"/>' +
-      '<rect x="' + (L - paintL) + '" y="' + py + '" width="' + paintL + '" height="' + paintW + '"/>' +
-      '<circle cx="' + paintL + '" cy="' + half + '" r="' + ftR + '"/><circle cx="' + (L - paintL) + '" cy="' + half + '" r="' + ftR + '"/>' +
-      '<path d="M0 ' + ct + ' H' + (lc + dx) + ' A ' + cR + ' ' + cR + ' 0 0 1 ' + (lc + dx) + ' ' + cb + ' H0"/>' +
-      '<path d="M' + L + ' ' + ct + ' H' + (rc - dx) + ' A ' + cR + ' ' + cR + ' 0 0 0 ' + (rc - dx) + ' ' + cb + ' H' + L + '"/>' +
-      '<circle cx="' + lc + '" cy="' + half + '" r="2.25" class="cl-hoop"/><path d="M' + 1.2 * S + ' ' + (half - 8.5) + ' V' + (half + 8.5) + '" class="cl-board"/>' +
-      '<circle cx="' + rc + '" cy="' + half + '" r="2.25" class="cl-hoop"/><path d="M' + (L - 1.2 * S) + ' ' + (half - 8.5) + ' V' + (half + 8.5) + '" class="cl-board"/>';
-    const homeId = g.home_team_id;
-    const shots = (opts.shots || []).filter((s) => typeof s.x === 'number' && typeof s.y === 'number').map((s) => {
-      const team = s.team_id === homeId ? 'home' : 'away';
-      const cx = (s.x * S).toFixed(1), cy = (s.y * S).toFixed(1);
-      return s.made
-        ? '<circle class="shot made ' + team + '" cx="' + cx + '" cy="' + cy + '" r="4.2"/>'
-        : '<circle class="shot miss ' + team + '" cx="' + cx + '" cy="' + cy + '" r="3.9"/>';
-    }).join('');
-    let focus = '';
-    if (opts.focus) {
-      const fx = (opts.focus.x * S).toFixed(1), fy = (opts.focus.y * S).toFixed(1);
-      focus = '<g class="shot-focus"><circle class="focus-halo" cx="' + fx + '" cy="' + fy + '" r="11"/>' +
-        (opts.focus.made
-          ? '<circle class="focus-dot ' + (opts.focus.team || 'home') + '" cx="' + fx + '" cy="' + fy + '" r="4.6"/>'
-          : '<circle class="focus-miss" cx="' + fx + '" cy="' + fy + '" r="4.2"/>') + '</g>';
-    }
-    return '<svg class="court-svg" viewBox="-5 -5 ' + (L + 10) + ' ' + (W + 10) + '" role="img" aria-label="' +
-      esc(opts.label || 'Shot chart on a court') + '">' +
-      '<rect class="cl-floor" x="-5" y="-5" width="' + (L + 10) + '" height="' + (W + 10) + '"/>' +
-      '<g class="cl">' + lines + '</g><g class="shots">' + shots + '</g>' + focus + '</svg>';
-  }
-
   // ---------- state ----------
   const state = {
     teams: [], games: [], thresholds: {}, view: 'games', gameId: null,
     game: null, stats: null, queue: [], events: [], analysis: null,
     tracks: [], reads: [], presets: [], selectedId: null, lastDecidedId: null,
     gamesFormOpen: false, busy: false, editId: null, manualOpen: false, summaries: {},
+    showAllDecided: false, manualShow: false,
+    videoEl: null, videoKey: null, videoSeekKey: null,
     cal: { open: false, dataUrl: null, width: 0, height: 0, clicks: [] },
   };
   let renderSeq = 0;
@@ -243,9 +169,12 @@
     return decidedCalls()[0] || null;
   }
   function decidedList() {
-    const list = decidedCalls().slice(0, 4);
-    if (!list.length) return '';
-    return '<div class="dd-decided" aria-label="Recently decided"><span class="dd-decidedlbl">Recently decided</span>' +
+    const all = decidedCalls();
+    if (!all.length) return '';
+    const list = state.showAllDecided ? all : all.slice(0, 4);
+    const head = '<div class="dd-decidedhead"><span class="dd-decidedlbl">' + (state.showAllDecided ? 'All decided calls' : 'Recently decided') + ' · ' + all.length + '</span>' +
+      (all.length > 4 ? '<button type="button" class="dd-textbtn dd-decidedtoggle" data-act="toggle-decided">' + (state.showAllDecided ? 'Show recent' : 'Show all ' + all.length) + '</button>' : '') + '</div>';
+    return '<div class="dd-decided' + (state.showAllDecided ? ' all' : '') + '" aria-label="Decided calls">' + head + '<div class="dd-decidedrows">' +
       list.map((e) => {
         const p = playerInfo(e.player_id);
         const who = p ? p.name : teamName(eventTeamId(e));
@@ -253,7 +182,23 @@
           ' <em class="' + (e.status === 'confirmed' ? 'posted' : 'scratched') + '">' + (e.status === 'confirmed' ? 'Posted' : 'Scratched') + '</em></span>' +
           '<span class="dd-decidedbtns"><button type="button" class="dd-btn line small" data-act="edit-event" data-id="' + e.id + '" aria-label="Edit ' + esc(eventLabel(e)) + ' by ' + esc(who) + '">Edit</button>' +
           '<button type="button" class="dd-btn line small" data-act="undo-event" data-id="' + e.id + '" aria-label="Undo ' + esc(eventLabel(e)) + ' by ' + esc(who) + '">Undo</button></span></span>';
-      }).join('') + '</div>';
+      }).join('') + '</div></div>';
+  }
+
+  function manualList() {
+    const all = (state.events || []).filter((e) => e.source === 'manual').sort((a, b) => a.start_s - b.start_s || a.id - b.id);
+    if (!all.length) return '';
+    const head = '<div class="dd-decidedhead"><span class="dd-decidedlbl">Manual calls · ' + all.length + '</span>' +
+      '<button type="button" class="dd-textbtn dd-decidedtoggle" data-act="toggle-manual" aria-expanded="' + (state.manualShow ? 'true' : 'false') + '">' + (state.manualShow ? 'Hide' : 'Show') + '</button></div>';
+    if (!state.manualShow) return '<div class="dd-decided dd-manuallist" aria-label="Manual calls">' + head + '</div>';
+    return '<div class="dd-decided dd-manuallist all" aria-label="Manual calls">' + head + '<div class="dd-decidedrows">' +
+      all.map((e) => {
+        const p = playerInfo(e.player_id);
+        const who = p ? p.name : teamName(eventTeamId(e));
+        return '<span class="dd-decideditem"><span class="dd-decidedtxt"><span class="dd-qtime">' + fmtTime(e.start_s) + '</span> ' + esc(eventLabel(e)) + ' · ' + esc(who) + '</span>' +
+          '<span class="dd-decidedbtns"><button type="button" class="dd-btn line small" data-act="edit-event" data-id="' + e.id + '" aria-label="Edit manual ' + esc(eventLabel(e)) + ' by ' + esc(who) + '">Edit</button>' +
+          '<button type="button" class="dd-btn line small dd-dangerline" data-act="delete-event" data-confirm="1" data-id="' + e.id + '" aria-label="Delete manual ' + esc(eventLabel(e)) + ' by ' + esc(who) + '">Delete</button></span></span>';
+      }).join('') + '</div></div>';
   }
 
   // ---------- edit a decided call ----------
@@ -262,6 +207,9 @@
     if (!ev) { state.editId = null; return ''; }
     const p = ev.payload || {};
     const who = playerInfo(ev.player_id);
+    const playerField = ev.source === 'manual'
+      ? '<label class="dd-field"><span>Player</span><select name="player_id" required>' + rosterOptions(ev.player_id) + '</select></label>'
+      : '<label class="dd-field"><span>Player</span><select name="player_id"><option value="">Track segment default</option>' + rosterOptions(ev.player_id) + '</select></label>';
     let fields = '';
     if (ev.type === 'shot') {
       fields = '<label class="dd-field"><span>Result</span><select name="made"><option value="true"' + (p.made ? ' selected' : '') + '>Made</option><option value="false"' + (!p.made ? ' selected' : '') + '>Missed</option></select></label>' +
@@ -275,7 +223,7 @@
       '<div class="dd-cardhead"><h2>Edit ' + esc(eventLabel(ev)) + '</h2><span>' + esc(who ? who.name : teamName(eventTeamId(ev))) + ' · ' + (ev.status === 'confirmed' ? 'Posted' : 'Scratched') + '</span></div>' +
       '<form class="dd-form" data-form="edit-event" data-id="' + ev.id + '">' +
         '<div class="dd-formrow">' +
-          '<label class="dd-field"><span>Player</span><select name="player_id"><option value="">Track segment default</option>' + rosterOptions(ev.player_id) + '</select></label>' +
+          playerField +
           '<label class="dd-field"><span>Time (m:ss)</span><input name="start_s" value="' + fmtTime(ev.start_s) + '" required></label>' +
           fields +
         '</div>' +
@@ -511,7 +459,7 @@
     const manualHere = (state.events || []).filter((e) => e.source === 'manual' && Math.abs(e.start_s - cur.start_s) < 0.01 &&
       (cur.player_id != null ? e.player_id === cur.player_id : (e.team_id != null && eventTeamId(cur) != null && e.team_id === eventTeamId(cur))));
     const logged = manualHere.length ? '<div class="dd-logged">' + manualHere.map((e) =>
-      '<span class="dd-manualtag">' + esc(eventLabel(e)) + '<button type="button" data-act="delete-event" data-id="' + e.id + '" aria-label="Remove manual ' + esc(eventLabel(e)) + '">×</button></span>').join('') + '</div>' : '';
+      '<span class="dd-manualtag">' + esc(eventLabel(e)) + '<button type="button" data-act="delete-event" data-confirm="1" data-id="' + e.id + '" aria-label="Remove manual ' + esc(eventLabel(e)) + '">×</button></span>').join('') + '</div>' : '';
     const manualKinds = [['ft_made', 'FT made'], ['ft_miss', 'FT miss'], ['rebound', 'Rebound'], ['steal', 'Steal'], ['block', 'Block'], ['turnover', 'Turnover'], ['foul', 'Foul']];
     const canManual = !!p || (eventTeamId(cur) != null);
     const tags = manualKinds.map(([k, label]) =>
@@ -522,7 +470,7 @@
       '<div class="dd-sidesec"><div class="dd-sechead"><h3>Why it surfaced</h3><span>' + (cur.detector ? esc(cur.detector + (cur.detector_version ? ' v' + cur.detector_version : '')) : 'review queue') + '</span></div>' +
         '<ul class="dd-facts">' + factsHtml + '</ul><p class="dd-note">' + note + '</p>' + linked + '</div>' +
       '<div class="dd-sidesec"><div class="dd-sechead"><h3>Shot location</h3><span>' + (focus ? 'Outlined spot is this release' : 'No release point') + '</span></div>' +
-        '<div class="dd-court">' + courtSVG({ shots: state.stats ? state.stats.shots : [], focus: focus, label: focus ? 'Shot chart with this release outlined' : 'Shot chart of confirmed shots' }) + '</div>' +
+        '<div class="dd-court">' + courtSVG({ shots: state.stats ? state.stats.shots : [], focus: focus, standard: g.court_standard, homeTeamId: g.home_team_id, label: focus ? 'Shot chart with this release outlined' : 'Shot chart of confirmed shots' }) + '</div>' +
         '<p class="dd-courtcap">' + (focus ? 'Filled dots are makes, rings are misses. The outlined spot is where this call was projected.' : 'Confirmed shots so far. This call has no court spot.') + '</p></div>' +
       identity +
       '<div class="dd-sidesec"><div class="dd-sechead"><h3>Add by hand' + (p ? ' <span>for ' + esc(p.name) + '</span>' : '') + '</h3></div>' +
@@ -547,7 +495,7 @@
           '<div class="dd-emptybtns"><a class="dd-btn ink" href="#/g/' + g.id + '/stats">Open box score</a><a class="dd-btn line" href="#/g/' + g.id + '/setup">Setup</a>' +
             '<button type="button" class="dd-btn line" data-act="manual-toggle">' + icon('plus') + 'Add a call by hand</button><a class="dd-btn line" href="#/games">All games</a></div>' +
           anNote + '</section>' +
-        manualAddForm() + editPanel() + decidedList() +
+        manualAddForm() + editPanel() + decidedList() + manualList() +
       '</div>';
     }
     const p = playerInfo(cur.player_id);
@@ -563,8 +511,7 @@
     const clock = fmtTime(cur.start_s);
     let frame;
     if (g.video_path) {
-      frame = '<video class="dd-video" controls preload="metadata" playsinline src="/api/games/' + g.id + '/video" aria-label="Game footage near ' + clock + '"></video>' +
-        '<span class="dd-fchip">' + clock + '</span>';
+      frame = '<span class="dd-fchip">' + clock + '</span>';
     } else {
       frame = '<div class="dd-novideo">' + icon('film') + '<b>No video uploaded</b><span>Upload the game film on the Setup screen to review calls against the footage.</span><a href="#/g/' + g.id + '/setup">Open Setup</a></div>';
     }
@@ -575,7 +522,7 @@
           '<span class="dd-metascore" aria-label="Score: ' + esc(home ? home.name : 'Home') + ' ' + scoreHome + ', ' + esc(away ? away.name : 'Away') + ' ' + scoreAway + '">' + esc((home ? home.name : 'Home').slice(0, 3).toUpperCase()) + ' <b>' + scoreHome + '</b><i>–</i><b>' + scoreAway + '</b> ' + esc((away ? away.name : 'Away').slice(0, 3).toUpperCase()) + '</span></div>' +
         '<h1 class="dd-title">' + title + '</h1>' +
         '<p class="dd-sub">' + sub + '</p>' +
-        '<div class="dd-frame">' + frame + '</div>' +
+        '<div class="dd-frame"' + (g.video_path ? ' data-video-host' : '') + '>' + frame + '</div>' +
         '<div class="dd-callrow">' + ev.gauge +
           '<div class="dd-actions">' +
             '<button type="button" class="dd-btn line" data-act="decide" data-decision="reject">' + icon('x') + 'Scratch</button>' +
@@ -583,7 +530,7 @@
           '</div>' +
         '</div>' +
         queueRow(cur) +
-        decidedList() +
+        decidedList() + manualList() +
         '<p class="dd-keys"><kbd>C</kbd> confirm · <kbd>R</kbd> reject · <kbd>N</kbd>/<kbd>P</kbd> step · <kbd>Z</kbd> undo<button type="button" class="dd-textbtn dd-addcallbtn" data-act="manual-toggle">' + icon('plus') + 'Add a call by hand</button></p>' +
         manualAddForm() + editPanel() +
       '</div>' + ev.side +
@@ -648,7 +595,7 @@
           '<tbody>' + teamRow(g.home_team_id, 'home') + teamRow(g.away_team_id, 'away') + '</tbody></table></div></section>' +
         '<div class="dd-statsside">' +
           '<section class="dd-card" aria-label="Shot chart"><div class="dd-cardhead"><h2>Shot chart</h2><span>' + totalShots + ' spot' + (totalShots === 1 ? '' : 's') + '</span></div>' +
-            '<div class="dd-chart">' + courtSVG({ shots: st.shots, standard: g.court_standard, label: 'Shot chart: ' + homeName + ' versus ' + awayName }) + '</div>' +
+            '<div class="dd-chart">' + courtSVG({ shots: st.shots, standard: g.court_standard, homeTeamId: g.home_team_id, label: 'Shot chart: ' + homeName + ' versus ' + awayName }) + '</div>' +
             '<p class="dd-legend"><span><i class="dot home"></i>' + esc(homeName) + '</span><span><i class="dot away"></i>' + esc(awayName) + '</span><span><i class="ring"></i>Miss</span></p></section>' +
           '<section class="dd-card" aria-label="Team comparison"><div class="dd-cardhead"><h2>Team comparison</h2><span>' + esc(homeName) + ' vs ' + esc(awayName) + '</span></div>' +
             '<div class="dd-splits">' + spl + '</div>' +
@@ -911,6 +858,14 @@
   function paint() {
     const root = document.getElementById('app');
     if (!root) return;
+    const oldVideo = root.querySelector('video.dd-video');
+    if (oldVideo) state.videoEl = oldVideo;
+    const gidKey = state.gameId == null ? null : String(state.gameId);
+    if (state.videoEl && state.videoKey !== gidKey) {
+      try { state.videoEl.pause(); } catch (err) { /* ignore */ }
+      state.videoEl = null; state.videoKey = null; state.videoSeekKey = null;
+    }
+    if (state.videoEl && state.view !== 'review') { try { state.videoEl.pause(); } catch (err) { /* ignore */ } }
     let content;
     if (state.view === 'games') content = gamesView();
     else if (state.view === 'stats') content = statsView();
@@ -928,14 +883,32 @@
     }
     if (state.view === 'setup') { schedulePoll(); return; }
     if (state.view !== 'review') return;
-    const v = $('.dd-video');
-    const cur = currentPending();
-    if (v && cur) {
-      const t = Number(cur.start_s) || 0;
-      const seek = () => {
-        try { v.currentTime = Math.min(t + 0.01, Math.max(0, (isFinite(v.duration) ? v.duration : t + 1) - 0.05)); } catch (err) { /* ignore */ }
-      };
-      if (v.readyState >= 1) seek(); else v.addEventListener('loadedmetadata', seek, { once: true });
+    const g = currentGame();
+    const host = $('.dd-frame[data-video-host]');
+    if (host && g && g.video_path) {
+      const gidKey = String(g.id);
+      let v = state.videoEl;
+      if (!v || state.videoKey !== gidKey) {
+        v = document.createElement('video');
+        v.className = 'dd-video';
+        v.controls = true; v.preload = 'metadata'; v.playsInline = true;
+        v.setAttribute('aria-label', 'Game footage');
+        v.src = '/api/games/' + g.id + '/video';
+        state.videoEl = v; state.videoKey = gidKey; state.videoSeekKey = null;
+      }
+      if (v.parentNode !== host) host.insertBefore(v, host.firstChild);
+      const cur = currentPending();
+      if (cur) {
+        const key = gidKey + ':' + cur.id;
+        if (state.videoSeekKey !== key) {
+          state.videoSeekKey = key;
+          const t = Number(cur.start_s) || 0;
+          const seek = () => {
+            try { v.currentTime = Math.min(t + 0.01, Math.max(0, (isFinite(v.duration) ? v.duration : t + 1) - 0.05)); } catch (err) { /* ignore */ }
+          };
+          if (v.readyState >= 1) seek(); else v.addEventListener('loadedmetadata', seek, { once: true });
+        }
+      }
     }
     schedulePoll();
   }
@@ -1100,6 +1073,7 @@
 
   async function startAnalysis(restart) {
     if (!state.gameId) return;
+    if (restart && !window.confirm('Run the analysis again? Automatic calls, tracks and identity reads are cleared and regenerated. Manual calls, rosters and calibration are kept.')) return;
     try {
       state.analysis = await api('/games/' + state.gameId + (restart ? '/analysis/restart' : '/analysis'), { method: 'POST' });
       toast(restart ? 'Restarting analysis' : 'Analysis queued', 'ok');
@@ -1108,8 +1082,12 @@
     } catch (err) { toast(err.message || 'Could not start the analysis', 'bad'); }
   }
 
-  async function deleteEvent(id) {
+  async function deleteEvent(id, confirmFirst) {
     if (!id || state.busy) return;
+    if (confirmFirst) {
+      const e = (state.events || []).find((x) => x.id === id);
+      if (!window.confirm('Delete this manual call' + (e ? ' (' + eventLabel(e) + ')' : '') + '?')) return;
+    }
     state.busy = true;
     try {
       await api('/events/' + id, { method: 'DELETE' });
@@ -1277,15 +1255,9 @@
         const playerId = Number(fd.get('player_id'));
         const start = parseClock(fd.get('start_s'));
         if (!isFinite(start)) { toast('Enter the time as seconds or m:ss.', 'bad'); return; }
-        const defs = {
-          shot_2_made: ['shot', { made: true, points: 2 }], shot_2_miss: ['shot', { made: false, points: 2 }],
-          shot_3_made: ['shot', { made: true, points: 3 }], shot_3_miss: ['shot', { made: false, points: 3 }],
-          ft_made: ['free_throw', { made: true }], ft_miss: ['free_throw', { made: false }],
-          rebound: ['rebound', {}], assist: ['assist', {}], steal: ['steal', {}], block: ['block', {}], turnover: ['turnover', {}], foul: ['foul', {}],
-        };
-        const def = defs[sel];
+        const def = manualCallDef(sel);
         if (!def) return;
-        const created = await api('/games/' + state.gameId + '/events', { method: 'POST', body: JSON.stringify({ type: def[0], start_s: start, player_id: playerId, payload: def[1] }) });
+        const created = await api('/games/' + state.gameId + '/events', { method: 'POST', body: JSON.stringify({ type: def.type, start_s: start, player_id: playerId, payload: def.payload }) });
         state.manualOpen = false;
         toast('Added ' + eventLabel(created) + ' by hand', 'ok', { label: 'Undo', act: 'delete-event', id: created.id });
         await refreshGame();
@@ -1308,7 +1280,13 @@
     } else if (act === 'undo-event') {
       await undoEvent(Number(el.dataset.id));
     } else if (act === 'delete-event') {
-      await deleteEvent(Number(el.dataset.id));
+      await deleteEvent(Number(el.dataset.id), el.dataset.confirm === '1');
+    } else if (act === 'toggle-decided') {
+      state.showAllDecided = !state.showAllDecided;
+      await render();
+    } else if (act === 'toggle-manual') {
+      state.manualShow = !state.manualShow;
+      await render();
     } else if (act === 'edit-event') {
       state.editId = Number(el.dataset.id); state.manualOpen = false;
       await render();

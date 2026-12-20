@@ -641,3 +641,13 @@ body { font-family: 'Inter', system-ui, -apple-system, sans-serif; -webkit-font-
   .dd-manualtag button:hover { background: var(--red-soft); color: var(--red); }
 }
 @media (max-width: 640px) { .dd-calcornerlist { grid-template-columns: 1fr; } }
+
+/* safety batch: all-calls history, manual calls list, toggles */
+.dd-decidedhead { display: flex; align-items: baseline; justify-content: space-between; gap: 10px 12px; flex-wrap: wrap; margin-bottom: 2px; }
+.dd-decidedhead .dd-decidedlbl { margin-bottom: 0; }
+.dd-decidedtoggle { font-size: 11.5px; }
+.dd-decided.all .dd-decidedrows { max-height: 238px; overflow-y: auto; padding-right: 2px; }
+.dd-decidedrows { display: flex; flex-direction: column; min-width: 0; }
+.dd-manuallist { margin-top: 8px; }
+.dd-dangerline { color: var(--red); border-color: #e7c9c4; }
+@media (hover: hover) and (pointer: fine) { .dd-dangerline:hover { background: var(--red-soft); border-color: #e0b4ad; } }
