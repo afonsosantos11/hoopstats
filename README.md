@@ -61,7 +61,12 @@ analysis on **Setup**.
   (`GET /api/config`), queue cards, and the evidence panel on the right: facts,
   the shot chart with the call's release outlined, identity assignment through
   the track segment, and manual tags (FT made/miss, rebound, steal, block,
-  turnover, foul). Keys: `C` confirm, `R` reject, `N`/`P` step through the queue.
+  turnover, foul). Keys: `C` confirm, `R` reject, `N`/`P` step through the queue,
+  `Z` undo the last decision. Confirming or scratching shows a toast with
+  **Undo**, and a **Recently decided** list keeps the last few calls
+  reversible: undoing returns an automatic candidate to `pending` (it leaves
+  the stats and goes back to the queue). Manual events stay confirmed and
+  cannot be returned to pending.
 - **Stats** is the box score, team comparison and shot chart computed from
   confirmed events, with a note when pending calls are not counted yet.
 - **Setup** covers the analysis job (start, retry, restart, progress, error and
@@ -72,9 +77,9 @@ analysis on **Setup**.
 - **Games** lists games and manages teams and rosters.
 
 Not wired into the UI yet: drawing a manual four-point calibration on a video
-frame (auto calibration and saved presets are available), undoing a confirmed
-or rejected call, editing a confirmed event, and deleting games or teams.
-Those remain API-only for now.
+frame (auto calibration and saved presets are available), editing a confirmed
+event, undoing or deleting a manual event, and deleting games or teams. Those
+remain API-only or don't exist yet.
 
 `GET /api/games/{id}/video` streams the uploaded file with HTTP range support
 for the `<video>` element, and `GET /api/config` exposes the detection
@@ -158,7 +163,7 @@ tests/                              # pytest integration tests against SQLite + 
 
 1. **Core service** — data, review workflow, derived stats, HTTP API (done).
 2. **Processing pipeline** — video probe, automatic court calibration, player/ball tracking, jersey-number identity suggestions, shot/assist/rebound detectors, background worker (done).
-3. **Web UI** — first pass implemented: games and upload, setup (analysis, periods, calibration, identity), review with footage and confidence gauge, stats and shot chart. Next: manual four-point calibration on a video frame, call undo and confirmed-event editing, delete flows.
+3. **Web UI** — first pass implemented: games and upload, setup (analysis, periods, calibration, identity), review with footage, confidence gauge and undo, stats and shot chart. Next: manual four-point calibration on a video frame, editing confirmed/manual events, manual events outside the queue, delete flows.
 
 ## License
 

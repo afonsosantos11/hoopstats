@@ -106,6 +106,7 @@ def effective_event(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
         "payload": json.loads(row["payload_json"]),
         "related_event_id": row["related_event_id"],
         "period": period_at(game["periods"], row["start_s"]),
+        "decided_at": row["decided_at"],
     }
 
 
@@ -232,8 +233,10 @@ def update_event(conn: sqlite3.Connection, event_id: int, changes: dict) -> dict
     status_changed = "status" in changes
     if status_changed:
         status = changes["status"]
-        if status not in ("confirmed", "rejected"):
+        if status not in ("confirmed", "rejected", "pending"):
             raise Invalid(f"invalid status {status!r}")
+        if status == "pending" and row["source"] != "auto":
+            raise Invalid("only automatic candidates can return to pending")
     if status == "confirmed" and effective_player_id is None and effective_team_id is None:
         raise Invalid("assign a player or team before confirming")
 
@@ -243,10 +246,10 @@ def update_event(conn: sqlite3.Connection, event_id: int, changes: dict) -> dict
             UPDATE events
             SET status = ?, player_id = ?, team_id = ?, start_s = ?, end_s = ?,
                 payload_json = ?,
-                decided_at = CASE WHEN ? THEN datetime('now') ELSE decided_at END
+                decided_at = CASE WHEN ? THEN CASE WHEN ? = 'pending' THEN NULL ELSE datetime('now') END ELSE decided_at END
             WHERE id = ?
             """,
-            (status, player_id, team_id, start_s, end_s, json.dumps(payload), status_changed, event_id),
+            (status, player_id, team_id, start_s, end_s, json.dumps(payload), status_changed, status, event_id),
         )
     return get_event(conn, event_id)
 

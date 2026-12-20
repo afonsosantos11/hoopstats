@@ -56,6 +56,14 @@ def test_events_api_roundtrip(client, settings):
     assert done.status_code == 200 and done.json()["status"] == "confirmed" and done.json()["player_id"] == p["id"]
     assert client.get(f"/api/games/{gid}/review").json() == []
     assert client.patch(f"/api/events/{q[0]['id']}", json={"status": "rejected"}).json()["status"] == "rejected"
+    undone = client.patch(f"/api/events/{q[0]['id']}", json={"status": "pending"})
+    assert undone.status_code == 200
+    assert undone.json()["status"] == "pending" and undone.json()["decided_at"] is None
+    assert [e["id"] for e in client.get(f"/api/games/{gid}/review").json()] == [q[0]["id"]]
+    manual = client.post(
+        f"/api/games/{gid}/events", json={"type": "rebound", "start_s": 5, "player_id": p["id"], "payload": {}}
+    ).json()
+    assert client.patch(f"/api/events/{manual['id']}", json={"status": "pending"}).status_code == 422
     assert client.patch("/api/events/9999", json={"status": "rejected"}).status_code == 404
 
 

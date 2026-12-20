@@ -1,6 +1,6 @@
 import pytest
 
-from hoopstats import events, tracks
+from hoopstats import events, stats, tracks
 from hoopstats.errors import Invalid, NotFound
 from tests.helpers import make_candidate
 from tests.helpers import setup_game as _setup
@@ -18,12 +18,36 @@ def test_confirm_requires_player_or_team(conn):
     assert events.update_event(conn, e["id"], {"status": "rejected"})["status"] == "rejected"
     u = events.update_event(conn, e["id"], {"status": "confirmed", "player_id": p2["id"]})
     assert (u["status"], u["player_id"], u["team_id"]) == ("confirmed", p2["id"], p2["team_id"])
-    with pytest.raises(Invalid):
-        events.update_event(conn, e["id"], {"status": "pending"})
+    undone = events.update_event(conn, e["id"], {"status": "pending"})
+    assert undone["status"] == "pending" and undone["decided_at"] is None
+    assert [x["id"] for x in events.review_queue(conn, g["id"])] == [e["id"]]
     with pytest.raises(Invalid):
         events.update_event(conn, e["id"], {"status": "bogus"})
     with pytest.raises(NotFound):
         events.update_event(conn, 999, {"status": "rejected"})
+
+
+def test_undo_confirmed_auto_event_restores_stats_and_queue(conn):
+    g, p1, p2 = _setup(conn)
+    track = tracks.create_track(conn, g["id"], "player", 0, 600, team_id=p1["team_id"])
+    tracks.assign_segment_player(conn, track["segments"][0]["id"], p1["id"])
+    events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [make_candidate(track_id=track["id"], confidence=0.2, start_s=10, payload={"made": True, "points": 3})],
+        {"shot": 0.85},
+    )
+    e = events.review_queue(conn, g["id"])[0]
+    confirmed = events.update_event(conn, e["id"], {"status": "confirmed"})
+    assert confirmed["decided_at"] is not None
+    assert stats.game_stats(conn, g["id"])["teams"]["home"]["pts"] == 3
+    undone = events.update_event(conn, e["id"], {"status": "pending"})
+    assert undone["status"] == "pending" and undone["decided_at"] is None
+    assert stats.game_stats(conn, g["id"])["teams"]["home"]["pts"] == 0
+    assert [x["id"] for x in events.review_queue(conn, g["id"])] == [e["id"]]
+    manual = events.create_manual_event(conn, g["id"], "rebound", 5, {}, player_id=p1["id"])
+    with pytest.raises(Invalid):
+        events.update_event(conn, manual["id"], {"status": "pending"})
 
 
 def test_player_override_vs_segment(conn):

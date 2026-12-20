@@ -111,7 +111,7 @@
   const state = {
     teams: [], games: [], thresholds: {}, view: 'games', gameId: null,
     game: null, stats: null, queue: [], events: [], analysis: null,
-    tracks: [], reads: [], presets: [], selectedId: null,
+    tracks: [], reads: [], presets: [], selectedId: null, lastDecidedId: null,
     gamesFormOpen: false, busy: false,
   };
   let renderSeq = 0;
@@ -139,7 +139,7 @@
     return data;
   }
 
-  function toast(msg, kind) {
+  function toast(msg, kind, action) {
     const root = document.getElementById('toast-root');
     if (!root) return;
     const el = document.createElement('div');
@@ -147,10 +147,20 @@
     const span = document.createElement('span');
     span.textContent = msg;
     el.appendChild(span);
+    if (action) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'toast-act';
+      btn.dataset.act = action.act;
+      if (action.id != null) btn.dataset.id = String(action.id);
+      btn.textContent = action.label || 'Undo';
+      el.appendChild(btn);
+    }
     root.appendChild(el);
     while (root.children.length > 3) root.removeChild(root.firstChild);
-    setTimeout(() => el.classList.add('out'), 3000);
-    setTimeout(() => { if (el.parentNode) el.parentNode.removeChild(el); }, 3400);
+    const life = action ? 6000 : 3000;
+    setTimeout(() => el.classList.add('out'), life);
+    setTimeout(() => { if (el.parentNode) el.parentNode.removeChild(el); }, life + 400);
   }
 
   // ---------- lookups ----------
@@ -220,6 +230,30 @@
     return null;
   }
 
+  function decidedCalls() {
+    return (state.events || []).filter((e) => e.source === 'auto' && e.status !== 'pending')
+      .sort((a, b) => String(b.decided_at || '').localeCompare(String(a.decided_at || '')) || b.id - a.id);
+  }
+  function lastDecidedTarget() {
+    if (state.lastDecidedId != null) {
+      const e = (state.events || []).find((x) => x.id === state.lastDecidedId && x.status !== 'pending');
+      if (e) return e;
+    }
+    return decidedCalls()[0] || null;
+  }
+  function decidedList() {
+    const list = decidedCalls().slice(0, 4);
+    if (!list.length) return '';
+    return '<div class="dd-decided" aria-label="Recently decided"><span class="dd-decidedlbl">Recently decided</span>' +
+      list.map((e) => {
+        const p = playerInfo(e.player_id);
+        const who = p ? p.name : teamName(eventTeamId(e));
+        return '<span class="dd-decideditem"><span class="dd-decidedtxt">' + esc(eventLabel(e)) + ' · ' + esc(who) +
+          ' <em class="' + (e.status === 'confirmed' ? 'posted' : 'scratched') + '">' + (e.status === 'confirmed' ? 'Posted' : 'Scratched') + '</em></span>' +
+          '<button type="button" class="dd-btn line small" data-act="undo-event" data-id="' + e.id + '" aria-label="Undo ' + esc(eventLabel(e)) + ' by ' + esc(who) + '">Undo</button></span>';
+      }).join('') + '</div>';
+  }
+
   // ---------- data loading ----------
   async function loadShell() {
     const [teams, games, config] = await Promise.all([api('/teams'), api('/games'), api('/config')]);
@@ -234,7 +268,7 @@
       api('/games/' + id + '/analysis'), api('/games/' + id + '/tracks'), api('/games/' + id + '/jersey-reads'),
       api('/presets'),
     ]);
-    if (state.gameId !== id) state.selectedId = null;
+    if (state.gameId !== id) { state.selectedId = null; state.lastDecidedId = null; }
     state.gameId = id;
     state.game = game; state.stats = stats; state.queue = queue || []; state.events = events || [];
     state.analysis = analysis; state.tracks = tracks || []; state.reads = reads || []; state.presets = presets || [];
@@ -403,6 +437,7 @@
         '<section class="dd-empty"><span class="dd-emptyic" aria-hidden="true">' + icon('check') + '</span>' +
           '<h1>All caught up.</h1><p>Every pending call for ' + esc(g.title) + ' has been posted or scratched, and the box score already reflects each decision.</p>' +
           '<div class="dd-emptybtns"><a class="dd-btn ink" href="#/g/' + g.id + '/stats">Open box score</a><a class="dd-btn line" href="#/g/' + g.id + '/setup">Setup</a><a class="dd-btn line" href="#/games">All games</a></div></section>' +
+        decidedList() +
       '</div>';
     }
     const p = playerInfo(cur.player_id);
@@ -437,7 +472,8 @@
           '</div>' +
         '</div>' +
         queueRow(cur) +
-        '<p class="dd-keys"><kbd>C</kbd> confirm · <kbd>R</kbd> reject · <kbd>N</kbd>/<kbd>P</kbd> step · <kbd>Esc</kbd> clear selection</p>' +
+        decidedList() +
+        '<p class="dd-keys"><kbd>C</kbd> confirm · <kbd>R</kbd> reject · <kbd>N</kbd>/<kbd>P</kbd> step · <kbd>Z</kbd> undo</p>' +
       '</div>' + ev.side +
     '</div>';
   }
@@ -819,7 +855,8 @@
     const who = playerInfo(cur.player_id);
     try {
       await api('/events/' + cur.id, { method: 'PATCH', body: JSON.stringify({ status: decision === 'confirm' ? 'confirmed' : 'rejected' }) });
-      toast((decision === 'confirm' ? 'Posted ' : 'Scratched ') + eventLabel(cur) + (who ? ' — ' + who.name : ''), decision === 'confirm' ? 'ok' : 'bad');
+      state.lastDecidedId = cur.id;
+      toast((decision === 'confirm' ? 'Posted ' : 'Scratched ') + eventLabel(cur) + (who ? ' — ' + who.name : ''), decision === 'confirm' ? 'ok' : 'bad', { label: 'Undo', act: 'undo-event', id: cur.id });
       state.selectedId = null;
       await refreshGame();
       const next = state.queue[Math.min(idx, state.queue.length - 1)];
@@ -828,6 +865,21 @@
     } catch (err) {
       toast(err.message || 'Could not update the call', 'bad');
       if (/player or team/i.test(err.message || '')) { const sel = $('.dd-identity select'); if (sel) sel.focus(); }
+    } finally { state.busy = false; }
+  }
+
+  async function undoEvent(id) {
+    if (!id || state.busy) return;
+    state.busy = true;
+    try {
+      const ev = await api('/events/' + id, { method: 'PATCH', body: JSON.stringify({ status: 'pending' }) });
+      if (state.lastDecidedId === ev.id) state.lastDecidedId = null;
+      state.selectedId = ev.id;
+      toast('Restored ' + eventLabel(ev) + ' to the queue');
+      await refreshGame();
+      await render();
+    } catch (err) {
+      toast(err.message || 'Could not undo the decision', 'bad');
     } finally { state.busy = false; }
   }
 
@@ -972,6 +1024,8 @@
       await render();
     } else if (act === 'decide') {
       await decide(el.dataset.decision);
+    } else if (act === 'undo-event') {
+      await undoEvent(Number(el.dataset.id));
     } else if (act === 'manual') {
       await addManual(el.dataset.kind);
     } else if (act === 'new-game-toggle') {
@@ -1015,8 +1069,15 @@
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const tag = (e.target && e.target.tagName) || '';
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable)) return;
-    if (state.view !== 'review' || !state.queue.length) return;
+    if (state.view !== 'review' || !state.gameId) return;
     const key = e.key;
+    if (key === 'z' || key === 'Z') {
+      e.preventDefault();
+      const target = lastDecidedTarget();
+      if (target) undoEvent(target.id);
+      return;
+    }
+    if (!state.queue.length) return;
     if (key === 'c' || key === 'C') { e.preventDefault(); decide('confirm'); }
     else if (key === 'r' || key === 'R') { e.preventDefault(); decide('reject'); }
     else if (key === 'n' || key === 'N' || key === 'p' || key === 'P') {
