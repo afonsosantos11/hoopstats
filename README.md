@@ -179,6 +179,7 @@ uv sync
 uv run pre-commit install        # format/lint/sanity checks on every commit
 uv run pre-commit run --all-files
 uv run pytest -q
+uv run mypy src/hoopstats          # Python type check (config in pyproject.toml)
 node --test tests/js/*.test.mjs  # frontend unit tests for src/hoopstats/web/lib.js
 bash tests/e2e/run.sh            # browser e2e suite (needs CHROME_BIN and ffmpeg)
 ```
@@ -190,13 +191,24 @@ layout.
 
 ### CI, SonarQube and branch protection
 
-`.github/workflows/ci.yml` runs four jobs: `check` (pre-commit + pytest),
+`.github/workflows/ci.yml` runs four jobs: `check` (pre-commit + mypy + pytest),
 `frontend` (JS syntax checks + Node unit tests), `e2e` (Chrome for Testing via
 `browser-actions/setup-chrome`, cached in the runner tool cache by version, +
 the browser suite) and `sonar`. Static `ffmpeg`/`ffprobe` come from the local
 `.github/actions/setup-ffmpeg` composite action (BtbN build, cached with
 `actions/cache`) instead of `apt-get`, which was slow and a third-party action
 whose download was flaky on the 26.04 runners.
+
+- **Actions and dependencies stay current.** Every third-party `uses:` in the
+  workflow and the local composite action is pinned to a full 40-character
+  commit SHA with a trailing `# vX.Y.Z` comment (not a mutable tag), so a
+  compromised or retagged release cannot change what CI runs. Dependabot
+  (`.github/dependabot.yml`) opens weekly grouped pull requests for `uv`
+  dependencies and GitHub Actions, keeping the versions and SHA pins fresh.
+- **Python type checking.** The `check` job runs `uv run mypy src/hoopstats`.
+  The mypy settings in `pyproject.toml` are pragmatic rather than strict: missing
+  stubs for optional/third-party packages such as `cv2`, `torch` and
+  `ultralytics` are ignored, while obvious type errors in the app code fail CI.
 
 - **SonarQube Cloud, secretless** (`SonarSource/sonarqube-auth-action@v1.2` +
   `SonarSource/sonarqube-scan-action@v9.0.0`): the job exchanges the GitHub

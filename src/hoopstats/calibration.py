@@ -174,6 +174,7 @@ def set_game_calibration(
         }
         camera_preset_id = preset_id
     else:
+        assert points is not None
         clean = _clean_points(points)
         calibration = {
             "source": "manual",

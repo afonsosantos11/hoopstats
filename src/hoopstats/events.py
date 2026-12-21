@@ -2,7 +2,7 @@ import json
 import math
 import sqlite3
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
@@ -65,7 +65,7 @@ def _check_span(start_s: float, end_s: float | None) -> None:
 def validate_payload(type: str, payload: dict) -> dict:
     if type not in EVENT_TYPES:
         raise Invalid(f"unknown event type {type!r}")
-    model = {
+    model: Any = {
         "shot": _ShotPayload,
         "free_throw": _FreeThrowPayload,
     }.get(type, _EmptyPayload)
@@ -174,6 +174,7 @@ def create_manual_event(
             """,
             (game_id, type, player_id, team_id, start_s, end_s, json.dumps(validated)),
         )
+    assert cur.lastrowid is not None
     return get_event(conn, cur.lastrowid)
 
 
@@ -402,6 +403,7 @@ def replace_pending_auto_events(
                     candidate.related_event_id,
                 ),
             )
+            assert cur.lastrowid is not None
             new_id = cur.lastrowid
             ids.append(new_id)
             inserted.append((new_id, candidate.type, candidate.track_id, candidate.start_s))
