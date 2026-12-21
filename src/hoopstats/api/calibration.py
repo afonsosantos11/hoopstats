@@ -21,6 +21,10 @@ class PresetIn(BaseModel):
     points: list[CalibPointIn]
 
 
+class PresetPatch(BaseModel):
+    name: str
+
+
 class CalibrationIn(BaseModel):
     points: list[CalibPointIn] | None = None
     preset_id: int | None = None
@@ -36,6 +40,16 @@ def create_preset(body: PresetIn, conn=Depends(get_conn)):
 @router.get("/presets")
 def list_presets(conn=Depends(get_conn)):
     return calibration.list_presets(conn)
+
+
+@router.patch("/presets/{preset_id}")
+def update_preset(preset_id: int, body: PresetPatch, conn=Depends(get_conn)):
+    return calibration.update_preset(conn, preset_id, body.name)
+
+
+@router.delete("/presets/{preset_id}", status_code=204)
+def delete_preset(preset_id: int, conn=Depends(get_conn)):
+    calibration.delete_preset(conn, preset_id)
 
 
 @router.put("/games/{game_id}/calibration")
