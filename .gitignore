@@ -7,3 +7,5 @@ lcov.info
 .scannerwork/
 data/
 *.pt
+node_modules/
+*.js.map

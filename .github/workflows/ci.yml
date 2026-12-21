@@ -29,6 +29,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - run: npm ci
+      - run: npm run build
+      - name: Check committed web bundles are up to date
+        run: git diff --exit-code -- src/hoopstats/web/lib.js src/hoopstats/web/app.js
       - run: node --check src/hoopstats/web/lib.js
       - run: node --check src/hoopstats/web/app.js
       - run: node --test tests/js/*.test.mjs
@@ -83,10 +87,12 @@ jobs:
           node-version: 22
       - run: uv sync --locked --no-build
       - uses: ./.github/actions/setup-ffmpeg
+      - name: Build TypeScript sources (with source maps for coverage)
+        run: npm ci && npm run build -- --sourceMap
       - name: Python tests with coverage
         run: uv run pytest -q --cov=hoopstats --cov-report=xml:coverage.xml
       - name: Frontend tests with coverage
-        run: node --test --experimental-test-coverage --test-reporter=lcov --test-reporter-destination=lcov.info tests/js/*.test.mjs
+        run: node --enable-source-maps --test --experimental-test-coverage --test-reporter=lcov --test-reporter-destination=lcov.info tests/js/*.test.mjs
       - name: Cache SonarQube packages
         uses: actions/cache@v6.1.0
         with:

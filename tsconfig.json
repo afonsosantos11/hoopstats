@@ -1,0 +1,18 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "none",
+    "lib": ["ES2020", "DOM"],
+    "types": [],
+    "rootDir": "src/hoopstats/web/ts",
+    "outDir": "src/hoopstats/web",
+    "strict": true,
+    "alwaysStrict": false,
+    "useUnknownInCatchVariables": false,
+    "newLine": "lf",
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true
+  },
+  "include": ["src/hoopstats/web/ts/**/*.ts"],
+  "exclude": ["node_modules"]
+}
