@@ -201,17 +201,21 @@ whose download was flaky on the 26.04 runners.
 
 - **Actions and dependencies stay current.** Every third-party `uses:` in the
   workflow and the local composite action is pinned to a full 40-character
-  commit SHA with a trailing `# vX.Y.Z` comment (not a mutable tag), so a
-  compromised or retagged release cannot change what CI runs. Dependabot
-  (`.github/dependabot.yml`) opens weekly grouped pull requests for `uv`
-  dependencies and GitHub Actions, keeping the versions and SHA pins fresh.
-- **Python type checking.** The `check` job runs `uv run mypy src/hoopstats`.
+  commit SHA with a trailing version comment such as `# v7.0.1` (the Sonar
+  auth action's `v1.2` branch and `v1.2.0` tag point at the same commit, noted
+  as `# v1.2`), so a compromised or retagged release cannot change what CI
+  runs. Dependabot (`.github/dependabot.yml`) opens weekly grouped pull
+  requests for `uv` dependencies and GitHub Actions, keeping the versions and
+  SHA pins fresh.
+- **Python type checking.** The `check` job runs
+  `uv run --locked --no-build mypy src/hoopstats` (locked dependencies, no
+  source builds).
   The mypy settings in `pyproject.toml` are pragmatic rather than strict: missing
   stubs for optional/third-party packages such as `cv2`, `torch` and
   `ultralytics` are ignored, while obvious type errors in the app code fail CI.
 
-- **SonarQube Cloud, secretless** (`SonarSource/sonarqube-auth-action@v1.2` +
-  `SonarSource/sonarqube-scan-action@v9.0.0`): the job exchanges the GitHub
+- **SonarQube Cloud, secretless** (SonarQube auth + scan actions, both
+  SHA-pinned): the job exchanges the GitHub
   OIDC token (`id-token: write`) for a short-lived project-scoped Sonar token,
   so no `SONAR_TOKEN` secret is stored. It runs Python coverage
   (`coverage.xml`), JS coverage (`lcov.info` from the Node test reporter),

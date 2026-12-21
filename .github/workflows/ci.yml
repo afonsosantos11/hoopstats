@@ -20,7 +20,7 @@ jobs:
       - run: uv sync --locked
       - uses: ./.github/actions/setup-ffmpeg
       - run: uv run pre-commit run --all-files --show-diff-on-failure
-      - run: uv run mypy src/hoopstats
+      - run: uv run --locked --no-build mypy src/hoopstats
       - run: uv run pytest -q
 
   frontend:

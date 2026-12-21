@@ -2,7 +2,7 @@ import json
 import math
 import sqlite3
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
@@ -65,7 +65,7 @@ def _check_span(start_s: float, end_s: float | None) -> None:
 def validate_payload(type: str, payload: dict) -> dict:
     if type not in EVENT_TYPES:
         raise Invalid(f"unknown event type {type!r}")
-    model: Any = {
+    model: type[BaseModel] = {
         "shot": _ShotPayload,
         "free_throw": _FreeThrowPayload,
     }.get(type, _EmptyPayload)
