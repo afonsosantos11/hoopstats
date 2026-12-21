@@ -72,7 +72,9 @@ is found; otherwise the same torch silently falls back to CPU.
 
 Open <http://127.0.0.1:8000/> for the web UI and <http://127.0.0.1:8000/docs> for the interactive API docs. Data (SQLite database and uploaded videos) goes to `data/` by default; set `HOOPSTATS_DATA_DIR` to change it.
 
-The API covers teams and rosters, games and video upload, period markers, calibration presets, tracks and segments, manual and automatic events, the review queue, derived stats (`GET /api/games/{id}/stats`), and background analysis.
+The API covers teams and rosters, games and video upload, period markers, calibration presets, tracks and segments, manual and automatic events, the review queue, derived stats (`GET /api/games/{id}/stats`), game exports and background analysis.
+
+Game exports: `GET /api/games/{id}/export.csv` downloads the player box score plus one Total row per team (confirmed events only, percentages as whole numbers, 0 when there are no attempts, minutes as `m:ss`); `GET /api/games/{id}/export.json` downloads the game, team rosters, `stats`, all effective events and periods. Both send an attachment filename slugged from the game title and return 404 for an unknown game.
 
 ## Web UI
 
@@ -105,7 +107,8 @@ analysis on **Setup**.
   re-renders, so its position survives; it only seeks when the selected call
   changes and pauses when you leave Review.
 - **Stats** is the box score, team comparison and shot chart computed from
-  confirmed events, with a note when pending calls are not counted yet.
+  confirmed events, with a note when pending calls are not counted yet, and
+  **Download CSV** / **Download JSON** buttons for the game exports.
 - **Setup** covers the analysis job (start, retry, restart with a confirmation
   prompt before clearing automatic results, progress, error and stored
   capabilities), game title, video upload (with a progress bar and percentage
