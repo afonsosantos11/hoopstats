@@ -108,22 +108,29 @@ analysis on **Setup**.
   confirmed events, with a note when pending calls are not counted yet.
 - **Setup** covers the analysis job (start, retry, restart with a confirmation
   prompt before clearing automatic results, progress, error and stored
-  capabilities), game title, video upload, court standard, periods,
-  calibration (current source/quality, saved presets, saving the current
-  calibration as a preset, and **manual four-point calibration**: capture a
-  frame from the video, click the four court corners in order and save) and
-  identity (per-segment player assignment with jersey reads as context).
+  capabilities), game title, video upload (with a progress bar and percentage
+  while a file uploads), court standard, periods, calibration (current
+  source/quality, saved presets with Apply plus inline Rename and Delete,
+  saving the current calibration as a preset, and **manual four-point
+  calibration**: capture a frame from the video, click the four court corners
+  in order and save) and identity (per-segment player assignment with jersey
+  reads as context). Deleting a preset leaves games that already applied it
+  calibrated (their stored court points are kept; only the preset link is
+  cleared).
 - **Games** lists games with their analysis state and pending count, creates
-  games, manages teams and rosters, and deletes games, teams and players
-  (with a confirm prompt).
+  games, manages teams and rosters (rename a team, add/edit/delete players,
+  delete teams), and deletes games (with a confirm prompt).
 
 API additions for the UI: `GET /api/config`, `GET /api/games/{id}/video` (range
 capable), `DELETE /api/games/{id}` (also removes the game's files),
+`PATCH /api/teams/{id}` (rename; 409 on duplicate name),
 `DELETE /api/teams/{id}` (409 while a game uses the team),
-`DELETE /api/players/{id}` and `DELETE /api/events/{id}` (manual events only).
+`DELETE /api/players/{id}`, `PATCH /api/presets/{id}` (rename; 409 on
+duplicate name), `DELETE /api/presets/{id}` (204; applied games keep their
+stored calibration and lose only the preset link) and `DELETE /api/events/{id}`
+(manual events only).
 
-Not wired into the UI yet: editing or deleting saved camera presets, and more
-than four calibration points.
+Not wired into the UI yet: more than four calibration points.
 
 `GET /api/games/{id}/video` streams the uploaded file with HTTP range support
 for the `<video>` element, and `GET /api/config` exposes the detection
@@ -263,7 +270,7 @@ tests/                              # pytest integration tests against SQLite + 
 
 1. **Core service** — data, review workflow, derived stats, HTTP API (done).
 2. **Processing pipeline** — video probe, automatic court calibration, player/ball tracking, jersey-number identity suggestions, shot/assist/rebound detectors, background worker (done).
-3. **Web UI** — implemented: games and upload, setup (analysis, periods, calibration incl. manual four-point picking, identity), review with footage, confidence gauge, undo, edit, manual calls, stats and shot chart, delete flows. Next: editing manual events, managing saved presets.
+3. **Web UI** — implemented: games and upload (with progress), setup (analysis, periods, calibration incl. manual four-point picking and preset apply/rename/delete, identity), roster management (team rename, player add/edit/delete), review with footage, confidence gauge, undo, edit, manual calls, stats and shot chart, delete flows.
 
 ## License
 

@@ -41,6 +41,18 @@ def create_team(conn: sqlite3.Connection, name: str) -> dict:
     return {"id": cur.lastrowid, "name": name, "players": []}
 
 
+def update_team(conn: sqlite3.Connection, team_id: int, name: str) -> dict:
+    if conn.execute("SELECT 1 FROM teams WHERE id = ?", (team_id,)).fetchone() is None:
+        raise NotFound(f"team {team_id} not found")
+    name = _clean_name(name)
+    try:
+        with conn:
+            conn.execute("UPDATE teams SET name = ? WHERE id = ?", (name, team_id))
+    except sqlite3.IntegrityError as exc:
+        raise Conflict(f"team {name!r} already exists") from exc
+    return get_team(conn, team_id)
+
+
 def get_team(conn: sqlite3.Connection, team_id: int) -> dict:
     row = conn.execute("SELECT id, name FROM teams WHERE id = ?", (team_id,)).fetchone()
     if row is None:
