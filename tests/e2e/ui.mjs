@@ -50,6 +50,17 @@ async function shot(name) { const r = await send('Page.captureScreenshot', { for
 let fails = 0;
 function check(cond, label, extra) { if (!cond) { fails++; console.log('  FAIL', label, extra !== undefined ? JSON.stringify(extra) : ''); } else console.log('  ok  ', label); }
 const apiGet = async (p) => (await fetch(BASE + '/api' + p)).json();
+async function waitFor(expr, timeout = 15000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeout) {
+    try { if (await ev(`return Boolean(await (async () => (${expr}))());`)) return true; } catch (err) { /* page may be re-rendering */ }
+    await sleep(100);
+  }
+  return false;
+}
+async function waitQueue(n, timeout = 15000) {
+  return waitFor(`(async () => (await (await fetch('/api/games/1/review')).json()).length === ${n} && document.querySelectorAll('.dd-qcard').length === ${n})()`, timeout);
+}
 async function change(sel, value) {
   await ev(`const el = document.querySelector(${JSON.stringify(sel)}); el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event('change', { bubbles: true })); return true;`);
   await sleep(800);
@@ -195,13 +206,13 @@ check(asg && s.player === 3 && /Dee Santos/.test(s.h1) && !s.hasSelect, 'Assigni
 
 // keyboard confirm
 await ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true })); return true;`);
-await sleep(900);
+await waitQueue(5);
 s = await ev(`return { badge: document.querySelector('.dd-snavbadge') && document.querySelector('.dd-snavbadge').textContent, queue: document.querySelectorAll('.dd-qcard').length, h1: document.querySelector('h1') && document.querySelector('h1').textContent, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | '), undoBtn: !!document.querySelector('.toast .toast-act[data-act="undo-event"]') };`);
 check(s.queue === 5 && s.badge === '5' && /Posted 2PT missed/.test(s.toast || '') && s.undoBtn, 'Key C confirms the call: 5 pending, toast with Undo', s);
 
 // undo from the toast
 await ev(`const b = [...document.querySelectorAll('.toast .toast-act[data-act="undo-event"]')].pop(); b.click(); return true;`);
-await sleep(900);
+await waitQueue(6);
 s = await ev(`const q = await (await fetch('/api/games/1/review')).json(); return { queue: document.querySelectorAll('.dd-qcard').length, badge: document.querySelector('.dd-snavbadge') && document.querySelector('.dd-snavbadge').textContent, api: q.length, isPending: q.some(e => e.id === 15), h1: document.querySelector('h1').textContent, fill: document.querySelector('.dd-gaugefill') && document.querySelector('.dd-gaugefill').style.width, decided: document.querySelectorAll('.dd-decideditem').length };`);
 check(s.queue === 6 && s.badge === '6' && s.api === 6 && s.isPending && /2PT missed/.test(s.h1) && s.fill === '72%' && s.decided === 0, 'Toast Undo restores the confirmed call to pending and reselects it', s);
 const stAfterUndo = await apiGet('/games/1/stats');
@@ -209,30 +220,30 @@ check(stAfterUndo.teams.home.pts + stAfterUndo.teams.away.pts === 11, "Undo remo
 
 // confirm again, then reject via button, then undo with Z
 await ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true })); return true;`);
-await sleep(900);
+await waitQueue(5);
 await ev(`const b = document.querySelector('[data-act="decide"][data-decision="reject"]'); b.click(); return true;`);
-await sleep(900);
+await waitQueue(4);
 let apiQueue = await apiGet('/games/1/review');
 const q4 = await ev(`return document.querySelectorAll('.dd-qcard').length`);
 check(apiQueue.length === 4 && q4 === 4, 'Scratch rejects next call: 4 pending in API and DOM', { api: apiQueue.map(e => e.id), dom: q4 });
 const decidedBefore = await ev(`return [...document.querySelectorAll('.dd-decideditem')].map(x => x.textContent)`);
 check(decidedBefore.length === 2 && /Posted/.test(decidedBefore.join(' ')) && /Scratched/.test(decidedBefore.join(' ')), 'Recently decided lists the posted and scratched calls with Undo', decidedBefore);
 await ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', bubbles: true })); return true;`);
-await sleep(900);
+await waitQueue(5);
 s = await ev(`const q = await (await fetch('/api/games/1/review')).json(); return { queue: document.querySelectorAll('.dd-qcard').length, badge: document.querySelector('.dd-snavbadge') && document.querySelector('.dd-snavbadge').textContent, isPending: q.some(e => e.id === 18), h1: document.querySelector('h1').textContent, decided: [...document.querySelectorAll('.dd-decideditem')].map(x => x.textContent) };`);
 check(s.queue === 5 && s.badge === '5' && s.isPending && /Assist/.test(s.h1) && s.decided.length === 1 && /2PT missed/.test(s.decided[0]), 'Key Z undoes the scratched call; it returns to pending and is selected', s);
 await shot('review-decided');
 
 // undo the older confirmed call from the Recently decided list
 await ev(`document.querySelector('.dd-decided [data-act="undo-event"]').click(); return true;`);
-await sleep(900);
+await waitQueue(6);
 s = await ev(`const q = await (await fetch('/api/games/1/review')).json(); return { queue: document.querySelectorAll('.dd-qcard').length, h1: document.querySelector('h1').textContent, isPending: q.some(e => e.id === 15) };`);
 check(s.queue === 6 && s.isPending && /2PT missed/.test(s.h1), 'Recently decided Undo restores an older decision', s);
 // confirm 15 again and scratch the assist to get back to 4 pending
 await ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true })); return true;`);
-await sleep(900);
+await waitQueue(5);
 await ev(`const b = document.querySelector('[data-act="decide"][data-decision="reject"]'); b.click(); return true;`);
-await sleep(900);
+await waitQueue(4);
 apiQueue = await apiGet('/games/1/review');
 check(apiQueue.length === 4, 'Back to 4 pending for the remaining checks', apiQueue.map(e => e.id));
 
@@ -240,7 +251,8 @@ check(apiQueue.length === 4, 'Back to 4 pending for the remaining checks', apiQu
 let st = await apiGet('/games/1/stats');
 const beforeHome = st.teams.home.pts + st.teams.away.pts;
 await ev(`const cur = document.querySelector('.dd-tag[data-kind="ft_made"]'); if (cur && !cur.disabled) cur.click(); return true;`);
-await sleep(900);
+await waitFor(`(async () => { const s = await (await fetch('/api/games/1/stats')).json(); return s.teams.home.pts + s.teams.away.pts === ${beforeHome + 1}; })()`);
+await sleep(200);
 const st2 = await apiGet('/games/1/stats');
 const afterT = st2.teams.home.pts + st2.teams.away.pts;
 check(afterT === beforeHome + 1, 'Manual "FT made" adds a confirmed point', { beforeHome, afterT });
@@ -541,7 +553,8 @@ s = await ev(`const dl = document.querySelector('.dd-decided[aria-label="Decided
 check(s.logged.length === 1 && /Free throw made/.test(s.logged[0]) && s.editBtns === 2 && s.undoBtns === 2 && s.decided === 2 && s.addBtn, 'Selected call lists its manual tag with remove button; decided calls have Edit + Undo', s);
 const ptsBeforeDel = await ev(`return (await (await fetch('/api/games/1/stats')).json()).teams.home.pts`);
 await ev(`document.querySelector('.dd-manualtag button[data-act="delete-event"]').click(); return true;`);
-await sleep(900);
+await waitFor(`document.querySelectorAll('.dd-manualtag').length === 0 && (async () => { const s = await (await fetch('/api/games/1/stats')).json(); return s.teams.home.pts === ${ptsBeforeDel - 1}; })()`);
+await sleep(150);
 const ptsAfterDel = await ev(`return (await (await fetch('/api/games/1/stats')).json()).teams.home.pts`);
 s = await ev(`return { logged: document.querySelectorAll('.dd-manualtag').length, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };`);
 check(ptsAfterDel === ptsBeforeDel - 1 && s.logged === 0 && /Manual event removed/.test(s.toast), 'Removing a manual tag updates stats', { ptsBeforeDel, ptsAfterDel, toast: s.toast });
@@ -553,13 +566,15 @@ await sleep(400);
 s = await ev(`return { form: !!document.querySelector('form[data-form="add-call"]'), options: document.querySelectorAll('form[data-form="add-call"] select[name="kind"] option').length };`);
 check(s.form && s.options === 12, 'Add a call by hand opens a form with 12 call types', s);
 await ev(`const f = document.querySelector('form[data-form="add-call"]'); f.querySelector('[name="kind"]').value = 'steal'; f.querySelector('[name="player_id"]').value = '1'; f.querySelector('[name="start_s"]').value = '0:12'; f.querySelector('button[type="submit"]').click(); return true;`);
-await sleep(900);
+await waitFor(`!document.querySelector('form[data-form="add-call"]') && (async () => { const evs = await (await fetch('/api/games/1/events')).json(); return evs.some(e => e.source === 'manual' && e.type === 'steal' && e.start_s === 12); })()`);
+await sleep(150);
 let evs = await apiGet('/games/1/events');
 const added = evs.filter(e => e.source === 'manual');
 s = await ev(`return { form: !!document.querySelector('form[data-form="add-call"]'), undo: !!document.querySelector('.toast .toast-act[data-act="delete-event"]') };`);
 check(added.length === manualCountBefore + 1 && added.some(e => e.type === 'steal' && e.start_s === 12 && e.player_id === 1 && e.status === 'confirmed') && !s.form && s.undo, 'Manual call added outside the queue, toast offers Undo', { n: added.length, undo: s.undo });
 await ev(`const b = [...document.querySelectorAll('.toast .toast-act[data-act="delete-event"]')].pop(); b.click(); return true;`);
-await sleep(900);
+await waitFor(`!document.querySelector('.toast .toast-act[data-act="delete-event"]')`);
+await sleep(200);
 evs = await apiGet('/games/1/events');
 check(evs.filter(e => e.source === 'manual').length === manualCountBefore, 'Toast Undo deletes the manual call');
 
@@ -569,7 +584,8 @@ await sleep(500);
 s = await ev(`const f = document.querySelector('form[data-form="edit-event"]'); return { id: f && f.dataset.id, fields: f ? f.querySelectorAll('select, input').length : 0, made: f && f.querySelector('[name="made"]').value };`);
 check(s.id === '15' && s.made === 'false' && s.fields >= 5, 'Edit panel opens for the decided 2PT call with its fields', s);
 await ev(`const f = document.querySelector('form[data-form="edit-event"]'); f.querySelector('[name="made"]').value = 'true'; f.querySelector('button[type="submit"]').click(); return true;`);
-await sleep(900);
+await waitFor(`!document.querySelector('.dd-edit') && [...document.querySelectorAll('.toast')].some(t => /Call updated/.test(t.textContent))`);
+await sleep(100);
 const e15 = (await apiGet('/games/1/events')).find(e => e.id === 15);
 const stEdit = await apiGet('/games/1/stats');
 s = await ev(`return { panel: !!document.querySelector('.dd-edit'), t: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };`);
@@ -599,7 +615,8 @@ for (const [fx, fy] of fracs) {
 s = await ev(`return { pts: document.querySelectorAll('.dd-calpt').length, saveDisabled: document.querySelector('[data-act="cal-save"]').disabled, hint: document.querySelector('.dd-calhint').textContent };`);
 check(s.pts === 4 && !s.saveDisabled && /All four corners placed/.test(s.hint), 'Four corner clicks are recorded and Save is enabled', s);
 await ev(`document.querySelector('[data-act="cal-save"]').click(); return true;`);
-await sleep(1000);
+await waitFor(`!document.querySelector('.dd-caleditor')`);
+await sleep(150);
 const gcal = await apiGet('/games/1');
 s = await ev(`return { editor: !!document.querySelector('.dd-caleditor'), calPill: [...document.querySelectorAll('.dd-pill')].map(p => p.textContent) };`);
 check(gcal.calibration.source === 'manual' && gcal.calibration.points.length === 4 && gcal.calibration.points[0].x === 0 && gcal.calibration.points[0].y === 0 && gcal.calibration.points[2].x === 28 && gcal.calibration.points[2].y === 15 && gcal.calibration.points[0].u > 150 && gcal.calibration.points[0].u < 240 && !s.editor && s.calPill.includes('Manual corners'), 'Manual calibration saved with pixel clicks mapped to court corners', { cal: gcal.calibration.points[0], pills: s.calPill });
@@ -645,15 +662,15 @@ await go(BASE + '/#/g/1/review');
 // post-decision selection under an active filter stays inside the filtered list
 await change('[data-change="filter-group"]', 'shots');
 await ev(`document.querySelector('.dd-qcard[data-id="14"]').click(); return true;`);
-await sleep(700);
+await waitFor(`document.querySelector('.dd-qcard.on') && document.querySelector('.dd-qcard.on').dataset.id === '14'`);
 s = await ev(`return { h1: document.querySelector('h1').textContent, meta: document.querySelector('.dd-meta').textContent, on: document.querySelector('.dd-qcard.on') && document.querySelector('.dd-qcard.on').dataset.id };`);
 check(/3PT missed/.test(s.h1) && /Call 2 of 2/.test(s.meta) && s.on === '14', 'Filtered shots list selects call 2 of 2 (event 14)', s);
 await ev(`document.getElementById('toast-root').innerHTML = ''; document.querySelector('[data-act="decide"][data-decision="confirm"]').click(); return true;`);
-await sleep(1100);
+await waitFor(`document.querySelectorAll('.dd-qcard').length === 1 && document.querySelectorAll('.dd-snavbadge').length === 1 && document.querySelector('.dd-snavbadge').textContent === '3'`);
 s = await ev(`return { h1: document.querySelector('h1') && document.querySelector('h1').textContent, meta: document.querySelector('.dd-meta') && document.querySelector('.dd-meta').textContent, q: document.querySelectorAll('.dd-qcard').length, on: document.querySelector('.dd-qcard.on') && document.querySelector('.dd-qcard.on').dataset.id, badge: document.querySelector('.dd-snavbadge') && document.querySelector('.dd-snavbadge').textContent, group: document.querySelector('[data-change="filter-group"]') && document.querySelector('[data-change="filter-group"]').value, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };`);
 check(s.q === 1 && s.on === '13' && /3PT made/.test(s.h1 || '') && /Call 1 of 1/.test(s.meta || '') && s.badge === '3' && s.group === 'shots' && /Posted 3PT missed/.test(s.toast || ''), 'Post-decision selection stays within the active filter (picks 13, not unfiltered 16)', s);
 await ev(`const b = [...document.querySelectorAll('.toast .toast-act[data-act="undo-event"]')].pop(); b.click(); return true;`);
-await sleep(1100);
+await waitFor(`document.querySelectorAll('.dd-qcard').length === 2 && document.querySelectorAll('.dd-snavbadge').length === 1 && document.querySelector('.dd-snavbadge').textContent === '4'`);
 const restored14 = (await apiGet('/games/1/review')).some(e => e.id === 14);
 s = await ev(`return { badge: document.querySelector('.dd-snavbadge') && document.querySelector('.dd-snavbadge').textContent, q: document.querySelectorAll('.dd-qcard').length };`);
 check(restored14 && s.badge === '4' && s.q === 2, 'Undo restores event 14 to pending under the active filter', { restored14, ...s });
