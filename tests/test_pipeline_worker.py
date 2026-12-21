@@ -1,4 +1,5 @@
 import math
+import pickle
 import time
 
 import cv2
@@ -69,8 +70,8 @@ class E2EDetector:
     so the shot is a 3 (distance to the right hoop 26.425, 7.5 is 17.49 m > 6.75 m).
     """
 
-    def __init__(self):
-        self.i = 0
+    def __init__(self, start=0):
+        self.i = start
 
     def detect(self, frame):
         t = self.i / FPS
@@ -138,6 +139,98 @@ def test_run_analysis_end_to_end(conn, settings):
 
     # nothing is queued twice
     assert worker.run_once() is False
+
+
+class InterruptingDetector(E2EDetector):
+    def __init__(self, fail_at):
+        super().__init__()
+        self.fail_at = fail_at
+
+    def detect(self, frame):
+        if self.i == self.fail_at:
+            raise RuntimeError("detector interrupted")
+        return super().detect(frame)
+
+
+class CountingDetector(E2EDetector):
+    def __init__(self, start):
+        super().__init__(start=start)
+        self.calls = 0
+
+    def detect(self, frame):
+        self.calls += 1
+        return super().detect(frame)
+
+
+def _tracking_snapshot(conn, settings, game_id):
+    artifact = tracking.load_artifact(settings, game_id)
+    tracks_sig = sorted(
+        ((t.kind, t.team_id, tuple(t.boxes)) for t in artifact.tracks),
+        key=lambda item: (item[0], repr(item[1]), item[2]),
+    )
+    events_sig = sorted(
+        (
+            (
+                e["type"],
+                e["start_s"],
+                e["end_s"],
+                e["player_id"],
+                e["team_id"],
+                e["status"],
+                e["payload"],
+            )
+            for e in events.list_events(conn, game_id)
+        ),
+        key=lambda item: (item[0], item[1], repr(item[6])),
+    )
+    return artifact.frames, tracks_sig, events_sig
+
+
+def test_interrupted_tracking_resumes_from_checkpoint(conn, settings):
+    from dataclasses import replace
+
+    g, h, a, ana, bea = _fixture_game(conn, settings)
+    _manual_calibration(conn, g["id"])
+    cfg = replace(settings, track_batch_size=4, track_checkpoint_interval_s=0.0)
+    state.start_analysis(conn, g["id"])
+    assert PipelineWorker(cfg, detector_factory=E2EDetector, jersey_reader_factory=ColorReader).run_once() is True
+    assert state.get_processing(conn, g["id"])["status"] == "done"
+    baseline_frames, baseline_tracks, baseline_events = _tracking_snapshot(conn, cfg, g["id"])
+
+    state.restart_analysis(conn, g["id"], cfg)
+    checkpoint = state.tracking_checkpoint_path(cfg, g["id"])
+    assert not checkpoint.exists()
+    worker = PipelineWorker(
+        cfg, detector_factory=lambda: InterruptingDetector(fail_at=13), jersey_reader_factory=ColorReader
+    )
+    assert worker.run_once() is True
+    proc = state.get_processing(conn, g["id"])
+    assert proc["status"] == "failed" and "interrupted" in proc["error"]
+    assert checkpoint.is_file()
+    saved = pickle.loads(checkpoint.read_bytes())
+    frames_done = saved["frames_done"]
+    assert 0 < frames_done < baseline_frames
+
+    started = state.start_analysis(conn, g["id"], cfg)
+    assert started["status"] == "queued" and checkpoint.exists()
+
+    resumed = []
+
+    def resuming_factory():
+        detector = CountingDetector(start=frames_done)
+        resumed.append(detector)
+        return detector
+
+    worker2 = PipelineWorker(cfg, detector_factory=resuming_factory, jersey_reader_factory=ColorReader)
+    assert worker2.run_once() is True
+    assert state.get_processing(conn, g["id"])["status"] == "done"
+    assert not checkpoint.exists()
+    assert len(resumed) == 1 and resumed[0].calls == baseline_frames - frames_done
+    frames, resumed_tracks, resumed_events = _tracking_snapshot(conn, cfg, g["id"])
+    assert frames == baseline_frames
+    assert resumed_tracks == baseline_tracks
+    assert resumed_events == baseline_events
+    assert len(tracks.list_tracks(conn, g["id"])) == 3
 
 
 def test_tracking_progress_batches_and_custom_fps(conn, settings, monkeypatch):

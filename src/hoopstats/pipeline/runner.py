@@ -190,6 +190,9 @@ def run_analysis(
         height=info.height,
         batch_size=batch_size,
         progress=on_track_progress,
+        checkpoint_path=tracking.checkpoint_path(settings, game_id),
+        checkpoint_signature=tracking.checkpoint_signature(path, fps=track_fps, width=info.width, height=info.height),
+        checkpoint_interval_s=settings.track_checkpoint_interval_s,
     )
     tracking.classify_teams(result, home_team_id=game["home_team_id"], away_team_id=game["away_team_id"])
     tracking.store_tracks(conn, game_id, result)
@@ -200,6 +203,7 @@ def run_analysis(
     identity.record_reads_from_tracks(conn, game_id, result, reader)
     identity.auto_assign_identities(conn, game_id)
     artifact = tracking.load_artifact(settings, game_id)
+    assert artifact is not None
     artifact = tracking.update_artifact_teams(settings, conn, game_id, artifact)
 
     state.mark_stage(conn, game_id, "detecting", 0.9)

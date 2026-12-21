@@ -9,6 +9,7 @@ DEFAULT_THRESHOLDS = {"shot": 0.85, "assist": 0.8, "rebound": 0.8}
 DEFAULT_THRESHOLD = 0.85
 DEFAULT_TRACK_FPS = 10.0
 DEFAULT_TRACK_BATCH_SIZE = 8
+DEFAULT_TRACK_CHECKPOINT_INTERVAL_S = 5.0
 
 
 def _env_float(name: str, default: float) -> float:
@@ -43,6 +44,7 @@ class Settings:
     thresholds: dict[str, float] = field(default_factory=lambda: dict(DEFAULT_THRESHOLDS))
     track_fps: float = DEFAULT_TRACK_FPS
     track_batch_size: int = DEFAULT_TRACK_BATCH_SIZE
+    track_checkpoint_interval_s: float = DEFAULT_TRACK_CHECKPOINT_INTERVAL_S
 
     @classmethod
     def from_env(cls) -> "Settings":

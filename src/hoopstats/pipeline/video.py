@@ -138,6 +138,7 @@ def iter_frames(
         )
     except FileNotFoundError:
         raise Invalid("ffmpeg/ffprobe not found on PATH") from None
+    assert proc.stdout is not None and proc.stderr is not None
     frame_size = width * height * 3
     idx = 0
     reached_limit = False
