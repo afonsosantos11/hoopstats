@@ -69,18 +69,47 @@ test('manualCallDef maps the picker values to API payloads', () => {
   assert.equal(Object.keys(lib.MANUAL_DEFS).length, 12);
 });
 
+test('fmtTimeExact keeps fractional seconds and round-trips through parseClock', () => {
+  assert.equal(lib.fmtTimeExact(540), '09:00');
+  assert.equal(lib.fmtTimeExact(530.5), '08:50.5');
+  assert.equal(lib.fmtTimeExact(530.25), '08:50.25');
+  assert.equal(lib.fmtTimeExact(59.999), '00:59.999');
+  assert.equal(lib.fmtTimeExact(3610.25), '60:10.25');
+  assert.equal(lib.fmtTimeExact(0), '00:00');
+  assert.equal(lib.fmtTimeExact(null), '');
+  assert.equal(lib.fmtTimeExact('abc'), '');
+  assert.equal(lib.parseClock(lib.fmtTimeExact(530.5)), 530.5);
+  assert.equal(lib.parseClock(lib.fmtTimeExact(530.25)), 530.25);
+});
+
 test('gameClock labels period elapsed time and ignores unknown periods', () => {
   const periods = [{ label: 'Q1', start_s: 0, end_s: 600 }, { label: 'Q2', start_s: 600, end_s: 1200 }, { label: 'OT1', start_s: 2400, end_s: 2700 }];
   assert.equal(lib.gameClock(462, 'Q1', periods), 'Q1 07:42');
   assert.equal(lib.gameClock(600, 'Q2', periods), 'Q2 00:00');
   assert.equal(lib.gameClock(640, 'Q2', periods), 'Q2 00:40');
   assert.equal(lib.gameClock(2455, 'OT1', periods), 'OT1 00:55');
-  assert.equal(lib.gameClock(590, 'Q2', periods), 'Q2 00:00');
+  // end is exclusive, and a label that doesn't cover the time returns nothing
+  assert.equal(lib.gameClock(599.9, 'Q1', periods), 'Q1 09:59');
+  assert.equal(lib.gameClock(600, 'Q1', periods), '');
+  assert.equal(lib.gameClock(590, 'Q2', periods), '');
+  assert.equal(lib.gameClock(1200, 'Q2', periods), '');
+  assert.equal(lib.gameClock(-1, 'Q1', periods), '');
   assert.equal(lib.gameClock(462, null, periods), '');
   assert.equal(lib.gameClock(462, 'Q9', periods), '');
   assert.equal(lib.gameClock(462, 'Q1', []), '');
   assert.equal(lib.gameClock(462, 'Q1', null), '');
   assert.equal(lib.gameClock('abc', 'Q1', periods), '');
+});
+
+test('gameClock resolves duplicate labels by time range and supports long games', () => {
+  const dup = [{ label: 'Q1', start_s: 0, end_s: 600 }, { label: 'Q1', start_s: 600, end_s: 1200 }];
+  assert.equal(lib.gameClock(60, 'Q1', dup), 'Q1 01:00');
+  assert.equal(lib.gameClock(600, 'Q1', dup), 'Q1 00:00');
+  assert.equal(lib.gameClock(790, 'Q1', dup), 'Q1 03:10');
+  assert.equal(lib.gameClock(1200, 'Q1', dup), '');
+  assert.equal(lib.gameClock(450, 'Q1', [{ label: 'Q1', start_s: 0, end_s: 300 }, { label: 'Q1', start_s: 600, end_s: 900 }]), '');
+  assert.equal(lib.gameClock(3661, 'Q1', [{ label: 'Q1', start_s: 0, end_s: 4200 }]), 'Q1 61:01');
+  assert.equal(lib.gameClock(3600, 'Q1', [{ label: 'Q1', start_s: 0, end_s: 4200 }]), 'Q1 60:00');
 });
 
 test('courtDims returns FIBA and NBA dimensions', () => {

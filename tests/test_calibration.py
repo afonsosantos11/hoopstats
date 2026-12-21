@@ -56,6 +56,55 @@ def test_presets_and_game_calibration(conn):
         calibration.set_game_calibration(conn, g["id"], preset_id=999)
 
 
+def test_rename_and_delete_presets(conn):
+    h = rosters.create_team(conn, "H")
+    a = rosters.create_team(conn, "A")
+    g = games.create_game(conn, "G", h["id"], a["id"])
+    preset = calibration.create_preset(conn, "Gym A", "FIBA", SQUARE)
+    other = calibration.create_preset(conn, "Gym B", "FIBA", SQUARE)
+    renamed = calibration.update_preset(conn, preset["id"], "  Gym A - tripod  ")
+    assert renamed["id"] == preset["id"] and renamed["name"] == "Gym A - tripod"
+    assert renamed["points"] == SQUARE and renamed["homography"] == preset["homography"]
+    with pytest.raises(Conflict):
+        calibration.update_preset(conn, preset["id"], "Gym B")
+    with pytest.raises(Invalid):
+        calibration.update_preset(conn, preset["id"], "   ")
+    with pytest.raises(NotFound):
+        calibration.update_preset(conn, 999, "X")
+
+    applied = calibration.set_game_calibration(conn, g["id"], preset_id=preset["id"])
+    calibration.delete_preset(conn, preset["id"])
+    assert [p["id"] for p in calibration.list_presets(conn)] == [other["id"]]
+    with pytest.raises(NotFound):
+        calibration.delete_preset(conn, preset["id"])
+    kept = games.get_game(conn, g["id"])
+    assert kept["camera_preset_id"] is None
+    assert kept["calibration"] == applied["calibration"]
+
+
+def test_presets_rename_delete_api(client):
+    p = client.post("/api/presets", json={"name": "Cam", "court_standard": "FIBA", "points": SQUARE}).json()
+    other = client.post("/api/presets", json={"name": "Cam 2", "court_standard": "FIBA", "points": SQUARE}).json()
+    r = client.patch(f"/api/presets/{p['id']}", json={"name": "Main cam"})
+    assert r.status_code == 200
+    assert r.json()["name"] == "Main cam" and r.json()["homography"] == p["homography"]
+    assert client.patch(f"/api/presets/{p['id']}", json={"name": "Cam 2"}).status_code == 409
+    assert client.patch(f"/api/presets/{p['id']}", json={"name": "  "}).status_code == 422
+    assert client.patch(f"/api/presets/{p['id']}", json={}).status_code == 422
+    assert client.patch("/api/presets/999", json={"name": "X"}).status_code == 404
+
+    h = client.post("/api/teams", json={"name": "H"}).json()
+    a = client.post("/api/teams", json={"name": "A"}).json()
+    g = client.post("/api/games", json={"title": "G", "home_team_id": h["id"], "away_team_id": a["id"]}).json()
+    assert client.put(f"/api/games/{g['id']}/calibration", json={"preset_id": p["id"]}).status_code == 200
+    assert client.delete(f"/api/presets/{p['id']}").status_code == 204
+    assert client.delete(f"/api/presets/{p['id']}").status_code == 404
+    assert [x["id"] for x in client.get("/api/presets").json()] == [other["id"]]
+    game = client.get(f"/api/games/{g['id']}").json()
+    assert game["camera_preset_id"] is None
+    assert game["calibration"]["source"] == "preset" and game["calibration"]["points"] == SQUARE
+
+
 def test_calibration_api(client):
     h = client.post("/api/teams", json={"name": "H"}).json()
     a = client.post("/api/teams", json={"name": "A"}).json()
