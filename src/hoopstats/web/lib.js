@@ -1,116 +1,120 @@
-/* HoopStats web UI — pure helpers shared by the browser app and Node unit tests (tests/js). */
+/* HoopStats web UI — pure helpers shared by the browser app and Node unit tests (tests/js).
+   TypeScript source; compiled to lib.js by `npm run build`. */
 (function (root) {
-  'use strict';
-
-  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const pad2 = (n) => String(n).padStart(2, '0');
-
-  function fmtTime(sec) {
-    if (sec == null || sec === '' || !isFinite(Number(sec))) return '—';
-    const s = Math.max(0, Math.floor(Number(sec)));
-    return pad2(Math.floor(s / 60)) + ':' + pad2(s % 60);
-  }
-  function parseClock(value) {
-    const text = String(value == null ? '' : value).trim();
-    if (/^\d+(\.\d+)?$/.test(text)) return Number(text);
-    const m = /^(\d+):([0-5]?\d(?:\.\d+)?)$/.exec(text);
-    return m ? Number(m[1]) * 60 + Number(m[2]) : NaN;
-  }
-  function fmtTimeExact(sec) {
-    if (sec == null || sec === '' || !isFinite(Number(sec))) return '';
-    const ms = Math.max(0, Math.round(Number(sec) * 1000));
-    const total = Math.floor(ms / 1000);
-    const frac = ms % 1000;
-    const mins = Math.floor(total / 60);
-    const secs = total % 60;
-    if (!frac) return pad2(mins) + ':' + pad2(secs);
-    return pad2(mins) + ':' + pad2(secs) + '.' + String(frac).padStart(3, '0').replace(/0+$/, '');
-  }
-  function fmtMin(mins) {
-    const s = Math.round((Number(mins) || 0) * 60);
-    return Math.floor(s / 60) + ':' + pad2(s % 60);
-  }
-  function pct(made, att) { return att ? Math.round((made / att) * 100) : 0; }
-  function gameClock(startS, period, periods) {
-    if (!period || !Array.isArray(periods)) return '';
-    const t = Number(startS);
-    if (!isFinite(t)) return '';
-    const p = periods.find((x) => x && x.label === period && isFinite(Number(x.start_s)) && isFinite(Number(x.end_s))
-      && Number(x.start_s) <= t && t < Number(x.end_s));
-    if (!p) return '';
-    return String(p.label) + ' ' + fmtTime(t - Number(p.start_s));
-  }
-
-  const LABELS = {
-    rebound: 'Rebound', assist: 'Assist', steal: 'Steal', block: 'Block', turnover: 'Turnover', foul: 'Foul',
-  };
-  function eventLabel(ev) {
-    const p = (ev && ev.payload) || {};
-    const type = ev && ev.type;
-    if (type === 'shot') return (p.points === 3 ? '3PT' : '2PT') + ' ' + (p.made ? 'made' : 'missed');
-    if (type === 'free_throw') return 'Free throw ' + (p.made ? 'made' : 'missed');
-    if (LABELS[type]) return LABELS[type];
-    return String(type || 'Event');
-  }
-
-  function courtDims(standard) {
-    return standard === 'NBA'
-      ? { L: 28.65, W: 15.24, paintL: 5.79, paintW: 4.88, ftR: 1.83, arcR: 7.24, corner: 0.91, hoopOff: 1.6 }
-      : { L: 28, W: 15, paintL: 5.8, paintW: 4.9, ftR: 1.8, arcR: 6.75, corner: 0.9, hoopOff: 1.575 };
-  }
-
-  function courtSVG(opts) {
-    const o = opts || {};
-    const d = courtDims(o.standard);
-    const L = d.L * 10, W = d.W * 10, S = 10;
-    const half = W / 2, paintW = d.paintW * S, paintL = d.paintL * S;
-    const cR = d.arcR * S, dx = Math.sqrt(cR * cR - Math.pow(half - d.corner * S, 2));
-    const lc = d.hoopOff * S, rc = L - d.hoopOff * S;
-    const ct = d.corner * S, cb = W - ct, ftR = d.ftR * S, py = (W - paintW) / 2;
-    const lines =
-      '<rect x="0" y="0" width="' + L + '" height="' + W + '"/>' +
-      '<path d="M' + L / 2 + ' 0 V' + W + '"/>' +
-      '<circle cx="' + L / 2 + '" cy="' + half + '" r="' + 1.8 * S + '"/><circle cx="' + L / 2 + '" cy="' + half + '" r="2.4" class="cl-fill"/>' +
-      '<rect x="0" y="' + py + '" width="' + paintL + '" height="' + paintW + '"/>' +
-      '<rect x="' + (L - paintL) + '" y="' + py + '" width="' + paintL + '" height="' + paintW + '"/>' +
-      '<circle cx="' + paintL + '" cy="' + half + '" r="' + ftR + '"/><circle cx="' + (L - paintL) + '" cy="' + half + '" r="' + ftR + '"/>' +
-      '<path d="M0 ' + ct + ' H' + (lc + dx) + ' A ' + cR + ' ' + cR + ' 0 0 1 ' + (lc + dx) + ' ' + cb + ' H0"/>' +
-      '<path d="M' + L + ' ' + ct + ' H' + (rc - dx) + ' A ' + cR + ' ' + cR + ' 0 0 0 ' + (rc - dx) + ' ' + cb + ' H' + L + '"/>' +
-      '<circle cx="' + lc + '" cy="' + half + '" r="2.25" class="cl-hoop"/><path d="M' + 1.2 * S + ' ' + (half - 8.5) + ' V' + (half + 8.5) + '" class="cl-board"/>' +
-      '<circle cx="' + rc + '" cy="' + half + '" r="2.25" class="cl-hoop"/><path d="M' + (L - 1.2 * S) + ' ' + (half - 8.5) + ' V' + (half + 8.5) + '" class="cl-board"/>';
-    const shots = (o.shots || []).filter((s) => s && typeof s.x === 'number' && typeof s.y === 'number' && isFinite(s.x) && isFinite(s.y)).map((s) => {
-      const team = s.team_id === o.homeTeamId ? 'home' : 'away';
-      const cx = (s.x * S).toFixed(1), cy = (s.y * S).toFixed(1);
-      return s.made
-        ? '<circle class="shot made ' + team + '" cx="' + cx + '" cy="' + cy + '" r="4.2"/>'
-        : '<circle class="shot miss ' + team + '" cx="' + cx + '" cy="' + cy + '" r="3.9"/>';
-    }).join('');
-    let focus = '';
-    if (o.focus && isFinite(o.focus.x) && isFinite(o.focus.y)) {
-      const fx = (o.focus.x * S).toFixed(1), fy = (o.focus.y * S).toFixed(1);
-      focus = '<g class="shot-focus"><circle class="focus-halo" cx="' + fx + '" cy="' + fy + '" r="11"/>' +
-        (o.focus.made
-          ? '<circle class="focus-dot ' + (o.focus.team === 'away' ? 'away' : 'home') + '" cx="' + fx + '" cy="' + fy + '" r="4.6"/>'
-          : '<circle class="focus-miss" cx="' + fx + '" cy="' + fy + '" r="4.2"/>') + '</g>';
+    'use strict';
+    const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const pad2 = (n) => String(n).padStart(2, '0');
+    function fmtTime(sec) {
+        if (sec == null || sec === '' || !isFinite(Number(sec)))
+            return '—';
+        const s = Math.max(0, Math.floor(Number(sec)));
+        return pad2(Math.floor(s / 60)) + ':' + pad2(s % 60);
     }
-    return '<svg class="court-svg" viewBox="-5 -5 ' + (L + 10) + ' ' + (W + 10) + '" role="img" aria-label="' +
-      esc(o.label || 'Shot chart on a court') + '">' +
-      '<rect class="cl-floor" x="-5" y="-5" width="' + (L + 10) + '" height="' + (W + 10) + '"/>' +
-      '<g class="cl">' + lines + '</g><g class="shots">' + shots + '</g>' + focus + '</svg>';
-  }
-
-  const MANUAL_DEFS = {
-    shot_2_made: ['shot', { made: true, points: 2 }], shot_2_miss: ['shot', { made: false, points: 2 }],
-    shot_3_made: ['shot', { made: true, points: 3 }], shot_3_miss: ['shot', { made: false, points: 3 }],
-    ft_made: ['free_throw', { made: true }], ft_miss: ['free_throw', { made: false }],
-    rebound: ['rebound', {}], assist: ['assist', {}], steal: ['steal', {}], block: ['block', {}], turnover: ['turnover', {}], foul: ['foul', {}],
-  };
-  function manualCallDef(sel) {
-    const def = MANUAL_DEFS[sel];
-    return def ? { type: def[0], payload: Object.assign({}, def[1]) } : null;
-  }
-
-  const api = { esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, courtDims, courtSVG, manualCallDef, MANUAL_DEFS };
-  root.HS_LIB = api;
-  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+    function parseClock(value) {
+        const text = String(value == null ? '' : value).trim();
+        if (/^\d+(\.\d+)?$/.test(text))
+            return Number(text);
+        const m = /^(\d+):([0-5]?\d(?:\.\d+)?)$/.exec(text);
+        return m ? Number(m[1]) * 60 + Number(m[2]) : NaN;
+    }
+    function fmtTimeExact(sec) {
+        if (sec == null || sec === '' || !isFinite(Number(sec)))
+            return '';
+        const ms = Math.max(0, Math.round(Number(sec) * 1000));
+        const total = Math.floor(ms / 1000);
+        const frac = ms % 1000;
+        const mins = Math.floor(total / 60);
+        const secs = total % 60;
+        if (!frac)
+            return pad2(mins) + ':' + pad2(secs);
+        return pad2(mins) + ':' + pad2(secs) + '.' + String(frac).padStart(3, '0').replace(/0+$/, '');
+    }
+    function fmtMin(mins) {
+        const s = Math.round((Number(mins) || 0) * 60);
+        return Math.floor(s / 60) + ':' + pad2(s % 60);
+    }
+    function pct(made, att) { return att ? Math.round((made / att) * 100) : 0; }
+    function gameClock(startS, period, periods) {
+        if (!period || !Array.isArray(periods))
+            return '';
+        const t = Number(startS);
+        if (!isFinite(t))
+            return '';
+        const p = periods.find((x) => x && x.label === period && isFinite(Number(x.start_s)) && isFinite(Number(x.end_s))
+            && Number(x.start_s) <= t && t < Number(x.end_s));
+        if (!p)
+            return '';
+        return String(p.label) + ' ' + fmtTime(t - Number(p.start_s));
+    }
+    const LABELS = {
+        rebound: 'Rebound', assist: 'Assist', steal: 'Steal', block: 'Block', turnover: 'Turnover', foul: 'Foul',
+    };
+    function eventLabel(ev) {
+        const p = (ev && ev.payload) || {};
+        const type = ev && ev.type;
+        if (type === 'shot')
+            return (p.points === 3 ? '3PT' : '2PT') + ' ' + (p.made ? 'made' : 'missed');
+        if (type === 'free_throw')
+            return 'Free throw ' + (p.made ? 'made' : 'missed');
+        if (LABELS[type])
+            return LABELS[type];
+        return String(type || 'Event');
+    }
+    function courtDims(standard) {
+        return standard === 'NBA'
+            ? { L: 28.65, W: 15.24, paintL: 5.79, paintW: 4.88, ftR: 1.83, arcR: 7.24, corner: 0.91, hoopOff: 1.6 }
+            : { L: 28, W: 15, paintL: 5.8, paintW: 4.9, ftR: 1.8, arcR: 6.75, corner: 0.9, hoopOff: 1.575 };
+    }
+    function courtSVG(opts) {
+        const o = opts || {};
+        const d = courtDims(o.standard);
+        const L = d.L * 10, W = d.W * 10, S = 10;
+        const half = W / 2, paintW = d.paintW * S, paintL = d.paintL * S;
+        const cR = d.arcR * S, dx = Math.sqrt(cR * cR - Math.pow(half - d.corner * S, 2));
+        const lc = d.hoopOff * S, rc = L - d.hoopOff * S;
+        const ct = d.corner * S, cb = W - ct, ftR = d.ftR * S, py = (W - paintW) / 2;
+        const lines = '<rect x="0" y="0" width="' + L + '" height="' + W + '"/>' +
+            '<path d="M' + L / 2 + ' 0 V' + W + '"/>' +
+            '<circle cx="' + L / 2 + '" cy="' + half + '" r="' + 1.8 * S + '"/><circle cx="' + L / 2 + '" cy="' + half + '" r="2.4" class="cl-fill"/>' +
+            '<rect x="0" y="' + py + '" width="' + paintL + '" height="' + paintW + '"/>' +
+            '<rect x="' + (L - paintL) + '" y="' + py + '" width="' + paintL + '" height="' + paintW + '"/>' +
+            '<circle cx="' + paintL + '" cy="' + half + '" r="' + ftR + '"/><circle cx="' + (L - paintL) + '" cy="' + half + '" r="' + ftR + '"/>' +
+            '<path d="M0 ' + ct + ' H' + (lc + dx) + ' A ' + cR + ' ' + cR + ' 0 0 1 ' + (lc + dx) + ' ' + cb + ' H0"/>' +
+            '<path d="M' + L + ' ' + ct + ' H' + (rc - dx) + ' A ' + cR + ' ' + cR + ' 0 0 0 ' + (rc - dx) + ' ' + cb + ' H' + L + '"/>' +
+            '<circle cx="' + lc + '" cy="' + half + '" r="2.25" class="cl-hoop"/><path d="M' + 1.2 * S + ' ' + (half - 8.5) + ' V' + (half + 8.5) + '" class="cl-board"/>' +
+            '<circle cx="' + rc + '" cy="' + half + '" r="2.25" class="cl-hoop"/><path d="M' + (L - 1.2 * S) + ' ' + (half - 8.5) + ' V' + (half + 8.5) + '" class="cl-board"/>';
+        const shots = (o.shots || []).filter((s) => s && typeof s.x === 'number' && typeof s.y === 'number' && isFinite(s.x) && isFinite(s.y)).map((s) => {
+            const team = s.team_id === o.homeTeamId ? 'home' : 'away';
+            const cx = (s.x * S).toFixed(1), cy = (s.y * S).toFixed(1);
+            return s.made
+                ? '<circle class="shot made ' + team + '" cx="' + cx + '" cy="' + cy + '" r="4.2"/>'
+                : '<circle class="shot miss ' + team + '" cx="' + cx + '" cy="' + cy + '" r="3.9"/>';
+        }).join('');
+        let focus = '';
+        if (o.focus && isFinite(o.focus.x) && isFinite(o.focus.y)) {
+            const fx = (o.focus.x * S).toFixed(1), fy = (o.focus.y * S).toFixed(1);
+            focus = '<g class="shot-focus"><circle class="focus-halo" cx="' + fx + '" cy="' + fy + '" r="11"/>' +
+                (o.focus.made
+                    ? '<circle class="focus-dot ' + (o.focus.team === 'away' ? 'away' : 'home') + '" cx="' + fx + '" cy="' + fy + '" r="4.6"/>'
+                    : '<circle class="focus-miss" cx="' + fx + '" cy="' + fy + '" r="4.2"/>') + '</g>';
+        }
+        return '<svg class="court-svg" viewBox="-5 -5 ' + (L + 10) + ' ' + (W + 10) + '" role="img" aria-label="' +
+            esc(o.label || 'Shot chart on a court') + '">' +
+            '<rect class="cl-floor" x="-5" y="-5" width="' + (L + 10) + '" height="' + (W + 10) + '"/>' +
+            '<g class="cl">' + lines + '</g><g class="shots">' + shots + '</g>' + focus + '</svg>';
+    }
+    const MANUAL_DEFS = {
+        shot_2_made: ['shot', { made: true, points: 2 }], shot_2_miss: ['shot', { made: false, points: 2 }],
+        shot_3_made: ['shot', { made: true, points: 3 }], shot_3_miss: ['shot', { made: false, points: 3 }],
+        ft_made: ['free_throw', { made: true }], ft_miss: ['free_throw', { made: false }],
+        rebound: ['rebound', {}], assist: ['assist', {}], steal: ['steal', {}], block: ['block', {}], turnover: ['turnover', {}], foul: ['foul', {}],
+    };
+    function manualCallDef(sel) {
+        const def = MANUAL_DEFS[sel];
+        return def ? { type: def[0], payload: Object.assign({}, def[1]) } : null;
+    }
+    const api = { esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, courtDims, courtSVG, manualCallDef, MANUAL_DEFS };
+    root.HS_LIB = api;
+    if (typeof module !== 'undefined' && module.exports)
+        module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

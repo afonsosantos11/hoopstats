@@ -94,7 +94,10 @@ Game exports: `GET /api/games/{id}/export.csv` downloads the player box score pl
 ## Web UI
 
 The web UI is served by the same FastAPI process from `src/hoopstats/web/`
-(plain HTML/CSS/JS, no build step; Inter is embedded so it works offline). It
+(plain HTML/CSS/TypeScript; the browser loads the committed compiled `lib.js`
+and `app.js`, so there is no build step at runtime; Inter is embedded so it works
+offline). Edit the TypeScript sources in `src/hoopstats/web/ts/` and run
+`npm ci --ignore-scripts && npm run build` to regenerate the served files. It
 starts empty: add two teams and their rosters on **Games**, create a game,
 then upload the video, set periods, pick or save calibration and run the
 analysis on **Setup**.
@@ -219,21 +222,31 @@ CPU) — trim footage or lower the tracking FPS while testing.
 uv sync
 uv run pre-commit install        # format/lint/sanity checks on every commit
 uv run pre-commit run --all-files
+uv run mypy src/hoopstats        # Python type check (config in pyproject.toml)
 uv run pytest -q
-uv run mypy src/hoopstats          # Python type check (config in pyproject.toml)
+npm ci --ignore-scripts && npm run build  # compile src/hoopstats/web/ts/*.ts -> served lib.js/app.js
 node --test tests/js/*.test.mjs  # frontend unit tests for src/hoopstats/web/lib.js
-bash tests/e2e/run.sh            # browser e2e suite (needs CHROME_BIN and ffmpeg)
+bash tests/e2e/run.sh            # browser e2e suite (needs Node, CHROME_BIN and ffmpeg; no npm/build)
 ```
 
 The browser e2e suite (`tests/e2e/`) seeds a temporary data directory with a
 generated video, starts uvicorn, drives headless Chromium over CDP, and covers
 the review flow, undo/edit, manual calls, calibration, deletes and mobile
-layout.
+layout. It runs `tests/e2e/ui.mjs` with Node, so Node must be on `PATH`, but it
+needs no npm install or build step: the served UI files are committed.
+
+The web UI is written in TypeScript (`src/hoopstats/web/ts/`) with no framework
+or bundler; `npm run build` (`tsc`) emits `src/hoopstats/web/lib.js` and
+`src/hoopstats/web/app.js`, which are committed so FastAPI serving needs no
+Node and e2e needs no build step. Commit the rebuilt outputs with any TypeScript
+change. Source maps are build artifacts used only for coverage mapping and are
+gitignored.
 
 ### CI, SonarQube and branch protection
 
 `.github/workflows/ci.yml` runs four jobs: `check` (pre-commit + mypy + pytest),
-`frontend` (JS syntax checks + Node unit tests), `e2e` (Chrome for Testing via
+`frontend` (TypeScript build + verifies the committed `lib.js`/`app.js` are up
+to date + JS syntax checks + Node unit tests), `e2e` (Chrome for Testing via
 `browser-actions/setup-chrome`, cached in the runner tool cache by version, +
 the browser suite) and `sonar`. Static `ffmpeg`/`ffprobe` come from the local
 `.github/actions/setup-ffmpeg` composite action (BtbN build, cached with
@@ -259,7 +272,8 @@ whose download was flaky on the 26.04 runners.
   SHA-pinned): the job exchanges the GitHub
   OIDC token (`id-token: write`) for a short-lived project-scoped Sonar token,
   so no `SONAR_TOKEN` secret is stored. It runs Python coverage
-  (`coverage.xml`), JS coverage (`lcov.info` from the Node test reporter),
+  (`coverage.xml`), JS coverage (`lcov.info` from the Node test reporter,
+  source-mapped to the TypeScript sources),
   waits for the quality gate and fails if it does not pass. On SonarQube Cloud
   the repository must be bound to a project through the GitHub integration
   and an organization admin must enable **Secretless analysis for GitHub
@@ -296,7 +310,7 @@ src/hoopstats/
 │   ├── runner.py                   # analysis and redetect orchestration, capabilities
 │   └── detectors/                  # shot, assist and rebound rules over tracking data
 ├── api/                            # FastAPI app, shared deps, one router per domain
-└── web/                            # Daylight Desk UI: index.html, app.css, app.js, fonts.css
+└── web/                            # Daylight Desk UI: index.html, app.css, fonts.css, compiled lib.js/app.js, ts/ sources
 tests/                              # pytest integration tests against SQLite + TestClient
 ```
 
