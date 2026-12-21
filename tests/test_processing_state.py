@@ -235,6 +235,32 @@ def test_restart_analysis_passes_settings_and_removes_artifact(conn, settings):
     assert started["status"] == "queued" and not path.exists()
 
 
+def test_reset_and_restart_remove_tracking_checkpoint(conn, settings):
+    g, h, a, p = _game_with_video(conn, settings)
+    checkpoint = state.tracking_checkpoint_path(settings, g["id"])
+    checkpoint.parent.mkdir(parents=True, exist_ok=True)
+    checkpoint.write_bytes(b"partial")
+    state.reset_analysis(conn, g["id"])
+    assert checkpoint.exists()
+    state.reset_analysis(conn, g["id"], settings)
+    assert not checkpoint.exists()
+    checkpoint.write_bytes(b"partial")
+    started = state.restart_analysis(conn, g["id"], settings)
+    assert started["status"] == "queued" and not checkpoint.exists()
+
+
+def test_start_analysis_retry_failed_keeps_tracking_checkpoint(conn, settings):
+    g, h, a, p = _game_with_video(conn, settings)
+    state.start_analysis(conn, g["id"])
+    state.claim_next_job(conn)
+    state.fail_job(conn, g["id"], "boom")
+    checkpoint = state.tracking_checkpoint_path(settings, g["id"])
+    checkpoint.parent.mkdir(parents=True, exist_ok=True)
+    checkpoint.write_bytes(b"partial")
+    started = state.start_analysis(conn, g["id"], settings)
+    assert started["status"] == "queued" and checkpoint.exists()
+
+
 def test_recover_interrupted_jobs_marks_running_failed_and_keeps_queued(conn, settings):
     g1, *_ = _game_with_video(conn, settings)
     g2, *_ = _game_with_video(conn, settings)

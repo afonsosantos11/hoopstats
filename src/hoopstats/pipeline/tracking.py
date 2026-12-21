@@ -1,5 +1,7 @@
 import json
 import math
+import pickle
+import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from itertools import islice
@@ -26,6 +28,8 @@ JERSEY_SAMPLE_INTERVAL_S = 2.0
 JERSEY_MAX_CROPS = 5
 FAR_PLAYER_MIN_MEDIAN_PX = 40.0
 REFEREE_MIN_DISTANCE = 35.0
+CHECKPOINT_VERSION = 1
+CHECKPOINT_INTERVAL_S = 5.0
 
 _MIN_HITS = {"player": MIN_PLAYER_HITS, "ball": MIN_BALL_HITS}
 _MAX_MISSES = {"player": MAX_PLAYER_MISSES, "ball": MAX_BALL_MISSES}
@@ -69,6 +73,89 @@ class TrackingArtifact:
 
 def artifact_path(settings: Settings, game_id: int) -> Path:
     return state.tracking_artifact_path(settings, game_id)
+
+
+def checkpoint_path(settings: Settings, game_id: int) -> Path:
+    return state.tracking_checkpoint_path(settings, game_id)
+
+
+def checkpoint_signature(path: Path, *, fps: float, width: int, height: int) -> dict:
+    stat = path.stat()
+    return {
+        "video_path": str(path),
+        "video_mtime_ns": int(stat.st_mtime_ns),
+        "video_size": int(stat.st_size),
+        "fps": float(fps),
+        "width": int(width),
+        "height": int(height),
+    }
+
+
+def _valid_checkpoint_state(st) -> bool:
+    if not isinstance(st, dict) or st.get("kind") not in ("player", "ball"):
+        return False
+    boxes = st.get("boxes")
+    if not isinstance(boxes, list) or not boxes:
+        return False
+    for box in boxes:
+        if not isinstance(box, tuple) or len(box) != 5:
+            return False
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in box):
+            return False
+    if isinstance(st.get("misses"), bool) or not isinstance(st.get("misses"), int):
+        return False
+    return isinstance(st.get("color_samples"), list) and isinstance(st.get("crops"), list)
+
+
+def _load_checkpoint(path: Path, *, signature: dict, fps: float, width: int, height: int) -> dict | None:
+    # Checkpoints are local trusted files written by _save_checkpoint below; a corrupt or foreign file is ignored.
+    if not path.is_file():
+        return None
+    try:
+        with path.open("rb") as fh:
+            payload = pickle.load(fh)
+    except Exception:
+        return None
+    try:
+        if not isinstance(payload, dict) or payload.get("version") != CHECKPOINT_VERSION:
+            return None
+        if payload.get("signature") != signature:
+            return None
+        if (
+            payload.get("fps") != float(fps)
+            or payload.get("width") != int(width)
+            or payload.get("height") != int(height)
+        ):
+            return None
+        frames_done = payload["frames_done"]
+        frames_count = payload["frames_count"]
+        if any(isinstance(v, bool) or not isinstance(v, int) or v < 0 for v in (frames_done, frames_count)):
+            return None
+        open_states = payload["open_states"]
+        closed = payload["closed"]
+        if not isinstance(open_states, dict) or set(open_states) != {"player", "ball"}:
+            return None
+        if any(not isinstance(open_states[kind], list) for kind in ("player", "ball")):
+            return None
+        if not isinstance(closed, list):
+            return None
+        if any(not _valid_checkpoint_state(st) for st in [*open_states["player"], *open_states["ball"], *closed]):
+            return None
+    except (KeyError, TypeError, ValueError):
+        return None
+    return payload
+
+
+def _save_checkpoint(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp")
+    try:
+        with tmp.open("wb") as fh:
+            pickle.dump(payload, fh, protocol=pickle.HIGHEST_PROTOCOL)
+        tmp.replace(path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _valid_bbox(bbox) -> tuple[float, float, float, float] | None:
@@ -151,12 +238,33 @@ def track_video(
     height: int,
     batch_size: int = 1,
     progress: Callable[[int], None] | None = None,
+    checkpoint_path: Path | None = None,
+    checkpoint_signature: dict | None = None,
+    checkpoint_interval_s: float = CHECKPOINT_INTERVAL_S,
 ) -> TrackingResult:
     if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
         raise Invalid("batch_size must be a positive integer")
+    if (
+        isinstance(checkpoint_interval_s, bool)
+        or not isinstance(checkpoint_interval_s, (int, float))
+        or not math.isfinite(checkpoint_interval_s)
+        or checkpoint_interval_s < 0
+    ):
+        raise Invalid("checkpoint_interval_s must be a non-negative finite number")
     open_states: dict[str, list[dict]] = {"player": [], "ball": []}
     closed: list[dict] = []
     frames_count = 0
+    signature = checkpoint_signature if checkpoint_signature is not None else {}
+    if checkpoint_path is not None:
+        loaded = _load_checkpoint(checkpoint_path, signature=signature, fps=fps, width=width, height=height)
+        if loaded is not None:
+            frames_count = loaded["frames_count"]
+            open_states = loaded["open_states"]
+            closed = loaded["closed"]
+            frames = islice(frames, loaded["frames_done"], None)
+            if progress is not None and frames_count > 0:
+                progress(frames_count)
+    last_checkpoint = time.monotonic()
     for chunk in _batched(frames, batch_size):
         detections_batch = detect_batch(detector, [frame for _idx, _t, frame in chunk])
         for (_idx, t, frame), frame_detections in zip(chunk, detections_batch, strict=True):
@@ -220,10 +328,31 @@ def track_video(
                 open_states[kind] = remaining
         if progress is not None:
             progress(frames_count)
+        if checkpoint_path is not None:
+            now = time.monotonic()
+            if checkpoint_interval_s == 0 or now - last_checkpoint >= checkpoint_interval_s:
+                _save_checkpoint(
+                    checkpoint_path,
+                    {
+                        "version": CHECKPOINT_VERSION,
+                        "signature": signature,
+                        "fps": float(fps),
+                        "width": int(width),
+                        "height": int(height),
+                        "batch_size": batch_size,
+                        "frames_done": frames_count,
+                        "frames_count": frames_count,
+                        "open_states": open_states,
+                        "closed": closed,
+                    },
+                )
+                last_checkpoint = now
     for kind in ("player", "ball"):
         for st in open_states[kind]:
             if len(st["boxes"]) >= _MIN_HITS[kind]:
                 closed.append(st)
+    if checkpoint_path is not None:
+        checkpoint_path.unlink(missing_ok=True)
     result_tracks = [
         TrackedTrack(
             kind=st["kind"],

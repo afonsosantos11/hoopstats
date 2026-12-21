@@ -149,6 +149,9 @@ def run_analysis(
         height=info.height,
         batch_size=settings.track_batch_size,
         progress=on_track_progress,
+        checkpoint_path=tracking.checkpoint_path(settings, game_id),
+        checkpoint_signature=tracking.checkpoint_signature(path, fps=track_fps, width=info.width, height=info.height),
+        checkpoint_interval_s=settings.track_checkpoint_interval_s,
     )
     tracking.classify_teams(result, home_team_id=game["home_team_id"], away_team_id=game["away_team_id"])
     tracking.store_tracks(conn, game_id, result)
