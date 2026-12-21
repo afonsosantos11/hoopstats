@@ -66,13 +66,30 @@ Environment knobs (read at startup):
 The worker log prints the chosen device (`YOLO detector yolo11n.pt on cuda:0`),
 and the Setup screen's progress bar now advances through the tracking stage
 (30% → 75%) as frames are processed rather than sitting at 30% until it ends.
+
+Per-game overrides live on the game (`Setup → Video & game → Tracking`, or
+`PATCH /api/games/{id}` with `tracking_fps`, `tracking_batch_size` and
+`tracking_device`). `tracking_fps` must be in `(0, 120]`, batch size a positive
+integer, and device one of `auto`, `cpu`, `cuda`, `cuda:<n>` or `mps`. A
+non-null override replaces the Settings/env default for that game's next
+analysis (including `HOOPSTATS_DEVICE` when a device is set). To clear an
+override back to the default, send an empty string (or `auto` for fps/batch);
+explicit `null` is rejected like other game fields. For the device, `auto`
+(Setup's "Auto (detect)") is a real override that ignores `HOOPSTATS_DEVICE`,
+while "Auto (settings)" / `""` clears it. The effective fps, batch
+size and resolved device are logged at INFO and recorded in the game's
+capabilities as `tracking.fps`, `tracking.batch_size` and `tracking.device`
+(shown in Setup as "Last run: 10 fps · batch 8 · cuda:0"). A redetect keeps
+the previous run's tracking values.
 On NixOS with a CUDA torch wheel, run inside `nix-shell` (or export
 `LD_LIBRARY_PATH=/run/opengl-driver/lib:$LD_LIBRARY_PATH`) so `libcuda.so.1`
 is found; otherwise the same torch silently falls back to CPU.
 
 Open <http://127.0.0.1:8000/> for the web UI and <http://127.0.0.1:8000/docs> for the interactive API docs. Data (SQLite database and uploaded videos) goes to `data/` by default; set `HOOPSTATS_DATA_DIR` to change it.
 
-The API covers teams and rosters, games and video upload, period markers, calibration presets, tracks and segments, manual and automatic events, the review queue, derived stats (`GET /api/games/{id}/stats`), and background analysis.
+The API covers teams and rosters, games and video upload, period markers, calibration presets, tracks and segments, manual and automatic events, the review queue, derived stats (`GET /api/games/{id}/stats`), game exports and background analysis.
+
+Game exports: `GET /api/games/{id}/export.csv` downloads the player box score plus one Total row per team (confirmed events only, percentages as whole numbers, 0 when there are no attempts, minutes as `m:ss`); `GET /api/games/{id}/export.json` downloads the game, team rosters, `stats`, all effective events and periods. Both send an attachment filename slugged from the game title and return 404 for an unknown game.
 
 ## Web UI
 
@@ -80,7 +97,7 @@ The web UI is served by the same FastAPI process from `src/hoopstats/web/`
 (plain HTML/CSS/TypeScript; the browser loads the committed compiled `lib.js`
 and `app.js`, so there is no build step at runtime; Inter is embedded so it works
 offline). Edit the TypeScript sources in `src/hoopstats/web/ts/` and run
-`npm run build` to regenerate the served files. It
+`npm ci --ignore-scripts && npm run build` to regenerate the served files. It
 starts empty: add two teams and their rosters on **Games**, create a game,
 then upload the video, set periods, pick or save calibration and run the
 analysis on **Setup**.
@@ -90,7 +107,14 @@ analysis on **Setup**.
   (`GET /api/config`), queue cards, and the evidence panel on the right: facts,
   the shot chart with the call's release outlined, identity assignment through
   the track segment, and manual tags (FT made/miss, rebound, steal, block,
-  turnover, foul). Keys: `C` confirm, `R` reject, `N`/`P` step through the queue,
+  turnover, foul). A filter bar above the queue narrows pending calls by period,
+  type group (Shots, Free throws, Rebounds+Assists, Other) and team, with a
+  **Jump to call** select for the filtered list; the call counter, keyboard
+  stepping and post-decision selection all stay within the filtered calls and
+  the sidebar badge still shows the total pending count. The meta row shows the
+  game clock (period label plus elapsed time in the period, e.g. `Q1 07:42`)
+  next to the video timestamp when the call falls in a configured period.
+  Keys: `C` confirm, `R` reject, `N`/`P` step through the queue,
   `Z` undo the last decision. Confirming or scratching shows a toast with
   **Undo**, and a **Recently decided** list keeps the last calls reversible and
   editable: undoing returns an automatic candidate to `pending` (it leaves the
@@ -108,25 +132,35 @@ analysis on **Setup**.
   re-renders, so its position survives; it only seeks when the selected call
   changes and pauses when you leave Review.
 - **Stats** is the box score, team comparison and shot chart computed from
-  confirmed events, with a note when pending calls are not counted yet.
+  confirmed events, with a note when pending calls are not counted yet, and
+  **Download CSV** / **Download JSON** buttons for the game exports.
 - **Setup** covers the analysis job (start, retry, restart with a confirmation
   prompt before clearing automatic results, progress, error and stored
-  capabilities), game title, video upload, court standard, periods,
-  calibration (current source/quality, saved presets, saving the current
-  calibration as a preset, and **manual four-point calibration**: capture a
-  frame from the video, click the four court corners in order and save) and
-  identity (per-segment player assignment with jersey reads as context).
+  capabilities), game title, video upload (with a progress bar and percentage
+  while a file uploads), court standard, periods, calibration (current
+  source/quality, saved presets with Apply plus inline Rename and Delete,
+  saving the current calibration as a preset, and **manual four-point
+  calibration**: capture a frame from the video, click the four court corners
+  in order and save) and identity (per-track team select calling
+  `PUT /api/tracks/{id}`, per-segment player assignment and a **Split** control
+  that splits a segment at a chosen `m:ss`/seconds time via
+  `POST /api/segments/{id}/split`, with jersey reads as context). Deleting a
+  preset leaves games that already applied it calibrated (their stored court
+  points are kept; only the preset link is cleared).
 - **Games** lists games with their analysis state and pending count, creates
-  games, manages teams and rosters, and deletes games, teams and players
-  (with a confirm prompt).
+  games, manages teams and rosters (rename a team, add/edit/delete players,
+  delete teams), and deletes games (with a confirm prompt).
 
 API additions for the UI: `GET /api/config`, `GET /api/games/{id}/video` (range
 capable), `DELETE /api/games/{id}` (also removes the game's files),
+`PATCH /api/teams/{id}` (rename; 409 on duplicate name),
 `DELETE /api/teams/{id}` (409 while a game uses the team),
-`DELETE /api/players/{id}` and `DELETE /api/events/{id}` (manual events only).
+`DELETE /api/players/{id}`, `PATCH /api/presets/{id}` (rename; 409 on
+duplicate name), `DELETE /api/presets/{id}` (204; applied games keep their
+stored calibration and lose only the preset link) and `DELETE /api/events/{id}`
+(manual events only).
 
-Not wired into the UI yet: editing or deleting saved camera presets, and more
-than four calibration points.
+Not wired into the UI yet: more than four calibration points.
 
 `GET /api/games/{id}/video` streams the uploaded file with HTTP range support
 for the `<video>` element, and `GET /api/config` exposes the detection
@@ -136,8 +170,13 @@ thresholds.
 
 - `POST /api/games/{id}/analysis` queues a background analysis job (`202`;
   `422` without a video, `409` while a job is active or when analysis is already
-  complete — use restart to run it again). Retrying a `failed` job clears the
-  partial automatic results and queues a full run from the start.
+  complete — use restart to run it again). Tracking checkpoints periodically
+  (every ~5 s) to `tracking.partial.pkl` in the game directory (a pickle of local,
+  trusted data including frame crops). Retrying a `failed` job clears the partial
+  automatic results but keeps a valid checkpoint, so tracking skips the frames
+  already processed and resumes progress from there; a corrupt or mismatched
+  checkpoint (different video, fps or dimensions) is ignored and tracking starts
+  from the beginning. The checkpoint is removed when tracking completes.
 - `GET /api/games/{id}/analysis` reports the job: `status` is `idle`, `queued`,
   `running`, `done` or `failed`; `stage` walks through `probe`,
   `calibrating`, `tracking`, `identity`, `detecting`, then `done`; `progress`
@@ -146,8 +185,8 @@ thresholds.
   so they can be retried.
 - `POST /api/games/{id}/analysis/restart` resets automatic results and queues a
   fresh analysis (`202`; `409` while active). Tracks, jersey reads, automatic
-  events and the stored `tracking.json` artifact are cleared; video, rosters,
-  manual events and saved calibration presets are kept.
+  events, the stored `tracking.json` artifact and any tracking checkpoint are
+  cleared; video, rosters, manual events and saved calibration presets are kept.
 - Editing calibration (`PUT /api/games/{id}/calibration`) or changing a game's
   `court_standard` clears calibration-derived state (changing the court standard
   clears the calibration) and, when a tracking artifact exists, queues a
@@ -168,12 +207,14 @@ automatic detectors could do for this video: `calibration` (`available`,
 steals, blocks, turnovers and fouls are always entered by hand).
 
 Known limits: tracking samples at 10 fps by default (`HOOPSTATS_TRACK_FPS`);
-a full job that fails is retried from the start after clearing partial
-automatic results (there is no stage-level resume); redetect reuses the stored
-tracking artifact; camera motion disables the automatic detectors for that
-video; and without `tesseract` jersey OCR is unavailable, leaving identity for
-review. A full-length game is still minutes of GPU time (much longer on CPU) —
-trim footage or lower the tracking FPS while testing.
+a failed job keeps its tracking checkpoint so a retry resumes tracking from the
+last saved batch instead of redoing all frames, but identity/detecting still
+restart from scratch (there is no mid-identity resume) and an explicit restart
+clears the checkpoint and redoes tracking from the start; redetect reuses the
+stored tracking artifact; camera motion disables the automatic detectors for
+that video; and without `tesseract` jersey OCR is unavailable, leaving identity
+for review. A full-length game is still minutes of GPU time (much longer on
+CPU) — trim footage or lower the tracking FPS while testing.
 
 ## Development
 
@@ -181,36 +222,54 @@ trim footage or lower the tracking FPS while testing.
 uv sync
 uv run pre-commit install        # format/lint/sanity checks on every commit
 uv run pre-commit run --all-files
+uv run mypy src/hoopstats        # Python type check (config in pyproject.toml)
 uv run pytest -q
-npm ci && npm run build          # compile src/hoopstats/web/ts/*.ts -> served lib.js/app.js
+npm ci --ignore-scripts && npm run build  # compile src/hoopstats/web/ts/*.ts -> served lib.js/app.js
 node --test tests/js/*.test.mjs  # frontend unit tests for src/hoopstats/web/lib.js
-bash tests/e2e/run.sh            # browser e2e suite (needs CHROME_BIN and ffmpeg)
+bash tests/e2e/run.sh            # browser e2e suite (needs Node, CHROME_BIN and ffmpeg; no npm/build)
 ```
 
 The browser e2e suite (`tests/e2e/`) seeds a temporary data directory with a
 generated video, starts uvicorn, drives headless Chromium over CDP, and covers
 the review flow, undo/edit, manual calls, calibration, deletes and mobile
-layout.
+layout. It runs `tests/e2e/ui.mjs` with Node, so Node must be on `PATH`, but it
+needs no npm install or build step: the served UI files are committed.
 
 The web UI is written in TypeScript (`src/hoopstats/web/ts/`) with no framework
 or bundler; `npm run build` (`tsc`) emits `src/hoopstats/web/lib.js` and
-`src/hoopstats/web/app.js`, which are committed so serving and e2e never need
-Node. Commit the rebuilt outputs with any TypeScript change. Source maps are
-build artifacts used only for coverage mapping and are gitignored.
+`src/hoopstats/web/app.js`, which are committed so FastAPI serving needs no
+Node and e2e needs no build step. Commit the rebuilt outputs with any TypeScript
+change. Source maps are build artifacts used only for coverage mapping and are
+gitignored.
 
 ### CI, SonarQube and branch protection
 
-`.github/workflows/ci.yml` runs four jobs: `check` (pre-commit + pytest),
+`.github/workflows/ci.yml` runs four jobs: `check` (pre-commit + mypy + pytest),
 `frontend` (TypeScript build + verifies the committed `lib.js`/`app.js` are up
-to date + Node unit tests), `e2e` (Chrome for Testing via
+to date + JS syntax checks + Node unit tests), `e2e` (Chrome for Testing via
 `browser-actions/setup-chrome`, cached in the runner tool cache by version, +
 the browser suite) and `sonar`. Static `ffmpeg`/`ffprobe` come from the local
 `.github/actions/setup-ffmpeg` composite action (BtbN build, cached with
 `actions/cache`) instead of `apt-get`, which was slow and a third-party action
 whose download was flaky on the 26.04 runners.
 
-- **SonarQube Cloud, secretless** (`SonarSource/sonarqube-auth-action@v1.2` +
-  `SonarSource/sonarqube-scan-action@v9.0.0`): the job exchanges the GitHub
+- **Actions and dependencies stay current.** Every third-party `uses:` in the
+  workflow and the local composite action is pinned to a full 40-character
+  commit SHA with a trailing version comment such as `# v7.0.1` (the Sonar
+  auth action's `v1.2` branch and `v1.2.0` tag point at the same commit, noted
+  as `# v1.2`), so a compromised or retagged release cannot change what CI
+  runs. Dependabot (`.github/dependabot.yml`) opens weekly grouped pull
+  requests for `uv` dependencies and GitHub Actions, keeping the versions and
+  SHA pins fresh.
+- **Python type checking.** The `check` job runs
+  `uv run --locked --no-build mypy src/hoopstats` (locked dependencies, no
+  source builds).
+  The mypy settings in `pyproject.toml` are pragmatic rather than strict: missing
+  stubs for optional/third-party packages such as `cv2`, `torch` and
+  `ultralytics` are ignored, while obvious type errors in the app code fail CI.
+
+- **SonarQube Cloud, secretless** (SonarQube auth + scan actions, both
+  SHA-pinned): the job exchanges the GitHub
   OIDC token (`id-token: write`) for a short-lived project-scoped Sonar token,
   so no `SONAR_TOKEN` secret is stored. It runs Python coverage
   (`coverage.xml`), JS coverage (`lcov.info` from the Node test reporter,
@@ -259,7 +318,7 @@ tests/                              # pytest integration tests against SQLite + 
 
 1. **Core service** — data, review workflow, derived stats, HTTP API (done).
 2. **Processing pipeline** — video probe, automatic court calibration, player/ball tracking, jersey-number identity suggestions, shot/assist/rebound detectors, background worker (done).
-3. **Web UI** — implemented: games and upload, setup (analysis, periods, calibration incl. manual four-point picking, identity), review with footage, confidence gauge, undo, edit, manual calls, stats and shot chart, delete flows. Next: editing manual events, managing saved presets.
+3. **Web UI** — implemented: games and upload (with progress), setup (analysis, periods, calibration incl. manual four-point picking and preset apply/rename/delete, identity), roster management (team rename, player add/edit/delete), review with footage, confidence gauge, undo, edit, manual calls, stats and shot chart, delete flows.
 
 ## License
 

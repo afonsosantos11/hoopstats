@@ -50,7 +50,14 @@ declare namespace HS {
     calibration?: { available?: boolean; source?: string; quality?: number };
     camera_moved?: boolean;
     hoop_visible?: boolean;
-    tracking?: { player_tracks: number; ball_detected: boolean; far_players_small?: boolean };
+    tracking?: {
+      player_tracks: number;
+      ball_detected: boolean;
+      far_players_small?: boolean;
+      fps?: number | null;
+      batch_size?: number | null;
+      device?: string | null;
+    };
     jersey_ocr?: boolean;
     detectors?: Record<string, boolean>;
     manual_only?: string[];
@@ -70,6 +77,9 @@ declare namespace HS {
     periods: Period[];
     calibration: Calibration | null;
     camera_preset_id: number | null;
+    tracking_fps: number | null;
+    tracking_batch_size: number | null;
+    tracking_device: string | null;
     created_at: string;
   }
 
@@ -232,9 +242,11 @@ declare namespace HS {
     esc(s: unknown): string;
     pad2(n: number): string;
     fmtTime(sec: unknown): string;
+    fmtTimeExact(sec: unknown): string;
     parseClock(value: unknown): number;
     fmtMin(mins: unknown): string;
     pct(made: number, att: number): number;
+    gameClock(startS: unknown, period: string | null | undefined, periods: Period[] | null | undefined): string;
     eventLabel(ev: { type?: string; payload?: EventPayload } | null | undefined): string;
     courtDims(standard?: string): CourtDims;
     courtSVG(opts?: CourtSVGOptions): string;

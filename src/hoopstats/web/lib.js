@@ -17,11 +17,35 @@
         const m = /^(\d+):([0-5]?\d(?:\.\d+)?)$/.exec(text);
         return m ? Number(m[1]) * 60 + Number(m[2]) : NaN;
     }
+    function fmtTimeExact(sec) {
+        if (sec == null || sec === '' || !isFinite(Number(sec)))
+            return '';
+        const ms = Math.max(0, Math.round(Number(sec) * 1000));
+        const total = Math.floor(ms / 1000);
+        const frac = ms % 1000;
+        const mins = Math.floor(total / 60);
+        const secs = total % 60;
+        if (!frac)
+            return pad2(mins) + ':' + pad2(secs);
+        return pad2(mins) + ':' + pad2(secs) + '.' + String(frac).padStart(3, '0').replace(/0+$/, '');
+    }
     function fmtMin(mins) {
         const s = Math.round((Number(mins) || 0) * 60);
         return Math.floor(s / 60) + ':' + pad2(s % 60);
     }
     function pct(made, att) { return att ? Math.round((made / att) * 100) : 0; }
+    function gameClock(startS, period, periods) {
+        if (!period || !Array.isArray(periods))
+            return '';
+        const t = Number(startS);
+        if (!isFinite(t))
+            return '';
+        const p = periods.find((x) => x && x.label === period && isFinite(Number(x.start_s)) && isFinite(Number(x.end_s))
+            && Number(x.start_s) <= t && t < Number(x.end_s));
+        if (!p)
+            return '';
+        return String(p.label) + ' ' + fmtTime(t - Number(p.start_s));
+    }
     const LABELS = {
         rebound: 'Rebound', assist: 'Assist', steal: 'Steal', block: 'Block', turnover: 'Turnover', foul: 'Foul',
     };
@@ -89,7 +113,7 @@
         const def = MANUAL_DEFS[sel];
         return def ? { type: def[0], payload: Object.assign({}, def[1]) } : null;
     }
-    const api = { esc, pad2, fmtTime, parseClock, fmtMin, pct, eventLabel, courtDims, courtSVG, manualCallDef, MANUAL_DEFS };
+    const api = { esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, courtDims, courtSVG, manualCallDef, MANUAL_DEFS };
     root.HS_LIB = api;
     if (typeof module !== 'undefined' && module.exports)
         module.exports = api;

@@ -113,6 +113,7 @@ def split_segment(conn: sqlite3.Connection, segment_id: int, at_s: float) -> lis
             "INSERT INTO track_segments (track_id, start_s, end_s, player_id) VALUES (?, ?, ?, ?)",
             (segment["track_id"], at_s, segment["end_s"], segment["player_id"]),
         )
+    assert cur.lastrowid is not None
     return [get_segment(conn, segment_id), get_segment(conn, cur.lastrowid)]
 
 

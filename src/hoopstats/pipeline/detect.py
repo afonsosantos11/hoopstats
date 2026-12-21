@@ -74,11 +74,11 @@ class YoloDetector:
         for box in result.boxes:
             cls = int(box.cls[0])
             name = names.get(cls) if isinstance(names, dict) else names[cls]
-            label = _YOLO_LABELS.get(name)
+            label = _YOLO_LABELS.get(name) if isinstance(name, str) else None
             if label is None:
                 continue
-            bbox = tuple(float(v) for v in box.xyxy[0])
-            out.append(Detection(label=label, bbox=bbox, confidence=float(box.conf[0])))
+            x0, y0, x1, y1 = (float(v) for v in box.xyxy[0])
+            out.append(Detection(label=label, bbox=(x0, y0, x1, y1), confidence=float(box.conf[0])))
         return out
 
     def detect(self, frame_bgr: np.ndarray) -> list[Detection]:
@@ -92,5 +92,5 @@ class YoloDetector:
         return [self._to_detections(result) for result in results]
 
 
-def default_detector_factory() -> Detector:
-    return YoloDetector()
+def default_detector_factory(device: str | None = None) -> Detector:
+    return YoloDetector(device=device)

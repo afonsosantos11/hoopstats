@@ -1,4 +1,5 @@
 import math
+import pickle
 import time
 
 import cv2
@@ -69,8 +70,8 @@ class E2EDetector:
     so the shot is a 3 (distance to the right hoop 26.425, 7.5 is 17.49 m > 6.75 m).
     """
 
-    def __init__(self):
-        self.i = 0
+    def __init__(self, start=0):
+        self.i = start
 
     def detect(self, frame):
         t = self.i / FPS
@@ -140,6 +141,98 @@ def test_run_analysis_end_to_end(conn, settings):
     assert worker.run_once() is False
 
 
+class InterruptingDetector(E2EDetector):
+    def __init__(self, fail_at):
+        super().__init__()
+        self.fail_at = fail_at
+
+    def detect(self, frame):
+        if self.i == self.fail_at:
+            raise RuntimeError("detector interrupted")
+        return super().detect(frame)
+
+
+class CountingDetector(E2EDetector):
+    def __init__(self, start):
+        super().__init__(start=start)
+        self.calls = 0
+
+    def detect(self, frame):
+        self.calls += 1
+        return super().detect(frame)
+
+
+def _tracking_snapshot(conn, settings, game_id):
+    artifact = tracking.load_artifact(settings, game_id)
+    tracks_sig = sorted(
+        ((t.kind, t.team_id, tuple(t.boxes)) for t in artifact.tracks),
+        key=lambda item: (item[0], repr(item[1]), item[2]),
+    )
+    events_sig = sorted(
+        (
+            (
+                e["type"],
+                e["start_s"],
+                e["end_s"],
+                e["player_id"],
+                e["team_id"],
+                e["status"],
+                e["payload"],
+            )
+            for e in events.list_events(conn, game_id)
+        ),
+        key=lambda item: (item[0], item[1], repr(item[6])),
+    )
+    return artifact.frames, tracks_sig, events_sig
+
+
+def test_interrupted_tracking_resumes_from_checkpoint(conn, settings):
+    from dataclasses import replace
+
+    g, h, a, ana, bea = _fixture_game(conn, settings)
+    _manual_calibration(conn, g["id"])
+    cfg = replace(settings, track_batch_size=4, track_checkpoint_interval_s=0.0)
+    state.start_analysis(conn, g["id"])
+    assert PipelineWorker(cfg, detector_factory=E2EDetector, jersey_reader_factory=ColorReader).run_once() is True
+    assert state.get_processing(conn, g["id"])["status"] == "done"
+    baseline_frames, baseline_tracks, baseline_events = _tracking_snapshot(conn, cfg, g["id"])
+
+    state.restart_analysis(conn, g["id"], cfg)
+    checkpoint = state.tracking_checkpoint_path(cfg, g["id"])
+    assert not checkpoint.exists()
+    worker = PipelineWorker(
+        cfg, detector_factory=lambda: InterruptingDetector(fail_at=13), jersey_reader_factory=ColorReader
+    )
+    assert worker.run_once() is True
+    proc = state.get_processing(conn, g["id"])
+    assert proc["status"] == "failed" and "interrupted" in proc["error"]
+    assert checkpoint.is_file()
+    saved = pickle.loads(checkpoint.read_bytes())
+    frames_done = saved["frames_done"]
+    assert 0 < frames_done < baseline_frames
+
+    started = state.start_analysis(conn, g["id"], cfg)
+    assert started["status"] == "queued" and checkpoint.exists()
+
+    resumed = []
+
+    def resuming_factory():
+        detector = CountingDetector(start=frames_done)
+        resumed.append(detector)
+        return detector
+
+    worker2 = PipelineWorker(cfg, detector_factory=resuming_factory, jersey_reader_factory=ColorReader)
+    assert worker2.run_once() is True
+    assert state.get_processing(conn, g["id"])["status"] == "done"
+    assert not checkpoint.exists()
+    assert len(resumed) == 1 and resumed[0].calls == baseline_frames - frames_done
+    frames, resumed_tracks, resumed_events = _tracking_snapshot(conn, cfg, g["id"])
+    assert frames == baseline_frames
+    assert resumed_tracks == baseline_tracks
+    assert resumed_events == baseline_events
+    assert len(tracks.list_tracks(conn, g["id"])) == 3
+
+
 def test_tracking_progress_batches_and_custom_fps(conn, settings, monkeypatch):
     from dataclasses import replace
 
@@ -163,6 +256,140 @@ def test_tracking_progress_batches_and_custom_fps(conn, settings, monkeypatch):
     assert seen[0] == 0.3
     assert seen == sorted(seen)
     assert any(0.3 < value <= 0.75 for value in seen[1:]), seen
+
+
+def test_run_analysis_uses_per_game_tracking_overrides_and_preserves_on_redetect(conn, settings, caplog):
+    from dataclasses import replace
+
+    from hoopstats.pipeline import runner
+
+    g, h, a, ana, bea = _fixture_game(conn, settings)
+    _manual_calibration(conn, g["id"])
+    games.update_game(conn, g["id"], tracking_fps=5.0, tracking_batch_size=4, tracking_device="cpu")
+    created = {}
+
+    class BatchSpy(E2EDetector):
+        def __init__(self, device=None):
+            super().__init__()
+            self.device = detect.resolve_device(device)
+            self.batch_sizes = []
+
+        def detect_batch(self, frames):
+            self.batch_sizes.append(len(frames))
+            return [self.detect(frame) for frame in frames]
+
+    def factory(device=None):
+        created["device_arg"] = device
+        created["detector"] = BatchSpy(device=device)
+        return created["detector"]
+
+    cfg = replace(settings, track_fps=7.0, track_batch_size=9)
+    state.start_analysis(conn, g["id"])
+    with caplog.at_level("INFO"):
+        runner.run_analysis(conn, cfg, g["id"], detector_factory=factory, jersey_reader_factory=ColorReader)
+    assert created["device_arg"] == "cpu"
+    detector = created["detector"]
+    assert detector.device == "cpu"
+    assert detector.batch_sizes and max(detector.batch_sizes) == 4
+    artifact = tracking.load_artifact(cfg, g["id"])
+    assert artifact.fps == 5.0
+    caps = games.get_game(conn, g["id"])["capabilities"]
+    assert caps["tracking"]["fps"] == 5.0
+    assert caps["tracking"]["batch_size"] == 4
+    assert caps["tracking"]["device"] == "cpu"
+    assert any("fps=5.0 batch_size=4 device=cpu" in r.message for r in caplog.records)
+
+    assert state.schedule_redetect(conn, cfg, g["id"]) is True
+    runner.run_redetect(conn, cfg, g["id"])
+    redetected = games.get_game(conn, g["id"])["capabilities"]
+    assert redetected["tracking"]["fps"] == 5.0
+    assert redetected["tracking"]["batch_size"] == 4
+    assert redetected["tracking"]["device"] == "cpu"
+
+
+def test_build_detector_passes_device_only_when_overridden_and_handles_signatures():
+    import functools
+
+    from hoopstats.pipeline import runner
+
+    calls = []
+
+    def keyword_default(device="cpu"):
+        calls.append(("keyword_default", device))
+        return device
+
+    assert runner._build_detector(keyword_default, None) == "cpu"
+    assert runner._build_detector(keyword_default, "cuda:0") == "cuda:0"
+    assert runner._build_detector(keyword_default, "mps") == "mps"
+
+    def takes_kwargs(**kwargs):
+        calls.append(("kwargs", kwargs))
+        return kwargs.get("device", "default")
+
+    assert runner._build_detector(takes_kwargs, None) == "default"
+    assert runner._build_detector(takes_kwargs, "cuda:1") == "cuda:1"
+
+    class ClassFactory:
+        def __init__(self, device="cpu"):
+            self.device = device
+
+    assert runner._build_detector(ClassFactory, None).device == "cpu"
+    assert runner._build_detector(ClassFactory, "mps").device == "mps"
+
+    def base(device=None, marker="x"):
+        return (device, marker)
+
+    partial_factory = functools.partial(base, device="cpu")
+    assert runner._build_detector(partial_factory, None) == ("cpu", "x")
+    assert runner._build_detector(partial_factory, "cuda:0") == ("cuda:0", "x")
+
+    def positional_only(device="cpu", /):
+        return device
+
+    assert runner._build_detector(positional_only, None) == "cpu"
+    assert runner._build_detector(positional_only, "cuda:1") == "cuda:1"
+
+    def prefixed_positional_only(prefix="p", device="cpu", /):
+        return f"{prefix}:{device}"
+
+    assert runner._build_detector(prefixed_positional_only, "mps") == "p:mps"
+
+    def no_device():
+        return "custom"
+
+    assert runner._build_detector(no_device, None) == "custom"
+    assert runner._build_detector(no_device, "cuda:0") == "custom"
+
+
+def test_redetect_falls_back_to_artifact_fps_for_legacy_capabilities(conn, settings):
+    from hoopstats.pipeline import runner
+
+    g, h, a, ana, bea = _fixture_game(conn, settings)
+    _manual_calibration(conn, g["id"])
+    state.start_analysis(conn, g["id"])
+    assert PipelineWorker(settings, detector_factory=E2EDetector, jersey_reader_factory=ColorReader).run_once() is True
+    legacy = games.get_game(conn, g["id"])["capabilities"]
+    legacy["tracking"] = {"player_tracks": 2, "ball_detected": True, "far_players_small": False}
+    games.set_capabilities(conn, g["id"], legacy)
+    artifact = tracking.load_artifact(settings, g["id"])
+    assert artifact is not None
+    assert state.schedule_redetect(conn, settings, g["id"]) is True
+    runner.run_redetect(conn, settings, g["id"])
+    caps = games.get_game(conn, g["id"])["capabilities"]["tracking"]
+    assert caps["fps"] == artifact.fps
+    assert caps["batch_size"] is None and caps["device"] is None
+
+
+def test_run_analysis_uses_settings_tracking_defaults(conn, settings):
+    g, h, a, ana, bea = _fixture_game(conn, settings)
+    _manual_calibration(conn, g["id"])
+    state.start_analysis(conn, g["id"])
+    worker = PipelineWorker(settings, detector_factory=E2EDetector, jersey_reader_factory=ColorReader)
+    assert worker.run_once() is True
+    caps = games.get_game(conn, g["id"])["capabilities"]
+    assert caps["tracking"]["fps"] == settings.track_fps
+    assert caps["tracking"]["batch_size"] == settings.track_batch_size
+    assert caps["tracking"]["device"] == "custom"
 
 
 def test_exclude_decided_suppresses_only_decided_auto_events(conn):

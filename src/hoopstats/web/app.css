@@ -156,6 +156,7 @@ body { font-family: 'Inter', system-ui, -apple-system, sans-serif; -webkit-font-
 .dd-pagehead { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px 18px; flex-wrap: wrap; margin-bottom: 12px; }
 .dd-pagehead h1 { font-size: 28px; font-weight: 650; letter-spacing: -.035em; line-height: 1.1; }
 .dd-pagehead p { margin-top: 4px; font-size: 13.5px; color: var(--muted); }
+.dd-pageactions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .dd-card { background: var(--card); border: 1px solid var(--line); border-radius: 20px; box-shadow: 0 1px 2px rgba(0, 0, 0, .03); overflow: hidden; min-width: 0; }
 .dd-cardhead { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 14px 16px 10px; }
 .dd-cardhead h2 { font-size: 14px; font-weight: 600; letter-spacing: -.015em; }
@@ -544,6 +545,7 @@ body { font-family: 'Inter', system-ui, -apple-system, sans-serif; -webkit-font-
 .dd-prog { max-width: none; height: 6px; margin-top: 8px; }
 .dd-anaerr { margin-top: 8px; font-size: 12.5px; color: var(--red); line-height: 1.45; overflow-wrap: anywhere; }
 .dd-caps { padding: 2px 16px 8px; }
+.dd-lastrun { padding: 0 16px 8px; margin: 0; }
 .dd-periods { display: flex; flex-direction: column; gap: 6px; }
 .dd-prow { display: grid; grid-template-columns: minmax(0, 1fr) 92px 92px 32px; gap: 6px; align-items: center; }
 .dd-prow input { height: 34px; border-radius: 10px; border: 1px solid var(--line2); background: #fff; color: var(--ink); padding: 0 9px; font: inherit; font-size: 13px; min-width: 0; }
@@ -651,3 +653,43 @@ body { font-family: 'Inter', system-ui, -apple-system, sans-serif; -webkit-font-
 .dd-manuallist { margin-top: 8px; }
 .dd-dangerline { color: var(--red); border-color: #e7c9c4; }
 @media (hover: hover) and (pointer: fine) { .dd-dangerline:hover { background: var(--red-soft); border-color: #e0b4ad; } }
+
+/* review filters, jump select, game clock */
+.dd-filters { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.dd-filter, .dd-jump { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.dd-filter > span, .dd-jump > span { font-size: 10.5px; font-weight: 600; color: var(--muted); letter-spacing: .02em; text-transform: uppercase; }
+.dd-filter .dd-select { height: 32px; min-width: 90px; max-width: 160px; }
+.dd-jump { margin-left: auto; flex: 1 1 220px; max-width: 320px; }
+.dd-jump .dd-select { width: 100%; height: 32px; }
+.dd-filters + .dd-queue { margin-top: 10px; }
+.dd-gclock { color: var(--ink); font-weight: 650; }
+@media (max-width: 640px) {
+  .dd-jump { margin-left: 0; flex-basis: 100%; max-width: none; }
+  .dd-filter { flex: 1 1 100px; }
+  .dd-filter .dd-select { max-width: none; width: 100%; }
+}
+
+/* identity tools: per-track team select and segment split */
+.dd-trackhead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 0 2px; border-top: 1px solid #f0efeb; }
+.dd-trackhead:first-child { border-top: 0; padding-top: 2px; }
+.dd-trackhead b { font-size: 12.5px; font-weight: 600; color: var(--ink); }
+.dd-trackhead .dd-select { margin-left: auto; height: 30px; font-size: 12px; max-width: 160px; }
+.dd-trackhead + .dd-segrow { border-top: 0; }
+.dd-splitform { display: inline-flex; align-items: center; gap: 5px; flex: none; }
+.dd-splitform input { width: 62px; height: 30px; border-radius: 9px; border: 1px solid var(--line2); background: #fff; color: var(--ink); padding: 0 7px; font: inherit; font-size: 12px; font-variant-numeric: tabular-nums; }
+.dd-splitform input:focus-visible { outline: 2.5px solid var(--accent); outline-offset: 1px; }
+.dd-splitform .dd-btn.small { height: 30px; padding: 0 10px; font-size: 12px; }
+
+/* manage UI: preset rename/delete, team rename, player edit, upload progress */
+.dd-presetlist { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.dd-presetrow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.dd-presetrename { flex: 1 1 170px; }
+.dd-presetrow .dd-btn, .dd-teamblock .dd-teamrename .dd-btn, .dd-rosterc .dd-playeredit .dd-btn { height: 30px; padding: 0 10px; font-size: 12px; }
+.dd-presetrow input[type="text"], .dd-teamblock .dd-teamrename input { height: 30px; font-size: 12px; }
+.dd-teamrename { margin: 6px 0 1px; }
+.dd-rosterc .dd-playeredit { flex: 1 1 100%; gap: 5px; }
+.dd-rosterc .dd-playeredit input { height: 28px; font-size: 12px; padding: 0 7px; }
+.dd-chipx.dd-chipedit { width: auto; border-radius: 999px; padding: 0 4px; font-size: 10.5px; font-weight: 600; }
+.dd-upload { margin-top: 8px; }
+.dd-upload .dd-formnote { display: block; margin-top: 4px; overflow-wrap: anywhere; }
+.dd-upload .dd-formnote b { color: var(--ink); font-variant-numeric: tabular-nums; }

@@ -5,7 +5,7 @@
   'use strict';
 
   // Pure helpers live in lib.js so Node unit tests can cover them (tests/js).
-  const { esc, fmtTime, parseClock, fmtMin, pct, eventLabel, courtDims, courtSVG, manualCallDef } = window.HS_LIB;
+  const { esc, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, courtDims, courtSVG, manualCallDef } = window.HS_LIB;
   type View = HS.View;
   const $ = <T extends Element = HTMLElement>(sel: string, root?: ParentNode | null): T | null => (root || document).querySelector<T>(sel);
 
@@ -64,6 +64,10 @@
     summaries: Record<number, HS.Summary | null>;
     showAllDecided: boolean;
     manualShow: boolean;
+    rosterEditId: number | null;
+    upload: { pct: number; name: string } | null;
+    filters: { period: string; group: string; team: string };
+    inflight: Record<string, boolean>;
     videoEl: HTMLVideoElement | null;
     videoKey: string | null;
     videoSeekKey: string | null;
@@ -74,7 +78,9 @@
     game: null, stats: null, queue: [], events: [], analysis: null,
     tracks: [], reads: [], presets: [], selectedId: null, lastDecidedId: null,
     gamesFormOpen: false, busy: false, editId: null, manualOpen: false, summaries: {},
-    showAllDecided: false, manualShow: false,
+    showAllDecided: false, manualShow: false, rosterEditId: null, upload: null,
+    filters: { period: '', group: 'all', team: '' },
+    inflight: {},
     videoEl: null, videoKey: null, videoSeekKey: null,
     cal: { open: false, dataUrl: null, width: 0, height: 0, clicks: [] },
   };
@@ -101,6 +107,40 @@
       throw new Error(detail);
     }
     return data;
+  }
+
+  function uploadVideo(gameId: number | null, file: File, onProgress: (frac: number) => void): Promise<any> {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', '/api/games/' + gameId + '/video');
+      xhr.upload.onprogress = (e: ProgressEvent) => { if (e.lengthComputable && e.total > 0) onProgress(e.loaded / e.total); };
+      xhr.onload = () => {
+        let data: any = null;
+        if (xhr.responseText) { try { data = JSON.parse(xhr.responseText); } catch (err) { data = xhr.responseText; } }
+        if (xhr.status >= 200 && xhr.status < 300) { resolve(data); return; }
+        let detail = data && data.detail ? data.detail : (xhr.status + ' ' + (xhr.statusText || 'request failed'));
+        if (typeof detail !== 'string') detail = JSON.stringify(detail);
+        reject(new Error(detail));
+      };
+      xhr.onerror = () => reject(new Error('Cannot reach the HoopStats server.'));
+      xhr.onabort = () => reject(new Error('Upload cancelled.'));
+      const fd = new FormData();
+      fd.append('file', file);
+      xhr.send(fd);
+    });
+  }
+
+  function updateUploadProgress(frac: number): void {
+    const pct = Math.max(0, Math.min(1, frac));
+    if (state.upload) state.upload.pct = pct;
+    const box = document.querySelector('.dd-upload');
+    if (!box) return;
+    const n = Math.round(pct * 100);
+    box.setAttribute('aria-valuenow', String(n));
+    const fill = box.querySelector<HTMLElement>('.dd-prog i');
+    if (fill) fill.style.transform = 'scaleX(' + pct.toFixed(3) + ')';
+    const label = box.querySelector<HTMLElement>('[data-upload-pct]');
+    if (label) label.textContent = n + '%';
   }
 
   interface ToastAction { label?: string; act: string; id?: number | null }
@@ -149,8 +189,24 @@
     const g = currentGame();
     return g && eventTeamId(ev) === g.home_team_id ? 'home' : 'away';
   }
+  function callGroup(q: HS.Event): string {
+    if (q.type === 'shot') return 'shots';
+    if (q.type === 'free_throw') return 'free_throws';
+    if (q.type === 'rebound' || q.type === 'assist') return 'boards_ast';
+    return 'other';
+  }
+  function matchesFilters(q: HS.Event): boolean {
+    const f = state.filters;
+    if (f.period && q.period !== f.period) return false;
+    if (f.group !== 'all' && callGroup(q) !== f.group) return false;
+    if (f.team !== '' && String(eventTeamId(q)) !== String(f.team)) return false;
+    return true;
+  }
+  function filteredQueue(): HS.Event[] {
+    return (state.queue || []).filter(matchesFilters);
+  }
   function currentPending(): HS.Event | null {
-    const q = state.queue || [];
+    const q = filteredQueue();
     if (!q.length) return null;
     let cur: HS.Event | undefined = q.find((e) => e.id === state.selectedId);
     if (!cur) { cur = q[0]; state.selectedId = cur.id; }
@@ -355,7 +411,10 @@
       api('/games/' + id + '/analysis'), api('/games/' + id + '/tracks'), api('/games/' + id + '/jersey-reads'),
       api('/presets'),
     ]);
-    if (state.gameId !== id) { state.selectedId = null; state.lastDecidedId = null; }
+    if (state.gameId !== id) {
+      state.selectedId = null; state.lastDecidedId = null;
+      state.filters = { period: '', group: 'all', team: '' };
+    }
     state.gameId = id;
     state.game = game; state.stats = stats; state.queue = queue || []; state.events = events || [];
     state.analysis = analysis; state.tracks = tracks || []; state.reads = reads || []; state.presets = presets || [];
@@ -426,9 +485,39 @@
   }
 
   // ---------- review view ----------
+  function filterBar(cur: HS.Event | null): string {
+    const g = currentGame();
+    if (!g) return '';
+    const f = state.filters;
+    const periods: string[] = [];
+    for (const p of (g.periods || [])) if (p && p.label && !periods.includes(p.label)) periods.push(p.label);
+    for (const q of state.queue) if (q.period && !periods.includes(q.period)) periods.push(q.period);
+    const periodOpts = '<option value="">All periods</option>' + periods.map((label) =>
+      '<option value="' + esc(label) + '"' + (f.period === label ? ' selected' : '') + '>' + esc(label) + '</option>').join('');
+    const groups: [string, string][] = [['all', 'All'], ['shots', 'Shots'], ['free_throws', 'Free throws'], ['boards_ast', 'Rebounds+Assists'], ['other', 'Other']];
+    const groupOpts = groups.map(([v, l]) => '<option value="' + v + '"' + (f.group === v ? ' selected' : '') + '>' + l + '</option>').join('');
+    const home = gameSideTeam(g, 'home'), away = gameSideTeam(g, 'away');
+    const teamOpts = '<option value="">All</option>' + [home, away].filter(Boolean).map((t) =>
+      '<option value="' + t!.id + '"' + (String(f.team) === String(t!.id) ? ' selected' : '') + '>' + esc(t!.name) + '</option>').join('');
+    const visible = filteredQueue();
+    const jump = visible.length ? '<label class="dd-jump"><span>Jump to call</span><select class="dd-select" data-change="jump-call" data-focus-key="jump-call" aria-label="Jump to call">' +
+      visible.map((q) => {
+        const p = playerInfo(q.player_id);
+        const who = p ? p.name : teamName(eventTeamId(q));
+        return '<option value="' + q.id + '"' + (cur && q.id === cur.id ? ' selected' : '') + '>' +
+          esc(fmtTime(q.start_s) + ' · ' + eventLabel(q) + ' · ' + who) + '</option>';
+      }).join('') + '</select></label>' : '';
+    return '<div class="dd-filters" role="group" aria-label="Filter pending calls">' +
+      '<label class="dd-filter"><span>Period</span><select class="dd-select" data-change="filter-period" data-focus-key="filter-period" aria-label="Filter by period">' + periodOpts + '</select></label>' +
+      '<label class="dd-filter"><span>Type</span><select class="dd-select" data-change="filter-group" data-focus-key="filter-group" aria-label="Filter by call type">' + groupOpts + '</select></label>' +
+      '<label class="dd-filter"><span>Team</span><select class="dd-select" data-change="filter-team" data-focus-key="filter-team" aria-label="Filter by team">' + teamOpts + '</select></label>' +
+      jump + '</div>';
+  }
+
   function queueRow(cur: HS.Event | null): string {
-    if (!state.queue.length) return '';
-    return '<div class="dd-queue" aria-label="Open calls">' + state.queue.map((q) => {
+    const visible = filteredQueue();
+    if (!visible.length) return '';
+    return '<div class="dd-queue" aria-label="Open calls">' + visible.map((q) => {
       const on = cur && q.id === cur.id;
       const p = playerInfo(q.player_id);
       const who = p ? p.name : teamName(eventTeamId(q));
@@ -471,7 +560,8 @@
     }
     const factsHtml = facts.map((f) => '<li>' + icon('check') + '<span>' + esc(f) + '</span></li>').join('');
 
-    const idx = state.queue.findIndex((q) => q.id === cur.id) + 1;
+    const visible = filteredQueue();
+    const idx = visible.findIndex((q) => q.id === cur.id) + 1;
     let gauge = '';
     if (conf != null) {
       const pctV = Math.round(conf * 100), th = Math.round(threshold! * 100), gap = Math.max(0, th - pctV);
@@ -504,7 +594,7 @@
       '<button type="button" class="dd-tag" data-act="manual" data-kind="' + k + '"' + (canManual ? '' : ' disabled') + ' aria-label="Add ' + esc(label) + (p ? ' for ' + esc(p.name) : '') + '">' + esc(label) + '<span aria-hidden="true">+</span></button>').join('');
 
     const side = '<aside class="dd-evidence" aria-label="Call details">' +
-      '<div class="dd-sidehead"><h2><i class="dd-sdot" aria-hidden="true"></i>Details</h2><span>Call ' + idx + ' of ' + state.queue.length + '</span></div>' +
+      '<div class="dd-sidehead"><h2><i class="dd-sdot" aria-hidden="true"></i>Details</h2><span>Call ' + idx + ' of ' + visible.length + '</span></div>' +
       '<div class="dd-sidesec"><div class="dd-sechead"><h3>Why it surfaced</h3><span>' + (cur.detector ? esc(cur.detector + (cur.detector_version ? ' v' + cur.detector_version : '')) : 'review queue') + '</span></div>' +
         '<ul class="dd-facts">' + factsHtml + '</ul><p class="dd-note">' + note + '</p>' + linked + '</div>' +
       '<div class="dd-sidesec"><div class="dd-sechead"><h3>Shot location</h3><span>' + (focus ? 'Outlined spot is this release' : 'No release point') + '</span></div>' +
@@ -527,6 +617,13 @@
     const anNote = anActive ? '<p class="dd-empty-note"><span class="dd-pill warn">Analyzing' + (an!.stage ? ' · ' + esc(an!.stage) : '') + ' · ' + Math.round((an!.progress || 0) * 100) + '%</span> New calls will appear here as the detectors finish.</p>' : '';
     const cur = currentPending();
     if (!cur) {
+      if (state.queue.length) {
+        return '<div class="dd-flow">' + filterBar(null) +
+          '<section class="dd-empty"><h1>No calls match these filters</h1><p>Try another period, type or team, or clear the filters to see every pending call.</p>' +
+            '<div class="dd-emptybtns"><button type="button" class="dd-btn ink" data-act="clear-filters">Clear filters</button></div>' + anNote + '</section>' +
+          manualAddForm() + editPanel() + decidedList() + manualList() +
+        '</div>';
+      }
       return '<div class="dd-flow">' +
         '<section class="dd-empty"><span class="dd-emptyic" aria-hidden="true">' + icon('check') + '</span>' +
           '<h1>All caught up.</h1><p>Every pending call for ' + esc(g.title) + ' has been posted or scratched, and the box score already reflects each decision.</p>' +
@@ -536,9 +633,10 @@
         manualAddForm() + editPanel() + decidedList() + manualList() +
       '</div>';
     }
+    const visible = filteredQueue();
     const p = playerInfo(cur.player_id);
     const team = teamOf(eventTeamId(cur));
-    const idx = state.queue.findIndex((q) => q.id === cur.id) + 1;
+    const idx = visible.findIndex((q) => q.id === cur.id) + 1;
     const stats: HS.Stats = state.stats || ({ pending_count: state.queue.length, teams: {} } as HS.Stats);
     const scoreHome = stats.teams && stats.teams.home ? stats.teams.home.pts : 0;
     const scoreAway = stats.teams && stats.teams.away ? stats.teams.away.pts : 0;
@@ -547,6 +645,8 @@
     const title = eventLabel(cur) + (p ? ' <span>by ' + esc(p.name) + '</span>' : (team ? ' <span>· ' + esc(team.name) + '</span>' : ' <span>· player needed</span>'));
     const sub = p ? esc(team ? team.name : '') + ' · #' + esc(p.number) : (team ? esc(team.name) + ' · player unassigned' : 'Team not assigned yet');
     const clock = fmtTime(cur.start_s);
+    const gclock = gameClock(cur.start_s, cur.period, g.periods);
+    const gclockHtml = gclock ? '<span class="dd-metasep" aria-hidden="true"></span><span class="dd-gclock" aria-label="Game clock ' + esc(gclock) + '">' + esc(gclock) + '</span>' : '';
     let frame;
     if (g.video_path) {
       frame = '<span class="dd-fchip">' + clock + '</span>';
@@ -555,7 +655,7 @@
     }
     return '<div class="dd-desk">' +
       '<div class="dd-left">' +
-        '<div class="dd-meta"><span class="dd-metaplain"><span>' + clock + '</span><span class="dd-metasep" aria-hidden="true"></span><span>Call ' + idx + ' of ' + state.queue.length + '</span></span>' +
+        '<div class="dd-meta"><span class="dd-metaplain"><span>' + clock + '</span>' + gclockHtml + '<span class="dd-metasep" aria-hidden="true"></span><span>Call ' + idx + ' of ' + visible.length + '</span></span>' +
           (anActive ? '<span class="dd-pill warn">Analyzing' + (an!.stage ? ' · ' + esc(an!.stage) : '') + ' · ' + Math.round((an!.progress || 0) * 100) + '%</span>' : '') +
           '<span class="dd-metascore" aria-label="Score: ' + esc(home ? home.name : 'Home') + ' ' + scoreHome + ', ' + esc(away ? away.name : 'Away') + ' ' + scoreAway + '">' + esc((home ? home.name : 'Home').slice(0, 3).toUpperCase()) + ' <b>' + scoreHome + '</b><i>–</i><b>' + scoreAway + '</b> ' + esc((away ? away.name : 'Away').slice(0, 3).toUpperCase()) + '</span></div>' +
         '<h1 class="dd-title">' + title + '</h1>' +
@@ -567,7 +667,7 @@
             '<button type="button" class="dd-btn ink" data-act="decide" data-decision="confirm">' + icon('check') + 'Confirm</button>' +
           '</div>' +
         '</div>' +
-        queueRow(cur) +
+        filterBar(cur) + queueRow(cur) +
         decidedList() + manualList() +
         '<p class="dd-keys"><kbd>C</kbd> confirm · <kbd>R</kbd> reject · <kbd>N</kbd>/<kbd>P</kbd> step · <kbd>Z</kbd> undo<button type="button" class="dd-textbtn dd-addcallbtn" data-act="manual-toggle">' + icon('plus') + 'Add a call by hand</button></p>' +
         manualAddForm() + editPanel() +
@@ -621,7 +721,11 @@
     const periods = g.periods && g.periods.length ? g.periods.length + ' periods' : g.court_standard + ' court';
     return '<div class="dd-page">' +
       '<div class="dd-pagehead"><div><h1>Box score</h1><p>Every number comes from confirmed events only. ' + esc(g.title) + '.</p></div>' +
-        (pend ? '<a class="dd-btn ink small" href="#/g/' + g.id + '/review">Review ' + pend + ' open</a>' : '<a class="dd-btn line small" href="#/g/' + g.id + '/review">Back to review</a>') + '</div>' +
+        '<div class="dd-pageactions">' +
+          (pend ? '<a class="dd-btn ink small" href="#/g/' + g.id + '/review">Review ' + pend + ' open</a>' : '<a class="dd-btn line small" href="#/g/' + g.id + '/review">Back to review</a>') +
+          '<a class="dd-btn line small" href="/api/games/' + g.id + '/export.csv" download>Download CSV</a>' +
+          '<a class="dd-btn line small" href="/api/games/' + g.id + '/export.json" download>Download JSON</a>' +
+        '</div></div>' +
       '<section class="dd-scorehero" aria-label="Score">' +
         '<div class="dd-hteam"><span class="dd-hbadge home">' + esc(abbr(homeName)) + '</span><div><h2>' + esc(homeName) + '</h2><small>' + leader(g.home_team_id, 'home') + '</small></div></div>' +
         '<div class="dd-hscore"><b>' + st.teams.home.pts + '</b><i>–</i><b>' + st.teams.away.pts + '</b><span>Confirmed events only · ' + esc(periods) + '</span></div>' +
@@ -664,6 +768,15 @@
       if (caps.manual_only && caps.manual_only.length) items.push(['Always by hand', caps.manual_only.map((t) => t.replace('_', ' ')).join(', ')]);
       capsHtml = '<ul class="dd-caps">' + items.map(([k, v]) => '<li><b>' + esc(k) + '</b><span>' + esc(v) + '</span></li>').join('') + '</ul>';
     }
+    const tr = caps && caps.tracking;
+    let lastRun = '';
+    if (tr && (tr.fps != null || tr.batch_size != null || tr.device != null)) {
+      const parts = [];
+      if (tr.fps != null) parts.push(tr.fps + ' fps');
+      if (tr.batch_size != null) parts.push('batch ' + tr.batch_size);
+      if (tr.device != null) parts.push(String(tr.device));
+      lastRun = '<p class="dd-formnote dd-lastrun">Last run: ' + esc(parts.join(' · ')) + '</p>';
+    }
     let action;
     if (active) action = '<button type="button" class="dd-btn ink small" disabled>Analyzing…</button>';
     else if (!g.video_path) action = '<span class="dd-formnote">Upload a video below, then start the analysis.</span>';
@@ -675,7 +788,7 @@
         (active ? '<span class="dd-formnote">' + esc(a.stage || 'queued') + ' · ' + Math.round((a.progress || 0) * 100) + '%</span>' : '') + '</div>' +
         (prog ? '<div class="dd-prog" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.round(prog * 100) + '"><i style="transform:scaleX(' + prog.toFixed(3) + ')"></i></div>' : '') +
         (a.error ? '<p class="dd-anaerr">' + esc(a.error) + '</p>' : '') +
-      '</div>' + capsHtml +
+      '</div>' + capsHtml + lastRun +
       '<div class="dd-cardfoot">' + action + '<span class="dd-formnote">Runs the detectors on the uploaded video and fills the review queue.</span></div>' +
     '</section>';
   }
@@ -695,8 +808,15 @@
     const g = currentGame()!;
     const periods = g.periods && g.periods.length ? g.periods : periodsDefault();
     const fileName = g.video_path ? g.video_path.split('/').pop() : null;
+    const up = state.upload;
     const stdOptions = ['FIBA', 'NBA'].map((s) => '<option value="' + s + '"' + (g.court_standard === s ? ' selected' : '') + '>' + s + (s === 'FIBA' ? ' · 28 × 15 m' : ' · 28.65 × 15.24 m') + '</option>').join('');
     const pOptions = ['FIBA', 'NBA'].map((s) => '<option value="' + s + '"' + (g.court_standard === s ? ' selected' : '') + '>' + (s === 'FIBA' ? 'FIBA' : 'NBA') + '</option>').join('');
+    const trackFps = g.tracking_fps != null ? String(g.tracking_fps) : '';
+    const trackBatch = g.tracking_batch_size != null ? String(g.tracking_batch_size) : '';
+    const trackDev = g.tracking_device || '';
+    const devChoices = [['', 'Auto (settings)'], ['auto', 'Auto (detect)'], ['cpu', 'CPU'], ['cuda:0', 'CUDA 0'], ['mps', 'MPS']];
+    if (trackDev && !devChoices.some(([v]) => v === trackDev)) devChoices.push([trackDev, trackDev]);
+    const devOptions = devChoices.map(([v, label]) => '<option value="' + esc(v) + '"' + (trackDev === v ? ' selected' : '') + '>' + esc(label) + '</option>').join('');
     return '<section class="dd-card" aria-label="Video and periods">' +
       '<div class="dd-cardhead"><h2>Video &amp; game</h2><span>' + (g.duration_s ? fmtTime(g.duration_s) + ' · ' + g.fps + ' fps' : 'No video metadata yet') + '</span></div>' +
       '<div class="dd-cardbody">' +
@@ -706,9 +826,14 @@
         '</form>' +
         '<p><strong>' + (fileName ? esc(fileName) : 'No video uploaded') + '</strong>' + (fileName && g.duration_s ? ' · ' + fmtTime(g.duration_s) : '') + '</p>' +
         '<form class="dd-inline" data-form="upload-video" style="margin-top:8px">' +
-          '<input class="dd-file" type="file" name="file" accept="video/*" required aria-label="Video file">' +
-          '<button class="dd-btn line small" type="submit">' + icon('upload') + (fileName ? 'Replace video' : 'Upload video') + '</button>' +
+          '<input class="dd-file" type="file" name="file" accept="video/*" required aria-label="Video file"' + (up ? ' disabled' : '') + '>' +
+          '<button class="dd-btn line small" type="submit"' + (up ? ' disabled' : '') + '>' + icon('upload') + (up ? 'Uploading…' : fileName ? 'Replace video' : 'Upload video') + '</button>' +
         '</form>' +
+        (up
+          ? '<div class="dd-upload" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.round(up.pct * 100) + '" aria-label="Video upload progress">' +
+              '<div class="dd-prog"><i style="transform:scaleX(' + up.pct.toFixed(3) + ')"></i></div>' +
+              '<span class="dd-formnote">Uploading ' + esc(up.name) + ' · <b data-upload-pct>' + Math.round(up.pct * 100) + '%</b></span></div>'
+          : '') +
         '<form class="dd-inline" data-form="court-standard" style="margin-top:12px">' +
           '<label class="dd-formnote" for="courtSel">Court standard</label>' +
           '<select id="courtSel" name="court_standard" class="dd-select" aria-label="Court standard">' + stdOptions + '</select>' +
@@ -724,6 +849,14 @@
           '</div>' +
           '<p class="dd-formnote" style="margin-top:6px">Times are m:ss from the start of the video. Periods label each call and drive the minutes calculation.</p>' +
         '</form>' +
+        '<h3 class="dd-subhead">Tracking</h3>' +
+        '<form class="dd-inline" data-form="tracking" aria-label="Tracking settings">' +
+          '<input type="number" name="tracking_fps" step="any" placeholder="FPS default" aria-label="Tracking frames per second" value="' + esc(trackFps) + '">' +
+          '<input type="number" name="tracking_batch_size" step="1" min="1" placeholder="Batch default" aria-label="Tracking batch size" value="' + esc(trackBatch) + '">' +
+          '<select name="tracking_device" class="dd-select" aria-label="Tracking device">' + devOptions + '</select>' +
+          '<button class="dd-btn line small" type="submit">Save tracking</button>' +
+        '</form>' +
+        '<p class="dd-formnote" style="margin-top:6px">Per-game overrides for the next analysis run. Leave FPS or batch empty and device on Auto to use the server defaults.</p>' +
       '</div></section>';
   }
 
@@ -743,7 +876,16 @@
       ? '<form class="dd-inline" data-form="apply-preset">' +
           '<select class="dd-select" name="preset_id" aria-label="Saved preset">' + presets.map((p) => '<option value="' + p.id + '"' + (g.camera_preset_id === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') + '</select>' +
           '<button class="dd-btn line small" type="submit">Apply preset</button></form>'
-      : '<p class="dd-formnote">No saved presets for a ' + esc(g.court_standard) + ' court yet.</p>';
+      : '<div class="dd-inline"><button type="button" class="dd-btn line small" disabled>Apply preset</button></div>' +
+        '<p class="dd-formnote">No saved presets for a ' + esc(g.court_standard) + ' court yet.</p>';
+    const presetRows = presets.map((p) =>
+      '<div class="dd-presetrow" data-preset-id="' + p.id + '">' +
+        '<form class="dd-inline dd-presetrename" data-form="rename-preset" data-id="' + p.id + '">' +
+          '<input type="text" name="name" value="' + esc(p.name) + '" aria-label="Rename preset ' + esc(p.name) + '" required>' +
+          '<button class="dd-btn line small" type="submit">Save</button>' +
+        '</form>' +
+        '<button type="button" class="dd-btn line small danger" data-act="delete-preset" data-id="' + p.id + '" aria-label="Delete preset ' + esc(p.name) + '">Delete</button>' +
+      '</div>').join('');
     const saveForm = cal && Array.isArray(cal.points) && cal.points.length >= 4
       ? '<form class="dd-inline" data-form="save-preset" style="margin-top:8px">' +
           '<input type="text" name="name" placeholder="Preset name, e.g. Tripod A" aria-label="Preset name" required style="flex:1 1 150px">' +
@@ -764,15 +906,19 @@
             '<span class="dd-formnote">Capture a video frame and click the four court corners.</span></div>'
           : '<p class="dd-formnote">Upload a video first to calibrate from a frame.</p>') +
         calibrationEditor() +
-        '<h3 class="dd-subhead">Saved presets · ' + esc(g.court_standard) + '</h3>' + presetForm + saveForm +
+        '<h3 class="dd-subhead">Saved presets · ' + esc(g.court_standard) + '</h3>' + presetForm +
+        (presetRows ? '<div class="dd-presetlist" aria-label="Saved preset list">' + presetRows + '</div>' : '') + saveForm +
       '</div></section>';
   }
 
   function identityCard(): string {
-    const g = currentGame();
+    const g = currentGame()!;
     const playerTracks = state.tracks.filter((t) => t.kind === 'player');
     const readsBy: Record<number, HS.JerseyRead[]> = {};
     for (const r of state.reads) (readsBy[r.track_id] = readsBy[r.track_id] || []).push(r);
+    const home = gameSideTeam(g, 'home'), away = gameSideTeam(g, 'away');
+    const teamOptions = (selectedId: number | null): string => '<option value=""' + (selectedId == null ? ' selected' : '') + '>Team unknown</option>' +
+      [home, away].filter(Boolean).map((tm) => '<option value="' + tm!.id + '"' + (selectedId === tm!.id ? ' selected' : '') + '>' + esc(tm!.name) + '</option>').join('');
     let body: string;
     if (!playerTracks.length) {
       body = '<p class="dd-emptyline">No player tracks yet. Run the analysis to create tracks, then assign the ones without a confident identity.</p>';
@@ -780,11 +926,21 @@
       body = playerTracks.map((t) => {
         const reads = (readsBy[t.id] || []).slice(0, 3);
         const readText = reads.length ? ' · jersey reads ' + reads.map((r) => '#' + esc(r.number) + ' (' + r.confidence.toFixed(2) + ')').join(', ') : '';
-        const segs = t.segments.map((s) => '<div class="dd-segrow">' +
-          '<div class="dd-segmain"><b>' + fmtTime(s.start_s) + '–' + fmtTime(s.end_s) + '</b><small>Track #' + t.id + ' · ' + esc(t.team_id != null ? teamName(t.team_id) : 'team unknown') + readText + '</small></div>' +
-          '<select class="dd-select" data-change="segment-player" data-segment="' + s.id + '" aria-label="Player for track ' + t.id + ' from ' + fmtTime(s.start_s) + ' to ' + fmtTime(s.end_s) + '">' +
-            '<option value="">Unassigned</option>' + rosterOptions(s.player_id) + '</select></div>').join('');
-        return segs;
+        const head = '<div class="dd-trackhead"><b>Track #' + t.id + '</b>' +
+          '<select class="dd-select" data-change="track-team" data-track="' + t.id + '"' + (state.inflight['track:' + t.id] ? ' disabled' : '') + ' aria-label="Team for track ' + t.id + '">' + teamOptions(t.team_id) + '</select></div>';
+        const segs = t.segments.map((s) => {
+          const mid = (Number(s.start_s) + Number(s.end_s)) / 2;
+          const midText = fmtTimeExact(mid);
+          const splitting = !!state.inflight['split:' + s.id];
+          return '<div class="dd-segrow">' +
+            '<div class="dd-segmain"><b>' + fmtTime(s.start_s) + '–' + fmtTime(s.end_s) + '</b><small>Track #' + t.id + ' · ' + esc(t.team_id != null ? teamName(t.team_id) : 'team unknown') + readText + '</small></div>' +
+            '<select class="dd-select" data-change="segment-player" data-segment="' + s.id + '" aria-label="Player for track ' + t.id + ' from ' + fmtTime(s.start_s) + ' to ' + fmtTime(s.end_s) + '">' +
+              '<option value="">Unassigned</option>' + rosterOptions(s.player_id) + '</select>' +
+            '<form class="dd-splitform" data-form="split-segment" data-id="' + s.id + '">' +
+              '<input name="at_s" value="' + midText + '"' + (splitting ? ' disabled' : '') + ' aria-label="Split time for track ' + t.id + ' segment ' + fmtTime(s.start_s) + ' to ' + fmtTime(s.end_s) + '" placeholder="m:ss" required>' +
+              '<button type="submit" class="dd-btn line small"' + (splitting ? ' disabled' : '') + '>Split</button></form></div>';
+        }).join('');
+        return head + segs;
       }).join('');
     }
     const n = playerTracks.length;
@@ -865,11 +1021,27 @@
     }).join('') : '<li><div class="dd-gempty"><b>No games yet.</b><span>Add two teams and their rosters on the right, then create a game and upload your footage.</span></div></li>';
     const teams = state.teams.map((t) => {
       const side = currentGame() ? (t.id === currentGame()!.home_team_id ? 'home' : t.id === currentGame()!.away_team_id ? 'away' : '') : '';
+      const players = (t.players || []).map((p) => {
+        if (state.rosterEditId === p.id) {
+          return '<form class="dd-inline dd-playeredit" data-form="edit-player" data-id="' + p.id + '">' +
+            '<input type="text" name="number" value="' + esc(p.number) + '" aria-label="Jersey number for ' + esc(p.name) + '" required style="flex:0 0 54px;width:54px">' +
+            '<input type="text" name="name" value="' + esc(p.name) + '" aria-label="Player name for ' + esc(p.name) + '" required>' +
+            '<button class="dd-btn line small" type="submit">Save</button>' +
+            '<button class="dd-btn line small" type="button" data-act="edit-player-cancel">Cancel</button>' +
+          '</form>';
+        }
+        return '<span><b>#' + esc(p.number) + '</b> ' + esc(p.name) +
+          '<button type="button" class="dd-chipx dd-chipedit" data-act="edit-player" data-id="' + p.id + '" aria-label="Edit ' + esc(p.name) + '">Edit</button>' +
+          '<button type="button" class="dd-chipx" data-act="delete-player" data-id="' + p.id + '" aria-label="Remove ' + esc(p.name) + ' from ' + esc(t.name) + '">×</button></span>';
+      }).join('');
       return '<div class="dd-teamblock">' +
         '<div class="dd-teamname' + (side ? ' ' + side : '') + '"><i aria-hidden="true"></i>' + esc(t.name) + '<small>' + (t.players || []).length + ' player' + ((t.players || []).length === 1 ? '' : 's') + '</small>' +
           '<button type="button" class="dd-iconbtn dd-del" data-act="delete-team" data-id="' + t.id + '" aria-label="Delete team ' + esc(t.name) + '">' + icon('x') + '</button></div>' +
-        '<div class="dd-rosterc">' + ((t.players || []).length ? t.players.map((p) => '<span><b>#' + esc(p.number) + '</b> ' + esc(p.name) +
-          '<button type="button" class="dd-chipx" data-act="delete-player" data-id="' + p.id + '" aria-label="Remove ' + esc(p.name) + ' from ' + esc(t.name) + '">×</button></span>').join('') : '<span class="none">No players yet</span>') + '</div>' +
+        '<form class="dd-inline dd-teamrename" data-form="rename-team" data-id="' + t.id + '">' +
+          '<input type="text" name="name" value="' + esc(t.name) + '" aria-label="Rename team ' + esc(t.name) + '" required>' +
+          '<button class="dd-btn line small" type="submit">Rename</button>' +
+        '</form>' +
+        '<div class="dd-rosterc">' + (players || '<span class="none">No players yet</span>') + '</div>' +
         '<form class="dd-inline" data-form="add-player" data-team="' + t.id + '">' +
           '<input type="text" name="name" placeholder="Player name" aria-label="Player name for ' + esc(t.name) + '" required>' +
           '<input type="text" name="number" placeholder="#" aria-label="Jersey number for ' + esc(t.name) + '" required style="flex:0 0 64px;width:64px">' +
@@ -896,6 +1068,8 @@
   function paint() {
     const root = document.getElementById('app');
     if (!root) return;
+    const active = document.activeElement as HTMLElement | null;
+    const focusKey = active && root.contains(active) && active.dataset ? active.dataset.focusKey || null : null;
     const oldVideo = root.querySelector<HTMLVideoElement>('video.dd-video');
     if (oldVideo) state.videoEl = oldVideo;
     const gidKey = state.gameId == null ? null : String(state.gameId);
@@ -911,6 +1085,12 @@
     else content = reviewView();
     root.innerHTML = shell(state.view, content);
     afterPaint();
+    if (focusKey) {
+      const target = Array.from(root.querySelectorAll<HTMLSelectElement>('[data-focus-key]')).find((el) => el.dataset.focusKey === focusKey);
+      if (target && !target.disabled) {
+        try { target.focus({ preventScroll: true }); } catch (err) { target.focus(); }
+      }
+    }
   }
 
   function afterPaint() {
@@ -1017,7 +1197,11 @@
       if (view === 'games') await loadSummaries();
       if (seq !== renderSeq) return;
       state.view = view; state.gameId = gid;
-      if (view !== 'review') { state.editId = null; state.manualOpen = false; }
+      if (view !== 'review') {
+        state.editId = null; state.manualOpen = false;
+        state.filters = { period: '', group: 'all', team: '' };
+      }
+      if (view !== 'games') state.rosterEditId = null;
       if (view !== 'setup') state.cal = { open: false, dataUrl: null, width: 0, height: 0, clicks: [] };
       if (view === 'games') { state.game = null; state.stats = null; state.queue = []; state.events = []; state.analysis = null; state.tracks = []; state.reads = []; state.selectedId = null; }
       const want = view === 'games' ? '#/games' : '#/g/' + gid + '/' + view;
@@ -1036,7 +1220,8 @@
     const cur = currentPending();
     if (!cur || state.busy) return;
     state.busy = true;
-    const idx = state.queue.findIndex((q) => q.id === cur.id);
+    const list = filteredQueue();
+    const idx = list.findIndex((q) => q.id === cur.id);
     const who = playerInfo(cur.player_id);
     try {
       await api('/events/' + cur.id, { method: 'PATCH', body: JSON.stringify({ status: decision === 'confirm' ? 'confirmed' : 'rejected' }) });
@@ -1044,7 +1229,8 @@
       toast((decision === 'confirm' ? 'Posted ' : 'Scratched ') + eventLabel(cur) + (who ? ' — ' + who.name : ''), decision === 'confirm' ? 'ok' : 'bad', { label: 'Undo', act: 'undo-event', id: cur.id });
       state.selectedId = null;
       await refreshGame();
-      const next = state.queue[Math.min(idx, state.queue.length - 1)];
+      const nextList = filteredQueue();
+      const next = nextList[Math.min(idx, nextList.length - 1)];
       state.selectedId = next ? next.id : null;
       await render();
     } catch (err) {
@@ -1091,6 +1277,23 @@
       await refreshGame();
       await render();
     } catch (err) { toast(err.message || 'Could not assign the segment', 'bad'); }
+  }
+
+  async function setTrackTeam(trackId: number, teamId: number | null): Promise<void> {
+    const key = 'track:' + trackId;
+    if (state.inflight[key]) return;
+    state.inflight[key] = true;
+    const sel = document.querySelector<HTMLSelectElement>('[data-change="track-team"][data-track="' + trackId + '"]');
+    if (sel) sel.disabled = true;
+    try {
+      await api('/tracks/' + trackId, { method: 'PUT', body: JSON.stringify({ team_id: teamId }) });
+      toast('Track team set to ' + (teamId == null ? 'unknown' : teamName(teamId)), 'ok');
+      await refreshGame();
+    } catch (err) {
+      toast(err.message || 'Could not set the track team', 'bad');
+    }
+    delete state.inflight[key];
+    await render();
   }
 
   async function addManual(kind: string | undefined): Promise<void> {
@@ -1171,9 +1374,21 @@
     if (!window.confirm('Remove ' + (p ? p.name : 'this player') + ' from the roster?')) return;
     try {
       await api('/players/' + id, { method: 'DELETE' });
+      if (state.rosterEditId === id) state.rosterEditId = null;
       toast('Player removed', 'ok');
       await render();
     } catch (err) { toast(err.message || 'Could not remove the player', 'bad'); }
+  }
+
+  async function deletePreset(id: number): Promise<void> {
+    const p = (state.presets || []).find((x) => x.id === id);
+    if (!window.confirm('Delete preset "' + (p ? p.name : id) + '"? Games already calibrated with it keep their court points.')) return;
+    try {
+      await api('/presets/' + id, { method: 'DELETE' });
+      toast('Preset deleted', 'ok');
+      await refreshGame();
+      await render();
+    } catch (err) { toast(err.message || 'Could not delete the preset', 'bad'); }
   }
 
   function closeCal(): void { state.cal = { open: false, dataUrl: null, width: 0, height: 0, clicks: [] }; }
@@ -1221,9 +1436,21 @@
       } else if (kind === 'upload-video') {
         const file = fd.get('file') as File | null;
         if (!file || !file.size) { toast('Choose a video file first.', 'bad'); return; }
-        await api('/games/' + state.gameId + '/video', { method: 'POST', body: fd });
+        if (state.upload) return;
+        const gid = state.gameId;
+        state.upload = { pct: 0, name: file.name || 'video' };
+        await render();
+        try {
+          await uploadVideo(gid, file, updateUploadProgress);
+        } catch (err) {
+          state.upload = null;
+          toast(err.message || 'Could not upload the video', 'bad');
+          await render();
+          return;
+        }
+        state.upload = null;
         toast('Video uploaded', 'ok');
-        await refreshGame();
+        if (state.gameId === gid) await refreshGame();
         await render();
       } else if (kind === 'court-standard') {
         const standard = String(fd.get('court_standard'));
@@ -1252,6 +1479,29 @@
         toast('Camera preset applied', 'ok');
         await refreshGame();
         await render();
+      } else if (kind === 'rename-preset') {
+        const id = Number(form.dataset.id);
+        const name = String(fd.get('name') || '').trim();
+        if (!name) { toast('Give the preset a name.', 'bad'); return; }
+        await api('/presets/' + id, { method: 'PATCH', body: JSON.stringify({ name }) });
+        toast('Preset renamed', 'ok');
+        await refreshGame();
+        await render();
+      } else if (kind === 'rename-team') {
+        const id = Number(form.dataset.id);
+        const name = String(fd.get('name') || '').trim();
+        if (!name) { toast('Give the team a name.', 'bad'); return; }
+        await api('/teams/' + id, { method: 'PATCH', body: JSON.stringify({ name }) });
+        toast('Team renamed', 'ok');
+        await render();
+      } else if (kind === 'edit-player') {
+        const id = Number(form.dataset.id);
+        const body = { name: String(fd.get('name') || '').trim(), number: String(fd.get('number') || '').trim() };
+        if (!body.name) { toast('Give the player a name.', 'bad'); return; }
+        await api('/players/' + id, { method: 'PATCH', body: JSON.stringify(body) });
+        state.rosterEditId = null;
+        toast('Player updated', 'ok');
+        await render();
       } else if (kind === 'save-preset') {
         const name = String(fd.get('name') || '').trim();
         const cal = state.game!.calibration;
@@ -1266,6 +1516,36 @@
         if (!title) { toast('Give the game a title.', 'bad'); return; }
         await api('/games/' + state.gameId, { method: 'PATCH', body: JSON.stringify({ title }) });
         toast('Title saved', 'ok');
+        await refreshGame();
+        await render();
+      } else if (kind === 'tracking') {
+        const g = state.game!;
+        const fpsRaw = String(fd.get('tracking_fps') || '').trim();
+        const batchRaw = String(fd.get('tracking_batch_size') || '').trim();
+        const dev = String(fd.get('tracking_device') || '');
+        const body: Record<string, string | number> = {};
+        if (fpsRaw === '') {
+          if (g.tracking_fps != null) body.tracking_fps = '';
+        } else {
+          const fps = Number(fpsRaw);
+          if (!isFinite(fps) || fps <= 0 || fps > 120) { toast('FPS must be greater than 0 and at most 120.', 'bad'); return; }
+          if (fps !== g.tracking_fps) body.tracking_fps = fps;
+        }
+        if (batchRaw === '') {
+          if (g.tracking_batch_size != null) body.tracking_batch_size = '';
+        } else {
+          const batch = Number(batchRaw);
+          if (!Number.isInteger(batch) || batch < 1) { toast('Batch size must be a positive whole number.', 'bad'); return; }
+          if (batch !== g.tracking_batch_size) body.tracking_batch_size = batch;
+        }
+        if (dev === '') {
+          if (g.tracking_device != null) body.tracking_device = '';
+        } else if (dev !== g.tracking_device) {
+          body.tracking_device = dev;
+        }
+        if (!Object.keys(body).length) { toast('Tracking settings unchanged'); return; }
+        await api('/games/' + state.gameId, { method: 'PATCH', body: JSON.stringify(body) });
+        toast('Tracking settings saved', 'ok');
         await refreshGame();
         await render();
       } else if (kind === 'edit-event') {
@@ -1306,6 +1586,31 @@
         toast('Added ' + eventLabel(created) + ' by hand', 'ok', { label: 'Undo', act: 'delete-event', id: created.id });
         await refreshGame();
         await render();
+      } else if (kind === 'split-segment') {
+        const id = Number(form.dataset.id);
+        const key = 'split:' + id;
+        if (state.inflight[key]) return;
+        const at = parseClock(fd.get('at_s'));
+        if (!isFinite(at)) { toast('Enter the split time as seconds or m:ss.', 'bad'); return; }
+        if (!window.confirm('Split this segment at ' + fmtTime(at) + '? Segments cannot be merged back in the UI.')) return;
+        state.inflight[key] = true;
+        const btn = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+        const input = form.querySelector<HTMLInputElement>('input[name="at_s"]');
+        if (btn) btn.disabled = true;
+        if (input) input.disabled = true;
+        try {
+          await api('/segments/' + id + '/split', { method: 'POST', body: JSON.stringify({ at_s: at }) });
+          delete state.inflight[key];
+          toast('Segment split at ' + fmtTime(at), 'ok');
+          await refreshGame();
+          await render();
+        } catch (err) {
+          delete state.inflight[key];
+          if (btn) btn.disabled = false;
+          if (input) input.disabled = false;
+          toast(err.message || 'Could not split the segment', 'bad');
+        }
+        return;
       }
     } catch (err) { toast(err.message || 'Something went wrong', 'bad'); }
   }
@@ -1318,6 +1623,9 @@
     const act = el.dataset.act;
     if (act === 'select-call') {
       state.selectedId = Number(el.dataset.id);
+      await render();
+    } else if (act === 'clear-filters') {
+      state.filters = { period: '', group: 'all', team: '' };
       await render();
     } else if (act === 'decide') {
       await decide(el.dataset.decision);
@@ -1348,6 +1656,14 @@
       await deleteTeam(Number(el.dataset.id));
     } else if (act === 'delete-player') {
       await deletePlayer(Number(el.dataset.id));
+    } else if (act === 'edit-player') {
+      state.rosterEditId = Number(el.dataset.id);
+      await render();
+    } else if (act === 'edit-player-cancel') {
+      state.rosterEditId = null;
+      await render();
+    } else if (act === 'delete-preset') {
+      await deletePreset(Number(el.dataset.id));
     } else if (act === 'cal-open') {
       state.cal = { open: true, dataUrl: null, width: 0, height: 0, clicks: [] };
       await render();
@@ -1416,12 +1732,20 @@
     const kind = el.dataset.change;
     if (kind === 'assign-player') await assignPlayer(el.value);
     else if (kind === 'segment-player') await assignSegment(el.dataset.segment, el.value);
+    else if (kind === 'filter-period') { state.filters.period = el.value; await render(); }
+    else if (kind === 'filter-group') { state.filters.group = el.value; await render(); }
+    else if (kind === 'filter-team') { state.filters.team = el.value; await render(); }
+    else if (kind === 'jump-call') { state.selectedId = Number(el.value); await render(); }
+    else if (kind === 'track-team') await setTrackTeam(Number(el.dataset.track), el.value === '' ? null : Number(el.value));
   });
 
   document.addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    const tag = (e.target && (e.target as HTMLElement).tagName) || '';
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && (e.target as HTMLElement).isContentEditable)) return;
+    const target = e.target as HTMLElement | null;
+    const tag = (target && target.tagName) || '';
+    const onCallControl = !!(target && target.matches &&
+      target.matches('select[data-change="filter-period"], select[data-change="filter-group"], select[data-change="filter-team"], select[data-change="jump-call"]'));
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || (tag === 'SELECT' && !onCallControl) || (target && target.isContentEditable)) return;
     if (state.view !== 'review' || !state.gameId) return;
     const key = e.key;
     if (key === 'z' || key === 'Z') {
@@ -1430,12 +1754,12 @@
       if (target) undoEvent(target.id);
       return;
     }
-    if (!state.queue.length) return;
+    if (!filteredQueue().length) return;
     if (key === 'c' || key === 'C') { e.preventDefault(); decide('confirm'); }
     else if (key === 'r' || key === 'R') { e.preventDefault(); decide('reject'); }
     else if (key === 'n' || key === 'N' || key === 'p' || key === 'P') {
       e.preventDefault();
-      const q = state.queue; if (!q.length) return;
+      const q = filteredQueue(); if (!q.length) return;
       const cur = currentPending(); const i = q.findIndex((x) => x.id === cur!.id);
       const next = key.toLowerCase() === 'n' ? (i + 1) % q.length : (i - 1 + q.length) % q.length;
       state.selectedId = q[next].id;
