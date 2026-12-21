@@ -18,6 +18,88 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --locked
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - uses: ./.github/actions/setup-ffmpeg
       - run: uv run pre-commit run --all-files --show-diff-on-failure
       - run: uv run pytest -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --check src/hoopstats/web/lib.js
+      - run: node --check src/hoopstats/web/app.js
+      - run: node --test tests/js/*.test.mjs
+
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: uv sync --locked
+      - uses: ./.github/actions/setup-ffmpeg
+      - name: Resolve Chrome for Testing stable version
+        id: chrome-version
+        run: |
+          VERSION="$(curl -fsSL https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json | python3 -c 'import json,sys; print(json.load(sys.stdin)["channels"]["Stable"]["version"])')"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - name: Cache Chrome for Testing
+        uses: actions/cache@v6.1.0
+        with:
+          path: ${{ runner.tool_cache }}/setup-chrome/chrome/${{ steps.chrome-version.outputs.version }}
+          key: chrome-${{ runner.os }}-${{ steps.chrome-version.outputs.version }}
+      - id: chrome
+        uses: browser-actions/setup-chrome@v2.2.0
+        with:
+          chrome-version: ${{ steps.chrome-version.outputs.version }}
+          install-dependencies: true
+      - name: Run browser e2e suite
+        run: bash tests/e2e/run.sh
+        env:
+          CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
+
+  sonar:
+    runs-on: ubuntu-latest
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL || 'https://sonarcloud.io' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Note missing SONAR_TOKEN
+        if: env.SONAR_TOKEN == ''
+        run: echo "::notice title=SonarQube scan skipped::Add a SONAR_TOKEN repository secret (SonarQube Cloud) to enable analysis."
+      - uses: astral-sh/setup-uv@v5
+        if: env.SONAR_TOKEN != ''
+        with:
+          enable-cache: true
+      - uses: actions/setup-node@v4
+        if: env.SONAR_TOKEN != ''
+        with:
+          node-version: 22
+      - if: env.SONAR_TOKEN != ''
+        run: uv sync --locked
+      - if: env.SONAR_TOKEN != ''
+        uses: ./.github/actions/setup-ffmpeg
+      - name: Python tests with coverage
+        if: env.SONAR_TOKEN != ''
+        run: uv run pytest -q --cov=hoopstats --cov-report=xml:coverage.xml
+      - name: Frontend tests with coverage
+        if: env.SONAR_TOKEN != ''
+        run: node --test --experimental-test-coverage --test-reporter=lcov --test-reporter-destination=lcov.info tests/js/*.test.mjs
+      - name: SonarQube scan
+        if: env.SONAR_TOKEN != ''
+        uses: SonarSource/sonarqube-scan-action@v9.0.0
+        with:
+          args: >-
+            -Dsonar.qualitygate.wait=true
+            -Dsonar.python.coverage.reportPaths=coverage.xml
+            -Dsonar.javascript.lcov.reportPaths=lcov.info

@@ -71,3 +71,21 @@ def test_roster_api_patch_edge_cases(client):
     r = client.patch(f"/api/players/{p['id']}", json={})
     assert r.status_code == 200 and r.json() == p
     assert client.patch("/api/players/999", json={"name": "X"}).status_code == 404
+
+
+def test_delete_roster_entries(conn):
+    from hoopstats import games
+
+    a = rosters.create_team(conn, "A")
+    b = rosters.create_team(conn, "B")
+    p = rosters.add_player(conn, a["id"], "Ana", "23")
+    rosters.delete_player(conn, p["id"])
+    with pytest.raises(NotFound):
+        rosters.delete_player(conn, p["id"])
+    games.create_game(conn, "G", a["id"], b["id"])
+    with pytest.raises(Conflict):
+        rosters.delete_team(conn, a["id"])
+    c = rosters.create_team(conn, "C")
+    rosters.delete_team(conn, c["id"])
+    with pytest.raises(NotFound):
+        rosters.delete_team(conn, c["id"])

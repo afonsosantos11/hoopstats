@@ -1,9 +1,12 @@
+import mimetypes
+
 from fastapi import APIRouter, Depends, File, Request, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from hoopstats import games
 from hoopstats.api.deps import get_conn, get_settings, get_worker
-from hoopstats.errors import Invalid
+from hoopstats.errors import Invalid, NotFound
 from hoopstats.pipeline import state
 
 router = APIRouter(prefix="/api")
@@ -77,6 +80,23 @@ def upload_video(
     settings=Depends(get_settings),
 ):
     return games.save_video(conn, settings, game_id, file.filename or "video.mp4", file.file)
+
+
+@router.get("/games/{game_id}/video")
+def get_video(game_id: int, conn=Depends(get_conn), settings=Depends(get_settings)):
+    game = games.get_game(conn, game_id)
+    if not game["video_path"]:
+        raise NotFound(f"game {game_id} has no video")
+    path = settings.data_dir / game["video_path"]
+    if not path.is_file():
+        raise NotFound(f"video for game {game_id} is missing")
+    media_type = mimetypes.guess_type(path.name)[0] or "video/mp4"
+    return FileResponse(path, media_type=media_type)
+
+
+@router.delete("/games/{game_id}", status_code=204)
+def delete_game(game_id: int, conn=Depends(get_conn), settings=Depends(get_settings)):
+    games.delete_game(conn, settings, game_id)
 
 
 @router.put("/games/{game_id}/periods")

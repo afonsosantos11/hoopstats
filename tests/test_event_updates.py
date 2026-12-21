@@ -1,6 +1,6 @@
 import pytest
 
-from hoopstats import events, tracks
+from hoopstats import events, stats, tracks
 from hoopstats.errors import Invalid, NotFound
 from tests.helpers import make_candidate
 from tests.helpers import setup_game as _setup
@@ -18,12 +18,36 @@ def test_confirm_requires_player_or_team(conn):
     assert events.update_event(conn, e["id"], {"status": "rejected"})["status"] == "rejected"
     u = events.update_event(conn, e["id"], {"status": "confirmed", "player_id": p2["id"]})
     assert (u["status"], u["player_id"], u["team_id"]) == ("confirmed", p2["id"], p2["team_id"])
-    with pytest.raises(Invalid):
-        events.update_event(conn, e["id"], {"status": "pending"})
+    undone = events.update_event(conn, e["id"], {"status": "pending"})
+    assert undone["status"] == "pending" and undone["decided_at"] is None
+    assert [x["id"] for x in events.review_queue(conn, g["id"])] == [e["id"]]
     with pytest.raises(Invalid):
         events.update_event(conn, e["id"], {"status": "bogus"})
     with pytest.raises(NotFound):
         events.update_event(conn, 999, {"status": "rejected"})
+
+
+def test_undo_confirmed_auto_event_restores_stats_and_queue(conn):
+    g, p1, p2 = _setup(conn)
+    track = tracks.create_track(conn, g["id"], "player", 0, 600, team_id=p1["team_id"])
+    tracks.assign_segment_player(conn, track["segments"][0]["id"], p1["id"])
+    events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [make_candidate(track_id=track["id"], confidence=0.2, start_s=10, payload={"made": True, "points": 3})],
+        {"shot": 0.85},
+    )
+    e = events.review_queue(conn, g["id"])[0]
+    confirmed = events.update_event(conn, e["id"], {"status": "confirmed"})
+    assert confirmed["decided_at"] is not None
+    assert stats.game_stats(conn, g["id"])["teams"]["home"]["pts"] == 3
+    undone = events.update_event(conn, e["id"], {"status": "pending"})
+    assert undone["status"] == "pending" and undone["decided_at"] is None
+    assert stats.game_stats(conn, g["id"])["teams"]["home"]["pts"] == 0
+    assert [x["id"] for x in events.review_queue(conn, g["id"])] == [e["id"]]
+    manual = events.create_manual_event(conn, g["id"], "rebound", 5, {}, player_id=p1["id"])
+    with pytest.raises(Invalid):
+        events.update_event(conn, manual["id"], {"status": "pending"})
 
 
 def test_player_override_vs_segment(conn):
@@ -138,3 +162,86 @@ def test_confirmed_event_cannot_clear_both_attributions(conn):
     assert (same["status"], same["player_id"], same["team_id"]) == ("pending", None, None)
     rejected = events.update_event(conn, pending["id"], {"status": "rejected", "player_id": None, "team_id": None})
     assert rejected["status"] == "rejected" and rejected["player_id"] is None and rejected["team_id"] is None
+
+
+def test_undo_shot_reopens_linked_auto_calls(conn):
+    g, p1, p2 = _setup(conn)
+    track = tracks.create_track(conn, g["id"], "player", 0, 600, team_id=p1["team_id"])
+    tracks.assign_segment_player(conn, track["segments"][0]["id"], p1["id"])
+    tid = track["id"]
+    events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [
+            make_candidate(track_id=tid, confidence=0.95, start_s=10, payload={"made": True, "points": 3}),
+            events.CandidateEvent(
+                type="assist",
+                start_s=11,
+                confidence=0.95,
+                detector="test",
+                detector_version="1",
+                payload={},
+                track_id=tid,
+                related_index=0,
+            ),
+        ],
+        {"shot": 0.85, "assist": 0.8},
+    )
+    shot = [e for e in events.list_events(conn, g["id"]) if e["type"] == "shot"][0]
+    assist = [e for e in events.list_events(conn, g["id"]) if e["type"] == "assist"][0]
+    assert shot["status"] == assist["status"] == "confirmed"
+    events.update_event(conn, shot["id"], {"status": "pending"})
+    got = {e["id"]: e for e in events.list_events(conn, g["id"])}
+    assert got[shot["id"]]["status"] == "pending" and got[shot["id"]]["reopened_at"] is not None
+    assert got[assist["id"]]["status"] == "pending" and got[assist["id"]]["reopened_at"] is not None
+    assert {e["id"] for e in events.review_queue(conn, g["id"])} == {shot["id"], assist["id"]}
+    assert stats.game_stats(conn, g["id"])["teams"]["home"]["pts"] == 0
+    assert stats.game_stats(conn, g["id"])["teams"]["home"]["ast"] == 0
+    again = events.update_event(conn, shot["id"], {"status": "confirmed"})
+    assert again["reopened_at"] is None
+    assert events.update_event(conn, assist["id"], {"status": "confirmed"})["reopened_at"] is None
+
+
+def test_reopened_pending_call_survives_replacement_and_redetect(conn):
+    from hoopstats.pipeline.runner import exclude_decided
+
+    g, p1, p2 = _setup(conn)
+    track = tracks.create_track(conn, g["id"], "player", 0, 600, team_id=p1["team_id"])
+    tracks.assign_segment_player(conn, track["segments"][0]["id"], p1["id"])
+    tid = track["id"]
+    th = {"shot": 0.85}
+    events.replace_pending_auto_events(conn, g["id"], [make_candidate(track_id=tid, confidence=0.5, start_s=10)], th)
+    e = events.review_queue(conn, g["id"])[0]
+    events.update_event(conn, e["id"], {"status": "confirmed"})
+    events.update_event(conn, e["id"], {"status": "pending"})
+    candidates = exclude_decided(
+        conn,
+        g["id"],
+        [
+            make_candidate(track_id=tid, confidence=0.7, start_s=10, payload={"made": True, "points": 3}),
+            make_candidate(track_id=tid, confidence=0.4, start_s=40),
+        ],
+    )
+    assert [c.start_s for c in candidates] == [40.0]
+    events.replace_pending_auto_events(conn, g["id"], candidates, th)
+    got = events.list_events(conn, g["id"])
+    kept = [x for x in got if x["start_s"] == 10.0]
+    assert len(kept) == 1
+    assert (kept[0]["id"], kept[0]["status"], kept[0]["payload"]["points"]) == (e["id"], "pending", 2)
+    assert kept[0]["payload"]["made"] is True
+    assert any(x["start_s"] == 40.0 for x in got)
+
+
+def test_delete_manual_event_only(conn):
+    g, p1, p2 = _setup(conn)
+    m = events.create_manual_event(conn, g["id"], "rebound", 5, {}, player_id=p1["id"])
+    events.delete_manual_event(conn, m["id"])
+    with pytest.raises(NotFound):
+        events.delete_manual_event(conn, m["id"])
+    track = tracks.create_track(conn, g["id"], "player", 0, 600, team_id=p1["team_id"])
+    events.replace_pending_auto_events(
+        conn, g["id"], [make_candidate(track_id=track["id"], confidence=0.1, start_s=10)], {"shot": 0.85}
+    )
+    auto = events.review_queue(conn, g["id"])[0]
+    with pytest.raises(Invalid):
+        events.delete_manual_event(conn, auto["id"])

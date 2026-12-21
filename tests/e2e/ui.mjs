@@ -1,0 +1,433 @@
+// Browser e2e checks for the HoopStats web UI against a seeded local server.
+// Driven by tests/e2e/run.sh (env: CHROME_BIN, BASE_URL, DB_PATH, PYTHON, SHOTS_DIR).
+import { spawn, execSync } from 'node:child_process';
+import { writeFileSync, mkdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+const CHROME = process.env.CHROME_BIN || 'chrome';
+const BASE = process.env.BASE_URL || 'http://127.0.0.1:8137';
+const OUT = process.env.SHOTS_DIR || '/tmp/hoopstats-e2e-shots';
+const DB_PATH = process.env.DB_PATH || '';
+const PYTHON = process.env.PYTHON || 'python3';
+const DB_STATE = fileURLToPath(new URL('./db_state.py', import.meta.url));
+const dbState = (mode) => execSync(`${PYTHON} ${DB_STATE} ${DB_PATH} ${mode}`);
+mkdirSync(OUT, { recursive: true });
+const PORT = Number(process.env.CDP_PORT || 9411);
+const chrome = spawn(CHROME, ['--headless=new', '--no-sandbox', '--disable-gpu', '--autoplay-policy=no-user-gesture-required', `--remote-debugging-port=${PORT}`, '--window-size=1440,987', '--hide-scrollbars', 'about:blank'], { stdio: 'ignore' });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function targets() { for (let i = 0; i < 60; i++) { try { return await (await fetch(`http://127.0.0.1:${PORT}/json`)).json(); } catch { await sleep(150); } } throw new Error('chrome did not start'); }
+const list = await targets();
+const ws = new WebSocket(list.find((t) => t.type === 'page').webSocketDebuggerUrl);
+await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+let seq = 0; const pending = new Map(); const errors = [];
+ws.onmessage = (m) => {
+  const msg = JSON.parse(m.data);
+  if (msg.id && pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id); return; }
+  if (msg.method === 'Runtime.exceptionThrown') errors.push('EXCEPTION: ' + (msg.params.exceptionDetails.exception?.description || msg.params.exceptionDetails.text));
+  if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') errors.push('CONSOLE: ' + msg.params.args.map((a) => a.value || a.description).join(' '));
+  if (msg.method === 'Log.entryAdded' && msg.params.entry.level === 'error') {
+    const e = msg.params.entry;
+    if (!(e.url && e.url.endsWith('/api/teams/1'))) errors.push('LOG: ' + e.text + ' ' + (e.url || ''));
+  }
+};
+function send(method, params = {}) { return new Promise((res) => { const id = ++seq; pending.set(id, res); ws.send(JSON.stringify({ id, method, params })); }); }
+async function ev(expr) {
+  const r = await send('Runtime.evaluate', { expression: `(async () => { ${expr} })()`, returnByValue: true, awaitPromise: true });
+  if (r.result?.exceptionDetails) throw new Error('eval failed: ' + JSON.stringify(r.result.exceptionDetails).slice(0, 500) + ' :: ' + expr.slice(0, 120));
+  return r.result?.result?.value;
+}
+await send('Runtime.enable'); await send('Page.enable'); await send('Log.enable');
+async function go(url, w = 1440, h = 900) {
+  await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+  await send('Page.navigate', { url: 'about:blank' }); await sleep(120);
+  await send('Page.navigate', { url }); await sleep(900);
+}
+async function shot(name) { const r = await send('Page.captureScreenshot', { format: 'png' }); if (r.result?.data) writeFileSync(`${OUT}/${name}.png`, Buffer.from(r.result.data, 'base64')); }
+let fails = 0;
+function check(cond, label, extra) { if (!cond) { fails++; console.log('  FAIL', label, extra !== undefined ? JSON.stringify(extra) : ''); } else console.log('  ok  ', label); }
+const apiGet = async (p) => (await fetch(BASE + '/api' + p)).json();
+
+// ---------- Review ----------
+console.log('=== Review ===');
+await go(BASE + '/#/g/1/review');
+let s = await ev(`return {
+  hash: location.hash,
+  h1: document.querySelector('h1') ? document.querySelector('h1').textContent : null,
+  h1count: document.querySelectorAll('h1').length,
+  main: !!document.querySelector('main#main'),
+  sidebarBg: getComputedStyle(document.querySelector('.dd-side')).backgroundColor,
+  queue: document.querySelectorAll('.dd-qcard').length,
+  fill: document.querySelector('.dd-gaugefill') && document.querySelector('.dd-gaugefill').style.width,
+  gap: document.querySelector('.dd-gaugegap') && document.querySelector('.dd-gaugegap').style.width,
+  needle: document.querySelector('.dd-gaugeneedle') && document.querySelector('.dd-gaugeneedle').style.left,
+  sub: document.querySelector('.dd-gaugesub') && document.querySelector('.dd-gaugesub').textContent,
+  videos: document.querySelectorAll('video.dd-video').length,
+  videoSrc: document.querySelector('video.dd-video') && document.querySelector('video.dd-video').getAttribute('src'),
+  chart: document.querySelectorAll('.dd-evidence .court-svg').length,
+  shots: document.querySelectorAll('.dd-evidence .court-svg .shot').length,
+  focus: document.querySelectorAll('.dd-evidence .focus-halo').length,
+  facts: [...document.querySelectorAll('.dd-facts li')].map(li => li.textContent.trim()),
+  sideCols: getComputedStyle(document.querySelector('.dd-desk')).gridTemplateColumns.split(' ').length,
+  badge: document.querySelector('.dd-snavbadge') && document.querySelector('.dd-snavbadge').textContent
+};`);
+check(s.h1 && /3PT made/.test(s.h1) && /Dee Santos|Harbor City/.test(s.h1), 'Review loads call "3PT made" with 6 pending', s.h1);
+check(s.h1count === 1 && s.main, 'one h1 and main#main', { h1count: s.h1count, main: s.main });
+check(s.sidebarBg === 'rgb(251, 250, 248)', 'sidebar is light (#fbfaf8)', s.sidebarBg);
+check(s.queue === 6 && s.badge === '6', 'queue renders 6 calls + sidebar badge 6', { q: s.queue, badge: s.badge });
+check(s.fill === '80%' && s.needle === '85%' && s.gap === '5%' && /below the 0.85 auto line/.test(s.sub), 'gauge: 80% fill, 5% hatch gap, 0.85 needle, shot threshold', { fill: s.fill, gap: s.gap, needle: s.needle, sub: s.sub });
+check(s.videos === 1 && s.videoSrc === '/api/games/1/video', 'video stage streams /api/games/1/video', { v: s.videos, src: s.videoSrc });
+check(s.chart === 1 && s.shots >= 4 && s.focus === 1 && s.sideCols === 2, 'evidence right column with shot chart, focus ring, two-column desk', { chart: s.chart, shots: s.shots, focus: s.focus, cols: s.sideCols });
+check(s.facts.some(f => /Flagged at 07:42/.test(f)) && s.facts.some(f => /m from the hoop/.test(f)) && s.facts.some(f => /trajectory-shot v1$/.test(f)), 'facts: time, distance, detector', s.facts);
+await shot('review');
+
+// video actually has metadata / can seek
+const vinfo = await ev(`const v = document.querySelector('video.dd-video'); await new Promise(r => { if (v.readyState >= 1) r(); else v.addEventListener('loadedmetadata', r, { once: true }); setTimeout(r, 2500); }); return { readyState: v.readyState, duration: v.duration, currentTime: v.currentTime, error: v.error ? v.error.code : null };`);
+check(vinfo.readyState >= 1 && vinfo.duration > 0, 'video metadata loads and seeks', vinfo);
+
+// persistent video: same element across panels and call switches, paused when leaving review
+let pv = await ev(`const v = document.querySelector('video.dd-video'); window.__vid = v; v.muted = true; v.currentTime = 1.2; await new Promise(r => { v.addEventListener('seeked', r, { once: true }); setTimeout(r, 600); }); return { t: v.currentTime, same: document.querySelector('video.dd-video') === window.__vid };`);
+await ev(`document.querySelector('.dd-addcallbtn').click(); return true;`);
+await sleep(500);
+let pv2 = await ev(`const v = document.querySelector('video.dd-video'); return { same: v === window.__vid, t: v && v.currentTime, form: !!document.querySelector('form[data-form="add-call"]') };`);
+check(pv.same && pv2.same && pv2.form && Math.abs(pv2.t - 1.2) < 0.5, 'Opening a panel keeps the same video element and position', { before: pv.t, after: pv2.t, same: pv2.same });
+await ev(`document.querySelector('.dd-addcallbtn').click(); return true;`);
+await sleep(400);
+await ev(`document.querySelector('.dd-qcard[data-id="14"]').click(); return true;`);
+await sleep(900);
+pv2 = await ev(`const v = document.querySelector('video.dd-video'); return { same: v === window.__vid, t: v && v.currentTime, h1: document.querySelector('h1').textContent };`);
+check(pv2.same && /3PT missed/.test(pv2.h1) && pv2.t > 6.5, 'Switching calls reuses the video element and seeks to the new call', pv2);
+await ev(`const v = document.querySelector('video.dd-video'); v.muted = true; await v.play().catch(() => {}); await new Promise(r => setTimeout(r, 250)); return true;`);
+await ev(`document.querySelector('.dd-snavlink[href="#/g/1/stats"]').click(); return true;`);
+await sleep(600);
+const pvPaused = await ev(`return window.__vid.paused === true`);
+check(pvPaused, 'Leaving Review pauses the persistent video');
+await ev(`document.querySelector('.dd-snavlink[href="#/g/1/review"]').click(); return true;`);
+await sleep(900);
+pv2 = await ev(`return { same: document.querySelector('video.dd-video') === window.__vid, h1: document.querySelector('h1') && document.querySelector('h1').textContent };`);
+check(pv2.same && /3PT (made|missed)/.test(pv2.h1 || ''), 'Returning to Review re-attaches the same video element', pv2);
+
+// select the unassigned 2PT call (event 15)
+const pick = await ev(`const b = document.querySelector('.dd-qcard[data-id="15"]'); b.click(); return true;`);
+await sleep(450);
+s = await ev(`return { h1: document.querySelector('h1').textContent, fill: document.querySelector('.dd-gaugefill').style.width, sub: document.querySelector('.dd-gaugesub').textContent, identity: !!document.querySelector('[data-change="assign-player"]'), on: document.querySelectorAll('.dd-qcard.on').length, aria: document.querySelectorAll('.dd-qcard[aria-current="true"]').length };`);
+check(pick && /2PT missed/.test(s.h1) && s.fill === '72%' && s.sub.includes('below the 0.85') && s.identity && s.on === 1 && s.aria === 1, 'Selecting 0.72 call updates gauge, headline and shows "Who is this?"', s);
+
+// assign a player to the call through the segment
+const asg = await ev(`const sel = document.querySelector('[data-change="assign-player"]'); sel.value = '3'; sel.dispatchEvent(new Event('change', { bubbles: true })); return true;`);
+await sleep(800);
+s = await ev(`const evt = await (await fetch('/api/games/1/review')).json(); const cur = evt.find(e => e.id === 15); return { player: cur && cur.player_id, h1: document.querySelector('h1').textContent, hasSelect: !!document.querySelector('[data-change="assign-player"]') };`);
+check(asg && s.player === 3 && /Dee Santos/.test(s.h1) && !s.hasSelect, 'Assigning player resolves the call through its track segment', s);
+
+// keyboard confirm
+await ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true })); return true;`);
+await sleep(900);
+s = await ev(`return { badge: document.querySelector('.dd-snavbadge') && document.querySelector('.dd-snavbadge').textContent, queue: document.querySelectorAll('.dd-qcard').length, h1: document.querySelector('h1') && document.querySelector('h1').textContent, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | '), undoBtn: !!document.querySelector('.toast .toast-act[data-act="undo-event"]') };`);
+check(s.queue === 5 && s.badge === '5' && /Posted 2PT missed/.test(s.toast || '') && s.undoBtn, 'Key C confirms the call: 5 pending, toast with Undo', s);
+
+// undo from the toast
+await ev(`const b = [...document.querySelectorAll('.toast .toast-act[data-act="undo-event"]')].pop(); b.click(); return true;`);
+await sleep(900);
+s = await ev(`const q = await (await fetch('/api/games/1/review')).json(); return { queue: document.querySelectorAll('.dd-qcard').length, badge: document.querySelector('.dd-snavbadge') && document.querySelector('.dd-snavbadge').textContent, api: q.length, isPending: q.some(e => e.id === 15), h1: document.querySelector('h1').textContent, fill: document.querySelector('.dd-gaugefill') && document.querySelector('.dd-gaugefill').style.width, decided: document.querySelectorAll('.dd-decideditem').length };`);
+check(s.queue === 6 && s.badge === '6' && s.api === 6 && s.isPending && /2PT missed/.test(s.h1) && s.fill === '72%' && s.decided === 0, 'Toast Undo restores the confirmed call to pending and reselects it', s);
+const stAfterUndo = await apiGet('/games/1/stats');
+check(stAfterUndo.teams.home.pts + stAfterUndo.teams.away.pts === 11, "Undo removes the confirmed points from stats", stAfterUndo.teams);
+
+// confirm again, then reject via button, then undo with Z
+await ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true })); return true;`);
+await sleep(900);
+await ev(`const b = document.querySelector('[data-act="decide"][data-decision="reject"]'); b.click(); return true;`);
+await sleep(900);
+let apiQueue = await apiGet('/games/1/review');
+const q4 = await ev(`return document.querySelectorAll('.dd-qcard').length`);
+check(apiQueue.length === 4 && q4 === 4, 'Scratch rejects next call: 4 pending in API and DOM', { api: apiQueue.map(e => e.id), dom: q4 });
+const decidedBefore = await ev(`return [...document.querySelectorAll('.dd-decideditem')].map(x => x.textContent)`);
+check(decidedBefore.length === 2 && /Posted/.test(decidedBefore.join(' ')) && /Scratched/.test(decidedBefore.join(' ')), 'Recently decided lists the posted and scratched calls with Undo', decidedBefore);
+await ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', bubbles: true })); return true;`);
+await sleep(900);
+s = await ev(`const q = await (await fetch('/api/games/1/review')).json(); return { queue: document.querySelectorAll('.dd-qcard').length, badge: document.querySelector('.dd-snavbadge') && document.querySelector('.dd-snavbadge').textContent, isPending: q.some(e => e.id === 18), h1: document.querySelector('h1').textContent, decided: [...document.querySelectorAll('.dd-decideditem')].map(x => x.textContent) };`);
+check(s.queue === 5 && s.badge === '5' && s.isPending && /Assist/.test(s.h1) && s.decided.length === 1 && /2PT missed/.test(s.decided[0]), 'Key Z undoes the scratched call; it returns to pending and is selected', s);
+await shot('review-decided');
+
+// undo the older confirmed call from the Recently decided list
+await ev(`document.querySelector('.dd-decided [data-act="undo-event"]').click(); return true;`);
+await sleep(900);
+s = await ev(`const q = await (await fetch('/api/games/1/review')).json(); return { queue: document.querySelectorAll('.dd-qcard').length, h1: document.querySelector('h1').textContent, isPending: q.some(e => e.id === 15) };`);
+check(s.queue === 6 && s.isPending && /2PT missed/.test(s.h1), 'Recently decided Undo restores an older decision', s);
+// confirm 15 again and scratch the assist to get back to 4 pending
+await ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true })); return true;`);
+await sleep(900);
+await ev(`const b = document.querySelector('[data-act="decide"][data-decision="reject"]'); b.click(); return true;`);
+await sleep(900);
+apiQueue = await apiGet('/games/1/review');
+check(apiQueue.length === 4, 'Back to 4 pending for the remaining checks', apiQueue.map(e => e.id));
+
+// manual add on current call (assist 0.70, track t2 no player) => button disabled
+let st = await apiGet('/games/1/stats');
+const beforeHome = st.teams.home.pts + st.teams.away.pts;
+await ev(`const cur = document.querySelector('.dd-tag[data-kind="ft_made"]'); if (cur && !cur.disabled) cur.click(); return true;`);
+await sleep(900);
+const st2 = await apiGet('/games/1/stats');
+const afterT = st2.teams.home.pts + st2.teams.away.pts;
+check(afterT === beforeHome + 1, 'Manual "FT made" adds a confirmed point', { beforeHome, afterT });
+await shot('review-after');
+
+// ---------- Stats ----------
+console.log('=== Stats ===');
+await ev(`document.querySelector('.dd-snavlink[href="#/g/1/stats"]').click(); return true;`);
+await sleep(900);
+s = await ev(`return {
+  h1: document.querySelector('h1').textContent,
+  hash: location.hash,
+  rows: document.querySelectorAll('.dd-bs tbody tr:not(.dd-teamrow)').length,
+  teamRows: document.querySelectorAll('.dd-teamrow').length,
+  score: document.querySelector('.dd-hscore').textContent,
+  shots: document.querySelectorAll('.dd-chart .shot').length,
+  pending: document.querySelector('.dd-pending') && document.querySelector('.dd-pending').textContent,
+  splits: document.querySelectorAll('.dd-split').length,
+  leads: document.querySelectorAll('.dd-bs td.lead').length
+};`);
+check(/Box score/.test(s.h1) && s.hash === '#/g/1/stats' && s.rows === 10 && s.teamRows === 2, 'Stats: box score with 10 players in 2 teams', { h1: s.h1, rows: s.rows, teams: s.teamRows });
+check(s.shots >= 5 && s.splits === 5 && s.leads >= 2 && /4 pending/.test(s.pending || ''), 'Stats: shot chart, comparison bars, pending note', { shots: s.shots, splits: s.splits, leads: s.leads, pending: s.pending });
+await shot('stats');
+
+// ---------- Setup ----------
+console.log('=== Setup ===');
+await ev(`document.querySelector('.dd-snavlink[href="#/g/1/setup"]').click(); return true;`);
+await sleep(900);
+s = await ev(`return {
+  h1: document.querySelector('h1').textContent,
+  pill: document.querySelector('.dd-pill') && document.querySelector('.dd-pill').textContent,
+  caps: document.querySelectorAll('.dd-caps li').length,
+  periods: document.querySelectorAll('.dd-prow').length,
+  calPill: [...document.querySelectorAll('.dd-pill')].map(p => p.textContent),
+  segs: document.querySelectorAll('[data-change="segment-player"]').length,
+  tracks: document.querySelectorAll('.dd-segrow').length,
+  videoName: document.querySelector('[data-form="upload-video"]') && document.querySelector('[data-form="upload-video"]').textContent,
+  presetBtn: !!document.querySelector('[data-form="save-preset"]')
+};`);
+check(/Setup/.test(s.h1) && s.pill === 'Complete' || s.pill === 'Not started', 'Setup renders analysis card', s);
+check(s.caps >= 5 && s.periods === 4 && s.segs === 3 && s.tracks === 3 && s.calPill.includes('Manual corners') && s.presetBtn, 'Setup: caps, 4 periods, 3 track segments, calibration, preset save', s);
+await shot('setup');
+
+// add a period row via DOM button then save
+await ev(`document.querySelector('[data-act="period-add"]').click(); return true;`);
+await sleep(120);
+s = await ev(`return document.querySelectorAll('.dd-prow').length`);
+check(s === 5, 'Add period appends a row', s);
+await ev(`const rows = [...document.querySelectorAll('.dd-prow')]; const last = rows[rows.length - 1]; last.remove(); document.querySelector('form[data-form="periods"] button[type="submit"]').click(); return true;`);
+await sleep(800);
+const game1 = await apiGet('/games/1');
+check(game1.periods.length === 4, 'Periods save round-trips', game1.periods.length);
+
+// save preset
+await ev(`const f = document.querySelector('form[data-form="save-preset"]'); f.querySelector('input[name="name"]').value = 'Tripod A'; f.querySelector('button[type="submit"]').click(); return true;`);
+await sleep(800);
+const presets = await apiGet('/presets');
+check(presets.some(p => p.name === 'Tripod A'), 'Calibration saved as a preset', presets.map(p => p.name));
+
+// ---------- Games ----------
+console.log('=== Games ===');
+await ev(`document.querySelector('.dd-snavlink[href="#/games"]').click(); return true;`);
+await sleep(800);
+s = await ev(`return { h1: document.querySelector('h1').textContent, rows: document.querySelectorAll('.dd-grow').length, teams: document.querySelectorAll('.dd-teamblock').length, hash: location.hash, side: document.querySelectorAll('.dd-side').length };`);
+check(/Games/.test(s.h1) && s.rows === 1 && s.teams === 2 && s.hash === '#/games', 'Games view: 1 game, 2 teams', s);
+await shot('games');
+await ev(`document.querySelector('[data-form="add-team"] input[name="name"]').value = 'Riverside'; document.querySelector('[data-form="add-team"] button[type="submit"]').click(); return true;`);
+await sleep(800);
+const tb = await ev(`return document.querySelectorAll('.dd-teamblock').length`);
+check((await apiGet('/teams')).length === 3 && tb === 3, 'Add team form adds a team', { api: (await apiGet('/teams')).length, dom: tb });
+await ev(`const f = document.querySelector('form[data-form="add-player"][data-team="3"]'); f.querySelector('[name="name"]').value = 'Test Player'; f.querySelector('[name="number"]').value = '9'; f.querySelector('button[type="submit"]').click(); return true;`);
+await sleep(800);
+const teams3 = await apiGet('/teams');
+check(teams3.find(t => t.id === 3).players.length === 1, 'Add player form adds a player to a team');
+
+// open new game form
+await ev(`document.querySelector('[data-act="new-game-toggle"]').click(); return true;`);
+await sleep(300);
+const nf = await ev(`return { form: !!document.querySelector('form[data-form="new-game"]'), awayOpts: document.querySelectorAll('form[data-form="new-game"] select[name="away"] option').length };`);
+check(nf.form && nf.awayOpts === 3, 'New game form opens with team options', nf);
+
+// ---------- edit / manual calls / calibration / deletes ----------
+console.log('=== Edit / manual calls / calibration / deletes ===');
+await ev(`window.confirm = () => true; return true;`);
+// temp game created via API, deleted from the Games screen
+const tempGameId = await ev(`const teams = await (await fetch('/api/teams')).json(); const g = await (await fetch('/api/games', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'Temp Game', home_team_id: teams[0].id, away_team_id: teams[1].id }) })).json(); return g.id;`);
+await go(BASE + '/#/games');
+await ev(`window.confirm = () => true; return true;`);
+s = await ev(`return { del: !!document.querySelector('[aria-label="Delete game Temp Game"]'), rows: document.querySelectorAll('.dd-grow').length, badges: [...document.querySelectorAll('.dd-grow .dd-badge')].map(b => b.textContent) };`);
+check(s.del && s.rows === 2, 'Games list shows both games with delete buttons', s);
+await ev(`document.querySelector('[aria-label="Delete game Temp Game"]').click(); return true;`);
+await sleep(1000);
+s = await ev(`return { rows: document.querySelectorAll('.dd-grow').length, badges: [...document.querySelectorAll('.dd-grow .dd-badge')].map(b => b.textContent) };`);
+const gamesNow = await apiGet('/games');
+check(s.rows === 1 && gamesNow.length === 1 && gamesNow[0].id === 1, 'Delete game removes it from list + API', { rows: s.rows, ids: gamesNow.map(g => g.id) });
+check(/Ready · 4 pending/.test(s.badges[0] || ''), 'Games badge shows per-game pending count from summaries', s.badges);
+// delete the temp player and team, and refuse deleting a team in use
+await ev(`document.querySelector('[aria-label="Remove Test Player from Riverside"]').click(); return true;`);
+await sleep(800);
+let teamsNow = await apiGet('/teams');
+check(teamsNow.find(t => t.name === 'Riverside').players.length === 0, 'Player delete button removes a player');
+await ev(`document.querySelector('[aria-label="Delete team Riverside"]').click(); return true;`);
+await sleep(800);
+teamsNow = await apiGet('/teams');
+check(teamsNow.length === 2 && !teamsNow.some(t => t.name === 'Riverside'), 'Team delete button removes an unused team', teamsNow.map(t => t.name));
+await ev(`document.querySelector('[aria-label="Delete team Harbor City"]').click(); return true;`);
+await sleep(800);
+teamsNow = await apiGet('/teams');
+s = await ev(`return [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ')`);
+check(teamsNow.length === 2 && /used by a game/.test(s), 'Deleting a team used by a game is refused with a toast', s);
+
+// review: manual tag undo, add manual call, edit a decided call
+await go(BASE + '/#/g/1/review');
+await ev(`window.confirm = () => true; return true;`);
+s = await ev(`return { head: document.querySelector('.dd-manuallist .dd-decidedlbl') && document.querySelector('.dd-manuallist .dd-decidedlbl').textContent, rows: document.querySelectorAll('.dd-manuallist .dd-decideditem').length, toggle: !!document.querySelector('[data-act="toggle-manual"]') };`);
+check(/Manual calls · 13/.test(s.head || '') && s.rows === 0 && s.toggle, 'Manual calls panel is collapsed by default with its count', s);
+await ev(`document.querySelector('[data-act="toggle-manual"]').click(); return true;`);
+await sleep(400);
+s = await ev(`return { rows: document.querySelectorAll('.dd-manuallist .dd-decideditem').length, first: document.querySelector('.dd-manuallist .dd-decideditem') && document.querySelector('.dd-manuallist .dd-decideditem').textContent, buttons: document.querySelectorAll('.dd-manuallist [data-act="edit-event"]').length + document.querySelectorAll('.dd-manuallist [data-act="delete-event"]').length };`);
+check(s.rows === 13 && /3PT made/.test(s.first || '') && s.buttons === 26, 'Manual calls panel lists every manual call with Edit and Delete', { rows: s.rows, first: s.first, buttons: s.buttons });
+await ev(`document.querySelector('.dd-manuallist [data-act="edit-event"]').click(); return true;`);
+await sleep(500);
+s = await ev(`const f = document.querySelector('form[data-form="edit-event"]'); return { open: !!f, options: f ? f.querySelectorAll('select[name="player_id"] option').length : 0, label: f ? f.querySelector('select[name="player_id"] option').textContent : '' };`);
+check(s.open && s.options === 10 && s.label.indexOf('Track segment default') < 0, 'Editing a manual call offers the roster (no track default)', s);
+await ev(`document.querySelector('[data-act="edit-close"]').click(); return true;`);
+await sleep(400);
+await ev(`document.querySelector('.dd-qcard[data-id="16"]').click(); return true;`);
+await sleep(600);
+s = await ev(`const dl = document.querySelector('.dd-decided[aria-label="Decided calls"]'); return { logged: [...document.querySelectorAll('.dd-manualtag')].map(x => x.textContent), editBtns: dl.querySelectorAll('[data-act="edit-event"]').length, undoBtns: dl.querySelectorAll('[data-act="undo-event"]').length, decided: dl.querySelectorAll('.dd-decideditem').length, addBtn: !!document.querySelector('.dd-addcallbtn') };`);
+check(s.logged.length === 1 && /Free throw made/.test(s.logged[0]) && s.editBtns === 2 && s.undoBtns === 2 && s.decided === 2 && s.addBtn, 'Selected call lists its manual tag with remove button; decided calls have Edit + Undo', s);
+const ptsBeforeDel = await ev(`return (await (await fetch('/api/games/1/stats')).json()).teams.home.pts`);
+await ev(`document.querySelector('.dd-manualtag button[data-act="delete-event"]').click(); return true;`);
+await sleep(900);
+const ptsAfterDel = await ev(`return (await (await fetch('/api/games/1/stats')).json()).teams.home.pts`);
+s = await ev(`return { logged: document.querySelectorAll('.dd-manualtag').length, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };`);
+check(ptsAfterDel === ptsBeforeDel - 1 && s.logged === 0 && /Manual event removed/.test(s.toast), 'Removing a manual tag updates stats', { ptsBeforeDel, ptsAfterDel, toast: s.toast });
+
+// add a manual call outside the queue (steal at 0:12 for player 1) and undo it from the toast
+const manualCountBefore = await ev(`return (await (await fetch('/api/games/1/events')).json()).filter(e => e.source === 'manual').length`);
+await ev(`document.querySelector('.dd-addcallbtn').click(); return true;`);
+await sleep(400);
+s = await ev(`return { form: !!document.querySelector('form[data-form="add-call"]'), options: document.querySelectorAll('form[data-form="add-call"] select[name="kind"] option').length };`);
+check(s.form && s.options === 12, 'Add a call by hand opens a form with 12 call types', s);
+await ev(`const f = document.querySelector('form[data-form="add-call"]'); f.querySelector('[name="kind"]').value = 'steal'; f.querySelector('[name="player_id"]').value = '1'; f.querySelector('[name="start_s"]').value = '0:12'; f.querySelector('button[type="submit"]').click(); return true;`);
+await sleep(900);
+let evs = await apiGet('/games/1/events');
+const added = evs.filter(e => e.source === 'manual');
+s = await ev(`return { form: !!document.querySelector('form[data-form="add-call"]'), undo: !!document.querySelector('.toast .toast-act[data-act="delete-event"]') };`);
+check(added.length === manualCountBefore + 1 && added.some(e => e.type === 'steal' && e.start_s === 12 && e.player_id === 1 && e.status === 'confirmed') && !s.form && s.undo, 'Manual call added outside the queue, toast offers Undo', { n: added.length, undo: s.undo });
+await ev(`const b = [...document.querySelectorAll('.toast .toast-act[data-act="delete-event"]')].pop(); b.click(); return true;`);
+await sleep(900);
+evs = await apiGet('/games/1/events');
+check(evs.filter(e => e.source === 'manual').length === manualCountBefore, 'Toast Undo deletes the manual call');
+
+// edit the 2PT missed (event 15) to made: stats gain 2 points
+await ev(`const item = [...document.querySelectorAll('.dd-decided[aria-label="Decided calls"] .dd-decideditem')].find(x => /2PT missed/.test(x.textContent)); item.querySelector('[data-act="edit-event"]').click(); return true;`);
+await sleep(500);
+s = await ev(`const f = document.querySelector('form[data-form="edit-event"]'); return { id: f && f.dataset.id, fields: f ? f.querySelectorAll('select, input').length : 0, made: f && f.querySelector('[name="made"]').value };`);
+check(s.id === '15' && s.made === 'false' && s.fields >= 5, 'Edit panel opens for the decided 2PT call with its fields', s);
+await ev(`const f = document.querySelector('form[data-form="edit-event"]'); f.querySelector('[name="made"]').value = 'true'; f.querySelector('button[type="submit"]').click(); return true;`);
+await sleep(900);
+const e15 = (await apiGet('/games/1/events')).find(e => e.id === 15);
+const stEdit = await apiGet('/games/1/stats');
+s = await ev(`return { panel: !!document.querySelector('.dd-edit'), t: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };`);
+check(e15.payload.made === true && e15.status === 'confirmed' && e15.payload.points === 2 && stEdit.teams.home.pts === 9 && !s.panel && /Call updated/.test(s.t), 'Editing a decided call updates payload and stats', { payload: e15.payload, homePts: stEdit.teams.home.pts });
+
+// setup: title edit + manual calibration on a captured video frame
+await ev(`document.querySelector('.dd-snavlink[href="#/g/1/setup"]').click(); return true;`);
+await sleep(900);
+await ev(`const f = document.querySelector('form[data-form="edit-title"]'); f.querySelector('[name="title"]').value = 'Harbor City vs Northside — Film'; f.querySelector('button[type="submit"]').click(); return true;`);
+await sleep(800);
+check((await apiGet('/games/1')).title === 'Harbor City vs Northside — Film', 'Game title can be edited in Setup');
+await ev(`const f = document.querySelector('form[data-form="edit-title"]'); f.querySelector('[name="title"]').value = 'Harbor City vs Northside'; f.querySelector('button[type="submit"]').click(); return true;`);
+await sleep(700);
+await ev(`document.querySelector('[data-act="cal-open"]').click(); return true;`);
+await sleep(500);
+const vinfo2 = await ev(`const v = document.querySelector('.dd-calvid'); await new Promise(r => { if (v.readyState >= 1) r(); else v.addEventListener('loadedmetadata', r, { once: true }); setTimeout(r, 2500); }); return { w: v.videoWidth, h: v.videoHeight };`);
+check(vinfo2.w > 0 && vinfo2.h > 0, 'Calibration editor loads the video for frame capture', vinfo2);
+await ev(`document.querySelector('[data-act="cal-capture"]').click(); return true;`);
+await sleep(500);
+s = await ev(`return { stage: !!document.querySelector('.dd-calstage img'), list: document.querySelectorAll('.dd-calcornerlist li').length, saveDisabled: document.querySelector('[data-act="cal-save"]').disabled };`);
+check(s.stage && s.list === 4 && s.saveDisabled, 'Captured frame opens the corner picker with 4 corners armed', s);
+const fracs = [[0.2, 0.3], [0.8, 0.3], [0.8, 0.9], [0.2, 0.9]];
+for (const [fx, fy] of fracs) {
+  await ev(`const img = document.querySelector('.dd-calstage img'); const r = img.getBoundingClientRect(); const el = document.querySelector('.dd-calstage'); el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + r.width * ${fx}, clientY: r.top + r.height * ${fy} })); return true;`);
+  await sleep(250);
+}
+s = await ev(`return { pts: document.querySelectorAll('.dd-calpt').length, saveDisabled: document.querySelector('[data-act="cal-save"]').disabled, hint: document.querySelector('.dd-calhint').textContent };`);
+check(s.pts === 4 && !s.saveDisabled && /All four corners placed/.test(s.hint), 'Four corner clicks are recorded and Save is enabled', s);
+await ev(`document.querySelector('[data-act="cal-save"]').click(); return true;`);
+await sleep(1000);
+const gcal = await apiGet('/games/1');
+s = await ev(`return { editor: !!document.querySelector('.dd-caleditor'), calPill: [...document.querySelectorAll('.dd-pill')].map(p => p.textContent) };`);
+check(gcal.calibration.source === 'manual' && gcal.calibration.points.length === 4 && gcal.calibration.points[0].x === 0 && gcal.calibration.points[0].y === 0 && gcal.calibration.points[2].x === 28 && gcal.calibration.points[2].y === 15 && gcal.calibration.points[0].u > 150 && gcal.calibration.points[0].u < 240 && !s.editor && s.calPill.includes('Manual corners'), 'Manual calibration saved with pixel clicks mapped to court corners', { cal: gcal.calibration.points[0], pills: s.calPill });
+
+// simulated running analysis shows on the Review screen and in the Games summary
+dbState('running');
+await go(BASE + '/#/g/1/review');
+s = await ev(`return { pill: document.querySelector('.dd-meta .dd-pill') && document.querySelector('.dd-meta .dd-pill').textContent, video: !!document.querySelector('video.dd-video') };`);
+check(/Analyzing · tracking · 40%/.test(s.pill || ''), 'Review shows the analysis running pill', s);
+await shot('review-analyzing');
+await go(BASE + '/#/games');
+s = await ev(`return { badge: document.querySelector('.dd-grow .dd-badge') && document.querySelector('.dd-grow .dd-badge').textContent, cls: document.querySelector('.dd-grow .dd-badge') && document.querySelector('.dd-grow .dd-badge').className };`);
+check(/Analyzing · 40%/.test(s.badge || '') && /processing/.test(s.cls || ''), 'Games summary shows the running job progress', s);
+dbState('clear');
+await go(BASE + '/#/games');
+s = await ev(`return { badge: document.querySelector('.dd-grow .dd-badge') && document.querySelector('.dd-grow .dd-badge').textContent };`);
+check(/Ready · 4 pending/.test(s.badge || ''), 'Games badge returns to ready + pending count after the job clears', s);
+
+// restart confirmation: cancelling leaves the job alone; Show all lists every decided call
+dbState('done');
+await go(BASE + '/#/g/1/setup');
+s = await ev(`return { btn: !!document.querySelector('[data-act="analysis-restart"]'), pill: [...document.querySelectorAll('.dd-pill')].map(p => p.textContent) };`);
+check(s.btn && s.pill.includes('Complete'), 'Setup shows "Run analysis again" when the job is complete', s);
+await ev(`window.__confirms = []; window.confirm = (m) => { window.__confirms.push(m); return false; }; document.querySelector('[data-act="analysis-restart"]').click(); return true;`);
+await sleep(700);
+s = await ev(`return { confirms: window.__confirms, analysis: (await (await fetch('/api/games/1/analysis')).json()).status, toast: document.querySelectorAll('.toast').length };`);
+check(s.confirms.length === 1 && /cleared and regenerated/.test(s.confirms[0]) && s.analysis === 'done', 'Restart asks for confirmation and cancelling does nothing', s);
+dbState('clear');
+// confirm the remaining 4 pending calls through the API to get 6 decided calls
+await go(BASE + '/#/g/1/review');
+await ev(`for (const id of [13, 14, 16, 17]) { await fetch('/api/events/' + id, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'confirmed' }) }); } return true;`);
+await go(BASE + '/#/g/1/review');
+s = await ev(`const dl = document.querySelector('.dd-decided[aria-label="Decided calls"]'); return { h1: document.querySelector('h1') && document.querySelector('h1').textContent, rows: dl.querySelectorAll('.dd-decidedrows .dd-decideditem').length, toggle: dl.querySelector('[data-act="toggle-decided"]') && dl.querySelector('[data-act="toggle-decided"]').textContent, manuallist: !!document.querySelector('.dd-manuallist') };`);
+check(/All caught up/.test(s.h1 || '') && s.rows === 4 && s.toggle === 'Show all 6' && s.manuallist, 'Empty state keeps 4 recent decisions and offers "Show all 6"', s);
+await ev(`document.querySelector('[data-act="toggle-decided"]').click(); return true;`);
+await sleep(500);
+s = await ev(`const dl = document.querySelector('.dd-decided[aria-label="Decided calls"]'); return { rows: dl.querySelectorAll('.dd-decidedrows .dd-decideditem').length, toggle: dl.querySelector('[data-act="toggle-decided"]').textContent, label: dl.querySelector('.dd-decidedlbl').textContent };`);
+check(s.rows === 6 && s.toggle === 'Show recent' && /All decided calls · 6/.test(s.label), 'Show all expands every decided call with Edit/Undo', s);
+await shot('review-all-caught-up');
+await ev(`for (const id of [13, 14, 16, 17]) { await fetch('/api/events/' + id, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'pending' }) }); } return true;`);
+await go(BASE + '/#/g/1/review');
+
+// ---------- deep link + a11y + mobile ----------
+console.log('=== Deep links, a11y, mobile ===');
+for (const [path, h1] of [['/#/g/1/review', /./], ['/#/g/1/stats', /Box score/], ['/#/g/1/setup', /Setup/], ['/#/games', /Games/]]) {
+  await go(BASE + path, 1440, 900);
+  const m = await ev(`return { sw: document.documentElement.scrollWidth, iw: window.innerWidth, h1: document.querySelector('h1') && document.querySelector('h1').textContent };`);
+  check(m.sw <= m.iw + 1 && h1.test(m.h1 || ''), `desktop ${path}: no overflow, h1 "${m.h1}"`, m);
+  const issues = await ev(`
+    const issues = [];
+    const scope = document.querySelector('.dd');
+    const acc = (el) => (el.getAttribute('aria-label') || el.textContent || '').trim();
+    scope.querySelectorAll('button').forEach((b) => { if (!acc(b)) issues.push('button without name'); });
+    scope.querySelectorAll('a').forEach((a) => { if (!a.getAttribute('href')) issues.push('link without href'); if (!acc(a)) issues.push('link without name'); });
+    scope.querySelectorAll('input, select').forEach((i) => { if (!(i.getAttribute('aria-label') || i.closest('label'))) issues.push('control without label: ' + i.outerHTML.slice(0, 60)); });
+    const ids = {}; scope.querySelectorAll('[id]').forEach((el) => { ids[el.id] = (ids[el.id] || 0) + 1; });
+    Object.entries(ids).forEach(([k, n]) => { if (n > 1) issues.push('dup id ' + k); });
+    if (scope.querySelectorAll('h1').length !== 1) issues.push('h1 count ' + scope.querySelectorAll('h1').length);
+    if (!document.querySelector('main#main')) issues.push('no main#main');
+    scope.querySelectorAll('img').forEach((i) => { if (!i.hasAttribute('alt')) issues.push('img without alt'); });
+    return issues;
+  `);
+  check(issues.length === 0, `a11y ${path}`, issues);
+}
+for (const [path, name] of [['/#/g/1/review', 'm-review'], ['/#/g/1/stats', 'm-stats'], ['/#/g/1/setup', 'm-setup'], ['/#/games', 'm-games']]) {
+  await go(BASE + path, 390, 844);
+  const m = await ev(`return { sw: document.documentElement.scrollWidth, iw: window.innerWidth, top: document.querySelector('.dd-top') && getComputedStyle(document.querySelector('.dd-top')).display, side: document.querySelector('.dd-side') && getComputedStyle(document.querySelector('.dd-side')).display, h1: document.querySelector('h1') && document.querySelector('h1').textContent };`);
+  check(m.sw <= m.iw + 1, `mobile 390 ${path}: no overflow (h=${m.h1})`, m);
+  await shot(name);
+}
+console.log('\nConsole errors captured: ' + errors.length);
+errors.slice(0, 12).forEach((e) => console.log('  ' + e));
+console.log(fails ? `\nFAILURES: ${fails}` : '\nALL CHECKS PASSED');
+ws.close(); chrome.kill();
+process.exit(fails || errors.length ? 1 : 0);

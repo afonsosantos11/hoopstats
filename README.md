@@ -11,10 +11,10 @@ angle, so the pipeline is **assisted-auto**: it does everything it can
 automatically, never guesses silently, and stops at each uncertain call in a
 small review queue. Stats are derived from confirmed events only.
 
-> **Status:** the core service and the processing pipeline are implemented:
-> data model, HTTP API, review workflow, derived stats, background video
-> analysis, tracking, identity suggestions and automatic event detectors. The
-> web UI is next.
+> **Status:** the core service, the processing pipeline and a first pass of the
+> web UI are implemented: data model, HTTP API, review workflow, derived stats,
+> background video analysis, tracking, identity suggestions, automatic event
+> detectors, and a Daylight Desk web interface for games, review, stats and setup.
 
 ## How it works
 
@@ -44,9 +44,64 @@ uv sync --extra cv
 uv run uvicorn hoopstats.api.app:app --reload
 ```
 
-Open <http://127.0.0.1:8000/docs> for the interactive API docs. Data (SQLite database and uploaded videos) goes to `data/` by default; set `HOOPSTATS_DATA_DIR` to change it.
+Open <http://127.0.0.1:8000/> for the web UI and <http://127.0.0.1:8000/docs> for the interactive API docs. Data (SQLite database and uploaded videos) goes to `data/` by default; set `HOOPSTATS_DATA_DIR` to change it.
 
 The API covers teams and rosters, games and video upload, period markers, calibration presets, tracks and segments, manual and automatic events, the review queue, derived stats (`GET /api/games/{id}/stats`), and background analysis.
+
+## Web UI
+
+The web UI is served by the same FastAPI process from `src/hoopstats/web/`
+(plain HTML/CSS/JS, no build step; Inter is embedded so it works offline). It
+starts empty: add two teams and their rosters on **Games**, create a game,
+then upload the video, set periods, pick or save calibration and run the
+analysis on **Setup**.
+
+- **Review** shows one pending call at a time with the footage seeked to it, a
+  confidence gauge against the auto-confirm threshold for that event type
+  (`GET /api/config`), queue cards, and the evidence panel on the right: facts,
+  the shot chart with the call's release outlined, identity assignment through
+  the track segment, and manual tags (FT made/miss, rebound, steal, block,
+  turnover, foul). Keys: `C` confirm, `R` reject, `N`/`P` step through the queue,
+  `Z` undo the last decision. Confirming or scratching shows a toast with
+  **Undo**, and a **Recently decided** list keeps the last calls reversible and
+  editable: undoing returns an automatic candidate to `pending` (it leaves the
+  stats and goes back to the queue). Re-opening a shot also re-opens the
+  auto-confirmed assist/rebound calls linked to it, and a re-opened call is
+  kept as-is across a redetect (no duplicate, no silent loss). **Edit** on a
+  decided call opens a panel for player, time, made/missed, points and court
+  spot. Recently decided lists four calls with a **Show all** toggle for the
+  full history; a **Manual calls** panel lists every manual event with Edit and
+  Delete. Manual tags added to the current call are listed with a × to remove
+  them (the toast also offers Undo), and **Add a call by hand** opens a small
+  form (type, player, time) for calls the detectors missed, even when the queue
+  is empty. While an analysis job is running, Review shows its stage and
+  progress. The `<video>` element is kept across call switches and panel
+  re-renders, so its position survives; it only seeks when the selected call
+  changes and pauses when you leave Review.
+- **Stats** is the box score, team comparison and shot chart computed from
+  confirmed events, with a note when pending calls are not counted yet.
+- **Setup** covers the analysis job (start, retry, restart with a confirmation
+  prompt before clearing automatic results, progress, error and stored
+  capabilities), game title, video upload, court standard, periods,
+  calibration (current source/quality, saved presets, saving the current
+  calibration as a preset, and **manual four-point calibration**: capture a
+  frame from the video, click the four court corners in order and save) and
+  identity (per-segment player assignment with jersey reads as context).
+- **Games** lists games with their analysis state and pending count, creates
+  games, manages teams and rosters, and deletes games, teams and players
+  (with a confirm prompt).
+
+API additions for the UI: `GET /api/config`, `GET /api/games/{id}/video` (range
+capable), `DELETE /api/games/{id}` (also removes the game's files),
+`DELETE /api/teams/{id}` (409 while a game uses the team),
+`DELETE /api/players/{id}` and `DELETE /api/events/{id}` (manual events only).
+
+Not wired into the UI yet: editing or deleting saved camera presets, and more
+than four calibration points.
+
+`GET /api/games/{id}/video` streams the uploaded file with HTTP range support
+for the `<video>` element, and `GET /api/config` exposes the detection
+thresholds.
 
 ## Analysis
 
@@ -96,7 +151,39 @@ uv sync
 uv run pre-commit install        # format/lint/sanity checks on every commit
 uv run pre-commit run --all-files
 uv run pytest -q
+node --test tests/js/*.test.mjs  # frontend unit tests for src/hoopstats/web/lib.js
+bash tests/e2e/run.sh            # browser e2e suite (needs CHROME_BIN and ffmpeg)
 ```
+
+The browser e2e suite (`tests/e2e/`) seeds a temporary data directory with a
+generated video, starts uvicorn, drives headless Chromium over CDP, and covers
+the review flow, undo/edit, manual calls, calibration, deletes and mobile
+layout.
+
+### CI, SonarQube and branch protection
+
+`.github/workflows/ci.yml` runs four jobs: `check` (pre-commit + pytest),
+`frontend` (JS syntax checks + Node unit tests), `e2e` (Chrome for Testing via
+`browser-actions/setup-chrome`, cached in the runner tool cache by version, +
+the browser suite) and `sonar`. Static `ffmpeg`/`ffprobe` come from the local
+`.github/actions/setup-ffmpeg` composite action (BtbN build, cached with
+`actions/cache`) instead of `apt-get`, which was slow and a third-party action
+whose download was flaky on the 26.04 runners.
+
+- **SonarQube** (`sonar-project.properties`, `SonarSource/sonarqube-scan-action`):
+  create the project on SonarQube Cloud (key `afonsosantos11_hoopstats`,
+  organization `afonsosantos11` — edit the file if yours differ) and add a
+  `SONAR_TOKEN` repository secret. For a self-hosted SonarQube Server also set
+  a `SONAR_HOST_URL` repository variable (it defaults to
+  `https://sonarcloud.io`). The job runs Python coverage (`coverage.xml`) and
+  JS coverage (`lcov.info` from the Node test reporter), waits for the quality
+  gate and fails if it does not pass. Without `SONAR_TOKEN` the job skips the
+  scan and leaves a notice, so forks and fresh clones stay green.
+- **Branch protection** on `main`: pull request required (0 approvals so the
+  sole maintainer can merge their own PRs), the `check`, `frontend`, `e2e` and
+  `sonar` checks must pass on an up-to-date branch, conversations must be
+  resolved, force pushes and branch deletion are disabled. Admin enforcement is
+  off for now so a maintainer can bypass in an emergency.
 
 Ruff (lint + format, configured in `pyproject.toml`) and the pre-commit hooks are what CI runs, together with the test suite.
 
@@ -117,7 +204,8 @@ src/hoopstats/
 │   ├── identity.py, geometry.py    # jersey reads and auto-assignment; hoop projection helpers
 │   ├── runner.py                   # analysis and redetect orchestration, capabilities
 │   └── detectors/                  # shot, assist and rebound rules over tracking data
-└── api/                            # FastAPI app, shared deps, one router per domain
+├── api/                            # FastAPI app, shared deps, one router per domain
+└── web/                            # Daylight Desk UI: index.html, app.css, app.js, fonts.css
 tests/                              # pytest integration tests against SQLite + TestClient
 ```
 
@@ -125,7 +213,7 @@ tests/                              # pytest integration tests against SQLite + 
 
 1. **Core service** — data, review workflow, derived stats, HTTP API (done).
 2. **Processing pipeline** — video probe, automatic court calibration, player/ball tracking, jersey-number identity suggestions, shot/assist/rebound detectors, background worker (done).
-3. **Web UI** — game list and upload, setup screen, timeline review, stats and shot chart (next).
+3. **Web UI** — implemented: games and upload, setup (analysis, periods, calibration incl. manual four-point picking, identity), review with footage, confidence gauge, undo, edit, manual calls, stats and shot chart, delete flows. Next: editing manual events, managing saved presets.
 
 ## License
 

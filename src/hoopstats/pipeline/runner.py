@@ -58,7 +58,8 @@ def build_capabilities(
 def exclude_decided(conn, game_id: int, candidates: list[CandidateEvent]) -> list[CandidateEvent]:
     rows = conn.execute(
         "SELECT id, type, track_id, start_s FROM events "
-        "WHERE game_id = ? AND source = 'auto' AND status IN ('confirmed', 'rejected')",
+        "WHERE game_id = ? AND source = 'auto' "
+        "AND (status IN ('confirmed', 'rejected') OR (status = 'pending' AND reopened_at IS NOT NULL))",
         (game_id,),
     ).fetchall()
     decided = [(row["id"], row["type"], row["track_id"], row["start_s"]) for row in rows]
