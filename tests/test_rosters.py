@@ -52,15 +52,47 @@ def test_update_player(conn):
         rosters.update_player(conn, 999, name="X")
 
 
+def test_update_team(conn):
+    a = rosters.create_team(conn, "A")
+    b = rosters.create_team(conn, "B")
+    rosters.add_player(conn, a["id"], "Ana", "23")
+    renamed = rosters.update_team(conn, a["id"], "  Alpha  ")
+    assert renamed["name"] == "Alpha" and [p["name"] for p in renamed["players"]] == ["Ana"]
+    with pytest.raises(Conflict):
+        rosters.update_team(conn, a["id"], "B")
+    with pytest.raises(Invalid):
+        rosters.update_team(conn, a["id"], "   ")
+    with pytest.raises(NotFound):
+        rosters.update_team(conn, 999, "X")
+    assert rosters.get_team(conn, b["id"])["name"] == "B"
+
+
 def test_roster_api(client):
     t = client.post("/api/teams", json={"name": "A"}).json()
     r = client.post(f"/api/teams/{t['id']}/players", json={"name": "P", "number": "9"})
     assert r.status_code == 201
     assert client.post("/api/teams", json={"name": "A"}).status_code == 409
     assert client.get("/api/teams").json()[0]["players"][0]["number"] == "9"
-    assert client.patch(f"/api/players/{r.json()['id']}", json={"number": "10"}).json()["number"] == "10"
+    pid = r.json()["id"]
+    assert client.patch(f"/api/players/{pid}", json={"number": "10"}).json()["number"] == "10"
+    edited = client.patch(f"/api/players/{pid}", json={"name": "P2", "number": "11"})
+    assert edited.status_code == 200 and edited.json()["name"] == "P2" and edited.json()["number"] == "11"
     assert client.post("/api/teams/999/players", json={"name": "P", "number": "1"}).status_code == 404
     assert client.post("/api/teams", json={"name": ""}).status_code == 422
+
+
+def test_team_rename_api(client):
+    a = client.post("/api/teams", json={"name": "A"}).json()
+    client.post("/api/teams", json={"name": "B"})
+    client.post(f"/api/teams/{a['id']}/players", json={"name": "P", "number": "9"})
+    r = client.patch(f"/api/teams/{a['id']}", json={"name": "  Alpha  "})
+    assert r.status_code == 200
+    assert r.json()["name"] == "Alpha" and len(r.json()["players"]) == 1
+    assert client.patch(f"/api/teams/{a['id']}", json={"name": "B"}).status_code == 409
+    assert client.patch(f"/api/teams/{a['id']}", json={"name": ""}).status_code == 422
+    assert client.patch(f"/api/teams/{a['id']}", json={}).status_code == 422
+    assert client.patch("/api/teams/999", json={"name": "X"}).status_code == 404
+    assert [t["name"] for t in client.get("/api/teams").json()] == ["Alpha", "B"]
 
 
 def test_roster_api_patch_edge_cases(client):
