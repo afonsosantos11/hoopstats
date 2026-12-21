@@ -104,7 +104,14 @@ analysis on **Setup**.
   (`GET /api/config`), queue cards, and the evidence panel on the right: facts,
   the shot chart with the call's release outlined, identity assignment through
   the track segment, and manual tags (FT made/miss, rebound, steal, block,
-  turnover, foul). Keys: `C` confirm, `R` reject, `N`/`P` step through the queue,
+  turnover, foul). A filter bar above the queue narrows pending calls by period,
+  type group (Shots, Free throws, Rebounds+Assists, Other) and team, with a
+  **Jump to call** select for the filtered list; the call counter, keyboard
+  stepping and post-decision selection all stay within the filtered calls and
+  the sidebar badge still shows the total pending count. The meta row shows the
+  game clock (period label plus elapsed time in the period, e.g. `Q1 07:42`)
+  next to the video timestamp when the call falls in a configured period.
+  Keys: `C` confirm, `R` reject, `N`/`P` step through the queue,
   `Z` undo the last decision. Confirming or scratching shows a toast with
   **Undo**, and a **Recently decided** list keeps the last calls reversible and
   editable: undoing returns an automatic candidate to `pending` (it leaves the
@@ -131,10 +138,12 @@ analysis on **Setup**.
   source/quality, saved presets with Apply plus inline Rename and Delete,
   saving the current calibration as a preset, and **manual four-point
   calibration**: capture a frame from the video, click the four court corners
-  in order and save) and identity (per-segment player assignment with jersey
-  reads as context). Deleting a preset leaves games that already applied it
-  calibrated (their stored court points are kept; only the preset link is
-  cleared).
+  in order and save) and identity (per-track team select calling
+  `PUT /api/tracks/{id}`, per-segment player assignment and a **Split** control
+  that splits a segment at a chosen `m:ss`/seconds time via
+  `POST /api/segments/{id}/split`, with jersey reads as context). Deleting a
+  preset leaves games that already applied it calibrated (their stored court
+  points are kept; only the preset link is cleared).
 - **Games** lists games with their analysis state and pending count, creates
   games, manages teams and rosters (rename a team, add/edit/delete players,
   delete teams), and deletes games (with a confirm prompt).
