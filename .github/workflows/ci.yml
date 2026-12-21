@@ -45,10 +45,20 @@ jobs:
           node-version: 22
       - run: uv sync --locked
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Resolve Chrome for Testing stable version
+        id: chrome-version
+        run: |
+          VERSION="$(curl -fsSL https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json | python3 -c 'import json,sys; print(json.load(sys.stdin)["channels"]["Stable"]["version"])')"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - name: Cache Chrome for Testing
+        uses: actions/cache@v6.1.0
+        with:
+          path: ${{ runner.tool_cache }}/chrome/${{ steps.chrome-version.outputs.version }}
+          key: chrome-${{ runner.os }}-${{ steps.chrome-version.outputs.version }}
       - id: chrome
         uses: browser-actions/setup-chrome@v2.2.0
         with:
-          chrome-version: stable
+          chrome-version: ${{ steps.chrome-version.outputs.version }}
           install-dependencies: true
       - name: Run browser e2e suite
         run: bash tests/e2e/run.sh

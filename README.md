@@ -163,8 +163,9 @@ layout.
 ### CI, SonarQube and branch protection
 
 `.github/workflows/ci.yml` runs four jobs: `check` (pre-commit + pytest),
-`frontend` (JS syntax checks + Node unit tests), `e2e` (Chrome via
-`browser-actions/setup-chrome` + the browser suite) and `sonar`.
+`frontend` (JS syntax checks + Node unit tests), `e2e` (Chrome for Testing via
+`browser-actions/setup-chrome`, cached in the runner tool cache by version, +
+the browser suite) and `sonar`.
 
 - **SonarQube** (`sonar-project.properties`, `SonarSource/sonarqube-scan-action`):
   create the project on SonarQube Cloud (key `afonsosantos11_hoopstats`,
