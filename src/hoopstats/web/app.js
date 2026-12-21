@@ -617,7 +617,11 @@
     const periods = g.periods && g.periods.length ? g.periods.length + ' periods' : g.court_standard + ' court';
     return '<div class="dd-page">' +
       '<div class="dd-pagehead"><div><h1>Box score</h1><p>Every number comes from confirmed events only. ' + esc(g.title) + '.</p></div>' +
-        (pend ? '<a class="dd-btn ink small" href="#/g/' + g.id + '/review">Review ' + pend + ' open</a>' : '<a class="dd-btn line small" href="#/g/' + g.id + '/review">Back to review</a>') + '</div>' +
+        '<div class="dd-pageactions">' +
+          (pend ? '<a class="dd-btn ink small" href="#/g/' + g.id + '/review">Review ' + pend + ' open</a>' : '<a class="dd-btn line small" href="#/g/' + g.id + '/review">Back to review</a>') +
+          '<a class="dd-btn line small" href="/api/games/' + g.id + '/export.csv" download>Download CSV</a>' +
+          '<a class="dd-btn line small" href="/api/games/' + g.id + '/export.json" download>Download JSON</a>' +
+        '</div></div>' +
       '<section class="dd-scorehero" aria-label="Score">' +
         '<div class="dd-hteam"><span class="dd-hbadge home">' + esc(abbr(homeName)) + '</span><div><h2>' + esc(homeName) + '</h2><small>' + leader(g.home_team_id, 'home') + '</small></div></div>' +
         '<div class="dd-hscore"><b>' + st.teams.home.pts + '</b><i>–</i><b>' + st.teams.away.pts + '</b><span>Confirmed events only · ' + esc(periods) + '</span></div>' +

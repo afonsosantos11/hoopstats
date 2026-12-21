@@ -1,10 +1,36 @@
+import csv
+import io
+import re
 import sqlite3
+import unicodedata
 
 from hoopstats.events import list_events
 from hoopstats.games import get_game
 from hoopstats.rosters import get_team
 
 STAT_FIELDS = ("pts", "fgm", "fga", "tpm", "tpa", "ftm", "fta", "reb", "ast", "stl", "blk", "tov", "pf")
+EXPORT_COLUMNS = (
+    "Team",
+    "Player",
+    "Number",
+    "MIN",
+    "PTS",
+    "FGM",
+    "FGA",
+    "FG%",
+    "3PM",
+    "3PA",
+    "3P%",
+    "FTM",
+    "FTA",
+    "FT%",
+    "REB",
+    "AST",
+    "STL",
+    "BLK",
+    "TOV",
+    "PF",
+)
 
 _COUNT_FIELD = {
     "rebound": "reb",
@@ -134,4 +160,75 @@ def game_stats(conn: sqlite3.Connection, game_id: int) -> dict:
         "teams": teams,
         "shots": shots,
         "pending_count": pending_count,
+    }
+
+
+def _fmt_minutes(minutes: float) -> str:
+    total_s = int((minutes or 0) * 60 + 0.5)
+    return f"{total_s // 60}:{total_s % 60:02d}"
+
+
+def _pct(made: int, attempts: int) -> int:
+    return int((made / attempts) * 100 + 0.5) if attempts else 0
+
+
+def _export_row(team: str, player: str, number: str, minutes: str, row: dict) -> list:
+    return [
+        team,
+        player,
+        number,
+        minutes,
+        row["pts"],
+        row["fgm"],
+        row["fga"],
+        _pct(row["fgm"], row["fga"]),
+        row["tpm"],
+        row["tpa"],
+        _pct(row["tpm"], row["tpa"]),
+        row["ftm"],
+        row["fta"],
+        _pct(row["ftm"], row["fta"]),
+        row["reb"],
+        row["ast"],
+        row["stl"],
+        row["blk"],
+        row["tov"],
+        row["pf"],
+    ]
+
+
+def export_filename(game: dict, ext: str) -> str:
+    ascii_title = unicodedata.normalize("NFKD", game["title"]).encode("ascii", "ignore").decode("ascii")
+    slug = re.sub(r"[^a-z0-9]+", "-", ascii_title.lower()).strip("-")
+    fallback = f"game-{game['id']}"
+    return f"{slug or fallback}.{ext}"
+
+
+def game_export_csv(conn: sqlite3.Connection, game_id: int) -> str:
+    stats = game_stats(conn, game_id)
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(EXPORT_COLUMNS)
+    for side in ("home", "away"):
+        team = stats["teams"][side]
+        for player in stats["players"]:
+            if player["team_id"] == team["team_id"]:
+                writer.writerow(
+                    _export_row(team["name"], player["name"], player["number"], _fmt_minutes(player["minutes"]), player)
+                )
+        writer.writerow(_export_row(team["name"], "Total", "", "", team))
+    return out.getvalue()
+
+
+def game_export_json(conn: sqlite3.Connection, game_id: int) -> dict:
+    game = get_game(conn, game_id)
+    return {
+        "game": game,
+        "teams": {
+            "home": get_team(conn, game["home_team_id"]),
+            "away": get_team(conn, game["away_team_id"]),
+        },
+        "stats": game_stats(conn, game_id),
+        "events": list_events(conn, game_id),
+        "periods": game["periods"],
     }
