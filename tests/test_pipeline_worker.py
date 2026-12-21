@@ -241,11 +241,14 @@ def test_tracking_progress_batches_and_custom_fps(conn, settings, monkeypatch):
     cfg = replace(settings, track_fps=5.0, track_batch_size=4)
     state.start_analysis(conn, g["id"])
     seen = []
+    identity_seen = []
     original_mark = state.mark_stage
 
     def spy(c, game_id, stage, progress):
         if stage == "tracking":
             seen.append(progress)
+        elif stage == "identity":
+            identity_seen.append(progress)
         return original_mark(c, game_id, stage, progress)
 
     monkeypatch.setattr(state, "mark_stage", spy)
@@ -256,6 +259,8 @@ def test_tracking_progress_batches_and_custom_fps(conn, settings, monkeypatch):
     assert seen[0] == 0.3
     assert seen == sorted(seen)
     assert any(0.3 < value <= 0.75 for value in seen[1:]), seen
+    assert identity_seen[0] == 0.8
+    assert any(0.8 < value <= 0.89 for value in identity_seen[1:]), identity_seen
 
 
 def test_run_analysis_uses_per_game_tracking_overrides_and_preserves_on_redetect(conn, settings, caplog):

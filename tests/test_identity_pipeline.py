@@ -170,6 +170,62 @@ def test_record_reads_from_tracks(conn):
     assert identity.auto_assign_identities(conn, g["id"]) == {"assigned": 1, "unresolved": 0}
 
 
+def test_record_reads_concurrent_with_progress_and_validation(conn):
+    g, h, a, p1, p2 = _setup(conn)
+
+    class Reader:
+        available = True
+
+        def read(self, crop):
+            return identity.JerseyReading("23", 0.9) if crop.mean() > 100 else None
+
+    t1 = tracks.create_track(conn, g["id"], "player", 0, 10, team_id=h["id"])
+    t2 = tracks.create_track(conn, g["id"], "player", 10, 20, team_id=a["id"])
+    result = tracking.TrackingResult(
+        fps=10.0,
+        width=320,
+        height=240,
+        frames=1,
+        tracks=[
+            tracking.TrackedTrack(
+                kind="player",
+                boxes=[(0.0, 0, 0, 10, 10)],
+                color_samples=[],
+                crops=[(0.0, np.full((8, 8, 3), 200, np.uint8)), (2.0, np.zeros((8, 8, 3), np.uint8))],
+                team_id=h["id"],
+                db_track_id=t1["id"],
+            ),
+            tracking.TrackedTrack(
+                kind="player",
+                boxes=[(0.0, 0, 0, 10, 10)],
+                color_samples=[],
+                crops=[
+                    (10.0, np.full((8, 8, 3), 200, np.uint8)),
+                    (12.0, np.full((8, 8, 3), 200, np.uint8)),
+                    (14.0, np.full((8, 8, 3), 200, np.uint8)),
+                ],
+                team_id=a["id"],
+                db_track_id=t2["id"],
+            ),
+        ],
+    )
+    progress = []
+    got = identity.record_reads_from_tracks(
+        conn,
+        g["id"],
+        result,
+        Reader(),
+        max_workers=3,
+        progress=lambda done, total: progress.append((done, total)),
+    )
+    assert got == 4
+    assert progress[-1] == (5, 5) and sorted(done for done, _ in progress) == [1, 2, 3, 4, 5]
+    reads = identity.list_jersey_reads(conn, g["id"])
+    assert len(reads) == 4 and {r["track_id"] for r in reads} == {t1["id"], t2["id"]}
+    with pytest.raises(Invalid):
+        identity.record_reads_from_tracks(conn, g["id"], result, Reader(), max_workers=0)
+
+
 def test_set_track_team_and_api(client, conn, settings):
     g, h, a, p1, p2 = _setup(conn)
     tr = tracks.create_track(conn, g["id"], "player", 0, 10, team_id=h["id"])
