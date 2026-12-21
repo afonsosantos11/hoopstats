@@ -4,7 +4,7 @@
   'use strict';
 
   // Pure helpers live in lib.js so Node unit tests can cover them (tests/js).
-  const { esc, fmtTime, parseClock, fmtMin, pct, eventLabel, courtDims, courtSVG, manualCallDef } = window.HS_LIB;
+  const { esc, fmtTime, parseClock, fmtMin, pct, gameClock, eventLabel, courtDims, courtSVG, manualCallDef } = window.HS_LIB;
   const $ = (sel, root) => (root || document).querySelector(sel);
 
   const ICON_PATHS = {
@@ -38,6 +38,7 @@
     tracks: [], reads: [], presets: [], selectedId: null, lastDecidedId: null,
     gamesFormOpen: false, busy: false, editId: null, manualOpen: false, summaries: {},
     showAllDecided: false, manualShow: false,
+    filters: { period: '', group: 'all', team: '' },
     videoEl: null, videoKey: null, videoSeekKey: null,
     cal: { open: false, dataUrl: null, width: 0, height: 0, clicks: [] },
   };
@@ -111,8 +112,24 @@
     const g = currentGame();
     return g && eventTeamId(ev) === g.home_team_id ? 'home' : 'away';
   }
+  function callGroup(q) {
+    if (q.type === 'shot') return 'shots';
+    if (q.type === 'free_throw') return 'free_throws';
+    if (q.type === 'rebound' || q.type === 'assist') return 'boards_ast';
+    return 'other';
+  }
+  function matchesFilters(q) {
+    const f = state.filters;
+    if (f.period && q.period !== f.period) return false;
+    if (f.group !== 'all' && callGroup(q) !== f.group) return false;
+    if (f.team !== '' && String(eventTeamId(q)) !== String(f.team)) return false;
+    return true;
+  }
+  function filteredQueue() {
+    return (state.queue || []).filter(matchesFilters);
+  }
   function currentPending() {
-    const q = state.queue || [];
+    const q = filteredQueue();
     if (!q.length) return null;
     let cur = q.find((e) => e.id === state.selectedId);
     if (!cur) { cur = q[0]; state.selectedId = cur.id; }
@@ -317,7 +334,10 @@
       api('/games/' + id + '/analysis'), api('/games/' + id + '/tracks'), api('/games/' + id + '/jersey-reads'),
       api('/presets'),
     ]);
-    if (state.gameId !== id) { state.selectedId = null; state.lastDecidedId = null; }
+    if (state.gameId !== id) {
+      state.selectedId = null; state.lastDecidedId = null;
+      state.filters = { period: '', group: 'all', team: '' };
+    }
     state.gameId = id;
     state.game = game; state.stats = stats; state.queue = queue || []; state.events = events || [];
     state.analysis = analysis; state.tracks = tracks || []; state.reads = reads || []; state.presets = presets || [];
@@ -388,9 +408,39 @@
   }
 
   // ---------- review view ----------
+  function filterBar(cur) {
+    const g = currentGame();
+    if (!g) return '';
+    const f = state.filters;
+    const periods = [];
+    for (const p of (g.periods || [])) if (p && p.label && !periods.includes(p.label)) periods.push(p.label);
+    for (const q of state.queue) if (q.period && !periods.includes(q.period)) periods.push(q.period);
+    const periodOpts = '<option value="">All periods</option>' + periods.map((label) =>
+      '<option value="' + esc(label) + '"' + (f.period === label ? ' selected' : '') + '>' + esc(label) + '</option>').join('');
+    const groups = [['all', 'All'], ['shots', 'Shots'], ['free_throws', 'Free throws'], ['boards_ast', 'Rebounds+Assists'], ['other', 'Other']];
+    const groupOpts = groups.map(([v, l]) => '<option value="' + v + '"' + (f.group === v ? ' selected' : '') + '>' + l + '</option>').join('');
+    const home = gameSideTeam(g, 'home'), away = gameSideTeam(g, 'away');
+    const teamOpts = '<option value="">All</option>' + [home, away].filter(Boolean).map((t) =>
+      '<option value="' + t.id + '"' + (String(f.team) === String(t.id) ? ' selected' : '') + '>' + esc(t.name) + '</option>').join('');
+    const visible = filteredQueue();
+    const jump = visible.length ? '<label class="dd-jump"><span>Jump to call</span><select class="dd-select" data-change="jump-call" aria-label="Jump to call">' +
+      visible.map((q) => {
+        const p = playerInfo(q.player_id);
+        const who = p ? p.name : teamName(eventTeamId(q));
+        return '<option value="' + q.id + '"' + (cur && q.id === cur.id ? ' selected' : '') + '>' +
+          esc(fmtTime(q.start_s) + ' · ' + eventLabel(q) + ' · ' + who) + '</option>';
+      }).join('') + '</select></label>' : '';
+    return '<div class="dd-filters" role="group" aria-label="Filter pending calls">' +
+      '<label class="dd-filter"><span>Period</span><select class="dd-select" data-change="filter-period" aria-label="Filter by period">' + periodOpts + '</select></label>' +
+      '<label class="dd-filter"><span>Type</span><select class="dd-select" data-change="filter-group" aria-label="Filter by call type">' + groupOpts + '</select></label>' +
+      '<label class="dd-filter"><span>Team</span><select class="dd-select" data-change="filter-team" aria-label="Filter by team">' + teamOpts + '</select></label>' +
+      jump + '</div>';
+  }
+
   function queueRow(cur) {
-    if (!state.queue.length) return '';
-    return '<div class="dd-queue" aria-label="Open calls">' + state.queue.map((q) => {
+    const visible = filteredQueue();
+    if (!visible.length) return '';
+    return '<div class="dd-queue" aria-label="Open calls">' + visible.map((q) => {
       const on = cur && q.id === cur.id;
       const p = playerInfo(q.player_id);
       const who = p ? p.name : teamName(eventTeamId(q));
@@ -433,7 +483,8 @@
     }
     const factsHtml = facts.map((f) => '<li>' + icon('check') + '<span>' + esc(f) + '</span></li>').join('');
 
-    const idx = state.queue.findIndex((q) => q.id === cur.id) + 1;
+    const visible = filteredQueue();
+    const idx = visible.findIndex((q) => q.id === cur.id) + 1;
     let gauge = '';
     if (conf != null) {
       const pctV = Math.round(conf * 100), th = Math.round(threshold * 100), gap = Math.max(0, th - pctV);
@@ -466,7 +517,7 @@
       '<button type="button" class="dd-tag" data-act="manual" data-kind="' + k + '"' + (canManual ? '' : ' disabled') + ' aria-label="Add ' + esc(label) + (p ? ' for ' + esc(p.name) : '') + '">' + esc(label) + '<span aria-hidden="true">+</span></button>').join('');
 
     const side = '<aside class="dd-evidence" aria-label="Call details">' +
-      '<div class="dd-sidehead"><h2><i class="dd-sdot" aria-hidden="true"></i>Details</h2><span>Call ' + idx + ' of ' + state.queue.length + '</span></div>' +
+      '<div class="dd-sidehead"><h2><i class="dd-sdot" aria-hidden="true"></i>Details</h2><span>Call ' + idx + ' of ' + visible.length + '</span></div>' +
       '<div class="dd-sidesec"><div class="dd-sechead"><h3>Why it surfaced</h3><span>' + (cur.detector ? esc(cur.detector + (cur.detector_version ? ' v' + cur.detector_version : '')) : 'review queue') + '</span></div>' +
         '<ul class="dd-facts">' + factsHtml + '</ul><p class="dd-note">' + note + '</p>' + linked + '</div>' +
       '<div class="dd-sidesec"><div class="dd-sechead"><h3>Shot location</h3><span>' + (focus ? 'Outlined spot is this release' : 'No release point') + '</span></div>' +
@@ -489,6 +540,13 @@
     const anNote = anActive ? '<p class="dd-empty-note"><span class="dd-pill warn">Analyzing' + (an.stage ? ' · ' + esc(an.stage) : '') + ' · ' + Math.round((an.progress || 0) * 100) + '%</span> New calls will appear here as the detectors finish.</p>' : '';
     const cur = currentPending();
     if (!cur) {
+      if (state.queue.length) {
+        return '<div class="dd-flow">' + filterBar(null) +
+          '<section class="dd-empty"><h1>No calls match these filters</h1><p>Try another period, type or team, or clear the filters to see every pending call.</p>' +
+            '<div class="dd-emptybtns"><button type="button" class="dd-btn ink" data-act="clear-filters">Clear filters</button></div>' + anNote + '</section>' +
+          manualAddForm() + editPanel() + decidedList() + manualList() +
+        '</div>';
+      }
       return '<div class="dd-flow">' +
         '<section class="dd-empty"><span class="dd-emptyic" aria-hidden="true">' + icon('check') + '</span>' +
           '<h1>All caught up.</h1><p>Every pending call for ' + esc(g.title) + ' has been posted or scratched, and the box score already reflects each decision.</p>' +
@@ -498,9 +556,10 @@
         manualAddForm() + editPanel() + decidedList() + manualList() +
       '</div>';
     }
+    const visible = filteredQueue();
     const p = playerInfo(cur.player_id);
     const team = teamOf(eventTeamId(cur));
-    const idx = state.queue.findIndex((q) => q.id === cur.id) + 1;
+    const idx = visible.findIndex((q) => q.id === cur.id) + 1;
     const stats = state.stats || { pending_count: state.queue.length, teams: {} };
     const scoreHome = stats.teams && stats.teams.home ? stats.teams.home.pts : 0;
     const scoreAway = stats.teams && stats.teams.away ? stats.teams.away.pts : 0;
@@ -509,6 +568,8 @@
     const title = eventLabel(cur) + (p ? ' <span>by ' + esc(p.name) + '</span>' : (team ? ' <span>· ' + esc(team.name) + '</span>' : ' <span>· player needed</span>'));
     const sub = p ? esc(team ? team.name : '') + ' · #' + esc(p.number) : (team ? esc(team.name) + ' · player unassigned' : 'Team not assigned yet');
     const clock = fmtTime(cur.start_s);
+    const gclock = gameClock(cur.start_s, cur.period, g.periods);
+    const gclockHtml = gclock ? '<span class="dd-metasep" aria-hidden="true"></span><span class="dd-gclock" aria-label="Game clock ' + esc(gclock) + '">' + esc(gclock) + '</span>' : '';
     let frame;
     if (g.video_path) {
       frame = '<span class="dd-fchip">' + clock + '</span>';
@@ -517,7 +578,7 @@
     }
     return '<div class="dd-desk">' +
       '<div class="dd-left">' +
-        '<div class="dd-meta"><span class="dd-metaplain"><span>' + clock + '</span><span class="dd-metasep" aria-hidden="true"></span><span>Call ' + idx + ' of ' + state.queue.length + '</span></span>' +
+        '<div class="dd-meta"><span class="dd-metaplain"><span>' + clock + '</span>' + gclockHtml + '<span class="dd-metasep" aria-hidden="true"></span><span>Call ' + idx + ' of ' + visible.length + '</span></span>' +
           (anActive ? '<span class="dd-pill warn">Analyzing' + (an.stage ? ' · ' + esc(an.stage) : '') + ' · ' + Math.round((an.progress || 0) * 100) + '%</span>' : '') +
           '<span class="dd-metascore" aria-label="Score: ' + esc(home ? home.name : 'Home') + ' ' + scoreHome + ', ' + esc(away ? away.name : 'Away') + ' ' + scoreAway + '">' + esc((home ? home.name : 'Home').slice(0, 3).toUpperCase()) + ' <b>' + scoreHome + '</b><i>–</i><b>' + scoreAway + '</b> ' + esc((away ? away.name : 'Away').slice(0, 3).toUpperCase()) + '</span></div>' +
         '<h1 class="dd-title">' + title + '</h1>' +
@@ -529,7 +590,7 @@
             '<button type="button" class="dd-btn ink" data-act="decide" data-decision="confirm">' + icon('check') + 'Confirm</button>' +
           '</div>' +
         '</div>' +
-        queueRow(cur) +
+        filterBar(cur) + queueRow(cur) +
         decidedList() + manualList() +
         '<p class="dd-keys"><kbd>C</kbd> confirm · <kbd>R</kbd> reject · <kbd>N</kbd>/<kbd>P</kbd> step · <kbd>Z</kbd> undo<button type="button" class="dd-textbtn dd-addcallbtn" data-act="manual-toggle">' + icon('plus') + 'Add a call by hand</button></p>' +
         manualAddForm() + editPanel() +
@@ -735,6 +796,9 @@
     const playerTracks = state.tracks.filter((t) => t.kind === 'player');
     const readsBy = {};
     for (const r of state.reads) (readsBy[r.track_id] = readsBy[r.track_id] || []).push(r);
+    const home = gameSideTeam(g, 'home'), away = gameSideTeam(g, 'away');
+    const teamOptions = (selectedId) => '<option value=""' + (selectedId == null ? ' selected' : '') + '>Team unknown</option>' +
+      [home, away].filter(Boolean).map((tm) => '<option value="' + tm.id + '"' + (selectedId === tm.id ? ' selected' : '') + '>' + esc(tm.name) + '</option>').join('');
     let body;
     if (!playerTracks.length) {
       body = '<p class="dd-emptyline">No player tracks yet. Run the analysis to create tracks, then assign the ones without a confident identity.</p>';
@@ -742,11 +806,21 @@
       body = playerTracks.map((t) => {
         const reads = (readsBy[t.id] || []).slice(0, 3);
         const readText = reads.length ? ' · jersey reads ' + reads.map((r) => '#' + esc(r.number) + ' (' + r.confidence.toFixed(2) + ')').join(', ') : '';
-        const segs = t.segments.map((s) => '<div class="dd-segrow">' +
-          '<div class="dd-segmain"><b>' + fmtTime(s.start_s) + '–' + fmtTime(s.end_s) + '</b><small>Track #' + t.id + ' · ' + esc(t.team_id != null ? teamName(t.team_id) : 'team unknown') + readText + '</small></div>' +
-          '<select class="dd-select" data-change="segment-player" data-segment="' + s.id + '" aria-label="Player for track ' + t.id + ' from ' + fmtTime(s.start_s) + ' to ' + fmtTime(s.end_s) + '">' +
-            '<option value="">Unassigned</option>' + rosterOptions(s.player_id) + '</select></div>').join('');
-        return segs;
+        const head = '<div class="dd-trackhead"><b>Track #' + t.id + '</b>' +
+          '<select class="dd-select" data-change="track-team" data-track="' + t.id + '" aria-label="Team for track ' + t.id + '">' + teamOptions(t.team_id) + '</select></div>';
+        const segs = t.segments.map((s) => {
+          const mid = (Number(s.start_s) + Number(s.end_s)) / 2;
+          const midFloor = Math.floor(mid);
+          const midText = midFloor > s.start_s && midFloor < s.end_s ? fmtTime(mid) : String(Number(mid.toFixed(3)));
+          return '<div class="dd-segrow">' +
+            '<div class="dd-segmain"><b>' + fmtTime(s.start_s) + '–' + fmtTime(s.end_s) + '</b><small>Track #' + t.id + ' · ' + esc(t.team_id != null ? teamName(t.team_id) : 'team unknown') + readText + '</small></div>' +
+            '<select class="dd-select" data-change="segment-player" data-segment="' + s.id + '" aria-label="Player for track ' + t.id + ' from ' + fmtTime(s.start_s) + ' to ' + fmtTime(s.end_s) + '">' +
+              '<option value="">Unassigned</option>' + rosterOptions(s.player_id) + '</select>' +
+            '<form class="dd-splitform" data-form="split-segment" data-id="' + s.id + '">' +
+              '<input name="at_s" value="' + midText + '" aria-label="Split time for track ' + t.id + ' segment ' + fmtTime(s.start_s) + ' to ' + fmtTime(s.end_s) + '" placeholder="m:ss" required>' +
+              '<button type="submit" class="dd-btn line small">Split</button></form></div>';
+        }).join('');
+        return head + segs;
       }).join('');
     }
     const n = playerTracks.length;
@@ -979,7 +1053,10 @@
       if (view === 'games') await loadSummaries();
       if (seq !== renderSeq) return;
       state.view = view; state.gameId = gid;
-      if (view !== 'review') { state.editId = null; state.manualOpen = false; }
+      if (view !== 'review') {
+        state.editId = null; state.manualOpen = false;
+        state.filters = { period: '', group: 'all', team: '' };
+      }
       if (view !== 'setup') state.cal = { open: false, dataUrl: null, width: 0, height: 0, clicks: [] };
       if (view === 'games') { state.game = null; state.stats = null; state.queue = []; state.events = []; state.analysis = null; state.tracks = []; state.reads = []; state.selectedId = null; }
       const want = view === 'games' ? '#/games' : '#/g/' + gid + '/' + view;
@@ -998,7 +1075,8 @@
     const cur = currentPending();
     if (!cur || state.busy) return;
     state.busy = true;
-    const idx = state.queue.findIndex((q) => q.id === cur.id);
+    const list = filteredQueue();
+    const idx = list.findIndex((q) => q.id === cur.id);
     const who = playerInfo(cur.player_id);
     try {
       await api('/events/' + cur.id, { method: 'PATCH', body: JSON.stringify({ status: decision === 'confirm' ? 'confirmed' : 'rejected' }) });
@@ -1006,7 +1084,8 @@
       toast((decision === 'confirm' ? 'Posted ' : 'Scratched ') + eventLabel(cur) + (who ? ' — ' + who.name : ''), decision === 'confirm' ? 'ok' : 'bad', { label: 'Undo', act: 'undo-event', id: cur.id });
       state.selectedId = null;
       await refreshGame();
-      const next = state.queue[Math.min(idx, state.queue.length - 1)];
+      const nextList = filteredQueue();
+      const next = nextList[Math.min(idx, nextList.length - 1)];
       state.selectedId = next ? next.id : null;
       await render();
     } catch (err) {
@@ -1053,6 +1132,17 @@
       await refreshGame();
       await render();
     } catch (err) { toast(err.message || 'Could not assign the segment', 'bad'); }
+  }
+
+  async function setTrackTeam(trackId, teamId) {
+    try {
+      await api('/tracks/' + trackId, { method: 'PUT', body: JSON.stringify({ team_id: teamId }) });
+      toast('Track team set to ' + (teamId == null ? 'unknown' : teamName(teamId)), 'ok');
+      await refreshGame();
+    } catch (err) {
+      toast(err.message || 'Could not set the track team', 'bad');
+    }
+    await render();
   }
 
   async function addManual(kind) {
@@ -1268,6 +1358,14 @@
         toast('Added ' + eventLabel(created) + ' by hand', 'ok', { label: 'Undo', act: 'delete-event', id: created.id });
         await refreshGame();
         await render();
+      } else if (kind === 'split-segment') {
+        const id = Number(form.dataset.id);
+        const at = parseClock(fd.get('at_s'));
+        if (!isFinite(at)) { toast('Enter the split time as seconds or m:ss.', 'bad'); return; }
+        await api('/segments/' + id + '/split', { method: 'POST', body: JSON.stringify({ at_s: at }) });
+        toast('Segment split at ' + fmtTime(at), 'ok');
+        await refreshGame();
+        await render();
       }
     } catch (err) { toast(err.message || 'Something went wrong', 'bad'); }
   }
@@ -1280,6 +1378,9 @@
     const act = el.dataset.act;
     if (act === 'select-call') {
       state.selectedId = Number(el.dataset.id);
+      await render();
+    } else if (act === 'clear-filters') {
+      state.filters = { period: '', group: 'all', team: '' };
       await render();
     } else if (act === 'decide') {
       await decide(el.dataset.decision);
@@ -1378,6 +1479,11 @@
     const kind = el.dataset.change;
     if (kind === 'assign-player') await assignPlayer(el.value);
     else if (kind === 'segment-player') await assignSegment(el.dataset.segment, el.value);
+    else if (kind === 'filter-period') { state.filters.period = el.value; await render(); }
+    else if (kind === 'filter-group') { state.filters.group = el.value; await render(); }
+    else if (kind === 'filter-team') { state.filters.team = el.value; await render(); }
+    else if (kind === 'jump-call') { state.selectedId = Number(el.value); await render(); }
+    else if (kind === 'track-team') await setTrackTeam(Number(el.dataset.track), el.value === '' ? null : Number(el.value));
   });
 
   document.addEventListener('keydown', (e) => {
@@ -1392,12 +1498,12 @@
       if (target) undoEvent(target.id);
       return;
     }
-    if (!state.queue.length) return;
+    if (!filteredQueue().length) return;
     if (key === 'c' || key === 'C') { e.preventDefault(); decide('confirm'); }
     else if (key === 'r' || key === 'R') { e.preventDefault(); decide('reject'); }
     else if (key === 'n' || key === 'N' || key === 'p' || key === 'P') {
       e.preventDefault();
-      const q = state.queue; if (!q.length) return;
+      const q = filteredQueue(); if (!q.length) return;
       const cur = currentPending(); const i = q.findIndex((x) => x.id === cur.id);
       const next = key.toLowerCase() === 'n' ? (i + 1) % q.length : (i - 1 + q.length) % q.length;
       state.selectedId = q[next].id;

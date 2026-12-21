@@ -69,6 +69,20 @@ test('manualCallDef maps the picker values to API payloads', () => {
   assert.equal(Object.keys(lib.MANUAL_DEFS).length, 12);
 });
 
+test('gameClock labels period elapsed time and ignores unknown periods', () => {
+  const periods = [{ label: 'Q1', start_s: 0, end_s: 600 }, { label: 'Q2', start_s: 600, end_s: 1200 }, { label: 'OT1', start_s: 2400, end_s: 2700 }];
+  assert.equal(lib.gameClock(462, 'Q1', periods), 'Q1 07:42');
+  assert.equal(lib.gameClock(600, 'Q2', periods), 'Q2 00:00');
+  assert.equal(lib.gameClock(640, 'Q2', periods), 'Q2 00:40');
+  assert.equal(lib.gameClock(2455, 'OT1', periods), 'OT1 00:55');
+  assert.equal(lib.gameClock(590, 'Q2', periods), 'Q2 00:00');
+  assert.equal(lib.gameClock(462, null, periods), '');
+  assert.equal(lib.gameClock(462, 'Q9', periods), '');
+  assert.equal(lib.gameClock(462, 'Q1', []), '');
+  assert.equal(lib.gameClock(462, 'Q1', null), '');
+  assert.equal(lib.gameClock('abc', 'Q1', periods), '');
+});
+
 test('courtDims returns FIBA and NBA dimensions', () => {
   assert.deepEqual(lib.courtDims('FIBA'), { L: 28, W: 15, paintL: 5.8, paintW: 4.9, ftR: 1.8, arcR: 6.75, corner: 0.9, hoopOff: 1.575 });
   assert.equal(lib.courtDims('NBA').L, 28.65);

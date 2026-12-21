@@ -21,6 +21,12 @@
     return Math.floor(s / 60) + ':' + pad2(s % 60);
   }
   function pct(made, att) { return att ? Math.round((made / att) * 100) : 0; }
+  function gameClock(startS, period, periods) {
+    if (!period || !Array.isArray(periods)) return '';
+    const p = periods.find((x) => x && x.label === period);
+    if (!p || !isFinite(Number(startS)) || !isFinite(Number(p.start_s))) return '';
+    return String(p.label) + ' ' + fmtTime(Math.max(0, Number(startS) - Number(p.start_s)));
+  }
 
   const LABELS = {
     rebound: 'Rebound', assist: 'Assist', steal: 'Steal', block: 'Block', turnover: 'Turnover', foul: 'Foul',
@@ -91,7 +97,7 @@
     return def ? { type: def[0], payload: Object.assign({}, def[1]) } : null;
   }
 
-  const api = { esc, pad2, fmtTime, parseClock, fmtMin, pct, eventLabel, courtDims, courtSVG, manualCallDef, MANUAL_DEFS };
+  const api = { esc, pad2, fmtTime, parseClock, fmtMin, pct, gameClock, eventLabel, courtDims, courtSVG, manualCallDef, MANUAL_DEFS };
   root.HS_LIB = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

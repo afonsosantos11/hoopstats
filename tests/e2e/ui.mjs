@@ -26,7 +26,8 @@ ws.onmessage = (m) => {
   if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') errors.push('CONSOLE: ' + msg.params.args.map((a) => a.value || a.description).join(' '));
   if (msg.method === 'Log.entryAdded' && msg.params.entry.level === 'error') {
     const e = msg.params.entry;
-    if (!(e.url && e.url.endsWith('/api/teams/1'))) errors.push('LOG: ' + e.text + ' ' + (e.url || ''));
+    // Expected 422/409 responses exercised on purpose (delete team in use, split outside a segment).
+    if (!(e.url && (e.url.endsWith('/api/teams/1') || e.url.endsWith('/api/segments/2/split')))) errors.push('LOG: ' + e.text + ' ' + (e.url || ''));
   }
 };
 function send(method, params = {}) { return new Promise((res) => { const id = ++seq; pending.set(id, res); ws.send(JSON.stringify({ id, method, params })); }); }
@@ -45,6 +46,10 @@ async function shot(name) { const r = await send('Page.captureScreenshot', { for
 let fails = 0;
 function check(cond, label, extra) { if (!cond) { fails++; console.log('  FAIL', label, extra !== undefined ? JSON.stringify(extra) : ''); } else console.log('  ok  ', label); }
 const apiGet = async (p) => (await fetch(BASE + '/api' + p)).json();
+async function change(sel, value) {
+  await ev(`const el = document.querySelector(${JSON.stringify(sel)}); el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event('change', { bubbles: true })); return true;`);
+  await sleep(800);
+}
 
 // ---------- Review ----------
 console.log('=== Review ===');
@@ -78,6 +83,42 @@ check(s.videos === 1 && s.videoSrc === '/api/games/1/video', 'video stage stream
 check(s.chart === 1 && s.shots >= 4 && s.focus === 1 && s.sideCols === 2, 'evidence right column with shot chart, focus ring, two-column desk', { chart: s.chart, shots: s.shots, focus: s.focus, cols: s.sideCols });
 check(s.facts.some(f => /Flagged at 07:42/.test(f)) && s.facts.some(f => /m from the hoop/.test(f)) && s.facts.some(f => /trajectory-shot v1$/.test(f)), 'facts: time, distance, detector', s.facts);
 await shot('review');
+
+// filters, jump-to-call select and game clock
+s = await ev(`return {
+  meta: document.querySelector('.dd-meta').textContent,
+  gclock: document.querySelector('.dd-gclock') && document.querySelector('.dd-gclock').textContent,
+  periodOpts: [...document.querySelectorAll('[data-change="filter-period"] option')].map(o => o.value),
+  groupOpts: [...document.querySelectorAll('[data-change="filter-group"] option')].map(o => o.textContent),
+  teamOpts: [...document.querySelectorAll('[data-change="filter-team"] option')].map(o => o.textContent),
+  jump: [...document.querySelectorAll('[data-change="jump-call"] option')].map(o => o.textContent)
+};`);
+check(/07:42/.test(s.meta) && s.gclock === 'Q1 07:42' && /Call 1 of 6/.test(s.meta), 'Review meta shows video time and game clock Q1 07:42', s);
+check(s.periodOpts.includes('Q1') && s.periodOpts.includes('Q2') && s.groupOpts.join('|') === 'All|Shots|Free throws|Rebounds+Assists|Other' && s.teamOpts.join('|') === 'All|Harbor City|Northside', 'Filter bar offers periods, type groups and both teams', s);
+check(s.jump.length === 6 && s.jump[0] === '07:42 · 3PT made · Harbor City', 'Jump select lists all 6 pending calls with time, label and who', s.jump);
+await change('[data-change="filter-group"]', 'shots');
+s = await ev(`return { q: document.querySelectorAll('.dd-qcard').length, meta: document.querySelector('.dd-meta').textContent, side: document.querySelector('.dd-sidehead > span').textContent, badge: document.querySelector('.dd-snavbadge') && document.querySelector('.dd-snavbadge').textContent, jump: document.querySelectorAll('[data-change="jump-call"] option').length };`);
+check(s.q === 3 && /Call 1 of 3/.test(s.meta) && /Call 1 of 3/.test(s.side) && s.badge === '6' && s.jump === 3, 'Type filter Shots shows 3 calls, filtered counter, badge stays 6', s);
+await change('[data-change="filter-period"]', 'Q2');
+s = await ev(`return { q: document.querySelectorAll('.dd-qcard').length, h1: document.querySelector('h1').textContent, meta: document.querySelector('.dd-meta').textContent, gclock: document.querySelector('.dd-gclock') && document.querySelector('.dd-gclock').textContent, badge: document.querySelector('.dd-snavbadge') && document.querySelector('.dd-snavbadge').textContent };`);
+check(s.q === 1 && /3PT missed/.test(s.h1) && /Call 1 of 1/.test(s.meta) && s.gclock === 'Q2 00:00' && s.badge === '6', 'Period filter Q2 + Shots leaves the Q2 3PT missed call, clock Q2 00:00', s);
+await change('[data-change="filter-group"]', 'all');
+await change('[data-change="filter-period"]', '');
+await change('[data-change="filter-team"]', '2');
+s = await ev(`return { q: document.querySelectorAll('.dd-qcard').length, h1: document.querySelector('h1').textContent, meta: document.querySelector('.dd-meta').textContent, jump: [...document.querySelectorAll('[data-change="jump-call"] option')].map(o => o.textContent) };`);
+check(s.q === 2 && /2PT missed/.test(s.h1) && /Call 1 of 2/.test(s.meta) && s.jump.length === 2, 'Team filter Northside shows its 2 calls and picks the first visible', s);
+await change('[data-change="jump-call"]', '17');
+s = await ev(`return { h1: document.querySelector('h1').textContent, meta: document.querySelector('.dd-meta').textContent, on: document.querySelector('.dd-qcard.on') && document.querySelector('.dd-qcard.on').dataset.id, gclock: document.querySelector('.dd-gclock') && document.querySelector('.dd-gclock').textContent };`);
+check(/Rebound/.test(s.h1) && /Call 2 of 2/.test(s.meta) && s.on === '17' && s.gclock === 'Q2 00:40', 'Jump to call selects 17 (Q2 00:40) within the filtered list', s);
+await change('[data-change="filter-group"]', 'free_throws');
+s = await ev(`return { empty: document.querySelector('.dd-empty h1') && document.querySelector('.dd-empty h1').textContent, clear: !!document.querySelector('[data-act="clear-filters"]'), badge: document.querySelector('.dd-snavbadge') && document.querySelector('.dd-snavbadge').textContent, q: document.querySelectorAll('.dd-qcard').length };`);
+check(/No calls match these filters/.test(s.empty || '') && s.clear && s.badge === '6' && s.q === 0, 'Empty filtered result shows friendly message + Clear filters, badge still 6', s);
+await ev(`document.querySelector('[data-act="clear-filters"]').click(); return true;`);
+await sleep(800);
+s = await ev(`return { q: document.querySelectorAll('.dd-qcard').length, period: document.querySelector('[data-change="filter-period"]').value, group: document.querySelector('[data-change="filter-group"]').value, team: document.querySelector('[data-change="filter-team"]').value, badge: document.querySelector('.dd-snavbadge') && document.querySelector('.dd-snavbadge').textContent };`);
+check(s.q === 6 && s.period === '' && s.group === 'all' && s.team === '' && s.badge === '6', 'Clear filters restores all 6 pending calls', s);
+await ev(`document.querySelector('.dd-qcard[data-id="13"]').click(); return true;`);
+await sleep(700);
 
 // video actually has metadata / can seek
 const vinfo = await ev(`const v = document.querySelector('video.dd-video'); await new Promise(r => { if (v.readyState >= 1) r(); else v.addEventListener('loadedmetadata', r, { once: true }); setTimeout(r, 2500); }); return { readyState: v.readyState, duration: v.duration, currentTime: v.currentTime, error: v.error ? v.error.code : null };`);
@@ -207,6 +248,32 @@ s = await ev(`return {
 check(/Setup/.test(s.h1) && s.pill === 'Complete' || s.pill === 'Not started', 'Setup renders analysis card', s);
 check(s.caps >= 5 && s.periods === 4 && s.segs === 3 && s.tracks === 3 && s.calPill.includes('Manual corners') && s.presetBtn, 'Setup: caps, 4 periods, 3 track segments, calibration, preset save', s);
 await shot('setup');
+
+// identity tools: per-track team select and segment split
+s = await ev(`return {
+  heads: document.querySelectorAll('.dd-trackhead').length,
+  teamOpts: [...document.querySelectorAll('[data-change="track-team"]')].map(sel => [...sel.options].map(o => o.textContent)),
+  teamVals: [...document.querySelectorAll('[data-change="track-team"]')].map(sel => sel.value),
+  splits: [...document.querySelectorAll('form[data-form="split-segment"] input[name="at_s"]')].map(i => i.value)
+};`);
+check(s.heads === 3 && s.teamOpts[0].join('|') === 'Team unknown|Harbor City|Northside' && s.teamVals.join('|') === '1|1|2' && s.splits.join('|') === '09:00|08:50|09:30', 'Identity: per-track team select and split inputs prefilled with segment midpoints', s);
+await change('[data-change="track-team"][data-track="2"]', '2');
+let trk = (await apiGet('/games/1/tracks')).find(t => t.id === 2);
+check(trk.team_id === 2, 'Changing a track team calls PUT /api/tracks/{id}', trk);
+await change('[data-change="track-team"][data-track="2"]', '1');
+trk = (await apiGet('/games/1/tracks')).find(t => t.id === 2);
+check(trk.team_id === 1, 'Track team can be set back to the home team', trk);
+const segCount = async (trackId) => ((await apiGet('/games/1/tracks')).find(t => t.id === trackId) || { segments: [] }).segments.length;
+const segsBefore = await segCount(2);
+await ev(`const f = document.querySelector('form[data-form="split-segment"][data-id="2"]'); f.querySelector('input[name="at_s"]').value = '01:00'; f.querySelector('button[type="submit"]').click(); return true;`);
+await sleep(700);
+s = await ev(`return { toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | '), forms: document.querySelectorAll('form[data-form="split-segment"][data-id="2"]').length };`);
+check((await segCount(2)) === segsBefore && /strictly inside/.test(s.toast) && s.forms === 1, 'Splitting outside the segment is rejected with a toast', { before: segsBefore, toast: s.toast });
+await ev(`const f = document.querySelector('form[data-form="split-segment"][data-id="2"]'); f.querySelector('input[name="at_s"]').value = '08:50'; f.querySelector('button[type="submit"]').click(); return true;`);
+await sleep(900);
+const trk2 = (await apiGet('/games/1/tracks')).find(t => t.id === 2);
+s = await ev(`return { rows: document.querySelectorAll('.dd-segrow').length, splitForms: document.querySelectorAll('form[data-form="split-segment"]').length, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };`);
+check(trk2.segments.length === 2 && trk2.segments[0].end_s === 530 && trk2.segments[1].start_s === 530 && s.rows === 4 && s.splitForms === 4 && /Segment split at 08:50/.test(s.toast), 'Split button creates a second segment at the midpoint', { segs: trk2.segments, rows: s.rows, toast: s.toast });
 
 // add a period row via DOM button then save
 await ev(`document.querySelector('[data-act="period-add"]').click(); return true;`);
