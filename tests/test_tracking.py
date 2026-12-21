@@ -1,3 +1,4 @@
+import pickle
 import sys
 import types
 
@@ -136,6 +137,165 @@ def test_track_video_falls_back_without_detect_batch():
         tracking.track_video([], FakeDetector([]), fps=10.0, width=320, height=240, batch_size=0)
     with pytest.raises(Invalid):
         tracking.track_video([], FakeDetector([]), fps=10.0, width=320, height=240, batch_size=True)
+
+
+class ScriptDetector:
+    def __init__(self, script, *, start=0, fail_at=None):
+        self.script = script
+        self.i = start
+        self.fail_at = fail_at
+        self.calls = 0
+
+    def detect(self, frame):
+        if self.fail_at is not None and self.i == self.fail_at:
+            self.i += 1
+            raise RuntimeError("interrupted")
+        out = self.script[self.i] if self.i < len(self.script) else []
+        self.i += 1
+        self.calls += 1
+        return out
+
+
+def _script(n=16):
+    D = detect.Detection
+    script = []
+    for i in range(n):
+        dets = [D("player", _player_box(100 + 2 * i), 0.9)]
+        if 4 <= i < 8:
+            dets.append(D("ball", (200 + i, 100, 210 + i, 110), 0.8))
+        script.append(dets)
+    return script
+
+
+def _track_summary(result):
+    return [
+        (
+            t.kind,
+            t.boxes,
+            [float(t_seconds) for t_seconds, _crop in t.crops],
+            len(t.color_samples),
+        )
+        for t in result.tracks
+    ]
+
+
+def test_track_video_resumes_from_checkpoint(tmp_path):
+    script = _script(16)
+    signature = {"video": "game.avi", "fps": 10.0}
+    checkpoint = tmp_path / "tracking.partial.pkl"
+    reference = tracking.track_video(_frames(16), ScriptDetector(script), fps=10.0, width=320, height=240, batch_size=4)
+
+    interrupted = ScriptDetector(script, fail_at=10)
+    with pytest.raises(RuntimeError, match="interrupted"):
+        tracking.track_video(
+            _frames(16),
+            interrupted,
+            fps=10.0,
+            width=320,
+            height=240,
+            batch_size=4,
+            checkpoint_path=checkpoint,
+            checkpoint_signature=signature,
+            checkpoint_interval_s=0,
+        )
+    assert checkpoint.is_file()
+    saved = pickle.loads(checkpoint.read_bytes())
+    assert (saved["frames_done"], saved["frames_count"]) == (8, 8)
+    assert saved["batch_size"] == 4 and saved["signature"] == signature
+
+    progress = []
+    resumed_detector = ScriptDetector(script, start=8)
+    resumed = tracking.track_video(
+        _frames(16),
+        resumed_detector,
+        fps=10.0,
+        width=320,
+        height=240,
+        batch_size=4,
+        progress=progress.append,
+        checkpoint_path=checkpoint,
+        checkpoint_signature=signature,
+        checkpoint_interval_s=0,
+    )
+    assert resumed_detector.calls == 8
+    assert progress == [8, 12, 16]
+    assert resumed.frames == 16
+    assert _track_summary(resumed) == _track_summary(reference)
+    assert not checkpoint.exists()
+
+
+def test_track_video_ignores_corrupt_or_mismatched_checkpoint(tmp_path):
+    script = _script(12)
+    checkpoint = tmp_path / "tracking.partial.pkl"
+
+    checkpoint.write_bytes(b"not a pickle")
+    full = ScriptDetector(script)
+    result = tracking.track_video(
+        _frames(12),
+        full,
+        fps=10.0,
+        width=320,
+        height=240,
+        batch_size=4,
+        checkpoint_path=checkpoint,
+        checkpoint_signature={"video": "a"},
+        checkpoint_interval_s=0,
+    )
+    assert full.calls == 12 and result.frames == 12 and not checkpoint.exists()
+
+    with pytest.raises(RuntimeError):
+        tracking.track_video(
+            _frames(12),
+            ScriptDetector(script, fail_at=9),
+            fps=10.0,
+            width=320,
+            height=240,
+            batch_size=4,
+            checkpoint_path=checkpoint,
+            checkpoint_signature={"video": "a"},
+            checkpoint_interval_s=0,
+        )
+    assert checkpoint.is_file()
+
+    mismatched = ScriptDetector(script)
+    result = tracking.track_video(
+        _frames(12),
+        mismatched,
+        fps=10.0,
+        width=320,
+        height=240,
+        batch_size=4,
+        checkpoint_path=checkpoint,
+        checkpoint_signature={"video": "b"},
+        checkpoint_interval_s=0,
+    )
+    assert mismatched.calls == 12 and result.frames == 12 and not checkpoint.exists()
+
+    with pytest.raises(RuntimeError):
+        tracking.track_video(
+            _frames(12),
+            ScriptDetector(script, fail_at=9),
+            fps=10.0,
+            width=320,
+            height=240,
+            batch_size=4,
+            checkpoint_path=checkpoint,
+            checkpoint_signature={"video": "a"},
+            checkpoint_interval_s=0,
+        )
+    wrong_size = ScriptDetector(script)
+    result = tracking.track_video(
+        _frames(12),
+        wrong_size,
+        fps=10.0,
+        width=321,
+        height=240,
+        batch_size=4,
+        checkpoint_path=checkpoint,
+        checkpoint_signature={"video": "a"},
+        checkpoint_interval_s=0,
+    )
+    assert wrong_size.calls == 12 and result.frames == 12 and not checkpoint.exists()
 
 
 def test_yolo_adapter_missing_extra(monkeypatch):

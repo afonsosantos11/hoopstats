@@ -11,10 +11,19 @@ PIPELINE_STAGES = ("probe", "calibrating", "tracking", "identity", "detecting")
 JOB_KINDS = ("full", "redetect")
 ACTIVE_STATUSES = ("queued", "running")
 TRACKING_ARTIFACT_FILENAME = "tracking.json"
+TRACKING_CHECKPOINT_FILENAME = "tracking.partial.pkl"
 
 
 def tracking_artifact_path(settings: Settings, game_id: int) -> Path:
     return game_dir(settings, game_id) / TRACKING_ARTIFACT_FILENAME
+
+
+def tracking_checkpoint_path(settings: Settings, game_id: int) -> Path:
+    return game_dir(settings, game_id) / TRACKING_CHECKPOINT_FILENAME
+
+
+def delete_tracking_checkpoint(settings: Settings, game_id: int) -> None:
+    tracking_checkpoint_path(settings, game_id).unlink(missing_ok=True)
 
 
 def _row_dict(row: sqlite3.Row) -> dict:
@@ -70,7 +79,7 @@ def start_analysis(conn: sqlite3.Connection, game_id: int, settings: Settings | 
     if row is not None and row["status"] == "done":
         raise Conflict("analysis already complete; restart it to run again")
     if row is not None and row["status"] == "failed":
-        reset_analysis(conn, game_id, settings)
+        reset_analysis(conn, game_id, settings, keep_checkpoint=True)
     with conn:
         conn.execute(
             """
@@ -86,7 +95,9 @@ def start_analysis(conn: sqlite3.Connection, game_id: int, settings: Settings | 
     return get_processing(conn, game_id)
 
 
-def reset_analysis(conn: sqlite3.Connection, game_id: int, settings: Settings | None = None) -> dict:
+def reset_analysis(
+    conn: sqlite3.Connection, game_id: int, settings: Settings | None = None, *, keep_checkpoint: bool = False
+) -> dict:
     game = get_game(conn, game_id)
     calibration = game["calibration"]
     status = "uploaded" if game["video_path"] is not None else "created"
@@ -115,6 +126,8 @@ def reset_analysis(conn: sqlite3.Connection, game_id: int, settings: Settings | 
         )
     if settings is not None:
         tracking_artifact_path(settings, game_id).unlink(missing_ok=True)
+        if not keep_checkpoint:
+            delete_tracking_checkpoint(settings, game_id)
     return get_game(conn, game_id)
 
 

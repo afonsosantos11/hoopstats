@@ -133,8 +133,13 @@ thresholds.
 
 - `POST /api/games/{id}/analysis` queues a background analysis job (`202`;
   `422` without a video, `409` while a job is active or when analysis is already
-  complete — use restart to run it again). Retrying a `failed` job clears the
-  partial automatic results and queues a full run from the start.
+  complete — use restart to run it again). Tracking checkpoints periodically
+  (every ~5 s) to `tracking.partial.pkl` in the game directory (a pickle of local,
+  trusted data including frame crops). Retrying a `failed` job clears the partial
+  automatic results but keeps a valid checkpoint, so tracking skips the frames
+  already processed and resumes progress from there; a corrupt or mismatched
+  checkpoint (different video, fps or dimensions) is ignored and tracking starts
+  from the beginning. The checkpoint is removed when tracking completes.
 - `GET /api/games/{id}/analysis` reports the job: `status` is `idle`, `queued`,
   `running`, `done` or `failed`; `stage` walks through `probe`,
   `calibrating`, `tracking`, `identity`, `detecting`, then `done`; `progress`
@@ -143,8 +148,8 @@ thresholds.
   so they can be retried.
 - `POST /api/games/{id}/analysis/restart` resets automatic results and queues a
   fresh analysis (`202`; `409` while active). Tracks, jersey reads, automatic
-  events and the stored `tracking.json` artifact are cleared; video, rosters,
-  manual events and saved calibration presets are kept.
+  events, the stored `tracking.json` artifact and any tracking checkpoint are
+  cleared; video, rosters, manual events and saved calibration presets are kept.
 - Editing calibration (`PUT /api/games/{id}/calibration`) or changing a game's
   `court_standard` clears calibration-derived state (changing the court standard
   clears the calibration) and, when a tracking artifact exists, queues a
@@ -165,12 +170,14 @@ automatic detectors could do for this video: `calibration` (`available`,
 steals, blocks, turnovers and fouls are always entered by hand).
 
 Known limits: tracking samples at 10 fps by default (`HOOPSTATS_TRACK_FPS`);
-a full job that fails is retried from the start after clearing partial
-automatic results (there is no stage-level resume); redetect reuses the stored
-tracking artifact; camera motion disables the automatic detectors for that
-video; and without `tesseract` jersey OCR is unavailable, leaving identity for
-review. A full-length game is still minutes of GPU time (much longer on CPU) —
-trim footage or lower the tracking FPS while testing.
+a failed job keeps its tracking checkpoint so a retry resumes tracking from the
+last saved batch instead of redoing all frames, but identity/detecting still
+restart from scratch (there is no mid-identity resume) and an explicit restart
+clears the checkpoint and redoes tracking from the start; redetect reuses the
+stored tracking artifact; camera motion disables the automatic detectors for
+that video; and without `tesseract` jersey OCR is unavailable, leaving identity
+for review. A full-length game is still minutes of GPU time (much longer on
+CPU) — trim footage or lower the tracking FPS while testing.
 
 ## Development
 
