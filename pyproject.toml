@@ -20,6 +20,7 @@ dev = [
     "ruff==0.15.14",
     "pre-commit>=4.7.0",
     "pytest-cov>=7.1.0",
+    "mypy>=2.5.0",
 ]
 
 [build-system]
@@ -49,3 +50,11 @@ extend-immutable-calls = ["fastapi.Depends", "fastapi.File"]
 
 [tool.uv]
 exclude-dependencies = ["opencv-python"]
+
+[tool.mypy]
+python_version = "3.13"
+files = ["src/hoopstats"]
+
+[[tool.mypy.overrides]]
+module = ["cv2", "cv2.*", "torch", "torch.*", "ultralytics", "ultralytics.*"]
+ignore_missing_imports = true

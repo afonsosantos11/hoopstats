@@ -13,16 +13,17 @@ EXPANDED_BOX_MARGIN = 0.2
 BOX_TIME_TOLERANCE_S = 0.05
 
 Box = tuple[float, float, float, float]
+TrackedBox = tuple[float, float, float, float, float]
 
 
-def _sort_track(track):
+def _sort_track(track) -> tuple[list[float], list[TrackedBox]]:
     boxes = sorted(track.boxes, key=lambda b: b[0])
     return [b[0] for b in boxes], boxes
 
 
-def _box_at(times: list[float], boxes: list[Box], t: float) -> Box | None:
+def _box_at(times: list[float], boxes: list[TrackedBox], t: float) -> Box | None:
     idx = bisect.bisect_left(times, t)
-    best = None
+    best: Box | None = None
     best_dt = None
     for j in (idx - 1, idx):
         if 0 <= j < len(boxes):

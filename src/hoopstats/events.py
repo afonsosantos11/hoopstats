@@ -2,7 +2,7 @@ import json
 import math
 import sqlite3
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, cast
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
@@ -62,17 +62,20 @@ def _check_span(start_s: float, end_s: float | None) -> None:
             raise Invalid("end_s must be greater than start_s")
 
 
-def validate_payload(type: str, payload: dict) -> dict:
-    if type not in EVENT_TYPES:
-        raise Invalid(f"unknown event type {type!r}")
-    model = {
-        "shot": _ShotPayload,
-        "free_throw": _FreeThrowPayload,
-    }.get(type, _EmptyPayload)
+def validate_payload(event_type: str, payload: dict) -> dict:
+    if event_type not in EVENT_TYPES:
+        raise Invalid(f"unknown event type {event_type!r}")
+    model = cast(
+        type[BaseModel],
+        {
+            "shot": _ShotPayload,
+            "free_throw": _FreeThrowPayload,
+        }.get(event_type, _EmptyPayload),
+    )
     try:
         return model.model_validate(payload).model_dump()
     except ValidationError as exc:
-        raise Invalid(f"invalid {type} payload: {exc}") from exc
+        raise Invalid(f"invalid {event_type} payload: {exc}") from exc
 
 
 def effective_event(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
@@ -174,6 +177,7 @@ def create_manual_event(
             """,
             (game_id, type, player_id, team_id, start_s, end_s, json.dumps(validated)),
         )
+    assert cur.lastrowid is not None
     return get_event(conn, cur.lastrowid)
 
 
@@ -402,6 +406,7 @@ def replace_pending_auto_events(
                     candidate.related_event_id,
                 ),
             )
+            assert cur.lastrowid is not None
             new_id = cur.lastrowid
             ids.append(new_id)
             inserted.append((new_id, candidate.type, candidate.track_id, candidate.start_s))

@@ -263,6 +263,21 @@ s = await ev(`return {
 };`);
 check(/Box score/.test(s.h1) && s.hash === '#/g/1/stats' && s.rows === 10 && s.teamRows === 2, 'Stats: box score with 10 players in 2 teams', { h1: s.h1, rows: s.rows, teams: s.teamRows });
 check(s.shots >= 5 && s.splits === 5 && s.leads >= 2 && /4 pending/.test(s.pending || ''), 'Stats: shot chart, comparison bars, pending note', { shots: s.shots, splits: s.splits, leads: s.leads, pending: s.pending });
+const exp = await ev(`const links = [...document.querySelectorAll('.dd-pagehead a[download]')].map(a => ({ href: a.getAttribute('href'), download: a.hasAttribute('download'), text: a.textContent.trim() }));
+  const csvRes = await fetch('/api/games/1/export.csv');
+  const csvType = csvRes.headers.get('content-type');
+  const csvText = await csvRes.text();
+  const jsonRes = await fetch('/api/games/1/export.json');
+  const jsonType = jsonRes.headers.get('content-type');
+  const json = await jsonRes.json();
+  return {
+    links,
+    csv: { status: csvRes.status, type: csvType, disp: csvRes.headers.get('content-disposition'), head: csvText.split('\\n')[0] },
+    json: { status: jsonRes.status, type: jsonType, disp: jsonRes.headers.get('content-disposition'), keys: Object.keys(json).sort() }
+  };`);
+check(exp.links.length === 2 && exp.links.some(l => l.href === '/api/games/1/export.csv' && l.download && l.text === 'Download CSV') && exp.links.some(l => l.href === '/api/games/1/export.json' && l.download && l.text === 'Download JSON'), 'Stats: Download CSV and JSON links point at export endpoints', exp.links);
+check(exp.csv.status === 200 && /^text\/csv/.test(exp.csv.type || '') && /attachment; filename="harbor-city-vs-northside\.csv"/.test(exp.csv.disp || '') && /^Team,Player,Number,MIN,/.test(exp.csv.head || ''), 'Stats: CSV export downloads with expected type, filename and header', exp.csv);
+check(exp.json.status === 200 && /^application\/json/.test(exp.json.type || '') && /attachment; filename="harbor-city-vs-northside\.json"/.test(exp.json.disp || '') && ['events', 'game', 'periods', 'stats', 'teams'].every(k => exp.json.keys.includes(k)), 'Stats: JSON export downloads with expected type, filename and shape', exp.json);
 await shot('stats');
 
 // ---------- Setup ----------
