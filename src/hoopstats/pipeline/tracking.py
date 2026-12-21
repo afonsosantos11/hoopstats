@@ -1,7 +1,8 @@
 import json
 import math
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path
 
 import cv2
@@ -10,7 +11,7 @@ import numpy as np
 from hoopstats.config import Settings
 from hoopstats.errors import Invalid
 from hoopstats.pipeline import state
-from hoopstats.pipeline.detect import Detector
+from hoopstats.pipeline.detect import Detector, detect_batch
 from hoopstats.tracks import TRACK_KINDS, create_track
 
 TRACK_FPS = 10.0
@@ -132,6 +133,15 @@ def _new_state(kind: str, t: float, bbox: tuple[float, float, float, float]) -> 
     }
 
 
+def _batched(frames: Iterable[tuple[int, float, np.ndarray]], size: int):
+    it = iter(frames)
+    while True:
+        chunk = list(islice(it, size))
+        if not chunk:
+            return
+        yield chunk
+
+
 def track_video(
     frames: Iterable[tuple[int, float, np.ndarray]],
     detector: Detector,
@@ -139,69 +149,77 @@ def track_video(
     fps: float,
     width: int,
     height: int,
+    batch_size: int = 1,
+    progress: Callable[[int], None] | None = None,
 ) -> TrackingResult:
+    if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
+        raise Invalid("batch_size must be a positive integer")
     open_states: dict[str, list[dict]] = {"player": [], "ball": []}
     closed: list[dict] = []
     frames_count = 0
-    for _idx, t, frame in frames:
-        frames_count += 1
-        t = float(t)
-        detections: dict[str, list[tuple[float, float, float, float]]] = {"player": [], "ball": []}
-        for det in detector.detect(frame):
-            if det.label not in detections:
-                continue
-            bbox = _valid_bbox(det.bbox)
-            if bbox is not None:
-                detections[det.label].append(bbox)
-        for kind in ("player", "ball"):
-            kind_states = open_states[kind]
-            pairs = []
-            for di, bbox in enumerate(detections[kind]):
-                for si, st in enumerate(kind_states):
-                    last = st["boxes"][-1][1:]
+    for chunk in _batched(frames, batch_size):
+        detections_batch = detect_batch(detector, [frame for _idx, _t, frame in chunk])
+        for (_idx, t, frame), frame_detections in zip(chunk, detections_batch, strict=True):
+            frames_count += 1
+            t = float(t)
+            detections: dict[str, list[tuple[float, float, float, float]]] = {"player": [], "ball": []}
+            for det in frame_detections:
+                if det.label not in detections:
+                    continue
+                bbox = _valid_bbox(det.bbox)
+                if bbox is not None:
+                    detections[det.label].append(bbox)
+            for kind in ("player", "ball"):
+                kind_states = open_states[kind]
+                pairs = []
+                for di, bbox in enumerate(detections[kind]):
+                    for si, st in enumerate(kind_states):
+                        last = st["boxes"][-1][1:]
+                        if kind == "player":
+                            score = _iou(last, bbox)
+                            if score < PLAYER_MIN_IOU:
+                                continue
+                        else:
+                            dist = _center_dist(last, bbox)
+                            if dist > BALL_MAX_CENTER_DIST:
+                                continue
+                            score = 1.0 / (1.0 + dist)
+                        pairs.append((score, di, si))
+                pairs.sort(key=lambda p: (-p[0], p[1], p[2]))
+                matched_dets: set[int] = set()
+                matched_states: set[int] = set()
+                for _score, di, si in pairs:
+                    if di in matched_dets or si in matched_states:
+                        continue
+                    matched_dets.add(di)
+                    matched_states.add(si)
+                    st = kind_states[si]
+                    bbox = detections[kind][di]
+                    st["boxes"].append((t, *bbox))
+                    st["misses"] = 0
                     if kind == "player":
-                        score = _iou(last, bbox)
-                        if score < PLAYER_MIN_IOU:
-                            continue
+                        _sample_player(st, frame, bbox, t)
+                remaining = []
+                for si, st in enumerate(kind_states):
+                    if si in matched_states:
+                        remaining.append(st)
+                        continue
+                    st["misses"] += 1
+                    if st["misses"] > _MAX_MISSES[kind]:
+                        if len(st["boxes"]) >= _MIN_HITS[kind]:
+                            closed.append(st)
                     else:
-                        dist = _center_dist(last, bbox)
-                        if dist > BALL_MAX_CENTER_DIST:
-                            continue
-                        score = 1.0 / (1.0 + dist)
-                    pairs.append((score, di, si))
-            pairs.sort(key=lambda p: (-p[0], p[1], p[2]))
-            matched_dets: set[int] = set()
-            matched_states: set[int] = set()
-            for _score, di, si in pairs:
-                if di in matched_dets or si in matched_states:
-                    continue
-                matched_dets.add(di)
-                matched_states.add(si)
-                st = kind_states[si]
-                bbox = detections[kind][di]
-                st["boxes"].append((t, *bbox))
-                st["misses"] = 0
-                if kind == "player":
-                    _sample_player(st, frame, bbox, t)
-            remaining = []
-            for si, st in enumerate(kind_states):
-                if si in matched_states:
+                        remaining.append(st)
+                for di, bbox in enumerate(detections[kind]):
+                    if di in matched_dets:
+                        continue
+                    st = _new_state(kind, t, bbox)
+                    if kind == "player":
+                        _sample_player(st, frame, bbox, t)
                     remaining.append(st)
-                    continue
-                st["misses"] += 1
-                if st["misses"] > _MAX_MISSES[kind]:
-                    if len(st["boxes"]) >= _MIN_HITS[kind]:
-                        closed.append(st)
-                else:
-                    remaining.append(st)
-            for di, bbox in enumerate(detections[kind]):
-                if di in matched_dets:
-                    continue
-                st = _new_state(kind, t, bbox)
-                if kind == "player":
-                    _sample_player(st, frame, bbox, t)
-                remaining.append(st)
-            open_states[kind] = remaining
+                open_states[kind] = remaining
+        if progress is not None:
+            progress(frames_count)
     for kind in ("player", "ball"):
         for st in open_states[kind]:
             if len(st["boxes"]) >= _MIN_HITS[kind]:

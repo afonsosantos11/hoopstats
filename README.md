@@ -35,14 +35,40 @@ project excludes that package in `pyproject.toml` so the headless
 `tesseract` is optional: it enables jersey-number reads, otherwise identity
 stays for manual review.
 
-On NixOS, `nix-shell` provides uv, ffmpeg, tesseract and the OpenCV library
-path:
+On NixOS, `nix-shell` provides uv, ffmpeg, tesseract, the OpenCV library path
+and `/run/opengl-driver/lib` (so CUDA-enabled PyTorch can see an NVIDIA GPU):
 
 ```bash
 nix-shell
 uv sync --extra cv
 uv run uvicorn hoopstats.api.app:app --reload
 ```
+
+### Tracking performance (GPU, batching, frame rate)
+
+Tracking is the slow stage (10 fps sampling through YOLO). It uses the first
+available device automatically — CUDA (`cuda:0`), then Apple MPS, then CPU —
+and runs YOLO in batches instead of one frame at a time. Check what PyTorch
+sees with:
+
+```bash
+uv run python -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'cpu')"
+```
+
+Environment knobs (read at startup):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `HOOPSTATS_DEVICE` | `auto` | `auto`, `cpu`, `cuda`, `cuda:0`, `mps`, … passed to YOLO |
+| `HOOPSTATS_TRACK_BATCH_SIZE` | `8` | frames per YOLO inference batch (raise on a big GPU, lower if out of memory) |
+| `HOOPSTATS_TRACK_FPS` | `10` | frames sampled per second of video; lower is proportionally faster (e.g. `5` halves the work) |
+
+The worker log prints the chosen device (`YOLO detector yolo11n.pt on cuda:0`),
+and the Setup screen's progress bar now advances through the tracking stage
+(30% → 75%) as frames are processed rather than sitting at 30% until it ends.
+On NixOS with a CUDA torch wheel, run inside `nix-shell` (or export
+`LD_LIBRARY_PATH=/run/opengl-driver/lib:$LD_LIBRARY_PATH`) so `libcuda.so.1`
+is found; otherwise the same torch silently falls back to CPU.
 
 Open <http://127.0.0.1:8000/> for the web UI and <http://127.0.0.1:8000/docs> for the interactive API docs. Data (SQLite database and uploaded videos) goes to `data/` by default; set `HOOPSTATS_DATA_DIR` to change it.
 
@@ -138,11 +164,13 @@ automatic detectors could do for this video: `calibration` (`available`,
 `detectors` (`shot`, `assist`, `rebound`), and `manual_only` (free throws,
 steals, blocks, turnovers and fouls are always entered by hand).
 
-Known limits: tracking samples at 10 fps; a full job that fails is retried from
-the start after clearing partial automatic results (there is no stage-level
-resume); redetect reuses the stored tracking artifact; camera motion disables
-the automatic detectors for that video; and without `tesseract` jersey OCR is
-unavailable, leaving identity for review.
+Known limits: tracking samples at 10 fps by default (`HOOPSTATS_TRACK_FPS`);
+a full job that fails is retried from the start after clearing partial
+automatic results (there is no stage-level resume); redetect reuses the stored
+tracking artifact; camera motion disables the automatic detectors for that
+video; and without `tesseract` jersey OCR is unavailable, leaving identity for
+review. A full-length game is still minutes of GPU time (much longer on CPU) —
+trim footage or lower the tracking FPS while testing.
 
 ## Development
 

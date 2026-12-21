@@ -932,6 +932,7 @@
         const active = analysis.status === 'queued' || analysis.status === 'running';
         if (active) {
           if (view === 'setup' || prevStatus !== analysis.status || prevPending !== state.stats.pending_count) paint();
+          else updateProgressPill(analysis);
           schedulePoll();
           return;
         }
@@ -941,6 +942,11 @@
         await render();
       } catch (err) { schedulePoll(); }
     }, 1400);
+  }
+
+  function updateProgressPill(analysis) {
+    const text = 'Analyzing' + (analysis.stage ? ' · ' + analysis.stage : '') + ' · ' + Math.round((analysis.progress || 0) * 100) + '%';
+    document.querySelectorAll('.dd-meta .dd-pill.warn, .dd-empty-note .dd-pill.warn').forEach((el) => { el.textContent = text; });
   }
 
   async function loadSummaries() {

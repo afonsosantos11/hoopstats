@@ -1,4 +1,5 @@
 import statistics
+import time
 from dataclasses import replace
 
 from hoopstats import calibration, events, games
@@ -123,14 +124,31 @@ def run_analysis(
     motion_frames = [video.extract_frame(path, t, info.width, info.height) for t in times]
     moved = court.detect_camera_motion(motion_frames)
 
+    track_fps = settings.track_fps
     state.mark_stage(conn, game_id, "tracking", 0.3)
     detector = detector_factory()
+    total_track_frames = max(1.0, info.duration_s * track_fps)
+    last_progress = {"at": 0.0, "value": 0.3}
+
+    def on_track_progress(done: int) -> None:
+        # Tracking covers 30%..75% of the overall job progress; write at most ~2x per second.
+        frac = min(1.0, done / total_track_frames)
+        value = 0.3 + 0.45 * frac
+        now = time.monotonic()
+        if frac < 1.0 and (value <= last_progress["value"] + 0.002 or now - last_progress["at"] < 0.5):
+            return
+        last_progress["at"] = now
+        last_progress["value"] = value
+        state.mark_stage(conn, game_id, "tracking", round(value, 4))
+
     result = tracking.track_video(
-        video.iter_frames(path, tracking.TRACK_FPS, info.width, info.height),
+        video.iter_frames(path, track_fps, info.width, info.height),
         detector,
-        fps=tracking.TRACK_FPS,
+        fps=track_fps,
         width=info.width,
         height=info.height,
+        batch_size=settings.track_batch_size,
+        progress=on_track_progress,
     )
     tracking.classify_teams(result, home_team_id=game["home_team_id"], away_team_id=game["away_team_id"])
     tracking.store_tracks(conn, game_id, result)

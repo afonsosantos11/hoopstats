@@ -140,6 +140,31 @@ def test_run_analysis_end_to_end(conn, settings):
     assert worker.run_once() is False
 
 
+def test_tracking_progress_batches_and_custom_fps(conn, settings, monkeypatch):
+    from dataclasses import replace
+
+    g, h, a, ana, bea = _fixture_game(conn, settings)
+    _manual_calibration(conn, g["id"])
+    cfg = replace(settings, track_fps=5.0, track_batch_size=4)
+    state.start_analysis(conn, g["id"])
+    seen = []
+    original_mark = state.mark_stage
+
+    def spy(c, game_id, stage, progress):
+        if stage == "tracking":
+            seen.append(progress)
+        return original_mark(c, game_id, stage, progress)
+
+    monkeypatch.setattr(state, "mark_stage", spy)
+    worker = PipelineWorker(cfg, detector_factory=E2EDetector, jersey_reader_factory=ColorReader)
+    assert worker.run_once() is True
+    artifact = tracking.load_artifact(cfg, g["id"])
+    assert artifact is not None and artifact.fps == 5.0
+    assert seen[0] == 0.3
+    assert seen == sorted(seen)
+    assert any(0.3 < value <= 0.75 for value in seen[1:]), seen
+
+
 def test_exclude_decided_suppresses_only_decided_auto_events(conn):
     from hoopstats.pipeline import runner
     from tests.helpers import make_candidate, setup_game
