@@ -200,7 +200,20 @@ def run_analysis(
 
     state.mark_stage(conn, game_id, "identity", 0.8)
     reader = jersey_reader_factory()
-    identity.record_reads_from_tracks(conn, game_id, result, reader)
+    identity_last = {"at": 0.0, "value": 0.8}
+
+    def on_identity_progress(done: int, total: int) -> None:
+        # Identity covers 80%..89% of the job; write at most ~2x per second.
+        frac = done / total if total else 1.0
+        value = 0.8 + 0.09 * frac
+        now = time.monotonic()
+        if frac < 1.0 and (value <= identity_last["value"] + 0.002 or now - identity_last["at"] < 0.5):
+            return
+        identity_last["at"] = now
+        identity_last["value"] = value
+        state.mark_stage(conn, game_id, "identity", round(value, 4))
+
+    identity.record_reads_from_tracks(conn, game_id, result, reader, progress=on_identity_progress)
     identity.auto_assign_identities(conn, game_id)
     artifact = tracking.load_artifact(settings, game_id)
     assert artifact is not None

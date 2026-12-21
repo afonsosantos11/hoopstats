@@ -1,8 +1,11 @@
 import math
+import os
 import re
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -18,6 +21,7 @@ JERSEY_MIN_CONFIDENCE = 0.8
 JERSEY_MIN_SHARE = 0.6
 
 NUMBER_RE = re.compile(r"[0-9]{1,2}")
+DEFAULT_JERSEY_WORKERS = max(1, min(8, os.cpu_count() or 1))
 
 
 @dataclass(frozen=True)
@@ -153,27 +157,61 @@ def store_jersey_reads(conn, game_id: int, reads: list[dict]) -> int:
     return len(clean)
 
 
-def record_reads_from_tracks(conn, game_id: int, result: TrackingResult, reader: JerseyReader) -> int:
-    reads = []
+def record_reads_from_tracks(
+    conn,
+    game_id: int,
+    result: TrackingResult,
+    reader: JerseyReader,
+    *,
+    max_workers: int | None = None,
+    progress: Callable[[int, int], None] | None = None,
+) -> int:
+    items: list[tuple[int, float, np.ndarray]] = []
     for track in result.tracks:
         if track.kind != "player" or track.db_track_id is None:
             continue
         for at_s, crop in track.crops:
-            reading = reader.read(crop)
-            if reading is None:
-                continue
-            if not _valid_number(reading.number) or not _finite(reading.confidence):
-                continue
-            if not 0 <= reading.confidence <= 1 or not _finite(at_s) or at_s < 0:
-                continue
-            reads.append(
-                {
-                    "track_id": track.db_track_id,
-                    "number": reading.number,
-                    "confidence": float(reading.confidence),
-                    "at_s": float(at_s),
-                }
-            )
+            items.append((track.db_track_id, float(at_s), crop))
+    total = len(items)
+    workers = DEFAULT_JERSEY_WORKERS if max_workers is None else max_workers
+    if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
+        raise Invalid("max_workers must be a positive integer")
+
+    def collect(track_id: int, at_s: float, reading: JerseyReading | None) -> dict | None:
+        if reading is None:
+            return None
+        if not _valid_number(reading.number) or not _finite(reading.confidence):
+            return None
+        if not 0 <= reading.confidence <= 1 or not _finite(at_s) or at_s < 0:
+            return None
+        return {
+            "track_id": track_id,
+            "number": reading.number,
+            "confidence": float(reading.confidence),
+            "at_s": at_s,
+        }
+
+    reads: list[dict] = []
+    done = 0
+    if workers == 1 or total <= 1:
+        for track_id, at_s, crop in items:
+            row = collect(track_id, at_s, reader.read(crop))
+            if row is not None:
+                reads.append(row)
+            done += 1
+            if progress is not None:
+                progress(done, total)
+    else:
+        with ThreadPoolExecutor(max_workers=min(workers, total)) as pool:
+            futures = {pool.submit(reader.read, crop): (track_id, at_s) for track_id, at_s, crop in items}
+            for future in as_completed(futures):
+                track_id, at_s = futures[future]
+                row = collect(track_id, at_s, future.result())
+                if row is not None:
+                    reads.append(row)
+                done += 1
+                if progress is not None:
+                    progress(done, total)
     return store_jersey_reads(conn, game_id, reads)
 
 

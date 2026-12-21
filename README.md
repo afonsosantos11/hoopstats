@@ -64,8 +64,10 @@ Environment knobs (read at startup):
 | `HOOPSTATS_TRACK_FPS` | `10` | frames sampled per second of video; lower is proportionally faster (e.g. `5` halves the work) |
 
 The worker log prints the chosen device (`YOLO detector yolo11n.pt on cuda:0`),
-and the Setup screen's progress bar now advances through the tracking stage
+and the Setup screen's progress bar advances through the tracking stage
 (30% → 75%) as frames are processed rather than sitting at 30% until it ends.
+The identity stage (jersey-number OCR) runs its Tesseract calls in parallel
+(up to 8 workers) and reports progress from 80% → 89%.
 
 Per-game overrides live on the game (`Setup → Video & game → Tracking`, or
 `PATCH /api/games/{id}` with `tracking_fps`, `tracking_batch_size` and
