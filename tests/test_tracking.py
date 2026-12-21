@@ -20,6 +20,18 @@ class FakeDetector:
         return out
 
 
+class BatchDetector:
+    def __init__(self):
+        self.batch_sizes = []
+
+    def detect(self, frame):
+        raise AssertionError("detect() should not be called when detect_batch() exists")
+
+    def detect_batch(self, frames):
+        self.batch_sizes.append(len(frames))
+        return [[] for _ in frames]
+
+
 def _frames(n=20, fps=10.0, width=320, height=240, color=(120, 120, 120)):
     out = []
     for i in range(n):
@@ -45,21 +57,85 @@ def test_yolo_adapter_with_fake_module(monkeypatch):
     class FakeYOLO:
         def __init__(self, name):
             calls["model"] = name
+            calls["predicts"] = []
 
-        def predict(self, frame, verbose=False, conf=0.25):
-            calls["predict"] = (verbose, conf)
-            return [FakeResult()]
+        def predict(self, source, **kwargs):
+            calls["predicts"].append((type(source).__name__, kwargs))
+            count = len(source) if isinstance(source, list) else 1
+            return [FakeResult() for _ in range(count)]
 
     mod = types.ModuleType("ultralytics")
     mod.YOLO = FakeYOLO
     monkeypatch.setitem(sys.modules, "ultralytics", mod)
-    det = detect.YoloDetector("yolo11n.pt")
-    got = det.detect(np.zeros((10, 10, 3), np.uint8))
-    assert calls["model"] == "yolo11n.pt"
+    det = detect.YoloDetector("yolo11n.pt", device="cpu")
+    frame = np.zeros((10, 10, 3), np.uint8)
+    got = det.detect(frame)
+    assert calls["model"] == "yolo11n.pt" and det.device == "cpu"
+    assert calls["predicts"][-1] == ("ndarray", {"verbose": False, "conf": 0.25, "device": "cpu"})
     assert [(d.label, d.bbox, d.confidence) for d in got] == [
         ("player", (1.0, 2.0, 30.0, 60.0), 0.9),
         ("ball", (5.0, 6.0, 10.0, 12.0), 0.8),
     ]
+    batch = det.detect_batch([frame, frame])
+    assert calls["predicts"][-1] == ("list", {"verbose": False, "conf": 0.25, "device": "cpu"})
+    assert len(batch) == 2 and all(len(dets) == 2 for dets in batch)
+    assert det.detect_batch([]) == []
+
+
+def test_resolve_device_preference_and_auto(monkeypatch):
+    monkeypatch.delenv("HOOPSTATS_DEVICE", raising=False)
+    monkeypatch.setitem(sys.modules, "torch", None)
+    assert detect.resolve_device() == "cpu"
+    assert detect.resolve_device("cuda:1") == "cuda:1"
+    monkeypatch.setenv("HOOPSTATS_DEVICE", "mps")
+    assert detect.resolve_device() == "mps"
+    monkeypatch.delenv("HOOPSTATS_DEVICE")
+
+    class FakeCuda:
+        @staticmethod
+        def is_available():
+            return True
+
+        @staticmethod
+        def device_count():
+            return 1
+
+    class FakeMps:
+        @staticmethod
+        def is_available():
+            return True
+
+    class FakeTorch:
+        cuda = FakeCuda
+        backends = types.SimpleNamespace(mps=FakeMps())
+
+    monkeypatch.setitem(sys.modules, "torch", FakeTorch())
+    assert detect.resolve_device() == "cuda:0"
+    FakeCuda.is_available = staticmethod(lambda: False)
+    assert detect.resolve_device() == "mps"
+    FakeMps.is_available = staticmethod(lambda: False)
+    assert detect.resolve_device() == "cpu"
+
+
+def test_track_video_batches_frames_and_reports_progress():
+    det = BatchDetector()
+    progress = []
+    res = tracking.track_video(
+        _frames(n=10), det, fps=10.0, width=320, height=240, batch_size=4, progress=progress.append
+    )
+    assert det.batch_sizes == [4, 4, 2]
+    assert progress == [4, 8, 10]
+    assert res.frames == 10 and res.fps == 10.0
+
+
+def test_track_video_falls_back_without_detect_batch():
+    det = FakeDetector([])
+    res = tracking.track_video(_frames(n=7), det, fps=10.0, width=320, height=240, batch_size=3)
+    assert res.frames == 7 and det.i == 7
+    with pytest.raises(Invalid):
+        tracking.track_video([], FakeDetector([]), fps=10.0, width=320, height=240, batch_size=0)
+    with pytest.raises(Invalid):
+        tracking.track_video([], FakeDetector([]), fps=10.0, width=320, height=240, batch_size=True)
 
 
 def test_yolo_adapter_missing_extra(monkeypatch):
