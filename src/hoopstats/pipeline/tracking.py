@@ -508,7 +508,7 @@ def load_artifact(settings: Settings, game_id: int) -> TrackingArtifact | None:
                     raise ValueError
                 if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in box):
                     raise ValueError
-                values = tuple(float(v) for v in box)
+                values = (float(box[0]), float(box[1]), float(box[2]), float(box[3]), float(box[4]))
                 if not all(math.isfinite(v) for v in values):
                     raise ValueError
                 boxes.append(values)

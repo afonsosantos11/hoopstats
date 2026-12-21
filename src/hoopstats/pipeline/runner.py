@@ -162,6 +162,7 @@ def run_analysis(
     identity.record_reads_from_tracks(conn, game_id, result, reader)
     identity.auto_assign_identities(conn, game_id)
     artifact = tracking.load_artifact(settings, game_id)
+    assert artifact is not None
     artifact = tracking.update_artifact_teams(settings, conn, game_id, artifact)
 
     state.mark_stage(conn, game_id, "detecting", 0.9)

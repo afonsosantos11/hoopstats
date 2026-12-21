@@ -59,6 +59,7 @@ def create_game(
             "INSERT INTO games (title, home_team_id, away_team_id, court_standard) VALUES (?, ?, ?, ?)",
             (title, home_team_id, away_team_id, court_standard),
         )
+    assert cur.lastrowid is not None
     return get_game(conn, cur.lastrowid)
 
 

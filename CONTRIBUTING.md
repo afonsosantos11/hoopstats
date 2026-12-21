@@ -23,10 +23,11 @@ installed and no GUI/GL libraries are required.
 
 ```bash
 uv run pre-commit run --all-files
+uv run mypy src/hoopstats
 uv run pytest -q
 ```
 
-CI runs the same two commands on every pull request.
+CI runs the same three commands on every pull request.
 
 ## Pull requests
 
