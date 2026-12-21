@@ -109,12 +109,20 @@ def seed(data_dir: Path, video_path: Path) -> None:
                 "calibration": {"available": True, "source": "manual", "quality": 0.91},
                 "camera_moved": False,
                 "hoop_visible": True,
-                "tracking": {"player_tracks": 3, "ball_detected": True, "far_players_small": False},
+                "tracking": {
+                    "player_tracks": 3,
+                    "ball_detected": True,
+                    "far_players_small": False,
+                    "fps": 10.0,
+                    "batch_size": 8,
+                    "device": "cuda:0",
+                },
                 "jersey_ocr": True,
                 "detectors": {"shot": True, "assist": True, "rebound": True},
                 "manual_only": ["free_throw", "steal", "block", "turnover", "foul"],
             },
         )
+        games.update_game(conn, g["id"], tracking_fps=10.0, tracking_batch_size=8, tracking_device="cuda:0")
 
         def manual(type_, start, player=None, team=None, payload=None):
             events.create_manual_event(
