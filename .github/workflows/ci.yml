@@ -45,12 +45,15 @@ jobs:
           node-version: 22
       - run: uv sync --locked
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - run: npx -y playwright@1.54.0 install --with-deps chromium
+      - id: chrome
+        uses: browser-actions/setup-chrome@v2.2.0
+        with:
+          chrome-version: stable
+          install-dependencies: true
       - name: Run browser e2e suite
-        run: |
-          CHROME_BIN="$(find "$HOME/.cache/ms-playwright" -type f -name chrome | head -1)"
-          export CHROME_BIN
-          bash tests/e2e/run.sh
+        run: bash tests/e2e/run.sh
+        env:
+          CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
 
   sonar:
     runs-on: ubuntu-latest
