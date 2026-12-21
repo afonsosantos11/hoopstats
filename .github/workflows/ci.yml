@@ -67,39 +67,40 @@ jobs:
 
   sonar:
     runs-on: ubuntu-latest
-    env:
-      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-      SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL || 'https://sonarcloud.io' }}
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Note missing SONAR_TOKEN
-        if: env.SONAR_TOKEN == ''
-        run: echo "::notice title=SonarQube scan skipped::Add a SONAR_TOKEN repository secret (SonarQube Cloud) to enable analysis."
       - uses: astral-sh/setup-uv@v5
-        if: env.SONAR_TOKEN != ''
         with:
           enable-cache: true
       - uses: actions/setup-node@v4
-        if: env.SONAR_TOKEN != ''
         with:
           node-version: 22
-      - if: env.SONAR_TOKEN != ''
-        run: uv sync --locked
-      - if: env.SONAR_TOKEN != ''
-        uses: ./.github/actions/setup-ffmpeg
+      - run: uv sync --locked
+      - uses: ./.github/actions/setup-ffmpeg
       - name: Python tests with coverage
-        if: env.SONAR_TOKEN != ''
         run: uv run pytest -q --cov=hoopstats --cov-report=xml:coverage.xml
       - name: Frontend tests with coverage
-        if: env.SONAR_TOKEN != ''
         run: node --test --experimental-test-coverage --test-reporter=lcov --test-reporter-destination=lcov.info tests/js/*.test.mjs
+      - name: Cache SonarQube packages
+        uses: actions/cache@v6.1.0
+        with:
+          path: ~/.sonar/cache
+          key: ${{ runner.os }}-sonar
+          restore-keys: ${{ runner.os }}-sonar
+      - uses: SonarSource/sonarqube-auth-action@v1.2
+        id: auth
       - name: SonarQube scan
-        if: env.SONAR_TOKEN != ''
         uses: SonarSource/sonarqube-scan-action@v9.0.0
         with:
           args: >-
             -Dsonar.qualitygate.wait=true
             -Dsonar.python.coverage.reportPaths=coverage.xml
             -Dsonar.javascript.lcov.reportPaths=lcov.info
+            -Dsonar.organization=${{ steps.auth.outputs.organization }}
+            -Dsonar.projectKey=${{ steps.auth.outputs.project-key }}
