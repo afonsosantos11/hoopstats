@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends
+from fastapi.responses import JSONResponse, Response
 
-from hoopstats import stats
+from hoopstats import games, stats
 from hoopstats.api.deps import get_conn
 
 router = APIRouter(prefix="/api")
@@ -9,3 +10,24 @@ router = APIRouter(prefix="/api")
 @router.get("/games/{game_id}/stats")
 def game_stats(game_id: int, conn=Depends(get_conn)):
     return stats.game_stats(conn, game_id)
+
+
+@router.get("/games/{game_id}/export.csv")
+def export_game_csv(game_id: int, conn=Depends(get_conn)):
+    game = games.get_game(conn, game_id)
+    filename = stats.export_filename(game, "csv")
+    return Response(
+        content=stats.game_export_csv(conn, game_id),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/games/{game_id}/export.json")
+def export_game_json(game_id: int, conn=Depends(get_conn)):
+    game = games.get_game(conn, game_id)
+    filename = stats.export_filename(game, "json")
+    return JSONResponse(
+        content=stats.game_export_json(conn, game_id),
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
