@@ -62,15 +62,19 @@ def _preset_dict(row: sqlite3.Row) -> dict:
     }
 
 
+def _clean_preset_name(name: str) -> str:
+    if not isinstance(name, str) or not name.strip():
+        raise Invalid("preset name must not be empty")
+    return name.strip()
+
+
 def create_preset(
     conn: sqlite3.Connection,
     name: str,
     court_standard: str,
     points: list[dict],
 ) -> dict:
-    if not isinstance(name, str) or not name.strip():
-        raise Invalid("preset name must not be empty")
-    name = name.strip()
+    name = _clean_preset_name(name)
     if court_standard not in COURT_STANDARDS:
         raise Invalid(f"unknown court standard {court_standard!r}")
     clean = _clean_points(points)
@@ -95,6 +99,26 @@ def create_preset(
 def list_presets(conn: sqlite3.Connection) -> list[dict]:
     rows = conn.execute("SELECT * FROM camera_presets ORDER BY id").fetchall()
     return [_preset_dict(row) for row in rows]
+
+
+def update_preset(conn: sqlite3.Connection, preset_id: int, name: str) -> dict:
+    if conn.execute("SELECT 1 FROM camera_presets WHERE id = ?", (preset_id,)).fetchone() is None:
+        raise NotFound(f"preset {preset_id} not found")
+    name = _clean_preset_name(name)
+    try:
+        with conn:
+            conn.execute("UPDATE camera_presets SET name = ? WHERE id = ?", (name, preset_id))
+    except sqlite3.IntegrityError as exc:
+        raise Conflict(f"preset {name!r} already exists") from exc
+    row = conn.execute("SELECT * FROM camera_presets WHERE id = ?", (preset_id,)).fetchone()
+    return _preset_dict(row)
+
+
+def delete_preset(conn: sqlite3.Connection, preset_id: int) -> None:
+    if conn.execute("SELECT 1 FROM camera_presets WHERE id = ?", (preset_id,)).fetchone() is None:
+        raise NotFound(f"preset {preset_id} not found")
+    with conn:
+        conn.execute("DELETE FROM camera_presets WHERE id = ?", (preset_id,))
 
 
 def _clean_homography(homography: object) -> list[list[float]]:

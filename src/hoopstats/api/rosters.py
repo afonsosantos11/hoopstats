@@ -32,6 +32,11 @@ def list_teams(conn=Depends(get_conn)):
     return rosters.list_teams(conn)
 
 
+@router.patch("/teams/{team_id}")
+def update_team(team_id: int, body: TeamIn, conn=Depends(get_conn)):
+    return rosters.update_team(conn, team_id, body.name)
+
+
 @router.post("/teams/{team_id}/players", status_code=201)
 def add_player(team_id: int, body: PlayerIn, conn=Depends(get_conn)):
     return rosters.add_player(conn, team_id, body.name, body.number)

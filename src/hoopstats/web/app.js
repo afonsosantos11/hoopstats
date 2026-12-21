@@ -37,7 +37,7 @@
     game: null, stats: null, queue: [], events: [], analysis: null,
     tracks: [], reads: [], presets: [], selectedId: null, lastDecidedId: null,
     gamesFormOpen: false, busy: false, editId: null, manualOpen: false, summaries: {},
-    showAllDecided: false, manualShow: false,
+    showAllDecided: false, manualShow: false, rosterEditId: null, upload: null,
     videoEl: null, videoKey: null, videoSeekKey: null,
     cal: { open: false, dataUrl: null, width: 0, height: 0, clicks: [] },
   };
@@ -64,6 +64,40 @@
       throw new Error(detail);
     }
     return data;
+  }
+
+  function uploadVideo(gameId, file, onProgress) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', '/api/games/' + gameId + '/video');
+      xhr.upload.onprogress = (e) => { if (e.lengthComputable && e.total > 0) onProgress(e.loaded / e.total); };
+      xhr.onload = () => {
+        let data = null;
+        if (xhr.responseText) { try { data = JSON.parse(xhr.responseText); } catch (err) { data = xhr.responseText; } }
+        if (xhr.status >= 200 && xhr.status < 300) { resolve(data); return; }
+        let detail = data && data.detail ? data.detail : (xhr.status + ' ' + (xhr.statusText || 'request failed'));
+        if (typeof detail !== 'string') detail = JSON.stringify(detail);
+        reject(new Error(detail));
+      };
+      xhr.onerror = () => reject(new Error('Cannot reach the HoopStats server.'));
+      xhr.onabort = () => reject(new Error('Upload cancelled.'));
+      const fd = new FormData();
+      fd.append('file', file);
+      xhr.send(fd);
+    });
+  }
+
+  function updateUploadProgress(frac) {
+    const pct = Math.max(0, Math.min(1, frac));
+    if (state.upload) state.upload.pct = pct;
+    const box = document.querySelector('.dd-upload');
+    if (!box) return;
+    const n = Math.round(pct * 100);
+    box.setAttribute('aria-valuenow', String(n));
+    const fill = box.querySelector('.dd-prog i');
+    if (fill) fill.style.transform = 'scaleX(' + pct.toFixed(3) + ')';
+    const label = box.querySelector('[data-upload-pct]');
+    if (label) label.textContent = n + '%';
   }
 
   function toast(msg, kind, action) {
@@ -661,6 +695,7 @@
     const g = currentGame();
     const periods = g.periods && g.periods.length ? g.periods : periodsDefault();
     const fileName = g.video_path ? g.video_path.split('/').pop() : null;
+    const up = state.upload;
     const stdOptions = ['FIBA', 'NBA'].map((s) => '<option value="' + s + '"' + (g.court_standard === s ? ' selected' : '') + '>' + s + (s === 'FIBA' ? ' · 28 × 15 m' : ' · 28.65 × 15.24 m') + '</option>').join('');
     const pOptions = ['FIBA', 'NBA'].map((s) => '<option value="' + s + '"' + (g.court_standard === s ? ' selected' : '') + '>' + (s === 'FIBA' ? 'FIBA' : 'NBA') + '</option>').join('');
     return '<section class="dd-card" aria-label="Video and periods">' +
@@ -672,9 +707,14 @@
         '</form>' +
         '<p><strong>' + (fileName ? esc(fileName) : 'No video uploaded') + '</strong>' + (fileName && g.duration_s ? ' · ' + fmtTime(g.duration_s) : '') + '</p>' +
         '<form class="dd-inline" data-form="upload-video" style="margin-top:8px">' +
-          '<input class="dd-file" type="file" name="file" accept="video/*" required aria-label="Video file">' +
-          '<button class="dd-btn line small" type="submit">' + icon('upload') + (fileName ? 'Replace video' : 'Upload video') + '</button>' +
+          '<input class="dd-file" type="file" name="file" accept="video/*" required aria-label="Video file"' + (up ? ' disabled' : '') + '>' +
+          '<button class="dd-btn line small" type="submit"' + (up ? ' disabled' : '') + '>' + icon('upload') + (up ? 'Uploading…' : fileName ? 'Replace video' : 'Upload video') + '</button>' +
         '</form>' +
+        (up
+          ? '<div class="dd-upload" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.round(up.pct * 100) + '" aria-label="Video upload progress">' +
+              '<div class="dd-prog"><i style="transform:scaleX(' + up.pct.toFixed(3) + ')"></i></div>' +
+              '<span class="dd-formnote">Uploading ' + esc(up.name) + ' · <b data-upload-pct>' + Math.round(up.pct * 100) + '%</b></span></div>'
+          : '') +
         '<form class="dd-inline" data-form="court-standard" style="margin-top:12px">' +
           '<label class="dd-formnote" for="courtSel">Court standard</label>' +
           '<select id="courtSel" name="court_standard" class="dd-select" aria-label="Court standard">' + stdOptions + '</select>' +
@@ -709,7 +749,16 @@
       ? '<form class="dd-inline" data-form="apply-preset">' +
           '<select class="dd-select" name="preset_id" aria-label="Saved preset">' + presets.map((p) => '<option value="' + p.id + '"' + (g.camera_preset_id === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') + '</select>' +
           '<button class="dd-btn line small" type="submit">Apply preset</button></form>'
-      : '<p class="dd-formnote">No saved presets for a ' + esc(g.court_standard) + ' court yet.</p>';
+      : '<div class="dd-inline"><button type="button" class="dd-btn line small" disabled>Apply preset</button></div>' +
+        '<p class="dd-formnote">No saved presets for a ' + esc(g.court_standard) + ' court yet.</p>';
+    const presetRows = presets.map((p) =>
+      '<div class="dd-presetrow" data-preset-id="' + p.id + '">' +
+        '<form class="dd-inline dd-presetrename" data-form="rename-preset" data-id="' + p.id + '">' +
+          '<input type="text" name="name" value="' + esc(p.name) + '" aria-label="Rename preset ' + esc(p.name) + '" required>' +
+          '<button class="dd-btn line small" type="submit">Save</button>' +
+        '</form>' +
+        '<button type="button" class="dd-btn line small danger" data-act="delete-preset" data-id="' + p.id + '" aria-label="Delete preset ' + esc(p.name) + '">Delete</button>' +
+      '</div>').join('');
     const saveForm = cal && Array.isArray(cal.points) && cal.points.length >= 4
       ? '<form class="dd-inline" data-form="save-preset" style="margin-top:8px">' +
           '<input type="text" name="name" placeholder="Preset name, e.g. Tripod A" aria-label="Preset name" required style="flex:1 1 150px">' +
@@ -730,7 +779,8 @@
             '<span class="dd-formnote">Capture a video frame and click the four court corners.</span></div>'
           : '<p class="dd-formnote">Upload a video first to calibrate from a frame.</p>') +
         calibrationEditor() +
-        '<h3 class="dd-subhead">Saved presets · ' + esc(g.court_standard) + '</h3>' + presetForm + saveForm +
+        '<h3 class="dd-subhead">Saved presets · ' + esc(g.court_standard) + '</h3>' + presetForm +
+        (presetRows ? '<div class="dd-presetlist" aria-label="Saved preset list">' + presetRows + '</div>' : '') + saveForm +
       '</div></section>';
   }
 
@@ -831,11 +881,27 @@
     }).join('') : '<li><div class="dd-gempty"><b>No games yet.</b><span>Add two teams and their rosters on the right, then create a game and upload your footage.</span></div></li>';
     const teams = state.teams.map((t) => {
       const side = currentGame() ? (t.id === currentGame().home_team_id ? 'home' : t.id === currentGame().away_team_id ? 'away' : '') : '';
+      const players = (t.players || []).map((p) => {
+        if (state.rosterEditId === p.id) {
+          return '<form class="dd-inline dd-playeredit" data-form="edit-player" data-id="' + p.id + '">' +
+            '<input type="text" name="number" value="' + esc(p.number) + '" aria-label="Jersey number for ' + esc(p.name) + '" required style="flex:0 0 54px;width:54px">' +
+            '<input type="text" name="name" value="' + esc(p.name) + '" aria-label="Player name for ' + esc(p.name) + '" required>' +
+            '<button class="dd-btn line small" type="submit">Save</button>' +
+            '<button class="dd-btn line small" type="button" data-act="edit-player-cancel">Cancel</button>' +
+          '</form>';
+        }
+        return '<span><b>#' + esc(p.number) + '</b> ' + esc(p.name) +
+          '<button type="button" class="dd-chipx dd-chipedit" data-act="edit-player" data-id="' + p.id + '" aria-label="Edit ' + esc(p.name) + '">Edit</button>' +
+          '<button type="button" class="dd-chipx" data-act="delete-player" data-id="' + p.id + '" aria-label="Remove ' + esc(p.name) + ' from ' + esc(t.name) + '">×</button></span>';
+      }).join('');
       return '<div class="dd-teamblock">' +
         '<div class="dd-teamname' + (side ? ' ' + side : '') + '"><i aria-hidden="true"></i>' + esc(t.name) + '<small>' + (t.players || []).length + ' player' + ((t.players || []).length === 1 ? '' : 's') + '</small>' +
           '<button type="button" class="dd-iconbtn dd-del" data-act="delete-team" data-id="' + t.id + '" aria-label="Delete team ' + esc(t.name) + '">' + icon('x') + '</button></div>' +
-        '<div class="dd-rosterc">' + ((t.players || []).length ? t.players.map((p) => '<span><b>#' + esc(p.number) + '</b> ' + esc(p.name) +
-          '<button type="button" class="dd-chipx" data-act="delete-player" data-id="' + p.id + '" aria-label="Remove ' + esc(p.name) + ' from ' + esc(t.name) + '">×</button></span>').join('') : '<span class="none">No players yet</span>') + '</div>' +
+        '<form class="dd-inline dd-teamrename" data-form="rename-team" data-id="' + t.id + '">' +
+          '<input type="text" name="name" value="' + esc(t.name) + '" aria-label="Rename team ' + esc(t.name) + '" required>' +
+          '<button class="dd-btn line small" type="submit">Rename</button>' +
+        '</form>' +
+        '<div class="dd-rosterc">' + (players || '<span class="none">No players yet</span>') + '</div>' +
         '<form class="dd-inline" data-form="add-player" data-team="' + t.id + '">' +
           '<input type="text" name="name" placeholder="Player name" aria-label="Player name for ' + esc(t.name) + '" required>' +
           '<input type="text" name="number" placeholder="#" aria-label="Jersey number for ' + esc(t.name) + '" required style="flex:0 0 64px;width:64px">' +
@@ -984,6 +1050,7 @@
       if (seq !== renderSeq) return;
       state.view = view; state.gameId = gid;
       if (view !== 'review') { state.editId = null; state.manualOpen = false; }
+      if (view !== 'games') state.rosterEditId = null;
       if (view !== 'setup') state.cal = { open: false, dataUrl: null, width: 0, height: 0, clicks: [] };
       if (view === 'games') { state.game = null; state.stats = null; state.queue = []; state.events = []; state.analysis = null; state.tracks = []; state.reads = []; state.selectedId = null; }
       const want = view === 'games' ? '#/games' : '#/g/' + gid + '/' + view;
@@ -1137,9 +1204,21 @@
     if (!window.confirm('Remove ' + (p ? p.name : 'this player') + ' from the roster?')) return;
     try {
       await api('/players/' + id, { method: 'DELETE' });
+      if (state.rosterEditId === id) state.rosterEditId = null;
       toast('Player removed', 'ok');
       await render();
     } catch (err) { toast(err.message || 'Could not remove the player', 'bad'); }
+  }
+
+  async function deletePreset(id) {
+    const p = (state.presets || []).find((x) => x.id === id);
+    if (!window.confirm('Delete preset "' + (p ? p.name : id) + '"? Games already calibrated with it keep their court points.')) return;
+    try {
+      await api('/presets/' + id, { method: 'DELETE' });
+      toast('Preset deleted', 'ok');
+      await refreshGame();
+      await render();
+    } catch (err) { toast(err.message || 'Could not delete the preset', 'bad'); }
   }
 
   function closeCal() { state.cal = { open: false, dataUrl: null, width: 0, height: 0, clicks: [] }; }
@@ -1187,9 +1266,21 @@
       } else if (kind === 'upload-video') {
         const file = fd.get('file');
         if (!file || !file.size) { toast('Choose a video file first.', 'bad'); return; }
-        await api('/games/' + state.gameId + '/video', { method: 'POST', body: fd });
+        if (state.upload) return;
+        const gid = state.gameId;
+        state.upload = { pct: 0, name: file.name || 'video' };
+        await render();
+        try {
+          await uploadVideo(gid, file, updateUploadProgress);
+        } catch (err) {
+          state.upload = null;
+          toast(err.message || 'Could not upload the video', 'bad');
+          await render();
+          return;
+        }
+        state.upload = null;
         toast('Video uploaded', 'ok');
-        await refreshGame();
+        if (state.gameId === gid) await refreshGame();
         await render();
       } else if (kind === 'court-standard') {
         const standard = String(fd.get('court_standard'));
@@ -1217,6 +1308,29 @@
         await api('/games/' + state.gameId + '/calibration', { method: 'PUT', body: JSON.stringify({ preset_id: Number(fd.get('preset_id')) }) });
         toast('Camera preset applied', 'ok');
         await refreshGame();
+        await render();
+      } else if (kind === 'rename-preset') {
+        const id = Number(form.dataset.id);
+        const name = String(fd.get('name') || '').trim();
+        if (!name) { toast('Give the preset a name.', 'bad'); return; }
+        await api('/presets/' + id, { method: 'PATCH', body: JSON.stringify({ name }) });
+        toast('Preset renamed', 'ok');
+        await refreshGame();
+        await render();
+      } else if (kind === 'rename-team') {
+        const id = Number(form.dataset.id);
+        const name = String(fd.get('name') || '').trim();
+        if (!name) { toast('Give the team a name.', 'bad'); return; }
+        await api('/teams/' + id, { method: 'PATCH', body: JSON.stringify({ name }) });
+        toast('Team renamed', 'ok');
+        await render();
+      } else if (kind === 'edit-player') {
+        const id = Number(form.dataset.id);
+        const body = { name: String(fd.get('name') || '').trim(), number: String(fd.get('number') || '').trim() };
+        if (!body.name) { toast('Give the player a name.', 'bad'); return; }
+        await api('/players/' + id, { method: 'PATCH', body: JSON.stringify(body) });
+        state.rosterEditId = null;
+        toast('Player updated', 'ok');
         await render();
       } else if (kind === 'save-preset') {
         const name = String(fd.get('name') || '').trim();
@@ -1314,6 +1428,14 @@
       await deleteTeam(Number(el.dataset.id));
     } else if (act === 'delete-player') {
       await deletePlayer(Number(el.dataset.id));
+    } else if (act === 'edit-player') {
+      state.rosterEditId = Number(el.dataset.id);
+      await render();
+    } else if (act === 'edit-player-cancel') {
+      state.rosterEditId = null;
+      await render();
+    } else if (act === 'delete-preset') {
+      await deletePreset(Number(el.dataset.id));
     } else if (act === 'cal-open') {
       state.cal = { open: true, dataUrl: null, width: 0, height: 0, clicks: [] };
       await render();
