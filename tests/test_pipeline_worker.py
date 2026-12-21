@@ -214,6 +214,79 @@ def test_run_analysis_uses_per_game_tracking_overrides_and_preserves_on_redetect
     assert redetected["tracking"]["device"] == "cpu"
 
 
+def test_build_detector_passes_device_only_when_overridden_and_handles_signatures():
+    import functools
+
+    from hoopstats.pipeline import runner
+
+    calls = []
+
+    def keyword_default(device="cpu"):
+        calls.append(("keyword_default", device))
+        return device
+
+    assert runner._build_detector(keyword_default, None) == "cpu"
+    assert runner._build_detector(keyword_default, "cuda:0") == "cuda:0"
+    assert runner._build_detector(keyword_default, "mps") == "mps"
+
+    def takes_kwargs(**kwargs):
+        calls.append(("kwargs", kwargs))
+        return kwargs.get("device", "default")
+
+    assert runner._build_detector(takes_kwargs, None) == "default"
+    assert runner._build_detector(takes_kwargs, "cuda:1") == "cuda:1"
+
+    class ClassFactory:
+        def __init__(self, device="cpu"):
+            self.device = device
+
+    assert runner._build_detector(ClassFactory, None).device == "cpu"
+    assert runner._build_detector(ClassFactory, "mps").device == "mps"
+
+    def base(device=None, marker="x"):
+        return (device, marker)
+
+    partial_factory = functools.partial(base, device="cpu")
+    assert runner._build_detector(partial_factory, None) == ("cpu", "x")
+    assert runner._build_detector(partial_factory, "cuda:0") == ("cuda:0", "x")
+
+    def positional_only(device="cpu", /):
+        return device
+
+    assert runner._build_detector(positional_only, None) == "cpu"
+    assert runner._build_detector(positional_only, "cuda:1") == "cuda:1"
+
+    def prefixed_positional_only(prefix="p", device="cpu", /):
+        return f"{prefix}:{device}"
+
+    assert runner._build_detector(prefixed_positional_only, "mps") == "p:mps"
+
+    def no_device():
+        return "custom"
+
+    assert runner._build_detector(no_device, None) == "custom"
+    assert runner._build_detector(no_device, "cuda:0") == "custom"
+
+
+def test_redetect_falls_back_to_artifact_fps_for_legacy_capabilities(conn, settings):
+    from hoopstats.pipeline import runner
+
+    g, h, a, ana, bea = _fixture_game(conn, settings)
+    _manual_calibration(conn, g["id"])
+    state.start_analysis(conn, g["id"])
+    assert PipelineWorker(settings, detector_factory=E2EDetector, jersey_reader_factory=ColorReader).run_once() is True
+    legacy = games.get_game(conn, g["id"])["capabilities"]
+    legacy["tracking"] = {"player_tracks": 2, "ball_detected": True, "far_players_small": False}
+    games.set_capabilities(conn, g["id"], legacy)
+    artifact = tracking.load_artifact(settings, g["id"])
+    assert artifact is not None
+    assert state.schedule_redetect(conn, settings, g["id"]) is True
+    runner.run_redetect(conn, settings, g["id"])
+    caps = games.get_game(conn, g["id"])["capabilities"]["tracking"]
+    assert caps["fps"] == artifact.fps
+    assert caps["batch_size"] is None and caps["device"] is None
+
+
 def test_run_analysis_uses_settings_tracking_defaults(conn, settings):
     g, h, a, ana, bea = _fixture_game(conn, settings)
     _manual_calibration(conn, g["id"])

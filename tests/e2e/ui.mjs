@@ -206,10 +206,11 @@ s = await ev(`return {
   trackFps: document.querySelector('form[data-form="tracking"] [name="tracking_fps"]').value,
   trackBatch: document.querySelector('form[data-form="tracking"] [name="tracking_batch_size"]').value,
   trackDev: document.querySelector('form[data-form="tracking"] [name="tracking_device"]').value,
-  lastRun: document.querySelector('.dd-lastrun') && document.querySelector('.dd-lastrun').textContent
+  lastRun: document.querySelector('.dd-lastrun') && document.querySelector('.dd-lastrun').textContent,
+  applyDisabled: (() => { const b = [...document.querySelectorAll('.dd-card button')].find(x => /Apply preset/.test(x.textContent)); return b ? b.disabled : null; })()
 };`);
 check(/Setup/.test(s.h1) && s.pill === 'Complete' || s.pill === 'Not started', 'Setup renders analysis card', s);
-check(s.caps >= 5 && s.periods === 4 && s.segs === 3 && s.tracks === 3 && s.calPill.includes('Manual corners') && s.presetBtn, 'Setup: caps, 4 periods, 3 track segments, calibration, preset save', s);
+check(s.caps >= 5 && s.periods === 4 && s.segs === 3 && s.tracks === 3 && s.calPill.includes('Manual corners') && s.presetBtn && s.applyDisabled === true, 'Setup: caps, 4 periods, 3 track segments, calibration, preset save, Apply disabled with no presets', s);
 check(s.trackFps === '10' && s.trackBatch === '8' && s.trackDev === 'cuda:0' && s.lastRun === 'Last run: 10 fps · batch 8 · cuda:0', 'Setup shows tracking controls prefilled and last run config', s);
 await shot('setup');
 
@@ -224,12 +225,12 @@ const game1 = await apiGet('/games/1');
 check(game1.periods.length === 4, 'Periods save round-trips', game1.periods.length);
 
 // save per-game tracking overrides then clear them back to the server defaults
-await ev(`const f = document.querySelector('form[data-form="tracking"]'); f.querySelector('[name="tracking_fps"]').value = '5'; f.querySelector('[name="tracking_batch_size"]').value = '12'; f.querySelector('[name="tracking_device"]').value = 'cpu'; f.querySelector('button[type="submit"]').click(); return true;`);
+await ev(`const f = document.querySelector('form[data-form="tracking"]'); f.querySelector('[name="tracking_fps"]').value = '0.05'; f.querySelector('[name="tracking_batch_size"]').value = '12'; f.querySelector('[name="tracking_device"]').value = 'cpu'; f.querySelector('button[type="submit"]').click(); return true;`);
 await sleep(800);
 let gameTrack = await apiGet('/games/1');
-check(gameTrack.tracking_fps === 5 && gameTrack.tracking_batch_size === 12 && gameTrack.tracking_device === 'cpu', 'Tracking overrides save via PATCH', { fps: gameTrack.tracking_fps, batch: gameTrack.tracking_batch_size, device: gameTrack.tracking_device });
-s = await ev(`return { fps: document.querySelector('form[data-form="tracking"] [name="tracking_fps"]').value, lastRun: document.querySelector('.dd-lastrun') && document.querySelector('.dd-lastrun').textContent };`);
-check(s.fps === '5' && s.lastRun === 'Last run: 10 fps · batch 8 · cuda:0', 'Setup reflects saved tracking overrides and keeps last run values', s);
+check(gameTrack.tracking_fps === 0.05 && gameTrack.tracking_batch_size === 12 && gameTrack.tracking_device === 'cpu', 'Tracking overrides save via PATCH (including fps < 0.1)', { fps: gameTrack.tracking_fps, batch: gameTrack.tracking_batch_size, device: gameTrack.tracking_device });
+s = await ev(`return { fps: document.querySelector('form[data-form="tracking"] [name="tracking_fps"]').value, lastRun: document.querySelector('.dd-lastrun') && document.querySelector('.dd-lastrun').textContent, devLabels: [...document.querySelectorAll('form[data-form="tracking"] [name="tracking_device"] option')].map(o => o.textContent) };`);
+check(s.fps === '0.05' && s.lastRun === 'Last run: 10 fps · batch 8 · cuda:0' && new Set(s.devLabels).size === s.devLabels.length && s.devLabels.length === 5, 'Setup reflects saved tracking overrides, keeps last run values, and has distinct device labels', s);
 await ev(`const f = document.querySelector('form[data-form="tracking"]'); f.querySelector('[name="tracking_fps"]').value = ''; f.querySelector('[name="tracking_batch_size"]').value = ''; f.querySelector('[name="tracking_device"]').value = ''; f.querySelector('button[type="submit"]').click(); return true;`);
 await sleep(800);
 gameTrack = await apiGet('/games/1');
@@ -244,6 +245,26 @@ await ev(`const f = document.querySelector('form[data-form="save-preset"]'); f.q
 await sleep(800);
 const presets = await apiGet('/presets');
 check(presets.some(p => p.name === 'Tripod A'), 'Calibration saved as a preset', presets.map(p => p.name));
+s = await ev(`return { rows: document.querySelectorAll('.dd-presetrow').length, applyDisabled: document.querySelector('form[data-form="apply-preset"] button[type="submit"]').disabled };`);
+check(s.rows === 1 && s.applyDisabled === false, 'Saved preset appears as a row and Apply is enabled', s);
+
+// rename the preset inline through the UI
+await ev(`const f = document.querySelector('form[data-form="rename-preset"]'); f.querySelector('input[name="name"]').value = 'Tripod Main'; f.querySelector('button[type="submit"]').click(); return true;`);
+await sleep(800);
+const renamedPresets = await apiGet('/presets');
+s = await ev(`return { rows: document.querySelectorAll('.dd-presetrow').length, val: document.querySelector('form[data-form="rename-preset"] input[name="name"]').value, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };`);
+check(renamedPresets.length === 1 && renamedPresets[0].name === 'Tripod Main' && s.rows === 1 && s.val === 'Tripod Main' && /Preset renamed/.test(s.toast), 'Preset rename updates API and inline list', { names: renamedPresets.map(p => p.name), ...s });
+
+// apply the preset, then delete it via the UI: the game keeps its calibration
+await ev(`document.querySelector('form[data-form="apply-preset"] button[type="submit"]').click(); return true;`);
+await sleep(800);
+await ev(`window.confirm = () => true; document.querySelector('[data-act="delete-preset"]').click(); return true;`);
+await sleep(800);
+const presetsAfter = await apiGet('/presets');
+const gameAfterPresetDelete = await apiGet('/games/1');
+s = await ev(`const b = [...document.querySelectorAll('.dd-card button')].find(x => /Apply preset/.test(x.textContent)); return { rows: document.querySelectorAll('.dd-presetrow').length, applyDisabled: b ? b.disabled : null, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };`);
+check(presetsAfter.length === 0 && s.rows === 0 && s.applyDisabled === true && /Preset deleted/.test(s.toast), 'Preset delete removes it from API and list, Apply disabled when none', { n: presetsAfter.length, ...s });
+check(gameAfterPresetDelete.camera_preset_id === null && gameAfterPresetDelete.calibration.source === 'preset' && gameAfterPresetDelete.calibration.points.length === 4, 'Deleting an applied preset keeps the game calibration', { preset: gameAfterPresetDelete.camera_preset_id, cal: gameAfterPresetDelete.calibration.source });
 
 // ---------- Games ----------
 console.log('=== Games ===');
@@ -260,6 +281,25 @@ await ev(`const f = document.querySelector('form[data-form="add-player"][data-te
 await sleep(800);
 const teams3 = await apiGet('/teams');
 check(teams3.find(t => t.id === 3).players.length === 1, 'Add player form adds a player to a team');
+
+// rename team via inline form
+await ev(`const f = document.querySelector('form[data-form="rename-team"][data-id="3"]'); f.querySelector('input[name="name"]').value = 'Riverside B'; f.querySelector('button[type="submit"]').click(); return true;`);
+await sleep(800);
+let renamedTeams = await apiGet('/teams');
+s = await ev(`return { input: document.querySelector('form[data-form="rename-team"][data-id="3"] input').value, aria: document.querySelector('form[data-form="add-player"][data-team="3"] input[name="name"]').getAttribute('aria-label'), toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };`);
+check(renamedTeams.some(t => t.id === 3 && t.name === 'Riverside B') && s.input === 'Riverside B' && s.aria === 'Player name for Riverside B' && /Team renamed/.test(s.toast), 'Rename team form updates the team and roster controls', { teams: renamedTeams.map(t => t.name), ...s });
+
+// edit a player inline (name + number via PATCH /api/players/{id})
+await ev(`document.querySelector('[aria-label="Edit Test Player"]').click(); return true;`);
+await sleep(700);
+s = await ev(`const f = document.querySelector('form[data-form="edit-player"]'); return { open: !!f, name: f && f.querySelector('input[name="name"]').value, number: f && f.querySelector('input[name="number"]').value };`);
+check(s.open && s.name === 'Test Player' && s.number === '9', 'Edit player opens inline name + number inputs prefilled', s);
+await ev(`const f = document.querySelector('form[data-form="edit-player"]'); f.querySelector('input[name="name"]').value = 'Test Player Two'; f.querySelector('input[name="number"]').value = '10'; f.querySelector('button[type="submit"]').click(); return true;`);
+await sleep(800);
+renamedTeams = await apiGet('/teams');
+const editedPlayer = renamedTeams.find(t => t.id === 3).players[0];
+s = await ev(`return { form: !!document.querySelector('form[data-form="edit-player"]'), chip: [...document.querySelectorAll('.dd-rosterc span')].map(x => x.textContent.trim()).join(' | '), toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };`);
+check(editedPlayer && editedPlayer.name === 'Test Player Two' && editedPlayer.number === '10' && !s.form && /#10 Test Player Two/.test(s.chip) && /Player updated/.test(s.toast), 'Player edit saves name and number and updates the roster chip', { player: editedPlayer, ...s });
 
 // open new game form
 await ev(`document.querySelector('[data-act="new-game-toggle"]').click(); return true;`);
@@ -283,19 +323,49 @@ const gamesNow = await apiGet('/games');
 check(s.rows === 1 && gamesNow.length === 1 && gamesNow[0].id === 1, 'Delete game removes it from list + API', { rows: s.rows, ids: gamesNow.map(g => g.id) });
 check(/Ready · 4 pending/.test(s.badges[0] || ''), 'Games badge shows per-game pending count from summaries', s.badges);
 // delete the temp player and team, and refuse deleting a team in use
-await ev(`document.querySelector('[aria-label="Remove Test Player from Riverside"]').click(); return true;`);
+await ev(`document.querySelector('[aria-label="Remove Test Player Two from Riverside B"]').click(); return true;`);
 await sleep(800);
 let teamsNow = await apiGet('/teams');
-check(teamsNow.find(t => t.name === 'Riverside').players.length === 0, 'Player delete button removes a player');
-await ev(`document.querySelector('[aria-label="Delete team Riverside"]').click(); return true;`);
+check(teamsNow.find(t => t.name === 'Riverside B').players.length === 0, 'Player delete button removes a player');
+await ev(`document.querySelector('[aria-label="Delete team Riverside B"]').click(); return true;`);
 await sleep(800);
 teamsNow = await apiGet('/teams');
-check(teamsNow.length === 2 && !teamsNow.some(t => t.name === 'Riverside'), 'Team delete button removes an unused team', teamsNow.map(t => t.name));
+check(teamsNow.length === 2 && !teamsNow.some(t => t.name === 'Riverside B'), 'Team delete button removes an unused team', teamsNow.map(t => t.name));
 await ev(`document.querySelector('[aria-label="Delete team Harbor City"]').click(); return true;`);
 await sleep(800);
 teamsNow = await apiGet('/teams');
 s = await ev(`return [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ')`);
 check(teamsNow.length === 2 && /used by a game/.test(s), 'Deleting a team used by a game is refused with a toast', s);
+
+// video upload through the UI: XHR progress bar, disabled Upload button, then refresh
+const uploadGameId = await ev(`const teams = await (await fetch('/api/teams')).json(); const g = await (await fetch('/api/games', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'Upload Test', home_team_id: teams[0].id, away_team_id: teams[1].id }) })).json(); return g.id;`);
+await go(BASE + '/#/g/' + uploadGameId + '/setup');
+await ev(`
+  const orig = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.send = function (body) { window.__usedXHR = true; const xhr = this; setTimeout(() => orig.call(xhr, body), 800); };
+  const dt = new DataTransfer();
+  dt.items.add(new File([new Uint8Array(64 * 1024)], 'tiny.mp4', { type: 'video/mp4' }));
+  const form = document.querySelector('form[data-form="upload-video"]');
+  form.querySelector('input[type="file"]').files = dt.files;
+  form.querySelector('button[type="submit"]').click();
+  return true;
+`);
+let upMid = null;
+for (let i = 0; i < 25; i++) {
+  await sleep(50);
+  upMid = await ev(`const box = document.querySelector('.dd-upload'); const btn = document.querySelector('form[data-form="upload-video"] button[type="submit"]'); return { bar: !!box, role: box && box.getAttribute('role'), pct: box && box.textContent, disabled: btn && btn.disabled, label: btn && btn.textContent, used: !!window.__usedXHR };`);
+  if (upMid.bar && upMid.disabled && upMid.used) break;
+}
+check(upMid.bar && upMid.role === 'progressbar' && upMid.disabled && /Uploading/.test(upMid.label || '') && /Uploading tiny\.mp4/.test(upMid.pct || '') && upMid.used, 'Video upload shows progress bar, disables Upload while the XHR is in flight', upMid);
+let upDone = null;
+for (let i = 0; i < 40; i++) {
+  await sleep(100);
+  upDone = await ev(`return { bar: !!document.querySelector('.dd-upload'), disabled: document.querySelector('form[data-form="upload-video"] button[type="submit"]').disabled, file: document.querySelector('[aria-label="Video and periods"] strong') && document.querySelector('[aria-label="Video and periods"] strong').textContent, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };`);
+  if (!upDone.bar && /Video uploaded/.test(upDone.toast || '')) break;
+}
+const upGame = await apiGet('/games/' + uploadGameId);
+check(upGame.video_path && /source\.mp4$/.test(upGame.video_path) && !upDone.bar && !upDone.disabled && upDone.file === 'source.mp4' && /Video uploaded/.test(upDone.toast), 'Video upload completes via XHR, refreshes game and clears progress', { path: upGame.video_path, ...upDone });
+await ev(`await fetch('/api/games/${uploadGameId}', { method: 'DELETE' }); return true;`);
 
 // review: manual tag undo, add manual call, edit a decided call
 await go(BASE + '/#/g/1/review');

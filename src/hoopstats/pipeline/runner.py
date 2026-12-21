@@ -18,11 +18,23 @@ logger = logging.getLogger(__name__)
 
 
 def _build_detector(factory, device: str | None):
+    if device is None:
+        return factory()
     try:
-        params = inspect.signature(factory).parameters.values()
+        params = list(inspect.signature(factory).parameters.values())
     except (TypeError, ValueError):
-        params = ()
-    if any(p.name == "device" or p.kind is inspect.Parameter.VAR_KEYWORD for p in params):
+        return factory()
+    for index, param in enumerate(params):
+        if param.name != "device":
+            continue
+        if param.kind is inspect.Parameter.POSITIONAL_ONLY:
+            before = params[:index]
+            if all(p.default is not inspect.Parameter.empty for p in before):
+                return factory(*(p.default for p in before), device)
+            return factory()
+        if param.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY):
+            return factory(device=device)
+    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params):
         return factory(device=device)
     return factory()
 

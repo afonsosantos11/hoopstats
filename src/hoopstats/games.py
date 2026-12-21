@@ -13,7 +13,7 @@ COURT_STANDARDS = {"FIBA": (28.0, 15.0), "NBA": (28.65, 15.24)}
 GAME_STATUSES = ("created", "uploaded", "processing", "ready", "failed")
 MAX_TRACK_FPS = 120.0
 TRACK_DEVICES = {"auto", "cpu", "cuda", "mps"}
-TRACK_DEVICE_RE = re.compile(r"cuda:\d+")
+TRACK_DEVICE_RE = re.compile(r"cuda:[0-9]+")
 SUFFIX_RE = re.compile(r"\.[a-z0-9]{1,5}")
 _CLEAR_TOKENS = {"", "auto", "default"}
 _DEVICE_CLEAR_TOKENS = {"", "default"}
@@ -69,6 +69,7 @@ def _clean_title(title: str) -> str:
 
 
 def _game_dict(row: sqlite3.Row) -> dict:
+    data = dict(row)
     return {
         "id": row["id"],
         "title": row["title"],
@@ -78,9 +79,9 @@ def _game_dict(row: sqlite3.Row) -> dict:
         "video_path": row["video_path"],
         "duration_s": row["duration_s"],
         "fps": row["fps"],
-        "tracking_fps": row["tracking_fps"],
-        "tracking_batch_size": row["tracking_batch_size"],
-        "tracking_device": row["tracking_device"],
+        "tracking_fps": data.get("tracking_fps"),
+        "tracking_batch_size": data.get("tracking_batch_size"),
+        "tracking_device": data.get("tracking_device"),
         "status": row["status"],
         "capabilities": json.loads(row["capabilities_json"]),
         "periods": json.loads(row["periods_json"]),

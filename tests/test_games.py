@@ -188,6 +188,7 @@ def test_tracking_override_validation_and_clearing(conn):
         {"tracking_device": "tpu"},
         {"tracking_device": "cuda:"},
         {"tracking_device": "cuda:x"},
+        {"tracking_device": "cuda:٠"},
         {"tracking_device": 1},
     ):
         with pytest.raises(Invalid):

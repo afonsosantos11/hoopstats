@@ -652,3 +652,17 @@ body { font-family: 'Inter', system-ui, -apple-system, sans-serif; -webkit-font-
 .dd-manuallist { margin-top: 8px; }
 .dd-dangerline { color: var(--red); border-color: #e7c9c4; }
 @media (hover: hover) and (pointer: fine) { .dd-dangerline:hover { background: var(--red-soft); border-color: #e0b4ad; } }
+
+/* manage UI: preset rename/delete, team rename, player edit, upload progress */
+.dd-presetlist { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.dd-presetrow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.dd-presetrename { flex: 1 1 170px; }
+.dd-presetrow .dd-btn, .dd-teamblock .dd-teamrename .dd-btn, .dd-rosterc .dd-playeredit .dd-btn { height: 30px; padding: 0 10px; font-size: 12px; }
+.dd-presetrow input[type="text"], .dd-teamblock .dd-teamrename input { height: 30px; font-size: 12px; }
+.dd-teamrename { margin: 6px 0 1px; }
+.dd-rosterc .dd-playeredit { flex: 1 1 100%; gap: 5px; }
+.dd-rosterc .dd-playeredit input { height: 28px; font-size: 12px; padding: 0 7px; }
+.dd-chipx.dd-chipedit { width: auto; border-radius: 999px; padding: 0 4px; font-size: 10.5px; font-weight: 600; }
+.dd-upload { margin-top: 8px; }
+.dd-upload .dd-formnote { display: block; margin-top: 4px; overflow-wrap: anywhere; }
+.dd-upload .dd-formnote b { color: var(--ink); font-variant-numeric: tabular-nums; }
