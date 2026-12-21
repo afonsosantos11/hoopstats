@@ -92,5 +92,5 @@ class YoloDetector:
         return [self._to_detections(result) for result in results]
 
 
-def default_detector_factory() -> Detector:
-    return YoloDetector()
+def default_detector_factory(device: str | None = None) -> Detector:
+    return YoloDetector(device=device)

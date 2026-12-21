@@ -29,6 +29,9 @@ CREATE TABLE IF NOT EXISTS games (
   video_path TEXT,
   duration_s REAL,
   fps REAL,
+  tracking_fps REAL,
+  tracking_batch_size INTEGER,
+  tracking_device TEXT,
   status TEXT NOT NULL DEFAULT 'created',
   capabilities_json TEXT NOT NULL DEFAULT '{}',
   periods_json TEXT NOT NULL DEFAULT '[]',
@@ -103,5 +106,13 @@ def open_db(data_dir: Path) -> sqlite3.Connection:
         conn.execute("ALTER TABLE events ADD COLUMN related_event_id INTEGER REFERENCES events(id) ON DELETE SET NULL")
     if "reopened_at" not in cols:
         conn.execute("ALTER TABLE events ADD COLUMN reopened_at TEXT")
+    game_cols = {row["name"] for row in conn.execute("PRAGMA table_info(games)")}
+    for column, decl in (
+        ("tracking_fps", "REAL"),
+        ("tracking_batch_size", "INTEGER"),
+        ("tracking_device", "TEXT"),
+    ):
+        if column not in game_cols:
+            conn.execute(f"ALTER TABLE games ADD COLUMN {column} {decl}")
     conn.commit()
     return conn

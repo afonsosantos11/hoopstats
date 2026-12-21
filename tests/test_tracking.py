@@ -82,6 +82,20 @@ def test_yolo_adapter_with_fake_module(monkeypatch):
     assert det.detect_batch([]) == []
 
 
+def test_default_detector_factory_passes_device(monkeypatch):
+    seen = {}
+
+    class FakeDetector:
+        def __init__(self, device=None):
+            seen["device"] = device
+
+    monkeypatch.setattr(detect, "YoloDetector", FakeDetector)
+    assert isinstance(detect.default_detector_factory("cuda:1"), FakeDetector)
+    assert seen["device"] == "cuda:1"
+    detect.default_detector_factory()
+    assert seen["device"] is None
+
+
 def test_resolve_device_preference_and_auto(monkeypatch):
     monkeypatch.delenv("HOOPSTATS_DEVICE", raising=False)
     monkeypatch.setitem(sys.modules, "torch", None)

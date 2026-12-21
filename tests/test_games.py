@@ -1,8 +1,10 @@
 import io
+import sqlite3
 
 import pytest
 
 from hoopstats import games, rosters
+from hoopstats.db import open_db
 from hoopstats.errors import Invalid, NotFound
 
 
@@ -115,6 +117,128 @@ def test_game_api_and_video_upload(client, settings):
         assert resp.status_code == 200 and resp.json()["periods"][0]["label"] == "Q1"
         assert client.get(f"/api/games/{gid}/events").status_code == 200
     assert client.put(f"/api/games/{gid}/periods", json={"periods": []}).status_code == 200
+
+
+def test_open_db_migrates_tracking_columns_on_old_games_table(tmp_path):
+    data_dir = tmp_path / "old"
+    data_dir.mkdir()
+    old = sqlite3.connect(data_dir / "hoopstats.db")
+    old.executescript(
+        """
+        CREATE TABLE teams (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE);
+        CREATE TABLE camera_presets (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE);
+        CREATE TABLE games (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          title TEXT NOT NULL,
+          home_team_id INTEGER NOT NULL REFERENCES teams(id),
+          away_team_id INTEGER NOT NULL REFERENCES teams(id),
+          court_standard TEXT NOT NULL DEFAULT 'FIBA',
+          video_path TEXT,
+          duration_s REAL,
+          fps REAL,
+          status TEXT NOT NULL DEFAULT 'created',
+          capabilities_json TEXT NOT NULL DEFAULT '{}',
+          periods_json TEXT NOT NULL DEFAULT '[]',
+          calibration_json TEXT,
+          camera_preset_id INTEGER REFERENCES camera_presets(id) ON DELETE SET NULL,
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        INSERT INTO teams (name) VALUES ('H'), ('A');
+        INSERT INTO games (title, home_team_id, away_team_id) VALUES ('Old', 1, 2);
+        """
+    )
+    old.commit()
+    old.close()
+    conn = open_db(data_dir)
+    try:
+        cols = {row["name"] for row in conn.execute("PRAGMA table_info(games)")}
+        assert {"tracking_fps", "tracking_batch_size", "tracking_device"} <= cols
+        game = games.get_game(conn, 1)
+        assert game["title"] == "Old"
+        assert game["tracking_fps"] is None and game["tracking_batch_size"] is None and game["tracking_device"] is None
+        updated = games.update_game(conn, 1, tracking_fps=5, tracking_batch_size=4, tracking_device="cuda:1")
+        assert (updated["tracking_fps"], updated["tracking_batch_size"], updated["tracking_device"]) == (
+            5.0,
+            4,
+            "cuda:1",
+        )
+    finally:
+        conn.close()
+
+
+def test_tracking_override_validation_and_clearing(conn):
+    h, a = _teams(conn)
+    g = games.create_game(conn, "G", h["id"], a["id"])
+    assert g["tracking_fps"] is None and g["tracking_batch_size"] is None and g["tracking_device"] is None
+    updated = games.update_game(conn, g["id"], tracking_fps=120, tracking_batch_size=16, tracking_device="auto")
+    assert (updated["tracking_fps"], updated["tracking_batch_size"], updated["tracking_device"]) == (120.0, 16, "auto")
+    for device in ("cpu", "cuda", "cuda:0", "mps"):
+        assert games.update_game(conn, g["id"], tracking_device=device)["tracking_device"] == device
+    for bad in (
+        {"tracking_fps": 0},
+        {"tracking_fps": -1},
+        {"tracking_fps": 120.5},
+        {"tracking_fps": float("nan")},
+        {"tracking_fps": float("inf")},
+        {"tracking_fps": True},
+        {"tracking_batch_size": 0},
+        {"tracking_batch_size": -2},
+        {"tracking_batch_size": 2.5},
+        {"tracking_batch_size": True},
+        {"tracking_device": "tpu"},
+        {"tracking_device": "cuda:"},
+        {"tracking_device": "cuda:x"},
+        {"tracking_device": 1},
+    ):
+        with pytest.raises(Invalid):
+            games.update_game(conn, g["id"], **bad)
+    kept = games.get_game(conn, g["id"])
+    assert (kept["tracking_fps"], kept["tracking_batch_size"], kept["tracking_device"]) == (120.0, 16, "mps")
+    cleared = games.update_game(conn, g["id"], tracking_fps="", tracking_batch_size="auto", tracking_device="")
+    assert (
+        cleared["tracking_fps"] is None
+        and cleared["tracking_batch_size"] is None
+        and cleared["tracking_device"] is None
+    )
+    other = games.update_game(conn, g["id"], tracking_device="cuda:1")
+    assert other["tracking_device"] == "cuda:1" and other["tracking_fps"] is None
+    # unrelated edits do not touch tracking overrides
+    assert games.update_game(conn, g["id"], title="Renamed")["tracking_device"] == "cuda:1"
+
+
+def test_tracking_override_api_validation_and_round_trip(client):
+    h = client.post("/api/teams", json={"name": "H"}).json()
+    a = client.post("/api/teams", json={"name": "A"}).json()
+    g = client.post("/api/games", json={"title": "G", "home_team_id": h["id"], "away_team_id": a["id"]}).json()
+    url = f"/api/games/{g['id']}"
+    assert g["tracking_fps"] is None and g["tracking_batch_size"] is None and g["tracking_device"] is None
+    r = client.patch(url, json={"tracking_fps": 5.5, "tracking_batch_size": 4, "tracking_device": "cuda:0"})
+    assert r.status_code == 200
+    body = r.json()
+    assert (body["tracking_fps"], body["tracking_batch_size"], body["tracking_device"]) == (5.5, 4, "cuda:0")
+    assert client.get(url).json()["tracking_device"] == "cuda:0"
+    for bad in (
+        {"tracking_fps": 0},
+        {"tracking_fps": 121},
+        {"tracking_fps": "fast"},
+        {"tracking_batch_size": 0},
+        {"tracking_batch_size": 1.5},
+        {"tracking_batch_size": True},
+        {"tracking_device": "tpu"},
+        {"tracking_device": None},
+        {"tracking_fps": None},
+        {"tracking_batch_size": None},
+        {"title": None},
+    ):
+        resp = client.patch(url, json=bad)
+        assert resp.status_code == 422, (bad, resp.status_code, resp.text)
+    assert client.get(url).json()["tracking_fps"] == 5.5
+    cleared = client.patch(url, json={"tracking_fps": "", "tracking_batch_size": "default", "tracking_device": ""})
+    assert cleared.status_code == 200
+    body = cleared.json()
+    assert (body["tracking_fps"], body["tracking_batch_size"], body["tracking_device"]) == (None, None, None)
+    auto = client.patch(url, json={"tracking_device": "auto"})
+    assert auto.status_code == 200 and auto.json()["tracking_device"] == "auto"
 
 
 def test_save_video_cleans_up_on_failure_and_replaces_old_file(conn, settings):

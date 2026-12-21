@@ -1,3 +1,5 @@
+import inspect
+import logging
 import statistics
 import time
 from dataclasses import replace
@@ -12,6 +14,18 @@ from hoopstats.pipeline.tracking import ArtifactTrack
 
 MANUAL_ONLY_EVENTS = ["free_throw", "steal", "block", "turnover", "foul"]
 
+logger = logging.getLogger(__name__)
+
+
+def _build_detector(factory, device: str | None):
+    try:
+        params = inspect.signature(factory).parameters.values()
+    except (TypeError, ValueError):
+        params = ()
+    if any(p.name == "device" or p.kind is inspect.Parameter.VAR_KEYWORD for p in params):
+        return factory(device=device)
+    return factory()
+
 
 def build_capabilities(
     *,
@@ -22,6 +36,9 @@ def build_capabilities(
     court_standard: str,
     tracks: list[ArtifactTrack],
     jersey_ocr: bool,
+    tracking_fps: float | None = None,
+    tracking_batch_size: int | None = None,
+    tracking_device: str | None = None,
 ) -> dict:
     player_tracks = [t for t in tracks if t.kind == "player"]
     ball_detected = any(t.kind == "ball" for t in tracks)
@@ -49,6 +66,9 @@ def build_capabilities(
             "player_tracks": len(player_tracks),
             "ball_detected": ball_detected,
             "far_players_small": far_players_small,
+            "fps": tracking_fps,
+            "batch_size": tracking_batch_size,
+            "device": tracking_device,
         },
         "jersey_ocr": bool(jersey_ocr),
         "detectors": {"shot": enabled, "assist": enabled, "rebound": enabled},
@@ -124,9 +144,18 @@ def run_analysis(
     motion_frames = [video.extract_frame(path, t, info.width, info.height) for t in times]
     moved = court.detect_camera_motion(motion_frames)
 
-    track_fps = settings.track_fps
+    track_fps = game["tracking_fps"] if game["tracking_fps"] is not None else settings.track_fps
+    batch_size = game["tracking_batch_size"] if game["tracking_batch_size"] is not None else settings.track_batch_size
     state.mark_stage(conn, game_id, "tracking", 0.3)
-    detector = detector_factory()
+    detector = _build_detector(detector_factory, game["tracking_device"])
+    device = getattr(detector, "device", None) or "custom"
+    logger.info(
+        "Analysis game %s tracking: fps=%s batch_size=%s device=%s",
+        game_id,
+        track_fps,
+        batch_size,
+        device,
+    )
     total_track_frames = max(1.0, info.duration_s * track_fps)
     last_progress = {"at": 0.0, "value": 0.3}
 
@@ -147,7 +176,7 @@ def run_analysis(
         fps=track_fps,
         width=info.width,
         height=info.height,
-        batch_size=settings.track_batch_size,
+        batch_size=batch_size,
         progress=on_track_progress,
     )
     tracking.classify_teams(result, home_team_id=game["home_team_id"], away_team_id=game["away_team_id"])
@@ -171,6 +200,9 @@ def run_analysis(
         court_standard=game["court_standard"],
         tracks=artifact.tracks,
         jersey_ocr=bool(getattr(reader, "available", False)),
+        tracking_fps=track_fps,
+        tracking_batch_size=batch_size,
+        tracking_device=device,
     )
     ctx = DetectorContext(
         game_id=game_id,
@@ -194,6 +226,19 @@ def run_redetect(conn, settings: Settings, game_id: int) -> None:
     if artifact is None:
         raise Invalid("no tracking data; run analysis first")
     old = game["capabilities"]
+    old_tracking = old.get("tracking") if isinstance(old.get("tracking"), dict) else {}
+    tracking_fps = old_tracking.get("fps")
+    if tracking_fps is None:
+        tracking_fps = artifact.fps
+    tracking_batch_size = old_tracking.get("batch_size")
+    tracking_device = old_tracking.get("device")
+    logger.info(
+        "Redetect game %s (previous tracking: fps=%s batch_size=%s device=%s)",
+        game_id,
+        tracking_fps,
+        tracking_batch_size,
+        tracking_device,
+    )
     caps = build_capabilities(
         calibration=game["calibration"],
         camera_moved=bool(old.get("camera_moved", False)),
@@ -202,6 +247,9 @@ def run_redetect(conn, settings: Settings, game_id: int) -> None:
         court_standard=game["court_standard"],
         tracks=artifact.tracks,
         jersey_ocr=bool(old.get("jersey_ocr", False)),
+        tracking_fps=tracking_fps,
+        tracking_batch_size=tracking_batch_size,
+        tracking_device=tracking_device,
     )
     ctx = DetectorContext(
         game_id=game_id,

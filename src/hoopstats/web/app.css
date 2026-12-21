@@ -544,6 +544,7 @@ body { font-family: 'Inter', system-ui, -apple-system, sans-serif; -webkit-font-
 .dd-prog { max-width: none; height: 6px; margin-top: 8px; }
 .dd-anaerr { margin-top: 8px; font-size: 12.5px; color: var(--red); line-height: 1.45; overflow-wrap: anywhere; }
 .dd-caps { padding: 2px 16px 8px; }
+.dd-lastrun { padding: 0 16px 8px; margin: 0; }
 .dd-periods { display: flex; flex-direction: column; gap: 6px; }
 .dd-prow { display: grid; grid-template-columns: minmax(0, 1fr) 92px 92px 32px; gap: 6px; align-items: center; }
 .dd-prow input { height: 34px; border-radius: 10px; border: 1px solid var(--line2); background: #fff; color: var(--ink); padding: 0 9px; font: inherit; font-size: 13px; min-width: 0; }

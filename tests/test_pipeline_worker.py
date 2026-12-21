@@ -165,6 +165,67 @@ def test_tracking_progress_batches_and_custom_fps(conn, settings, monkeypatch):
     assert any(0.3 < value <= 0.75 for value in seen[1:]), seen
 
 
+def test_run_analysis_uses_per_game_tracking_overrides_and_preserves_on_redetect(conn, settings, caplog):
+    from dataclasses import replace
+
+    from hoopstats.pipeline import runner
+
+    g, h, a, ana, bea = _fixture_game(conn, settings)
+    _manual_calibration(conn, g["id"])
+    games.update_game(conn, g["id"], tracking_fps=5.0, tracking_batch_size=4, tracking_device="cpu")
+    created = {}
+
+    class BatchSpy(E2EDetector):
+        def __init__(self, device=None):
+            super().__init__()
+            self.device = detect.resolve_device(device)
+            self.batch_sizes = []
+
+        def detect_batch(self, frames):
+            self.batch_sizes.append(len(frames))
+            return [self.detect(frame) for frame in frames]
+
+    def factory(device=None):
+        created["device_arg"] = device
+        created["detector"] = BatchSpy(device=device)
+        return created["detector"]
+
+    cfg = replace(settings, track_fps=7.0, track_batch_size=9)
+    state.start_analysis(conn, g["id"])
+    with caplog.at_level("INFO"):
+        runner.run_analysis(conn, cfg, g["id"], detector_factory=factory, jersey_reader_factory=ColorReader)
+    assert created["device_arg"] == "cpu"
+    detector = created["detector"]
+    assert detector.device == "cpu"
+    assert detector.batch_sizes and max(detector.batch_sizes) == 4
+    artifact = tracking.load_artifact(cfg, g["id"])
+    assert artifact.fps == 5.0
+    caps = games.get_game(conn, g["id"])["capabilities"]
+    assert caps["tracking"]["fps"] == 5.0
+    assert caps["tracking"]["batch_size"] == 4
+    assert caps["tracking"]["device"] == "cpu"
+    assert any("fps=5.0 batch_size=4 device=cpu" in r.message for r in caplog.records)
+
+    assert state.schedule_redetect(conn, cfg, g["id"]) is True
+    runner.run_redetect(conn, cfg, g["id"])
+    redetected = games.get_game(conn, g["id"])["capabilities"]
+    assert redetected["tracking"]["fps"] == 5.0
+    assert redetected["tracking"]["batch_size"] == 4
+    assert redetected["tracking"]["device"] == "cpu"
+
+
+def test_run_analysis_uses_settings_tracking_defaults(conn, settings):
+    g, h, a, ana, bea = _fixture_game(conn, settings)
+    _manual_calibration(conn, g["id"])
+    state.start_analysis(conn, g["id"])
+    worker = PipelineWorker(settings, detector_factory=E2EDetector, jersey_reader_factory=ColorReader)
+    assert worker.run_once() is True
+    caps = games.get_game(conn, g["id"])["capabilities"]
+    assert caps["tracking"]["fps"] == settings.track_fps
+    assert caps["tracking"]["batch_size"] == settings.track_batch_size
+    assert caps["tracking"]["device"] == "custom"
+
+
 def test_exclude_decided_suppresses_only_decided_auto_events(conn):
     from hoopstats.pipeline import runner
     from tests.helpers import make_candidate, setup_game

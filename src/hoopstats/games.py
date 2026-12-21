@@ -11,7 +11,55 @@ from hoopstats.errors import Invalid, NotFound
 
 COURT_STANDARDS = {"FIBA": (28.0, 15.0), "NBA": (28.65, 15.24)}
 GAME_STATUSES = ("created", "uploaded", "processing", "ready", "failed")
+MAX_TRACK_FPS = 120.0
+TRACK_DEVICES = {"auto", "cpu", "cuda", "mps"}
+TRACK_DEVICE_RE = re.compile(r"cuda:\d+")
 SUFFIX_RE = re.compile(r"\.[a-z0-9]{1,5}")
+_CLEAR_TOKENS = {"", "auto", "default"}
+_DEVICE_CLEAR_TOKENS = {"", "default"}
+
+
+def _clean_tracking_fps(value) -> float | None:
+    if isinstance(value, str):
+        raw = value.strip().lower()
+        if raw in _CLEAR_TOKENS:
+            return None
+        try:
+            value = float(raw)
+        except ValueError as exc:
+            raise Invalid("tracking_fps must be a number") from exc
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or not 0 < value <= MAX_TRACK_FPS
+    ):
+        raise Invalid(f"tracking_fps must be a finite number in (0, {MAX_TRACK_FPS:g}]")
+    return float(value)
+
+
+def _clean_tracking_batch_size(value) -> int | None:
+    if isinstance(value, str):
+        raw = value.strip().lower()
+        if raw in _CLEAR_TOKENS:
+            return None
+        try:
+            value = int(raw)
+        except ValueError as exc:
+            raise Invalid("tracking_batch_size must be a positive integer") from exc
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise Invalid("tracking_batch_size must be a positive integer")
+    return value
+
+
+def _clean_tracking_device(value) -> str | None:
+    if isinstance(value, str):
+        raw = value.strip().lower()
+        if raw in _DEVICE_CLEAR_TOKENS:
+            return None
+        if raw in TRACK_DEVICES or TRACK_DEVICE_RE.fullmatch(raw):
+            return raw
+    raise Invalid("tracking_device must be auto, cpu, cuda, cuda:<n> or mps")
 
 
 def _clean_title(title: str) -> str:
@@ -30,6 +78,9 @@ def _game_dict(row: sqlite3.Row) -> dict:
         "video_path": row["video_path"],
         "duration_s": row["duration_s"],
         "fps": row["fps"],
+        "tracking_fps": row["tracking_fps"],
+        "tracking_batch_size": row["tracking_batch_size"],
+        "tracking_device": row["tracking_device"],
         "status": row["status"],
         "capabilities": json.loads(row["capabilities_json"]),
         "periods": json.loads(row["periods_json"]),
@@ -84,14 +135,22 @@ def update_game(
     *,
     title: str | None = None,
     court_standard: str | None = None,
+    tracking_fps: float | str | None = None,
+    tracking_batch_size: int | str | None = None,
+    tracking_device: str | None = None,
 ) -> dict:
     game = get_game(conn, game_id)
     if title is not None:
         title = _clean_title(title)
     if court_standard is not None and court_standard not in COURT_STANDARDS:
         raise Invalid(f"unknown court standard {court_standard!r}")
-    if title is None and court_standard is None:
+    if all(v is None for v in (title, court_standard, tracking_fps, tracking_batch_size, tracking_device)):
         return game
+    fps = game["tracking_fps"] if tracking_fps is None else _clean_tracking_fps(tracking_fps)
+    batch_size = (
+        game["tracking_batch_size"] if tracking_batch_size is None else _clean_tracking_batch_size(tracking_batch_size)
+    )
+    device = game["tracking_device"] if tracking_device is None else _clean_tracking_device(tracking_device)
     clear_calibration = court_standard is not None and court_standard != game["court_standard"]
     with conn:
         conn.execute(
@@ -99,7 +158,8 @@ def update_game(
             UPDATE games
             SET title = ?, court_standard = ?,
                 calibration_json = CASE WHEN ? THEN NULL ELSE calibration_json END,
-                camera_preset_id = CASE WHEN ? THEN NULL ELSE camera_preset_id END
+                camera_preset_id = CASE WHEN ? THEN NULL ELSE camera_preset_id END,
+                tracking_fps = ?, tracking_batch_size = ?, tracking_device = ?
             WHERE id = ?
             """,
             (
@@ -107,6 +167,9 @@ def update_game(
                 game["court_standard"] if court_standard is None else court_standard,
                 clear_calibration,
                 clear_calibration,
+                fps,
+                batch_size,
+                device,
                 game_id,
             ),
         )

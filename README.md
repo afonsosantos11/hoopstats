@@ -66,6 +66,19 @@ Environment knobs (read at startup):
 The worker log prints the chosen device (`YOLO detector yolo11n.pt on cuda:0`),
 and the Setup screen's progress bar now advances through the tracking stage
 (30% → 75%) as frames are processed rather than sitting at 30% until it ends.
+
+Per-game overrides live on the game (`Setup → Video & game → Tracking`, or
+`PATCH /api/games/{id}` with `tracking_fps`, `tracking_batch_size` and
+`tracking_device`). `tracking_fps` must be in `(0, 120]`, batch size a positive
+integer, and device one of `auto`, `cpu`, `cuda`, `cuda:<n>` or `mps`. A
+non-null override replaces the Settings/env default for that game's next
+analysis (including `HOOPSTATS_DEVICE` when a device is set). To clear an
+override back to the default, send an empty string (or `auto` for fps/batch);
+explicit `null` is rejected like other game fields. The effective fps, batch
+size and resolved device are logged at INFO and recorded in the game's
+capabilities as `tracking.fps`, `tracking.batch_size` and `tracking.device`
+(shown in Setup as "Last run: 10 fps · batch 8 · cuda:0"). A redetect keeps
+the previous run's tracking values.
 On NixOS with a CUDA torch wheel, run inside `nix-shell` (or export
 `LD_LIBRARY_PATH=/run/opengl-driver/lib:$LD_LIBRARY_PATH`) so `libcuda.so.1`
 is found; otherwise the same torch silently falls back to CPU.
