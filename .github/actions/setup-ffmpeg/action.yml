@@ -1,0 +1,22 @@
+name: Setup ffmpeg
+description: Static ffmpeg + ffprobe (BtbN builds) cached with actions/cache by OS/version tag.
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@v6.1.0
+      id: cache
+      with:
+        path: ~/.cache/hoopstats-ci/ffmpeg
+        key: ffmpeg-${{ runner.os }}-x64-btbn-v1
+    - name: Download ffmpeg
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        mkdir -p "$HOME/.cache/hoopstats-ci/ffmpeg"
+        curl -fsSL --retry 3 "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz" \
+          | tar -xJ --strip-components=2 -C "$HOME/.cache/hoopstats-ci/ffmpeg" --wildcards '*/bin/ffmpeg' '*/bin/ffprobe'
+    - name: Add ffmpeg to PATH
+      shell: bash
+      run: |
+        echo "$HOME/.cache/hoopstats-ci/ffmpeg" >> "$GITHUB_PATH"
+        "$HOME/.cache/hoopstats-ci/ffmpeg/ffmpeg" -version | head -1

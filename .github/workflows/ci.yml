@@ -18,9 +18,7 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --locked
-      - uses: FedericoCarboni/setup-ffmpeg@v3.1
-        with:
-          ffmpeg-version: 7.0.2
+      - uses: ./.github/actions/setup-ffmpeg
       - run: uv run pre-commit run --all-files --show-diff-on-failure
       - run: uv run pytest -q
 
@@ -46,9 +44,7 @@ jobs:
         with:
           node-version: 22
       - run: uv sync --locked
-      - uses: FedericoCarboni/setup-ffmpeg@v3.1
-        with:
-          ffmpeg-version: 7.0.2
+      - uses: ./.github/actions/setup-ffmpeg
       - name: Resolve Chrome for Testing stable version
         id: chrome-version
         run: |
@@ -92,7 +88,7 @@ jobs:
       - if: env.SONAR_TOKEN != ''
         run: uv sync --locked
       - if: env.SONAR_TOKEN != ''
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+        uses: ./.github/actions/setup-ffmpeg
       - name: Python tests with coverage
         if: env.SONAR_TOKEN != ''
         run: uv run pytest -q --cov=hoopstats --cov-report=xml:coverage.xml

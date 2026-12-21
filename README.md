@@ -165,7 +165,10 @@ layout.
 `.github/workflows/ci.yml` runs four jobs: `check` (pre-commit + pytest),
 `frontend` (JS syntax checks + Node unit tests), `e2e` (Chrome for Testing via
 `browser-actions/setup-chrome`, cached in the runner tool cache by version, +
-the browser suite) and `sonar`.
+the browser suite) and `sonar`. Static `ffmpeg`/`ffprobe` come from the local
+`.github/actions/setup-ffmpeg` composite action (BtbN build, cached with
+`actions/cache`) instead of `apt-get`, which was slow and a third-party action
+whose download was flaky on the 26.04 runners.
 
 - **SonarQube** (`sonar-project.properties`, `SonarSource/sonarqube-scan-action`):
   create the project on SonarQube Cloud (key `afonsosantos11_hoopstats`,
