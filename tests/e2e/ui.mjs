@@ -218,10 +218,15 @@ s = await ev(`return {
   tracks: document.querySelectorAll('.dd-segrow').length,
   videoName: document.querySelector('[data-form="upload-video"]') && document.querySelector('[data-form="upload-video"]').textContent,
   presetBtn: !!document.querySelector('[data-form="save-preset"]'),
+  trackFps: document.querySelector('form[data-form="tracking"] [name="tracking_fps"]').value,
+  trackBatch: document.querySelector('form[data-form="tracking"] [name="tracking_batch_size"]').value,
+  trackDev: document.querySelector('form[data-form="tracking"] [name="tracking_device"]').value,
+  lastRun: document.querySelector('.dd-lastrun') && document.querySelector('.dd-lastrun').textContent,
   applyDisabled: (() => { const b = [...document.querySelectorAll('.dd-card button')].find(x => /Apply preset/.test(x.textContent)); return b ? b.disabled : null; })()
 };`);
 check(/Setup/.test(s.h1) && s.pill === 'Complete' || s.pill === 'Not started', 'Setup renders analysis card', s);
 check(s.caps >= 5 && s.periods === 4 && s.segs === 3 && s.tracks === 3 && s.calPill.includes('Manual corners') && s.presetBtn && s.applyDisabled === true, 'Setup: caps, 4 periods, 3 track segments, calibration, preset save, Apply disabled with no presets', s);
+check(s.trackFps === '10' && s.trackBatch === '8' && s.trackDev === 'cuda:0' && s.lastRun === 'Last run: 10 fps · batch 8 · cuda:0', 'Setup shows tracking controls prefilled and last run config', s);
 await shot('setup');
 
 // add a period row via DOM button then save
@@ -233,6 +238,22 @@ await ev(`const rows = [...document.querySelectorAll('.dd-prow')]; const last = 
 await sleep(800);
 const game1 = await apiGet('/games/1');
 check(game1.periods.length === 4, 'Periods save round-trips', game1.periods.length);
+
+// save per-game tracking overrides then clear them back to the server defaults
+await ev(`const f = document.querySelector('form[data-form="tracking"]'); f.querySelector('[name="tracking_fps"]').value = '0.05'; f.querySelector('[name="tracking_batch_size"]').value = '12'; f.querySelector('[name="tracking_device"]').value = 'cpu'; f.querySelector('button[type="submit"]').click(); return true;`);
+await sleep(800);
+let gameTrack = await apiGet('/games/1');
+check(gameTrack.tracking_fps === 0.05 && gameTrack.tracking_batch_size === 12 && gameTrack.tracking_device === 'cpu', 'Tracking overrides save via PATCH (including fps < 0.1)', { fps: gameTrack.tracking_fps, batch: gameTrack.tracking_batch_size, device: gameTrack.tracking_device });
+s = await ev(`return { fps: document.querySelector('form[data-form="tracking"] [name="tracking_fps"]').value, lastRun: document.querySelector('.dd-lastrun') && document.querySelector('.dd-lastrun').textContent, devLabels: [...document.querySelectorAll('form[data-form="tracking"] [name="tracking_device"] option')].map(o => o.textContent) };`);
+check(s.fps === '0.05' && s.lastRun === 'Last run: 10 fps · batch 8 · cuda:0' && new Set(s.devLabels).size === s.devLabels.length && s.devLabels.length === 5, 'Setup reflects saved tracking overrides, keeps last run values, and has distinct device labels', s);
+await ev(`const f = document.querySelector('form[data-form="tracking"]'); f.querySelector('[name="tracking_fps"]').value = ''; f.querySelector('[name="tracking_batch_size"]').value = ''; f.querySelector('[name="tracking_device"]').value = ''; f.querySelector('button[type="submit"]').click(); return true;`);
+await sleep(800);
+gameTrack = await apiGet('/games/1');
+check(gameTrack.tracking_fps === null && gameTrack.tracking_batch_size === null && gameTrack.tracking_device === null, 'Clearing tracking fields resets overrides to null', { fps: gameTrack.tracking_fps, batch: gameTrack.tracking_batch_size, device: gameTrack.tracking_device });
+await ev(`const f = document.querySelector('form[data-form="tracking"]'); f.querySelector('[name="tracking_fps"]').value = '10'; f.querySelector('[name="tracking_batch_size"]').value = '8'; f.querySelector('[name="tracking_device"]').value = 'cuda:0'; f.querySelector('button[type="submit"]').click(); return true;`);
+await sleep(800);
+gameTrack = await apiGet('/games/1');
+check(gameTrack.tracking_fps === 10 && gameTrack.tracking_batch_size === 8 && gameTrack.tracking_device === 'cuda:0', 'Tracking overrides restore via PATCH', { fps: gameTrack.tracking_fps, batch: gameTrack.tracking_batch_size, device: gameTrack.tracking_device });
 
 // save preset
 await ev(`const f = document.querySelector('form[data-form="save-preset"]'); f.querySelector('input[name="name"]').value = 'Tripod A'; f.querySelector('button[type="submit"]').click(); return true;`);

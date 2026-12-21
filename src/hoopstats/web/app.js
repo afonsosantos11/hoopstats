@@ -664,6 +664,15 @@
       if (caps.manual_only && caps.manual_only.length) items.push(['Always by hand', caps.manual_only.map((t) => t.replace('_', ' ')).join(', ')]);
       capsHtml = '<ul class="dd-caps">' + items.map(([k, v]) => '<li><b>' + esc(k) + '</b><span>' + esc(v) + '</span></li>').join('') + '</ul>';
     }
+    const tr = caps && caps.tracking;
+    let lastRun = '';
+    if (tr && (tr.fps != null || tr.batch_size != null || tr.device != null)) {
+      const parts = [];
+      if (tr.fps != null) parts.push(tr.fps + ' fps');
+      if (tr.batch_size != null) parts.push('batch ' + tr.batch_size);
+      if (tr.device != null) parts.push(String(tr.device));
+      lastRun = '<p class="dd-formnote dd-lastrun">Last run: ' + esc(parts.join(' · ')) + '</p>';
+    }
     let action;
     if (active) action = '<button type="button" class="dd-btn ink small" disabled>Analyzing…</button>';
     else if (!g.video_path) action = '<span class="dd-formnote">Upload a video below, then start the analysis.</span>';
@@ -675,7 +684,7 @@
         (active ? '<span class="dd-formnote">' + esc(a.stage || 'queued') + ' · ' + Math.round((a.progress || 0) * 100) + '%</span>' : '') + '</div>' +
         (prog ? '<div class="dd-prog" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.round(prog * 100) + '"><i style="transform:scaleX(' + prog.toFixed(3) + ')"></i></div>' : '') +
         (a.error ? '<p class="dd-anaerr">' + esc(a.error) + '</p>' : '') +
-      '</div>' + capsHtml +
+      '</div>' + capsHtml + lastRun +
       '<div class="dd-cardfoot">' + action + '<span class="dd-formnote">Runs the detectors on the uploaded video and fills the review queue.</span></div>' +
     '</section>';
   }
@@ -698,6 +707,12 @@
     const up = state.upload;
     const stdOptions = ['FIBA', 'NBA'].map((s) => '<option value="' + s + '"' + (g.court_standard === s ? ' selected' : '') + '>' + s + (s === 'FIBA' ? ' · 28 × 15 m' : ' · 28.65 × 15.24 m') + '</option>').join('');
     const pOptions = ['FIBA', 'NBA'].map((s) => '<option value="' + s + '"' + (g.court_standard === s ? ' selected' : '') + '>' + (s === 'FIBA' ? 'FIBA' : 'NBA') + '</option>').join('');
+    const trackFps = g.tracking_fps != null ? String(g.tracking_fps) : '';
+    const trackBatch = g.tracking_batch_size != null ? String(g.tracking_batch_size) : '';
+    const trackDev = g.tracking_device || '';
+    const devChoices = [['', 'Auto (settings)'], ['auto', 'Auto (detect)'], ['cpu', 'CPU'], ['cuda:0', 'CUDA 0'], ['mps', 'MPS']];
+    if (trackDev && !devChoices.some(([v]) => v === trackDev)) devChoices.push([trackDev, trackDev]);
+    const devOptions = devChoices.map(([v, label]) => '<option value="' + esc(v) + '"' + (trackDev === v ? ' selected' : '') + '>' + esc(label) + '</option>').join('');
     return '<section class="dd-card" aria-label="Video and periods">' +
       '<div class="dd-cardhead"><h2>Video &amp; game</h2><span>' + (g.duration_s ? fmtTime(g.duration_s) + ' · ' + g.fps + ' fps' : 'No video metadata yet') + '</span></div>' +
       '<div class="dd-cardbody">' +
@@ -730,6 +745,14 @@
           '</div>' +
           '<p class="dd-formnote" style="margin-top:6px">Times are m:ss from the start of the video. Periods label each call and drive the minutes calculation.</p>' +
         '</form>' +
+        '<h3 class="dd-subhead">Tracking</h3>' +
+        '<form class="dd-inline" data-form="tracking" aria-label="Tracking settings">' +
+          '<input type="number" name="tracking_fps" step="any" placeholder="FPS default" aria-label="Tracking frames per second" value="' + esc(trackFps) + '">' +
+          '<input type="number" name="tracking_batch_size" step="1" min="1" placeholder="Batch default" aria-label="Tracking batch size" value="' + esc(trackBatch) + '">' +
+          '<select name="tracking_device" class="dd-select" aria-label="Tracking device">' + devOptions + '</select>' +
+          '<button class="dd-btn line small" type="submit">Save tracking</button>' +
+        '</form>' +
+        '<p class="dd-formnote" style="margin-top:6px">Per-game overrides for the next analysis run. Leave FPS or batch empty and device on Auto to use the server defaults.</p>' +
       '</div></section>';
   }
 
@@ -1346,6 +1369,36 @@
         if (!title) { toast('Give the game a title.', 'bad'); return; }
         await api('/games/' + state.gameId, { method: 'PATCH', body: JSON.stringify({ title }) });
         toast('Title saved', 'ok');
+        await refreshGame();
+        await render();
+      } else if (kind === 'tracking') {
+        const g = state.game;
+        const fpsRaw = String(fd.get('tracking_fps') || '').trim();
+        const batchRaw = String(fd.get('tracking_batch_size') || '').trim();
+        const dev = String(fd.get('tracking_device') || '');
+        const body = {};
+        if (fpsRaw === '') {
+          if (g.tracking_fps != null) body.tracking_fps = '';
+        } else {
+          const fps = Number(fpsRaw);
+          if (!isFinite(fps) || fps <= 0 || fps > 120) { toast('FPS must be greater than 0 and at most 120.', 'bad'); return; }
+          if (fps !== g.tracking_fps) body.tracking_fps = fps;
+        }
+        if (batchRaw === '') {
+          if (g.tracking_batch_size != null) body.tracking_batch_size = '';
+        } else {
+          const batch = Number(batchRaw);
+          if (!Number.isInteger(batch) || batch < 1) { toast('Batch size must be a positive whole number.', 'bad'); return; }
+          if (batch !== g.tracking_batch_size) body.tracking_batch_size = batch;
+        }
+        if (dev === '') {
+          if (g.tracking_device != null) body.tracking_device = '';
+        } else if (dev !== g.tracking_device) {
+          body.tracking_device = dev;
+        }
+        if (!Object.keys(body).length) { toast('Tracking settings unchanged'); return; }
+        await api('/games/' + state.gameId, { method: 'PATCH', body: JSON.stringify(body) });
+        toast('Tracking settings saved', 'ok');
         await refreshGame();
         await render();
       } else if (kind === 'edit-event') {

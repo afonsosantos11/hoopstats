@@ -2,7 +2,7 @@ import mimetypes
 
 from fastapi import APIRouter, Depends, File, Request, UploadFile
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from hoopstats import games
 from hoopstats.api.deps import get_conn, get_settings, get_worker
@@ -22,6 +22,16 @@ class GameIn(BaseModel):
 class GamePatch(BaseModel):
     title: str | None = None
     court_standard: str | None = None
+    tracking_fps: float | str | None = None
+    tracking_batch_size: int | str | None = None
+    tracking_device: str | None = None
+
+    @field_validator("tracking_fps", "tracking_batch_size", mode="before")
+    @classmethod
+    def _reject_booleans(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("must not be a boolean")
+        return value
 
 
 class PeriodIn(BaseModel):
