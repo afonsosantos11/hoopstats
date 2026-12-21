@@ -1,0 +1,260 @@
+// Shared shapes for the HoopStats web UI. Mirrors the JSON returned by the FastAPI routes
+// (see src/hoopstats/*.py); only the fields the UI reads are typed here.
+
+declare const module: { exports?: unknown } | undefined;
+
+declare namespace HS {
+  type CourtStandard = 'FIBA' | 'NBA';
+  type View = 'games' | 'review' | 'stats' | 'setup';
+  type Side = 'home' | 'away';
+
+  interface Player {
+    id: number;
+    team_id: number;
+    name: string;
+    number: string;
+  }
+
+  interface PlayerInfo extends Player {
+    team: Team;
+  }
+
+  interface Team {
+    id: number;
+    name: string;
+    players: Player[];
+  }
+
+  interface Period {
+    label: string;
+    start_s: number;
+    end_s: number;
+  }
+
+  interface CalibrationPoint {
+    u: number;
+    v: number;
+    x: number;
+    y: number;
+  }
+
+  interface Calibration {
+    source: string;
+    points: CalibrationPoint[];
+    homography: number[][];
+    preset_id: number | null;
+    quality?: number;
+  }
+
+  interface Capabilities {
+    calibration?: { available?: boolean; source?: string; quality?: number };
+    camera_moved?: boolean;
+    hoop_visible?: boolean;
+    tracking?: {
+      player_tracks: number;
+      ball_detected: boolean;
+      far_players_small?: boolean;
+      fps?: number | null;
+      batch_size?: number | null;
+      device?: string | null;
+    };
+    jersey_ocr?: boolean;
+    detectors?: Record<string, boolean>;
+    manual_only?: string[];
+  }
+
+  interface Game {
+    id: number;
+    title: string;
+    home_team_id: number;
+    away_team_id: number;
+    court_standard: CourtStandard;
+    video_path: string | null;
+    duration_s: number | null;
+    fps: number | null;
+    status: string;
+    capabilities: Capabilities;
+    periods: Period[];
+    calibration: Calibration | null;
+    camera_preset_id: number | null;
+    tracking_fps: number | null;
+    tracking_batch_size: number | null;
+    tracking_device: string | null;
+    created_at: string;
+  }
+
+  interface EventPayload {
+    made?: boolean;
+    points?: number;
+    x?: number | null;
+    y?: number | null;
+  }
+
+  interface Event {
+    id: number;
+    game_id: number;
+    type: string;
+    status: string;
+    source: string;
+    confidence: number | null;
+    detector: string | null;
+    detector_version: string | null;
+    track_id: number | null;
+    player_id: number | null;
+    team_id: number | null;
+    start_s: number;
+    end_s: number | null;
+    payload: EventPayload;
+    related_event_id: number | null;
+    period: string | null;
+    decided_at: string | null;
+    reopened_at: string | null;
+  }
+
+  interface Shot {
+    x: number;
+    y: number;
+    made: boolean;
+    team_id?: number | null;
+    event_id?: number;
+    player_id?: number | null;
+    points?: number;
+    start_s?: number;
+  }
+
+  interface StatLine {
+    pts: number;
+    fgm: number;
+    fga: number;
+    tpm: number;
+    tpa: number;
+    ftm: number;
+    fta: number;
+    reb: number;
+    ast: number;
+    stl: number;
+    blk: number;
+    tov: number;
+    pf: number;
+  }
+
+  interface PlayerStats extends StatLine {
+    player_id: number;
+    name: string;
+    number: string;
+    team_id: number;
+    minutes: number;
+  }
+
+  interface TeamStats extends StatLine {
+    team_id: number;
+    name: string;
+  }
+
+  interface Stats {
+    players: PlayerStats[];
+    teams: Record<Side, TeamStats>;
+    shots: Shot[];
+    pending_count: number;
+  }
+
+  interface Analysis {
+    game_id: number;
+    kind: string | null;
+    stage: string | null;
+    status: string;
+    progress: number;
+    error: string | null;
+    updated_at: string | null;
+  }
+
+  interface Segment {
+    id: number;
+    track_id: number;
+    start_s: number;
+    end_s: number;
+    player_id: number | null;
+  }
+
+  interface Track {
+    id: number;
+    game_id: number;
+    kind: string;
+    team_id: number | null;
+    segments: Segment[];
+  }
+
+  interface Preset {
+    id: number;
+    name: string;
+    court_standard: CourtStandard;
+    points: CalibrationPoint[];
+    homography: number[][];
+  }
+
+  interface JerseyRead {
+    id: number;
+    track_id: number;
+    number: string;
+    confidence: number;
+    at_s: number;
+  }
+
+  interface Summary {
+    pending: number;
+    status: string;
+    stage?: string | null;
+    progress?: number;
+  }
+
+  interface ManualCallDef {
+    type: string;
+    payload: Record<string, unknown>;
+  }
+
+  interface CourtDims {
+    L: number;
+    W: number;
+    paintL: number;
+    paintW: number;
+    ftR: number;
+    arcR: number;
+    corner: number;
+    hoopOff: number;
+  }
+
+  interface CourtFocus {
+    x: number;
+    y: number;
+    made?: boolean;
+    team?: string;
+  }
+
+  interface CourtSVGOptions {
+    standard?: string;
+    homeTeamId?: number | null;
+    label?: string;
+    shots?: Shot[];
+    focus?: CourtFocus | null;
+  }
+
+  interface Lib {
+    esc(s: unknown): string;
+    pad2(n: number): string;
+    fmtTime(sec: unknown): string;
+    fmtTimeExact(sec: unknown): string;
+    parseClock(value: unknown): number;
+    fmtMin(mins: unknown): string;
+    pct(made: number, att: number): number;
+    gameClock(startS: unknown, period: string | null | undefined, periods: Period[] | null | undefined): string;
+    eventLabel(ev: { type?: string; payload?: EventPayload } | null | undefined): string;
+    courtDims(standard?: string): CourtDims;
+    courtSVG(opts?: CourtSVGOptions): string;
+    manualCallDef(sel: string): ManualCallDef | null;
+    MANUAL_DEFS: Record<string, [string, Record<string, unknown>]>;
+  }
+}
+
+interface Window {
+  HS_LIB: HS.Lib;
+}

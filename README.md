@@ -66,6 +66,21 @@ Environment knobs (read at startup):
 The worker log prints the chosen device (`YOLO detector yolo11n.pt on cuda:0`),
 and the Setup screen's progress bar now advances through the tracking stage
 (30% → 75%) as frames are processed rather than sitting at 30% until it ends.
+
+Per-game overrides live on the game (`Setup → Video & game → Tracking`, or
+`PATCH /api/games/{id}` with `tracking_fps`, `tracking_batch_size` and
+`tracking_device`). `tracking_fps` must be in `(0, 120]`, batch size a positive
+integer, and device one of `auto`, `cpu`, `cuda`, `cuda:<n>` or `mps`. A
+non-null override replaces the Settings/env default for that game's next
+analysis (including `HOOPSTATS_DEVICE` when a device is set). To clear an
+override back to the default, send an empty string (or `auto` for fps/batch);
+explicit `null` is rejected like other game fields. For the device, `auto`
+(Setup's "Auto (detect)") is a real override that ignores `HOOPSTATS_DEVICE`,
+while "Auto (settings)" / `""` clears it. The effective fps, batch
+size and resolved device are logged at INFO and recorded in the game's
+capabilities as `tracking.fps`, `tracking.batch_size` and `tracking.device`
+(shown in Setup as "Last run: 10 fps · batch 8 · cuda:0"). A redetect keeps
+the previous run's tracking values.
 On NixOS with a CUDA torch wheel, run inside `nix-shell` (or export
 `LD_LIBRARY_PATH=/run/opengl-driver/lib:$LD_LIBRARY_PATH`) so `libcuda.so.1`
 is found; otherwise the same torch silently falls back to CPU.
@@ -79,7 +94,10 @@ Game exports: `GET /api/games/{id}/export.csv` downloads the player box score pl
 ## Web UI
 
 The web UI is served by the same FastAPI process from `src/hoopstats/web/`
-(plain HTML/CSS/JS, no build step; Inter is embedded so it works offline). It
+(plain HTML/CSS/TypeScript; the browser loads the committed compiled `lib.js`
+and `app.js`, so there is no build step at runtime; Inter is embedded so it works
+offline). Edit the TypeScript sources in `src/hoopstats/web/ts/` and run
+`npm ci --ignore-scripts && npm run build` to regenerate the served files. It
 starts empty: add two teams and their rosters on **Games**, create a game,
 then upload the video, set periods, pick or save calibration and run the
 analysis on **Setup**.
@@ -89,7 +107,14 @@ analysis on **Setup**.
   (`GET /api/config`), queue cards, and the evidence panel on the right: facts,
   the shot chart with the call's release outlined, identity assignment through
   the track segment, and manual tags (FT made/miss, rebound, steal, block,
-  turnover, foul). Keys: `C` confirm, `R` reject, `N`/`P` step through the queue,
+  turnover, foul). A filter bar above the queue narrows pending calls by period,
+  type group (Shots, Free throws, Rebounds+Assists, Other) and team, with a
+  **Jump to call** select for the filtered list; the call counter, keyboard
+  stepping and post-decision selection all stay within the filtered calls and
+  the sidebar badge still shows the total pending count. The meta row shows the
+  game clock (period label plus elapsed time in the period, e.g. `Q1 07:42`)
+  next to the video timestamp when the call falls in a configured period.
+  Keys: `C` confirm, `R` reject, `N`/`P` step through the queue,
   `Z` undo the last decision. Confirming or scratching shows a toast with
   **Undo**, and a **Recently decided** list keeps the last calls reversible and
   editable: undoing returns an automatic candidate to `pending` (it leaves the
@@ -116,10 +141,12 @@ analysis on **Setup**.
   source/quality, saved presets with Apply plus inline Rename and Delete,
   saving the current calibration as a preset, and **manual four-point
   calibration**: capture a frame from the video, click the four court corners
-  in order and save) and identity (per-segment player assignment with jersey
-  reads as context). Deleting a preset leaves games that already applied it
-  calibrated (their stored court points are kept; only the preset link is
-  cleared).
+  in order and save) and identity (per-track team select calling
+  `PUT /api/tracks/{id}`, per-segment player assignment and a **Split** control
+  that splits a segment at a chosen `m:ss`/seconds time via
+  `POST /api/segments/{id}/split`, with jersey reads as context). Deleting a
+  preset leaves games that already applied it calibrated (their stored court
+  points are kept; only the preset link is cleared).
 - **Games** lists games with their analysis state and pending count, creates
   games, manages teams and rosters (rename a team, add/edit/delete players,
   delete teams), and deletes games (with a confirm prompt).
@@ -195,21 +222,31 @@ CPU) — trim footage or lower the tracking FPS while testing.
 uv sync
 uv run pre-commit install        # format/lint/sanity checks on every commit
 uv run pre-commit run --all-files
+uv run mypy src/hoopstats        # Python type check (config in pyproject.toml)
 uv run pytest -q
-uv run mypy src/hoopstats          # Python type check (config in pyproject.toml)
+npm ci --ignore-scripts && npm run build  # compile src/hoopstats/web/ts/*.ts -> served lib.js/app.js
 node --test tests/js/*.test.mjs  # frontend unit tests for src/hoopstats/web/lib.js
-bash tests/e2e/run.sh            # browser e2e suite (needs CHROME_BIN and ffmpeg)
+bash tests/e2e/run.sh            # browser e2e suite (needs Node, CHROME_BIN and ffmpeg; no npm/build)
 ```
 
 The browser e2e suite (`tests/e2e/`) seeds a temporary data directory with a
 generated video, starts uvicorn, drives headless Chromium over CDP, and covers
 the review flow, undo/edit, manual calls, calibration, deletes and mobile
-layout.
+layout. It runs `tests/e2e/ui.mjs` with Node, so Node must be on `PATH`, but it
+needs no npm install or build step: the served UI files are committed.
+
+The web UI is written in TypeScript (`src/hoopstats/web/ts/`) with no framework
+or bundler; `npm run build` (`tsc`) emits `src/hoopstats/web/lib.js` and
+`src/hoopstats/web/app.js`, which are committed so FastAPI serving needs no
+Node and e2e needs no build step. Commit the rebuilt outputs with any TypeScript
+change. Source maps are build artifacts used only for coverage mapping and are
+gitignored.
 
 ### CI, SonarQube and branch protection
 
 `.github/workflows/ci.yml` runs four jobs: `check` (pre-commit + mypy + pytest),
-`frontend` (JS syntax checks + Node unit tests), `e2e` (Chrome for Testing via
+`frontend` (TypeScript build + verifies the committed `lib.js`/`app.js` are up
+to date + JS syntax checks + Node unit tests), `e2e` (Chrome for Testing via
 `browser-actions/setup-chrome`, cached in the runner tool cache by version, +
 the browser suite) and `sonar`. Static `ffmpeg`/`ffprobe` come from the local
 `.github/actions/setup-ffmpeg` composite action (BtbN build, cached with
@@ -235,7 +272,8 @@ whose download was flaky on the 26.04 runners.
   SHA-pinned): the job exchanges the GitHub
   OIDC token (`id-token: write`) for a short-lived project-scoped Sonar token,
   so no `SONAR_TOKEN` secret is stored. It runs Python coverage
-  (`coverage.xml`), JS coverage (`lcov.info` from the Node test reporter),
+  (`coverage.xml`), JS coverage (`lcov.info` from the Node test reporter,
+  source-mapped to the TypeScript sources),
   waits for the quality gate and fails if it does not pass. On SonarQube Cloud
   the repository must be bound to a project through the GitHub integration
   and an organization admin must enable **Secretless analysis for GitHub
@@ -272,7 +310,7 @@ src/hoopstats/
 │   ├── runner.py                   # analysis and redetect orchestration, capabilities
 │   └── detectors/                  # shot, assist and rebound rules over tracking data
 ├── api/                            # FastAPI app, shared deps, one router per domain
-└── web/                            # Daylight Desk UI: index.html, app.css, app.js, fonts.css
+└── web/                            # Daylight Desk UI: index.html, app.css, fonts.css, compiled lib.js/app.js, ts/ sources
 tests/                              # pytest integration tests against SQLite + TestClient
 ```
 

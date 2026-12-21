@@ -26,7 +26,12 @@ ws.onmessage = (m) => {
   if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') errors.push('CONSOLE: ' + msg.params.args.map((a) => a.value || a.description).join(' '));
   if (msg.method === 'Log.entryAdded' && msg.params.entry.level === 'error') {
     const e = msg.params.entry;
-    if (!(e.url && e.url.endsWith('/api/teams/1'))) errors.push('LOG: ' + e.text + ' ' + (e.url || ''));
+    let path = '';
+    try { path = new URL(e.url || '').pathname; } catch { path = ''; }
+    const text = String(e.text || '');
+    // Only the expected client errors exercised on purpose: 409 deleting a team in use, 422 splitting outside a segment.
+    const expected = (path === '/api/teams/1' && /status of 409/.test(text)) || (path === '/api/segments/2/split' && /status of 422/.test(text));
+    if (!expected) errors.push('LOG: ' + text + ' ' + (e.url || ''));
   }
 };
 function send(method, params = {}) { return new Promise((res) => { const id = ++seq; pending.set(id, res); ws.send(JSON.stringify({ id, method, params })); }); }
@@ -45,6 +50,18 @@ async function shot(name) { const r = await send('Page.captureScreenshot', { for
 let fails = 0;
 function check(cond, label, extra) { if (!cond) { fails++; console.log('  FAIL', label, extra !== undefined ? JSON.stringify(extra) : ''); } else console.log('  ok  ', label); }
 const apiGet = async (p) => (await fetch(BASE + '/api' + p)).json();
+async function change(sel, value) {
+  await ev(`const el = document.querySelector(${JSON.stringify(sel)}); el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event('change', { bubbles: true })); return true;`);
+  await sleep(800);
+}
+async function focusedChange(sel, value) {
+  await ev(`const el = document.querySelector(${JSON.stringify(sel)}); el.focus(); el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event('change', { bubbles: true })); return true;`);
+  await sleep(800);
+}
+async function key(k) {
+  await ev(`const el = document.activeElement && document.activeElement !== document.body ? document.activeElement : document; el.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, bubbles: true })); return true;`);
+  await sleep(800);
+}
 
 // ---------- Review ----------
 console.log('=== Review ===');
@@ -78,6 +95,65 @@ check(s.videos === 1 && s.videoSrc === '/api/games/1/video', 'video stage stream
 check(s.chart === 1 && s.shots >= 4 && s.focus === 1 && s.sideCols === 2, 'evidence right column with shot chart, focus ring, two-column desk', { chart: s.chart, shots: s.shots, focus: s.focus, cols: s.sideCols });
 check(s.facts.some(f => /Flagged at 07:42/.test(f)) && s.facts.some(f => /m from the hoop/.test(f)) && s.facts.some(f => /trajectory-shot v1$/.test(f)), 'facts: time, distance, detector', s.facts);
 await shot('review');
+
+// filters, jump-to-call select and game clock
+s = await ev(`return {
+  meta: document.querySelector('.dd-meta').textContent,
+  gclock: document.querySelector('.dd-gclock') && document.querySelector('.dd-gclock').textContent,
+  periodOpts: [...document.querySelectorAll('[data-change="filter-period"] option')].map(o => o.value),
+  groupOpts: [...document.querySelectorAll('[data-change="filter-group"] option')].map(o => o.textContent),
+  teamOpts: [...document.querySelectorAll('[data-change="filter-team"] option')].map(o => o.textContent),
+  jump: [...document.querySelectorAll('[data-change="jump-call"] option')].map(o => o.textContent)
+};`);
+check(/07:42/.test(s.meta) && s.gclock === 'Q1 07:42' && /Call 1 of 6/.test(s.meta), 'Review meta shows video time and game clock Q1 07:42', s);
+check(s.periodOpts.includes('Q1') && s.periodOpts.includes('Q2') && s.groupOpts.join('|') === 'All|Shots|Free throws|Rebounds+Assists|Other' && s.teamOpts.join('|') === 'All|Harbor City|Northside', 'Filter bar offers periods, type groups and both teams', s);
+check(s.jump.length === 6 && s.jump[0] === '07:42 · 3PT made · Harbor City', 'Jump select lists all 6 pending calls with time, label and who', s.jump);
+await focusedChange('[data-change="filter-group"]', 'shots');
+s = await ev(`return { q: document.querySelectorAll('.dd-qcard').length, meta: document.querySelector('.dd-meta').textContent, side: document.querySelector('.dd-sidehead > span').textContent, badge: document.querySelector('.dd-snavbadge') && document.querySelector('.dd-snavbadge').textContent, jump: document.querySelectorAll('[data-change="jump-call"] option').length, focus: document.activeElement && document.activeElement.dataset.change, focusKey: document.activeElement && document.activeElement.dataset.focusKey, value: document.activeElement && document.activeElement.value };`);
+check(s.q === 3 && /Call 1 of 3/.test(s.meta) && /Call 1 of 3/.test(s.side) && s.badge === '6' && s.jump === 3 && s.focus === 'filter-group' && s.focusKey === 'filter-group' && s.value === 'shots', 'Type filter Shots shows 3 calls, filtered counter, badge stays 6, focus preserved', s);
+await key('n');
+s = await ev(`return { h1: document.querySelector('h1').textContent, meta: document.querySelector('.dd-meta').textContent, on: document.querySelector('.dd-qcard.on') && document.querySelector('.dd-qcard.on').dataset.id, focus: document.activeElement && document.activeElement.dataset.change };`);
+check(/3PT missed/.test(s.h1) && /Call 2 of 3/.test(s.meta) && s.on === '14' && s.focus === 'filter-group', 'N steps to the next filtered call while the filter select keeps focus', s);
+await key('p');
+s = await ev(`return { h1: document.querySelector('h1').textContent, meta: document.querySelector('.dd-meta').textContent, on: document.querySelector('.dd-qcard.on') && document.querySelector('.dd-qcard.on').dataset.id };`);
+check(/3PT made/.test(s.h1) && /Call 1 of 3/.test(s.meta) && s.on === '13', 'P steps back within the filtered list', s);
+await change('[data-change="filter-period"]', 'Q2');
+s = await ev(`return { q: document.querySelectorAll('.dd-qcard').length, h1: document.querySelector('h1').textContent, meta: document.querySelector('.dd-meta').textContent, gclock: document.querySelector('.dd-gclock') && document.querySelector('.dd-gclock').textContent, badge: document.querySelector('.dd-snavbadge') && document.querySelector('.dd-snavbadge').textContent };`);
+check(s.q === 1 && /3PT missed/.test(s.h1) && /Call 1 of 1/.test(s.meta) && s.gclock === 'Q2 00:00' && s.badge === '6', 'Period filter Q2 + Shots leaves the Q2 3PT missed call, clock Q2 00:00', s);
+await change('[data-change="filter-group"]', 'all');
+await change('[data-change="filter-period"]', '');
+await change('[data-change="filter-team"]', '2');
+s = await ev(`return { q: document.querySelectorAll('.dd-qcard').length, h1: document.querySelector('h1').textContent, meta: document.querySelector('.dd-meta').textContent, jump: [...document.querySelectorAll('[data-change="jump-call"] option')].map(o => o.textContent) };`);
+check(s.q === 2 && /2PT missed/.test(s.h1) && /Call 1 of 2/.test(s.meta) && s.jump.length === 2, 'Team filter Northside shows its 2 calls and picks the first visible', s);
+await focusedChange('[data-change="jump-call"]', '17');
+s = await ev(`return { h1: document.querySelector('h1').textContent, meta: document.querySelector('.dd-meta').textContent, on: document.querySelector('.dd-qcard.on') && document.querySelector('.dd-qcard.on').dataset.id, gclock: document.querySelector('.dd-gclock') && document.querySelector('.dd-gclock').textContent, focus: document.activeElement && document.activeElement.dataset.change, focusKey: document.activeElement && document.activeElement.dataset.focusKey };`);
+check(/Rebound/.test(s.h1) && /Call 2 of 2/.test(s.meta) && s.on === '17' && s.gclock === 'Q2 00:40' && s.focus === 'jump-call' && s.focusKey === 'jump-call', 'Jump to call selects 17 (Q2 00:40) within the filtered list and keeps focus', s);
+await change('[data-change="filter-group"]', 'free_throws');
+s = await ev(`return { empty: document.querySelector('.dd-empty h1') && document.querySelector('.dd-empty h1').textContent, clear: !!document.querySelector('[data-act="clear-filters"]'), badge: document.querySelector('.dd-snavbadge') && document.querySelector('.dd-snavbadge').textContent, q: document.querySelectorAll('.dd-qcard').length };`);
+check(/No calls match these filters/.test(s.empty || '') && s.clear && s.badge === '6' && s.q === 0, 'Empty filtered result shows friendly message + Clear filters, badge still 6', s);
+await ev(`document.querySelector('[data-act="clear-filters"]').click(); return true;`);
+await sleep(800);
+s = await ev(`return { q: document.querySelectorAll('.dd-qcard').length, period: document.querySelector('[data-change="filter-period"]').value, group: document.querySelector('[data-change="filter-group"]').value, team: document.querySelector('[data-change="filter-team"]').value, badge: document.querySelector('.dd-snavbadge') && document.querySelector('.dd-snavbadge').textContent };`);
+check(s.q === 6 && s.period === '' && s.group === 'all' && s.team === '' && s.badge === '6', 'Clear filters restores all 6 pending calls', s);
+await change('[data-change="filter-group"]', 'shots');
+await ev(`document.querySelector('.dd-snavlink[href="#/g/1/stats"]').click(); return true;`);
+await sleep(800);
+await ev(`document.querySelector('.dd-snavlink[href="#/g/1/review"]').click(); return true;`);
+await sleep(1000);
+s = await ev(`return { q: document.querySelectorAll('.dd-qcard').length, period: document.querySelector('[data-change="filter-period"]').value, group: document.querySelector('[data-change="filter-group"]').value, team: document.querySelector('[data-change="filter-team"]').value };`);
+check(s.q === 6 && s.period === '' && s.group === 'all' && s.team === '', 'Leaving and returning to Review resets filters', s);
+const filterGameId = await ev(`const teams = await (await fetch('/api/teams')).json(); const g = await (await fetch('/api/games', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'Filter Switch Temp', home_team_id: teams[0].id, away_team_id: teams[1].id }) })).json(); return g.id;`);
+await change('[data-change="filter-team"]', '2');
+await ev(`location.hash = '#/g/${filterGameId}/review'; return true;`);
+await sleep(1200);
+const tmpReview = await ev(`return { h1: document.querySelector('h1') && document.querySelector('h1').textContent };`);
+await ev(`location.hash = '#/g/1/review'; return true;`);
+await sleep(1200);
+s = await ev(`return { q: document.querySelectorAll('.dd-qcard').length, period: document.querySelector('[data-change="filter-period"]') && document.querySelector('[data-change="filter-period"]').value, group: document.querySelector('[data-change="filter-group"]') && document.querySelector('[data-change="filter-group"]').value, team: document.querySelector('[data-change="filter-team"]') && document.querySelector('[data-change="filter-team"]').value };`);
+check(/All caught up/.test(tmpReview.h1 || '') && s.q === 6 && s.period === '' && s.group === 'all' && s.team === '', 'Switching games resets filters', { tmp: tmpReview.h1, ...s });
+await ev(`await fetch('/api/games/${filterGameId}', { method: 'DELETE' }); return true;`);
+await ev(`document.querySelector('.dd-qcard[data-id="13"]').click(); return true;`);
+await sleep(700);
 
 // video actually has metadata / can seek
 const vinfo = await ev(`const v = document.querySelector('video.dd-video'); await new Promise(r => { if (v.readyState >= 1) r(); else v.addEventListener('loadedmetadata', r, { once: true }); setTimeout(r, 2500); }); return { readyState: v.readyState, duration: v.duration, currentTime: v.currentTime, error: v.error ? v.error.code : null };`);
@@ -218,11 +294,78 @@ s = await ev(`return {
   tracks: document.querySelectorAll('.dd-segrow').length,
   videoName: document.querySelector('[data-form="upload-video"]') && document.querySelector('[data-form="upload-video"]').textContent,
   presetBtn: !!document.querySelector('[data-form="save-preset"]'),
+  trackFps: document.querySelector('form[data-form="tracking"] [name="tracking_fps"]').value,
+  trackBatch: document.querySelector('form[data-form="tracking"] [name="tracking_batch_size"]').value,
+  trackDev: document.querySelector('form[data-form="tracking"] [name="tracking_device"]').value,
+  lastRun: document.querySelector('.dd-lastrun') && document.querySelector('.dd-lastrun').textContent,
   applyDisabled: (() => { const b = [...document.querySelectorAll('.dd-card button')].find(x => /Apply preset/.test(x.textContent)); return b ? b.disabled : null; })()
 };`);
 check(/Setup/.test(s.h1) && s.pill === 'Complete' || s.pill === 'Not started', 'Setup renders analysis card', s);
 check(s.caps >= 5 && s.periods === 4 && s.segs === 3 && s.tracks === 3 && s.calPill.includes('Manual corners') && s.presetBtn && s.applyDisabled === true, 'Setup: caps, 4 periods, 3 track segments, calibration, preset save, Apply disabled with no presets', s);
+check(s.trackFps === '10' && s.trackBatch === '8' && s.trackDev === 'cuda:0' && s.lastRun === 'Last run: 10 fps · batch 8 · cuda:0', 'Setup shows tracking controls prefilled and last run config', s);
 await shot('setup');
+
+// identity tools: per-track team select and segment split
+await ev(`window.__confirms = []; window.confirm = (m) => { window.__confirms.push(m); return true; }; return true;`);
+s = await ev(`return {
+  heads: document.querySelectorAll('.dd-trackhead').length,
+  teamOpts: [...document.querySelectorAll('[data-change="track-team"]')].map(sel => [...sel.options].map(o => o.textContent)),
+  teamVals: [...document.querySelectorAll('[data-change="track-team"]')].map(sel => sel.value),
+  splits: [...document.querySelectorAll('form[data-form="split-segment"] input[name="at_s"]')].map(i => i.value)
+};`);
+check(s.heads === 3 && s.teamOpts[0].join('|') === 'Team unknown|Harbor City|Northside' && s.teamVals.join('|') === '1|1|2' && s.splits.join('|') === '09:00|08:50|09:30', 'Identity: per-track team select and split inputs prefilled with segment midpoints', s);
+await ev(`
+  window.__trackPuts = 0;
+  window.__origFetch = window.fetch;
+  window.fetch = function (url, opts) {
+    if (String(url).endsWith('/api/tracks/2') && opts && opts.method === 'PUT') {
+      window.__trackPuts++;
+      const orig = window.__origFetch;
+      return new Promise((resolve) => setTimeout(() => resolve(orig.call(window, url, opts)), 400));
+    }
+    return window.__origFetch.call(window, url, opts);
+  };
+  return true;
+`);
+const tchg = await ev(`const sel = document.querySelector('[data-change="track-team"][data-track="2"]'); sel.value = '2'; sel.dispatchEvent(new Event('change', { bubbles: true })); const dis = sel.disabled; sel.value = '1'; sel.dispatchEvent(new Event('change', { bubbles: true })); return { dis };`);
+await sleep(1300);
+let trk = (await apiGet('/games/1/tracks')).find(t => t.id === 2);
+const trackPuts = await ev(`const n = window.__trackPuts; window.fetch = window.__origFetch; return n;`);
+check(tchg.dis && trackPuts === 1 && trk.team_id === 2, 'Track team select disables while pending and ignores concurrent changes (one PUT)', { tchg, trackPuts, team: trk.team_id });
+await change('[data-change="track-team"][data-track="2"]', '1');
+trk = (await apiGet('/games/1/tracks')).find(t => t.id === 2);
+check(trk.team_id === 1, 'Track team can be set back to the home team', trk);
+const segCount = async (trackId) => ((await apiGet('/games/1/tracks')).find(t => t.id === trackId) || { segments: [] }).segments.length;
+const segsBefore = await segCount(2);
+await ev(`document.getElementById('toast-root').innerHTML = ''; window.__confirms = []; const f = document.querySelector('form[data-form="split-segment"][data-id="2"]'); f.querySelector('input[name="at_s"]').value = '01:00'; f.querySelector('button[type="submit"]').click(); return true;`);
+await sleep(700);
+s = await ev(`return { toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | '), forms: document.querySelectorAll('form[data-form="split-segment"][data-id="2"]').length, confirms: window.__confirms.slice() };`);
+check((await segCount(2)) === segsBefore && /strictly inside/.test(s.toast) && s.forms === 1 && s.confirms.length === 1 && /Split this segment at 01:00/.test(s.confirms[0]), 'Splitting outside the segment asks for confirmation and is rejected with a toast', { before: segsBefore, toast: s.toast, confirms: s.confirms });
+await ev(`
+  document.getElementById('toast-root').innerHTML = '';
+  window.__confirms = [];
+  window.__splitPosts = 0;
+  window.__origFetch = window.fetch;
+  window.fetch = function (url, opts) {
+    if (String(url).endsWith('/api/segments/2/split') && opts && opts.method === 'POST') {
+      window.__splitPosts++;
+      return new Promise((resolve) => setTimeout(() => resolve(window.__origFetch.call(window, url, opts)), 450));
+    }
+    return window.__origFetch.call(window, url, opts);
+  };
+  const f = document.querySelector('form[data-form="split-segment"][data-id="2"]');
+  f.querySelector('input[name="at_s"]').value = '08:50';
+  const b = f.querySelector('button[type="submit"]');
+  b.click();
+  window.__splitDisabled = b.disabled && f.querySelector('input[name="at_s"]').disabled;
+  b.click();
+  f.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  return true;
+`);
+await sleep(1300);
+const trk2 = (await apiGet('/games/1/tracks')).find(t => t.id === 2);
+s = await ev(`const n = window.__splitPosts; window.fetch = window.__origFetch; return { rows: document.querySelectorAll('.dd-segrow').length, splitForms: document.querySelectorAll('form[data-form="split-segment"]').length, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | '), disabled: window.__splitDisabled, posts: n, confirms: window.__confirms.slice() };`);
+check(trk2.segments.length === 2 && trk2.segments[0].end_s === 530 && trk2.segments[1].start_s === 530 && s.rows === 4 && s.splitForms === 4 && s.disabled && s.posts === 1 && s.confirms.length === 1 && /Split this segment at 08:50/.test(s.confirms[0]) && /Segment split at 08:50/.test(s.toast) && !/strictly inside/.test(s.toast), 'Split disables while pending, ignores double submits, confirms first, and shows only the success toast', { segs: trk2.segments, rows: s.rows, toast: s.toast, disabled: s.disabled, posts: s.posts, confirms: s.confirms });
 
 // add a period row via DOM button then save
 await ev(`document.querySelector('[data-act="period-add"]').click(); return true;`);
@@ -233,6 +376,22 @@ await ev(`const rows = [...document.querySelectorAll('.dd-prow')]; const last = 
 await sleep(800);
 const game1 = await apiGet('/games/1');
 check(game1.periods.length === 4, 'Periods save round-trips', game1.periods.length);
+
+// save per-game tracking overrides then clear them back to the server defaults
+await ev(`const f = document.querySelector('form[data-form="tracking"]'); f.querySelector('[name="tracking_fps"]').value = '0.05'; f.querySelector('[name="tracking_batch_size"]').value = '12'; f.querySelector('[name="tracking_device"]').value = 'cpu'; f.querySelector('button[type="submit"]').click(); return true;`);
+await sleep(800);
+let gameTrack = await apiGet('/games/1');
+check(typeof gameTrack.tracking_fps === 'number' && Math.abs(gameTrack.tracking_fps - 0.05) < 1e-9 && gameTrack.tracking_batch_size === 12 && gameTrack.tracking_device === 'cpu', 'Tracking overrides save via PATCH (including fps < 0.1)', { fps: gameTrack.tracking_fps, batch: gameTrack.tracking_batch_size, device: gameTrack.tracking_device });
+s = await ev(`return { fps: document.querySelector('form[data-form="tracking"] [name="tracking_fps"]').value, lastRun: document.querySelector('.dd-lastrun') && document.querySelector('.dd-lastrun').textContent, devLabels: [...document.querySelectorAll('form[data-form="tracking"] [name="tracking_device"] option')].map(o => o.textContent) };`);
+check(s.fps === '0.05' && s.lastRun === 'Last run: 10 fps · batch 8 · cuda:0' && new Set(s.devLabels).size === s.devLabels.length && s.devLabels.length === 5, 'Setup reflects saved tracking overrides, keeps last run values, and has distinct device labels', s);
+await ev(`const f = document.querySelector('form[data-form="tracking"]'); f.querySelector('[name="tracking_fps"]').value = ''; f.querySelector('[name="tracking_batch_size"]').value = ''; f.querySelector('[name="tracking_device"]').value = ''; f.querySelector('button[type="submit"]').click(); return true;`);
+await sleep(800);
+gameTrack = await apiGet('/games/1');
+check(gameTrack.tracking_fps === null && gameTrack.tracking_batch_size === null && gameTrack.tracking_device === null, 'Clearing tracking fields resets overrides to null', { fps: gameTrack.tracking_fps, batch: gameTrack.tracking_batch_size, device: gameTrack.tracking_device });
+await ev(`const f = document.querySelector('form[data-form="tracking"]'); f.querySelector('[name="tracking_fps"]').value = '10'; f.querySelector('[name="tracking_batch_size"]').value = '8'; f.querySelector('[name="tracking_device"]').value = 'cuda:0'; f.querySelector('button[type="submit"]').click(); return true;`);
+await sleep(800);
+gameTrack = await apiGet('/games/1');
+check(gameTrack.tracking_fps === 10 && gameTrack.tracking_batch_size === 8 && gameTrack.tracking_device === 'cuda:0', 'Tracking overrides restore via PATCH', { fps: gameTrack.tracking_fps, batch: gameTrack.tracking_batch_size, device: gameTrack.tracking_device });
 
 // save preset
 await ev(`const f = document.querySelector('form[data-form="save-preset"]'); f.querySelector('input[name="name"]').value = 'Tripod A'; f.querySelector('button[type="submit"]').click(); return true;`);
@@ -482,6 +641,22 @@ check(s.rows === 6 && s.toggle === 'Show recent' && /All decided calls · 6/.tes
 await shot('review-all-caught-up');
 await ev(`for (const id of [13, 14, 16, 17]) { await fetch('/api/events/' + id, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'pending' }) }); } return true;`);
 await go(BASE + '/#/g/1/review');
+
+// post-decision selection under an active filter stays inside the filtered list
+await change('[data-change="filter-group"]', 'shots');
+await ev(`document.querySelector('.dd-qcard[data-id="14"]').click(); return true;`);
+await sleep(700);
+s = await ev(`return { h1: document.querySelector('h1').textContent, meta: document.querySelector('.dd-meta').textContent, on: document.querySelector('.dd-qcard.on') && document.querySelector('.dd-qcard.on').dataset.id };`);
+check(/3PT missed/.test(s.h1) && /Call 2 of 2/.test(s.meta) && s.on === '14', 'Filtered shots list selects call 2 of 2 (event 14)', s);
+await ev(`document.getElementById('toast-root').innerHTML = ''; document.querySelector('[data-act="decide"][data-decision="confirm"]').click(); return true;`);
+await sleep(1100);
+s = await ev(`return { h1: document.querySelector('h1') && document.querySelector('h1').textContent, meta: document.querySelector('.dd-meta') && document.querySelector('.dd-meta').textContent, q: document.querySelectorAll('.dd-qcard').length, on: document.querySelector('.dd-qcard.on') && document.querySelector('.dd-qcard.on').dataset.id, badge: document.querySelector('.dd-snavbadge') && document.querySelector('.dd-snavbadge').textContent, group: document.querySelector('[data-change="filter-group"]') && document.querySelector('[data-change="filter-group"]').value, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };`);
+check(s.q === 1 && s.on === '13' && /3PT made/.test(s.h1 || '') && /Call 1 of 1/.test(s.meta || '') && s.badge === '3' && s.group === 'shots' && /Posted 3PT missed/.test(s.toast || ''), 'Post-decision selection stays within the active filter (picks 13, not unfiltered 16)', s);
+await ev(`const b = [...document.querySelectorAll('.toast .toast-act[data-act="undo-event"]')].pop(); b.click(); return true;`);
+await sleep(1100);
+const restored14 = (await apiGet('/games/1/review')).some(e => e.id === 14);
+s = await ev(`return { badge: document.querySelector('.dd-snavbadge') && document.querySelector('.dd-snavbadge').textContent, q: document.querySelectorAll('.dd-qcard').length };`);
+check(restored14 && s.badge === '4' && s.q === 2, 'Undo restores event 14 to pending under the active filter', { restored14, ...s });
 
 // ---------- deep link + a11y + mobile ----------
 console.log('=== Deep links, a11y, mobile ===');
