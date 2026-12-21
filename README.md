@@ -170,15 +170,21 @@ the browser suite) and `sonar`. Static `ffmpeg`/`ffprobe` come from the local
 `actions/cache`) instead of `apt-get`, which was slow and a third-party action
 whose download was flaky on the 26.04 runners.
 
-- **SonarQube** (`sonar-project.properties`, `SonarSource/sonarqube-scan-action`):
-  create the project on SonarQube Cloud (key `afonsosantos11_hoopstats`,
-  organization `afonsosantos11` — edit the file if yours differ) and add a
-  `SONAR_TOKEN` repository secret. For a self-hosted SonarQube Server also set
-  a `SONAR_HOST_URL` repository variable (it defaults to
-  `https://sonarcloud.io`). The job runs Python coverage (`coverage.xml`) and
-  JS coverage (`lcov.info` from the Node test reporter), waits for the quality
-  gate and fails if it does not pass. Without `SONAR_TOKEN` the job skips the
-  scan and leaves a notice, so forks and fresh clones stay green.
+- **SonarQube Cloud, secretless** (`SonarSource/sonarqube-auth-action@v1.2` +
+  `SonarSource/sonarqube-scan-action@v9.0.0`): the job exchanges the GitHub
+  OIDC token (`id-token: write`) for a short-lived project-scoped Sonar token,
+  so no `SONAR_TOKEN` secret is stored. It runs Python coverage
+  (`coverage.xml`), JS coverage (`lcov.info` from the Node test reporter),
+  waits for the quality gate and fails if it does not pass. On SonarQube Cloud
+  the repository must be bound to a project through the GitHub integration
+  and an organization admin must enable **Secretless analysis for GitHub
+  Actions**. `sonar-project.properties` keeps the project key/organization for
+  local scanner runs. The `sonar` job is skipped for pull requests from forks
+  (no OIDC token there). Self-hosted SonarQube Server is not covered by OIDC:
+  for that, create the token on the server, add a `SONAR_TOKEN` secret and a
+  `SONAR_HOST_URL` variable, and replace the auth step with
+  `SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}` / `SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL }}`
+  env on the scan step.
 - **Branch protection** on `main`: pull request required (0 approvals so the
   sole maintainer can merge their own PRs), the `check`, `frontend`, `e2e` and
   `sonar` checks must pass on an up-to-date branch, conversations must be
