@@ -201,3 +201,38 @@ def test_non_invertible_homography_returns_no_candidates():
         tracks=[shooter, ball],
     )
     assert shot.detect(ctx) == []
+
+
+def test_is_three_pointer_handles_straight_corners():
+    # FIBA left hoop (1.575, 7.5), corner line at y=0.90 / y=14.10 (6.60 m from hoop), arc at 6.75 m.
+    assert geometry.is_three_pointer(1.575, 0.85, 1.575, 7.5, "FIBA") is True
+    assert geometry.is_three_pointer(1.575, 14.15, 1.575, 7.5, "FIBA") is True
+    assert geometry.is_three_pointer(1.575, 0.90, 1.575, 7.5, "FIBA") is False
+    assert geometry.is_three_pointer(1.575, 0.95, 1.575, 7.5, "FIBA") is False
+    assert geometry.is_three_pointer(8.33, 7.5, 1.575, 7.5, "FIBA") is True
+    assert geometry.is_three_pointer(8.32, 7.5, 1.575, 7.5, "FIBA") is False
+    # NBA left hoop (1.600, 7.62), corner line at y=0.9144 / y=14.3256 (6.7056 m from hoop), arc at 7.24 m.
+    assert geometry.is_three_pointer(1.6, 0.80, 1.6, 7.62, "NBA") is True
+    assert geometry.is_three_pointer(1.6, 14.40, 1.6, 7.62, "NBA") is True
+    assert geometry.is_three_pointer(1.6, 0.95, 1.6, 7.62, "NBA") is False
+    assert geometry.is_three_pointer(8.85, 7.62, 1.6, 7.62, "NBA") is True
+
+
+def test_corner_three_pointer_detected_as_three():
+    # FIBA corner shot at x=1.575, y=0.80 is 6.70 m from hoop (< 6.75 m radius) but beyond the 0.90 m corner line.
+    shooter = _player(1.575, 0.80)
+    sx = OX + 1.575 * SCALE  # 71.5
+    sy = OY + 0.80 * SCALE  # 56.0
+    pts = [
+        (0.0, sx, sy - 30),
+        (0.2, sx, sy - 30),
+        (0.4, sx, sy - 30),
+        (0.5, sx, sy - 30),
+        (0.7, sx, 110),
+        (0.9, sx, 160),
+        (1.0, LEFT_HOOP[0], LEFT_HOOP[1]),
+        (1.1, LEFT_HOOP[0], LEFT_HOOP[1] + 20),
+    ]
+    got = shot.detect(_ctx([shooter, _ball(pts)]))
+    assert len(got) == 1
+    assert got[0].payload["points"] == 3 and got[0].payload["made"] is True

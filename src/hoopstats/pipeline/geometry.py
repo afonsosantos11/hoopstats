@@ -1,3 +1,4 @@
+import math
 from collections.abc import Iterable
 from dataclasses import dataclass
 
@@ -10,6 +11,7 @@ from hoopstats.pipeline.tracking import ArtifactTrack
 
 HOOP_DISTANCE_FROM_BASELINE = {"FIBA": 1.575, "NBA": 1.600}
 THREE_POINT_DISTANCE = {"FIBA": 6.75, "NBA": 7.24}
+THREE_POINT_CORNER_OFFSET = {"FIBA": 0.90, "NBA": 0.9144}
 RIM_RADIUS_M = 0.225
 
 
@@ -30,6 +32,14 @@ def hoop_court_points(court_standard: str) -> list[tuple[float, float]]:
     offset = HOOP_DISTANCE_FROM_BASELINE[court_standard]
     y = width / 2
     return [(offset, y), (round(length - offset, 6), y)]
+
+
+def is_three_pointer(x: float, y: float, hoop_x: float, hoop_y: float, court_standard: str) -> bool:
+    if court_standard not in COURT_STANDARDS or court_standard not in THREE_POINT_DISTANCE:
+        raise Invalid(f"unknown court standard {court_standard!r}")
+    _length, width = COURT_STANDARDS[court_standard]
+    corner_y_dist = width / 2.0 - THREE_POINT_CORNER_OFFSET[court_standard]
+    return abs(y - hoop_y) > corner_y_dist or math.hypot(x - hoop_x, y - hoop_y) > THREE_POINT_DISTANCE[court_standard]
 
 
 def project_hoops(homography: list[list[float]], court_standard: str, width: int, height: int) -> list[HoopROI]:
