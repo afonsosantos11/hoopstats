@@ -227,7 +227,6 @@ def auto_assign_identities(conn, game_id: int) -> dict:
         ).fetchall()
         unassigned = [s for s in segments if s["player_id"] is None]
         if not unassigned:
-            unresolved += 1
             continue
         reads = conn.execute(
             "SELECT number, confidence FROM jersey_reads WHERE track_id = ?", (track["id"],)
