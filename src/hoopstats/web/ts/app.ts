@@ -1644,7 +1644,7 @@
         if (state.inflight[key]) return;
         const at = parseClock(fd.get('at_s'));
         if (!isFinite(at)) { toast('Enter the split time as seconds or m:ss.', 'bad'); return; }
-        if (!window.confirm('Split this segment at ' + fmtTime(at) + '? Segments cannot be merged back in the UI.')) return;
+        if (!window.confirm('Split this segment at ' + fmtTimeExact(at) + '? Segments cannot be merged back in the UI.')) return;
         state.inflight[key] = true;
         const btn = form.querySelector<HTMLButtonElement>('button[type="submit"]');
         const input = form.querySelector<HTMLInputElement>('input[name="at_s"]');
@@ -1653,7 +1653,7 @@
         try {
           await api('/segments/' + id + '/split', { method: 'POST', body: JSON.stringify({ at_s: at }) });
           delete state.inflight[key];
-          toast('Segment split at ' + fmtTime(at), 'ok');
+          toast('Segment split at ' + fmtTimeExact(at), 'ok');
           await refreshGame();
           await render();
         } catch (err) {
