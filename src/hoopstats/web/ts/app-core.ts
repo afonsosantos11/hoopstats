@@ -1,0 +1,188 @@
+/* HoopStats web UI — data loading, painting, polling and routing. */
+'use strict';
+
+namespace HSApp {
+  // ---------- data loading ----------
+  export async function loadShell(): Promise<void> {
+    const [teams, games, config] = await Promise.all([api('/teams'), api('/games'), api('/config')]);
+    state.teams = teams || [];
+    state.games = games || [];
+    state.thresholds = (config && config.thresholds) || {};
+  }
+  export async function loadGame(id: number): Promise<void> {
+    const game = await api('/games/' + id);
+    const [stats, queue, events, analysis, tracks, reads, presets] = await Promise.all([
+      api('/games/' + id + '/stats'), api('/games/' + id + '/review'), api('/games/' + id + '/events'),
+      api('/games/' + id + '/analysis'), api('/games/' + id + '/tracks'), api('/games/' + id + '/jersey-reads'),
+      api('/presets'),
+    ]);
+    if (state.gameId !== id) {
+      state.selectedId = null; state.lastDecidedId = null;
+      state.filters = { period: '', group: 'all', team: '' };
+    }
+    state.gameId = id;
+    state.game = game; state.stats = stats; state.queue = queue || []; state.events = events || [];
+    state.analysis = analysis; state.tracks = tracks || []; state.reads = reads || []; state.presets = presets || [];
+  }
+  export async function refreshGame(): Promise<void> {
+    const id = state.gameId;
+    if (!id) return;
+    const [game, stats, queue, events, tracks, reads, analysis, presets] = await Promise.all([
+      api('/games/' + id), api('/games/' + id + '/stats'), api('/games/' + id + '/review'), api('/games/' + id + '/events'),
+      api('/games/' + id + '/tracks'), api('/games/' + id + '/jersey-reads'), api('/games/' + id + '/analysis'), api('/presets'),
+    ]);
+    state.game = game; state.stats = stats; state.queue = queue || []; state.events = events || [];
+    state.tracks = tracks || []; state.reads = reads || []; state.analysis = analysis; state.presets = presets || [];
+  }
+
+  // ---------- paint ----------
+  export function paint() {
+    const root = document.getElementById('app');
+    if (!root) return;
+    const active = document.activeElement as HTMLElement | null;
+    const focusKey = active && root.contains(active) && active.dataset ? active.dataset.focusKey || null : null;
+    const oldVideo = root.querySelector<HTMLVideoElement>('video.dd-video');
+    if (oldVideo) state.videoEl = oldVideo;
+    const gidKey = state.gameId == null ? null : String(state.gameId);
+    if (state.videoEl && state.videoKey !== gidKey) {
+      try { state.videoEl.pause(); } catch (err) { /* ignore */ }
+      state.videoEl = null; state.videoKey = null; state.videoSeekKey = null;
+    }
+    if (state.videoEl && state.view !== 'review') { try { state.videoEl.pause(); } catch (err) { /* ignore */ } }
+    let content: string;
+    if (state.view === 'games') content = gamesView();
+    else if (state.view === 'stats') content = statsView();
+    else if (state.view === 'setup') content = setupView();
+    else content = reviewView();
+    root.innerHTML = shell(state.view, content);
+    afterPaint();
+    if (focusKey) {
+      const target = Array.from(root.querySelectorAll<HTMLSelectElement>('[data-focus-key]')).find((el) => el.dataset.focusKey === focusKey);
+      if (target && !target.disabled) {
+        try { target.focus({ preventScroll: true }); } catch (err) { target.focus(); }
+      }
+    }
+  }
+
+  export function afterPaint() {
+    if (state.view === 'games') {
+      const running = state.games.some((g) => { const sm = state.summaries[g.id]; return sm && (sm.status === 'queued' || sm.status === 'running'); });
+      if (running) pollTimer = setTimeout(async () => { if (state.view !== 'games') return; await loadSummaries(); if (state.view === 'games') paint(); }, 2000);
+      return;
+    }
+    if (state.view === 'setup') { schedulePoll(); return; }
+    if (state.view !== 'review') return;
+    const g = currentGame();
+    const host = $('.dd-frame[data-video-host]');
+    if (host && g && g.video_path) {
+      const gidKey = String(g.id);
+      let v = state.videoEl;
+      if (!v || state.videoKey !== gidKey) {
+        v = document.createElement('video');
+        v.className = 'dd-video';
+        v.controls = true; v.preload = 'metadata'; v.playsInline = true;
+        v.setAttribute('aria-label', 'Game footage');
+        v.src = '/api/games/' + g.id + '/video';
+        state.videoEl = v; state.videoKey = gidKey; state.videoSeekKey = null;
+      }
+      if (v.parentNode !== host) host.insertBefore(v, host.firstChild);
+      const cur = currentPending();
+      if (cur) {
+        const key = gidKey + ':' + cur.id;
+        if (state.videoSeekKey !== key) {
+          state.videoSeekKey = key;
+          const t = Number(cur.start_s) || 0;
+          const seek = () => {
+            try { v.currentTime = Math.min(t + 0.01, Math.max(0, (isFinite(v.duration) ? v.duration : t + 1) - 0.05)); } catch (err) { /* ignore */ }
+          };
+          if (v.readyState >= 1) seek(); else v.addEventListener('loadedmetadata', seek, { once: true });
+        }
+      }
+    }
+    schedulePoll();
+  }
+
+  export function schedulePoll() {
+    clearTimeout(pollTimer!);
+    const a = state.analysis;
+    const view = state.view;
+    if ((view !== 'setup' && view !== 'review') || !a || (a.status !== 'queued' && a.status !== 'running')) return;
+    pollTimer = setTimeout(async () => {
+      const gid = state.gameId;
+      try {
+        const [analysis, game, stats, queue, events] = await Promise.all([
+          api('/games/' + gid + '/analysis'), api('/games/' + gid), api('/games/' + gid + '/stats'),
+          api('/games/' + gid + '/review'), api('/games/' + gid + '/events'),
+        ]);
+        if (state.gameId !== gid || state.view !== view) return;
+        const prevStatus = state.analysis ? state.analysis.status : null;
+        const prevPending = state.stats ? state.stats.pending_count : null;
+        state.analysis = analysis; state.game = game; state.stats = stats; state.queue = queue || []; state.events = events || [];
+        const active = analysis.status === 'queued' || analysis.status === 'running';
+        if (active) {
+          if (view === 'setup' || prevStatus !== analysis.status || prevPending !== state.stats!.pending_count) paint();
+          else updateProgressPill(analysis);
+          schedulePoll();
+          return;
+        }
+        if (analysis.status === 'done') toast('Analysis complete', 'ok');
+        else toast('Analysis failed' + (analysis.error ? ': ' + analysis.error : ''), 'bad');
+        await refreshGame();
+        await render();
+      } catch (err) { schedulePoll(); }
+    }, 1400);
+  }
+
+  export function updateProgressPill(analysis: HS.Analysis): void {
+    const text = 'Analyzing' + (analysis.stage ? ' · ' + analysis.stage : '') + ' · ' + Math.round((analysis.progress || 0) * 100) + '%';
+    document.querySelectorAll('.dd-meta .dd-pill.warn, .dd-empty-note .dd-pill.warn').forEach((el) => { el.textContent = text; });
+  }
+
+  export async function loadSummaries(): Promise<void> {
+    const out: Record<number, HS.Summary | null> = {};
+    await Promise.all((state.games || []).map(async (g) => {
+      try {
+        const [st, an] = await Promise.all([api('/games/' + g.id + '/stats'), api('/games/' + g.id + '/analysis')]);
+        out[g.id] = { pending: st.pending_count, status: an.status, stage: an.stage, progress: an.progress };
+      } catch (err) { out[g.id] = null; }
+    }));
+    state.summaries = out;
+  }
+
+  export async function render(): Promise<void> {
+    const seq = ++renderSeq;
+    clearTimeout(pollTimer!);
+    const route = parseHash() || { view: state.view || 'games', gameId: state.gameId };
+    let view: View = route.view || 'games';
+    let gid: number | null = view === 'games' ? null : route.gameId;
+    try {
+      await loadShell();
+      if (seq !== renderSeq) return;
+      if (view !== 'games') {
+        if (!gid || !state.games.some((g) => g.id === gid)) {
+          view = 'games'; gid = null;
+        } else {
+          await loadGame(gid);
+        }
+      }
+      if (view === 'games') await loadSummaries();
+      if (seq !== renderSeq) return;
+      state.view = view; state.gameId = gid;
+      if (view !== 'review') {
+        state.editId = null; state.manualOpen = false;
+        state.filters = { period: '', group: 'all', team: '' };
+      }
+      if (view !== 'games') state.rosterEditId = null;
+      if (view !== 'setup') state.cal = { open: false, dataUrl: null, width: 0, height: 0, clicks: [] };
+      if (view === 'games') { state.game = null; state.stats = null; state.queue = []; state.events = []; state.analysis = null; state.tracks = []; state.reads = []; state.selectedId = null; }
+      const want = view === 'games' ? '#/games' : '#/g/' + gid + '/' + view;
+      if (location.hash !== want) { try { history.replaceState(null, '', want); } catch (err) { /* ignore */ } }
+      paint();
+    } catch (err) {
+      if (seq !== renderSeq) return;
+      const root = document.getElementById('app');
+      if (root) root.innerHTML = shell(view, '<div class="dd-page"><div class="dd-empty"><h1>Could not load HoopStats.</h1><p>' + esc(err.message || String(err)) + '</p><div class="dd-emptybtns"><button type="button" class="dd-btn ink" data-act="reload">Try again</button></div></div></div>');
+      toast(err.message || 'Could not load', 'bad');
+    }
+  }
+}

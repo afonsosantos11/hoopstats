@@ -1,0 +1,427 @@
+/* HoopStats web UI — event actions and form submissions. */
+'use strict';
+
+namespace HSApp {
+  // ---------- actions ----------
+  export async function decide(decision?: string): Promise<void> {
+    const cur = currentPending();
+    if (!cur || state.busy) return;
+    state.busy = true;
+    const list = filteredQueue();
+    const idx = list.findIndex((q) => q.id === cur.id);
+    const who = playerInfo(cur.player_id);
+    try {
+      await api('/events/' + cur.id, { method: 'PATCH', body: JSON.stringify({ status: decision === 'confirm' ? 'confirmed' : 'rejected' }) });
+      state.lastDecidedId = cur.id;
+      toast((decision === 'confirm' ? 'Posted ' : 'Scratched ') + eventLabel(cur) + (who ? ' — ' + who.name : ''), decision === 'confirm' ? 'ok' : 'bad', { label: 'Undo', act: 'undo-event', id: cur.id });
+      state.selectedId = null;
+      await refreshGame();
+      const nextList = filteredQueue();
+      const next = nextList[Math.min(idx, nextList.length - 1)];
+      state.selectedId = next ? next.id : null;
+      await render();
+    } catch (err) {
+      toast(err.message || 'Could not update the call', 'bad');
+      if (/player or team/i.test(err.message || '')) { const sel = $('.dd-identity select'); if (sel) sel.focus(); }
+    } finally { state.busy = false; }
+  }
+
+  export async function undoEvent(id: number): Promise<void> {
+    if (!id || state.busy) return;
+    state.busy = true;
+    try {
+      const ev = await api('/events/' + id, { method: 'PATCH', body: JSON.stringify({ status: 'pending' }) });
+      if (state.lastDecidedId === ev.id) state.lastDecidedId = null;
+      state.selectedId = ev.id;
+      toast('Restored ' + eventLabel(ev) + ' to the queue');
+      await refreshGame();
+      await render();
+    } catch (err) {
+      toast(err.message || 'Could not undo the decision', 'bad');
+    } finally { state.busy = false; }
+  }
+
+  export async function assignPlayer(playerId: string): Promise<void> {
+    const cur = currentPending();
+    if (!cur || !playerId) return;
+    const seg = cur.track_id != null ? segmentFor(cur.track_id, cur.start_s) : null;
+    try {
+      if (seg) await api('/segments/' + seg.id, { method: 'PUT', body: JSON.stringify({ player_id: Number(playerId) }) });
+      else await api('/events/' + cur.id, { method: 'PATCH', body: JSON.stringify({ player_id: Number(playerId) }) });
+      const p = playerInfo(Number(playerId));
+      toast('Assigned to ' + (p ? p.name : 'player'), 'ok');
+      await refreshGame();
+      await render();
+    } catch (err) { toast(err.message || 'Could not assign the player', 'bad'); }
+  }
+
+  export async function assignSegment(segmentId: string | undefined, playerId: string): Promise<void> {
+    if (!playerId) { return; }
+    try {
+      await api('/segments/' + segmentId, { method: 'PUT', body: JSON.stringify({ player_id: Number(playerId) }) });
+      const p = playerInfo(Number(playerId));
+      toast('Track segment assigned to ' + (p ? p.name : 'player'), 'ok');
+      await refreshGame();
+      await render();
+    } catch (err) { toast(err.message || 'Could not assign the segment', 'bad'); }
+  }
+
+  export async function setTrackTeam(trackId: number, teamId: number | null): Promise<void> {
+    const key = 'track:' + trackId;
+    if (state.inflight[key]) return;
+    state.inflight[key] = true;
+    const sel = document.querySelector<HTMLSelectElement>('[data-change="track-team"][data-track="' + trackId + '"]');
+    if (sel) sel.disabled = true;
+    try {
+      await api('/tracks/' + trackId, { method: 'PUT', body: JSON.stringify({ team_id: teamId }) });
+      toast('Track team set to ' + (teamId == null ? 'unknown' : teamName(teamId)), 'ok');
+      await refreshGame();
+    } catch (err) {
+      toast(err.message || 'Could not set the track team', 'bad');
+    }
+    delete state.inflight[key];
+    await render();
+  }
+
+  export async function addManual(kind: string | undefined): Promise<void> {
+    const cur = currentPending();
+    if (!cur || state.busy) return;
+    const def = manualCallDef(kind || '');
+    if (!def) return;
+    const payload = def.payload as HS.EventPayload;
+    const playerId = cur.player_id != null ? cur.player_id : null;
+    const teamId = playerId != null ? null : eventTeamId(cur);
+    if (playerId == null && teamId == null) { toast('Assign a player or team to this call first.', 'bad'); return; }
+    state.busy = true;
+    try {
+      const body: { type: string; start_s: number; payload: HS.EventPayload; player_id?: number; team_id?: number } = { type: def.type, start_s: cur.start_s, payload };
+      if (playerId != null) body.player_id = playerId; else body.team_id = teamId!;
+      const created = await api('/games/' + state.gameId + '/events', { method: 'POST', body: JSON.stringify(body) });
+      const p = playerInfo(playerId);
+      toast('Logged ' + eventLabel({ type: def.type, payload }) + ' for ' + (p ? p.name : teamName(teamId)) + ' (manual)', 'ok', { label: 'Undo', act: 'delete-event', id: created.id });
+      await refreshGame();
+      await render();
+    } catch (err) { toast(err.message || 'Could not add the event', 'bad'); }
+    finally { state.busy = false; }
+  }
+
+  export async function startAnalysis(restart: boolean): Promise<void> {
+    if (!state.gameId) return;
+    if (restart && !window.confirm('Run the analysis again? Automatic calls, tracks and identity reads are cleared and regenerated. Manual calls, rosters and calibration are kept.')) return;
+    try {
+      state.analysis = await api('/games/' + state.gameId + (restart ? '/analysis/restart' : '/analysis'), { method: 'POST' });
+      toast(restart ? 'Restarting analysis' : 'Analysis queued', 'ok');
+      await refreshGame();
+      await render();
+    } catch (err) { toast(err.message || 'Could not start the analysis', 'bad'); }
+  }
+
+  export async function deleteEvent(id: number, confirmFirst?: boolean): Promise<void> {
+    if (!id || state.busy) return;
+    if (confirmFirst) {
+      const e = (state.events || []).find((x) => x.id === id);
+      if (!window.confirm('Delete this manual call' + (e ? ' (' + eventLabel(e) + ')' : '') + '?')) return;
+    }
+    state.busy = true;
+    try {
+      await api('/events/' + id, { method: 'DELETE' });
+      toast('Manual event removed', 'ok');
+      await refreshGame();
+      await render();
+    } catch (err) { toast(err.message || 'Could not remove the event', 'bad'); }
+    finally { state.busy = false; }
+  }
+
+  export async function deleteGame(id: number): Promise<void> {
+    const g = state.games.find((x) => x.id === id);
+    if (!window.confirm('Delete "' + (g ? g.title : 'this game') + '"? Its video, tracks, calls and stats are removed.')) return;
+    try {
+      await api('/games/' + id, { method: 'DELETE' });
+      if (state.gameId === id) { state.gameId = null; state.game = null; state.stats = null; state.queue = []; state.events = []; state.analysis = null; state.selectedId = null; state.lastDecidedId = null; state.editId = null; }
+      state.gamesFormOpen = false;
+      state.view = 'games';
+      if (location.hash !== '#/games') location.hash = '#/games';
+      toast('Game deleted', 'ok');
+      await render();
+    } catch (err) { toast(err.message || 'Could not delete the game', 'bad'); }
+  }
+
+  export async function deleteTeam(id: number): Promise<void> {
+    const t = teamOf(id);
+    if (!window.confirm('Delete team "' + (t ? t.name : id) + '" and its roster?')) return;
+    try {
+      await api('/teams/' + id, { method: 'DELETE' });
+      toast('Team deleted', 'ok');
+      await render();
+    } catch (err) { toast(err.message || 'Could not delete the team', 'bad'); }
+  }
+
+  export async function deletePlayer(id: number): Promise<void> {
+    const p = playerInfo(id);
+    if (!window.confirm('Remove ' + (p ? p.name : 'this player') + ' from the roster?')) return;
+    try {
+      await api('/players/' + id, { method: 'DELETE' });
+      if (state.rosterEditId === id) state.rosterEditId = null;
+      toast('Player removed', 'ok');
+      await render();
+    } catch (err) { toast(err.message || 'Could not remove the player', 'bad'); }
+  }
+
+  export async function deletePreset(id: number): Promise<void> {
+    const p = (state.presets || []).find((x) => x.id === id);
+    if (!window.confirm('Delete preset "' + (p ? p.name : id) + '"? Games already calibrated with it keep their court points.')) return;
+    try {
+      await api('/presets/' + id, { method: 'DELETE' });
+      toast('Preset deleted', 'ok');
+      await refreshGame();
+      await render();
+    } catch (err) { toast(err.message || 'Could not delete the preset', 'bad'); }
+  }
+
+  export function closeCal(): void { state.cal = { open: false, dataUrl: null, width: 0, height: 0, clicks: [] }; }
+
+  export async function saveManualCalibration(): Promise<void> {
+    const c = state.cal;
+    if (!c || c.clicks.length !== 4) { toast('Place all four corners first.', 'bad'); return; }
+    const corners = calCorners();
+    const points = c.clicks.map((pt, i) => ({ u: pt.u, v: pt.v, x: corners[i][0], y: corners[i][1] }));
+    try {
+      await api('/games/' + state.gameId + '/calibration', { method: 'PUT', body: JSON.stringify({ points }) });
+      closeCal();
+      toast('Manual calibration saved', 'ok');
+      await refreshGame();
+      await render();
+    } catch (err) { toast(err.message || 'Could not save the calibration', 'bad'); }
+  }
+
+  export async function submitHandler(e: Event): Promise<void> {
+    const form = (e.target as Element).closest<HTMLFormElement>('form[data-form]');
+    if (!form) return;
+    e.preventDefault();
+    const kind = form.dataset.form;
+    const fd = new FormData(form);
+    try {
+      if (kind === 'new-game') {
+        const body = { title: String(fd.get('title') || '').trim(), home_team_id: Number(fd.get('home')), away_team_id: Number(fd.get('away')), court_standard: String(fd.get('court') || 'FIBA') };
+        const g = await api('/games', { method: 'POST', body: JSON.stringify(body) });
+        state.gamesFormOpen = false;
+        toast('Game created — upload the video next', 'ok');
+        location.hash = '#/g/' + g.id + '/setup';
+      } else if (kind === 'add-team') {
+        const name = String(fd.get('name') || '').trim();
+        if (!name) return;
+        const t = await api('/teams', { method: 'POST', body: JSON.stringify({ name }) });
+        toast('Team "' + t.name + '" added', 'ok');
+        await render();
+        const input = document.querySelector<HTMLInputElement>('form[data-form="add-team"] input[name="name"]'); if (input) input.focus();
+      } else if (kind === 'add-player') {
+        const teamId = form.dataset.team;
+        const body = { name: String(fd.get('name') || '').trim(), number: String(fd.get('number') || '').trim() };
+        await api('/teams/' + teamId + '/players', { method: 'POST', body: JSON.stringify(body) });
+        toast('Player added', 'ok');
+        await render();
+      } else if (kind === 'upload-video') {
+        const file = fd.get('file') as File | null;
+        if (!file || !file.size) { toast('Choose a video file first.', 'bad'); return; }
+        if (state.upload) return;
+        const gid = state.gameId;
+        state.upload = { pct: 0, name: file.name || 'video' };
+        await render();
+        try {
+          await uploadVideo(gid, file, updateUploadProgress);
+        } catch (err) {
+          state.upload = null;
+          toast(err.message || 'Could not upload the video', 'bad');
+          await render();
+          return;
+        }
+        state.upload = null;
+        toast('Video uploaded', 'ok');
+        if (state.gameId === gid) await refreshGame();
+        await render();
+      } else if (kind === 'court-standard') {
+        const standard = String(fd.get('court_standard'));
+        if (standard === state.game!.court_standard) { toast('Court standard unchanged'); return; }
+        await api('/games/' + state.gameId, { method: 'PATCH', body: JSON.stringify({ court_standard: standard }) });
+        toast('Court standard set to ' + standard + '. Calibration cleared.', 'ok');
+        await refreshGame();
+        await render();
+      } else if (kind === 'periods') {
+        const rows = Array.from(form.querySelectorAll<HTMLElement>('.dd-prow'));
+        const periods: HS.Period[] = [];
+        for (const row of rows) {
+          const label = row.querySelector<HTMLInputElement>('[data-p="label"]')!.value.trim();
+          const start = parseClock(row.querySelector<HTMLInputElement>('[data-p="start"]')!.value);
+          const end = parseClock(row.querySelector<HTMLInputElement>('[data-p="end"]')!.value);
+          if (!label) { toast('Every period needs a label.', 'bad'); return; }
+          if (!isFinite(start) || !isFinite(end)) { toast('Enter period times as seconds or m:ss (e.g. 10:00).', 'bad'); return; }
+          periods.push({ label, start_s: start, end_s: end });
+        }
+        await api('/games/' + state.gameId + '/periods', { method: 'PUT', body: JSON.stringify({ periods }) });
+        toast('Periods saved', 'ok');
+        await refreshGame();
+        await render();
+      } else if (kind === 'apply-preset') {
+        await api('/games/' + state.gameId + '/calibration', { method: 'PUT', body: JSON.stringify({ preset_id: Number(fd.get('preset_id')) }) });
+        toast('Camera preset applied', 'ok');
+        await refreshGame();
+        await render();
+      } else if (kind === 'rename-preset') {
+        const id = Number(form.dataset.id);
+        const name = String(fd.get('name') || '').trim();
+        if (!name) { toast('Give the preset a name.', 'bad'); return; }
+        await api('/presets/' + id, { method: 'PATCH', body: JSON.stringify({ name }) });
+        toast('Preset renamed', 'ok');
+        await refreshGame();
+        await render();
+      } else if (kind === 'rename-team') {
+        const id = Number(form.dataset.id);
+        const name = String(fd.get('name') || '').trim();
+        if (!name) { toast('Give the team a name.', 'bad'); return; }
+        await api('/teams/' + id, { method: 'PATCH', body: JSON.stringify({ name }) });
+        toast('Team renamed', 'ok');
+        await render();
+      } else if (kind === 'edit-player') {
+        const id = Number(form.dataset.id);
+        const body = { name: String(fd.get('name') || '').trim(), number: String(fd.get('number') || '').trim() };
+        if (!body.name) { toast('Give the player a name.', 'bad'); return; }
+        await api('/players/' + id, { method: 'PATCH', body: JSON.stringify(body) });
+        state.rosterEditId = null;
+        toast('Player updated', 'ok');
+        await render();
+      } else if (kind === 'save-preset') {
+        const name = String(fd.get('name') || '').trim();
+        const cal = state.game!.calibration;
+        if (!name) { toast('Give the preset a name.', 'bad'); return; }
+        if (!cal || !cal.points || cal.points.length < 4) { toast('No calibration points to save yet.', 'bad'); return; }
+        await api('/presets', { method: 'POST', body: JSON.stringify({ name, court_standard: state.game!.court_standard, points: cal.points }) });
+        toast('Preset "' + name + '" saved', 'ok');
+        await refreshGame();
+        await render();
+      } else if (kind === 'edit-title') {
+        const title = String(fd.get('title') || '').trim();
+        if (!title) { toast('Give the game a title.', 'bad'); return; }
+        await api('/games/' + state.gameId, { method: 'PATCH', body: JSON.stringify({ title }) });
+        toast('Title saved', 'ok');
+        await refreshGame();
+        await render();
+      } else if (kind === 'tracking') {
+        const g = state.game!;
+        const fpsRaw = String(fd.get('tracking_fps') || '').trim();
+        const batchRaw = String(fd.get('tracking_batch_size') || '').trim();
+        const dev = String(fd.get('tracking_device') || '');
+        const modelRaw = String(fd.get('tracking_model') || '').trim();
+        const imgszRaw = String(fd.get('tracking_imgsz') || '').trim();
+        const ballConfRaw = String(fd.get('tracking_ball_conf') || '').trim();
+        const body: Record<string, string | number> = {};
+        if (fpsRaw === '') {
+          if (g.tracking_fps != null) body.tracking_fps = '';
+        } else {
+          const fps = Number(fpsRaw);
+          if (!isFinite(fps) || fps <= 0 || fps > 120) { toast('FPS must be greater than 0 and at most 120.', 'bad'); return; }
+          if (fps !== g.tracking_fps) body.tracking_fps = fps;
+        }
+        if (batchRaw === '') {
+          if (g.tracking_batch_size != null) body.tracking_batch_size = '';
+        } else {
+          const batch = Number(batchRaw);
+          if (!Number.isInteger(batch) || batch < 1) { toast('Batch size must be a positive whole number.', 'bad'); return; }
+          if (batch !== g.tracking_batch_size) body.tracking_batch_size = batch;
+        }
+        if (dev === '') {
+          if (g.tracking_device != null) body.tracking_device = '';
+        } else if (dev !== g.tracking_device) {
+          body.tracking_device = dev;
+        }
+        if (modelRaw === '') {
+          if (g.tracking_model != null) body.tracking_model = '';
+        } else {
+          if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,95}\.pt$/.test(modelRaw)) { toast('Model must be a YOLO .pt filename such as yolo11s.pt.', 'bad'); return; }
+          if (modelRaw !== g.tracking_model) body.tracking_model = modelRaw;
+        }
+        if (imgszRaw === '') {
+          if (g.tracking_imgsz != null) body.tracking_imgsz = '';
+        } else {
+          const imgsz = Number(imgszRaw);
+          if (!Number.isInteger(imgsz) || imgsz < 32 || imgsz > 4096) { toast('Image size must be a whole number from 32 to 4096.', 'bad'); return; }
+          if (imgsz !== g.tracking_imgsz) body.tracking_imgsz = imgsz;
+        }
+        if (ballConfRaw === '') {
+          if (g.tracking_ball_conf != null) body.tracking_ball_conf = '';
+        } else {
+          const ballConf = Number(ballConfRaw);
+          if (!isFinite(ballConf) || ballConf <= 0 || ballConf > 1) { toast('Ball confidence must be greater than 0 and at most 1.', 'bad'); return; }
+          if (ballConf !== g.tracking_ball_conf) body.tracking_ball_conf = ballConf;
+        }
+        if (!Object.keys(body).length) { toast('Tracking settings unchanged'); return; }
+        await api('/games/' + state.gameId, { method: 'PATCH', body: JSON.stringify(body) });
+        toast('Tracking settings saved', 'ok');
+        await refreshGame();
+        await render();
+      } else if (kind === 'edit-event') {
+        const id = Number(form.dataset.id);
+        const ev = (state.events || []).find((x) => x.id === id);
+        if (!ev) { toast('That call no longer exists.', 'bad'); return; }
+        const start = parseClock(fd.get('start_s'));
+        if (!isFinite(start)) { toast('Enter the time as seconds or m:ss.', 'bad'); return; }
+        const body: { start_s: number; player_id: number | null; payload?: { made: boolean; points?: number; x?: number | null; y?: number | null } } = { start_s: start, player_id: fd.get('player_id') ? Number(fd.get('player_id')) : null };
+        if (ev.type === 'shot' || ev.type === 'free_throw') {
+          const payload: { made: boolean; points?: number; x?: number | null; y?: number | null } = { made: String(fd.get('made')) === 'true' };
+          if (ev.type === 'shot') {
+            payload.points = Number(fd.get('points'));
+            const xs = String(fd.get('x') || '').trim(), ys = String(fd.get('y') || '').trim();
+            const x = xs === '' ? null : Number(xs), y = ys === '' ? null : Number(ys);
+            if ((x !== null && !isFinite(x)) || (y !== null && !isFinite(y)) || (x === null) !== (y === null)) {
+              toast('Give both court x and y as numbers, or leave both empty.', 'bad');
+              return;
+            }
+            payload.x = x; payload.y = y;
+          }
+          body.payload = payload;
+        }
+        await api('/events/' + id, { method: 'PATCH', body: JSON.stringify(body) });
+        state.editId = null;
+        toast('Call updated', 'ok');
+        await refreshGame();
+        await render();
+      } else if (kind === 'add-call') {
+        const sel = String(fd.get('kind') || '');
+        const playerId = Number(fd.get('player_id'));
+        const start = parseClock(fd.get('start_s'));
+        if (!isFinite(start)) { toast('Enter the time as seconds or m:ss.', 'bad'); return; }
+        const def = manualCallDef(sel);
+        if (!def) return;
+        const created = await api('/games/' + state.gameId + '/events', { method: 'POST', body: JSON.stringify({ type: def.type, start_s: start, player_id: playerId, payload: def.payload }) });
+        state.manualOpen = false;
+        toast('Added ' + eventLabel(created) + ' by hand', 'ok', { label: 'Undo', act: 'delete-event', id: created.id });
+        await refreshGame();
+        await render();
+      } else if (kind === 'split-segment') {
+        const id = Number(form.dataset.id);
+        const key = 'split:' + id;
+        if (state.inflight[key]) return;
+        const at = parseClock(fd.get('at_s'));
+        if (!isFinite(at)) { toast('Enter the split time as seconds or m:ss.', 'bad'); return; }
+        if (!window.confirm('Split this segment at ' + fmtTime(at) + '? Segments cannot be merged back in the UI.')) return;
+        state.inflight[key] = true;
+        const btn = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+        const input = form.querySelector<HTMLInputElement>('input[name="at_s"]');
+        if (btn) btn.disabled = true;
+        if (input) input.disabled = true;
+        try {
+          await api('/segments/' + id + '/split', { method: 'POST', body: JSON.stringify({ at_s: at }) });
+          delete state.inflight[key];
+          toast('Segment split at ' + fmtTime(at), 'ok');
+          await refreshGame();
+          await render();
+        } catch (err) {
+          delete state.inflight[key];
+          if (btn) btn.disabled = false;
+          if (input) input.disabled = false;
+          toast(err.message || 'Could not split the segment', 'bad');
+        }
+        return;
+      }
+    } catch (err) { toast(err.message || 'Something went wrong', 'bad'); }
+  }
+}

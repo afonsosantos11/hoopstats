@@ -1,0 +1,627 @@
+/* HoopStats web UI — event actions and form submissions. */
+'use strict';
+var HSApp;
+(function (HSApp) {
+    // ---------- actions ----------
+    async function decide(decision) {
+        const cur = HSApp.currentPending();
+        if (!cur || HSApp.state.busy)
+            return;
+        HSApp.state.busy = true;
+        const list = HSApp.filteredQueue();
+        const idx = list.findIndex((q) => q.id === cur.id);
+        const who = HSApp.playerInfo(cur.player_id);
+        try {
+            await HSApp.api('/events/' + cur.id, { method: 'PATCH', body: JSON.stringify({ status: decision === 'confirm' ? 'confirmed' : 'rejected' }) });
+            HSApp.state.lastDecidedId = cur.id;
+            HSApp.toast((decision === 'confirm' ? 'Posted ' : 'Scratched ') + HSApp.eventLabel(cur) + (who ? ' — ' + who.name : ''), decision === 'confirm' ? 'ok' : 'bad', { label: 'Undo', act: 'undo-event', id: cur.id });
+            HSApp.state.selectedId = null;
+            await HSApp.refreshGame();
+            const nextList = HSApp.filteredQueue();
+            const next = nextList[Math.min(idx, nextList.length - 1)];
+            HSApp.state.selectedId = next ? next.id : null;
+            await HSApp.render();
+        }
+        catch (err) {
+            HSApp.toast(err.message || 'Could not update the call', 'bad');
+            if (/player or team/i.test(err.message || '')) {
+                const sel = HSApp.$('.dd-identity select');
+                if (sel)
+                    sel.focus();
+            }
+        }
+        finally {
+            HSApp.state.busy = false;
+        }
+    }
+    HSApp.decide = decide;
+    async function undoEvent(id) {
+        if (!id || HSApp.state.busy)
+            return;
+        HSApp.state.busy = true;
+        try {
+            const ev = await HSApp.api('/events/' + id, { method: 'PATCH', body: JSON.stringify({ status: 'pending' }) });
+            if (HSApp.state.lastDecidedId === ev.id)
+                HSApp.state.lastDecidedId = null;
+            HSApp.state.selectedId = ev.id;
+            HSApp.toast('Restored ' + HSApp.eventLabel(ev) + ' to the queue');
+            await HSApp.refreshGame();
+            await HSApp.render();
+        }
+        catch (err) {
+            HSApp.toast(err.message || 'Could not undo the decision', 'bad');
+        }
+        finally {
+            HSApp.state.busy = false;
+        }
+    }
+    HSApp.undoEvent = undoEvent;
+    async function assignPlayer(playerId) {
+        const cur = HSApp.currentPending();
+        if (!cur || !playerId)
+            return;
+        const seg = cur.track_id != null ? HSApp.segmentFor(cur.track_id, cur.start_s) : null;
+        try {
+            if (seg)
+                await HSApp.api('/segments/' + seg.id, { method: 'PUT', body: JSON.stringify({ player_id: Number(playerId) }) });
+            else
+                await HSApp.api('/events/' + cur.id, { method: 'PATCH', body: JSON.stringify({ player_id: Number(playerId) }) });
+            const p = HSApp.playerInfo(Number(playerId));
+            HSApp.toast('Assigned to ' + (p ? p.name : 'player'), 'ok');
+            await HSApp.refreshGame();
+            await HSApp.render();
+        }
+        catch (err) {
+            HSApp.toast(err.message || 'Could not assign the player', 'bad');
+        }
+    }
+    HSApp.assignPlayer = assignPlayer;
+    async function assignSegment(segmentId, playerId) {
+        if (!playerId) {
+            return;
+        }
+        try {
+            await HSApp.api('/segments/' + segmentId, { method: 'PUT', body: JSON.stringify({ player_id: Number(playerId) }) });
+            const p = HSApp.playerInfo(Number(playerId));
+            HSApp.toast('Track segment assigned to ' + (p ? p.name : 'player'), 'ok');
+            await HSApp.refreshGame();
+            await HSApp.render();
+        }
+        catch (err) {
+            HSApp.toast(err.message || 'Could not assign the segment', 'bad');
+        }
+    }
+    HSApp.assignSegment = assignSegment;
+    async function setTrackTeam(trackId, teamId) {
+        const key = 'track:' + trackId;
+        if (HSApp.state.inflight[key])
+            return;
+        HSApp.state.inflight[key] = true;
+        const sel = document.querySelector('[data-change="track-team"][data-track="' + trackId + '"]');
+        if (sel)
+            sel.disabled = true;
+        try {
+            await HSApp.api('/tracks/' + trackId, { method: 'PUT', body: JSON.stringify({ team_id: teamId }) });
+            HSApp.toast('Track team set to ' + (teamId == null ? 'unknown' : HSApp.teamName(teamId)), 'ok');
+            await HSApp.refreshGame();
+        }
+        catch (err) {
+            HSApp.toast(err.message || 'Could not set the track team', 'bad');
+        }
+        delete HSApp.state.inflight[key];
+        await HSApp.render();
+    }
+    HSApp.setTrackTeam = setTrackTeam;
+    async function addManual(kind) {
+        const cur = HSApp.currentPending();
+        if (!cur || HSApp.state.busy)
+            return;
+        const def = HSApp.manualCallDef(kind || '');
+        if (!def)
+            return;
+        const payload = def.payload;
+        const playerId = cur.player_id != null ? cur.player_id : null;
+        const teamId = playerId != null ? null : HSApp.eventTeamId(cur);
+        if (playerId == null && teamId == null) {
+            HSApp.toast('Assign a player or team to this call first.', 'bad');
+            return;
+        }
+        HSApp.state.busy = true;
+        try {
+            const body = { type: def.type, start_s: cur.start_s, payload };
+            if (playerId != null)
+                body.player_id = playerId;
+            else
+                body.team_id = teamId;
+            const created = await HSApp.api('/games/' + HSApp.state.gameId + '/events', { method: 'POST', body: JSON.stringify(body) });
+            const p = HSApp.playerInfo(playerId);
+            HSApp.toast('Logged ' + HSApp.eventLabel({ type: def.type, payload }) + ' for ' + (p ? p.name : HSApp.teamName(teamId)) + ' (manual)', 'ok', { label: 'Undo', act: 'delete-event', id: created.id });
+            await HSApp.refreshGame();
+            await HSApp.render();
+        }
+        catch (err) {
+            HSApp.toast(err.message || 'Could not add the event', 'bad');
+        }
+        finally {
+            HSApp.state.busy = false;
+        }
+    }
+    HSApp.addManual = addManual;
+    async function startAnalysis(restart) {
+        if (!HSApp.state.gameId)
+            return;
+        if (restart && !window.confirm('Run the analysis again? Automatic calls, tracks and identity reads are cleared and regenerated. Manual calls, rosters and calibration are kept.'))
+            return;
+        try {
+            HSApp.state.analysis = await HSApp.api('/games/' + HSApp.state.gameId + (restart ? '/analysis/restart' : '/analysis'), { method: 'POST' });
+            HSApp.toast(restart ? 'Restarting analysis' : 'Analysis queued', 'ok');
+            await HSApp.refreshGame();
+            await HSApp.render();
+        }
+        catch (err) {
+            HSApp.toast(err.message || 'Could not start the analysis', 'bad');
+        }
+    }
+    HSApp.startAnalysis = startAnalysis;
+    async function deleteEvent(id, confirmFirst) {
+        if (!id || HSApp.state.busy)
+            return;
+        if (confirmFirst) {
+            const e = (HSApp.state.events || []).find((x) => x.id === id);
+            if (!window.confirm('Delete this manual call' + (e ? ' (' + HSApp.eventLabel(e) + ')' : '') + '?'))
+                return;
+        }
+        HSApp.state.busy = true;
+        try {
+            await HSApp.api('/events/' + id, { method: 'DELETE' });
+            HSApp.toast('Manual event removed', 'ok');
+            await HSApp.refreshGame();
+            await HSApp.render();
+        }
+        catch (err) {
+            HSApp.toast(err.message || 'Could not remove the event', 'bad');
+        }
+        finally {
+            HSApp.state.busy = false;
+        }
+    }
+    HSApp.deleteEvent = deleteEvent;
+    async function deleteGame(id) {
+        const g = HSApp.state.games.find((x) => x.id === id);
+        if (!window.confirm('Delete "' + (g ? g.title : 'this game') + '"? Its video, tracks, calls and stats are removed.'))
+            return;
+        try {
+            await HSApp.api('/games/' + id, { method: 'DELETE' });
+            if (HSApp.state.gameId === id) {
+                HSApp.state.gameId = null;
+                HSApp.state.game = null;
+                HSApp.state.stats = null;
+                HSApp.state.queue = [];
+                HSApp.state.events = [];
+                HSApp.state.analysis = null;
+                HSApp.state.selectedId = null;
+                HSApp.state.lastDecidedId = null;
+                HSApp.state.editId = null;
+            }
+            HSApp.state.gamesFormOpen = false;
+            HSApp.state.view = 'games';
+            if (location.hash !== '#/games')
+                location.hash = '#/games';
+            HSApp.toast('Game deleted', 'ok');
+            await HSApp.render();
+        }
+        catch (err) {
+            HSApp.toast(err.message || 'Could not delete the game', 'bad');
+        }
+    }
+    HSApp.deleteGame = deleteGame;
+    async function deleteTeam(id) {
+        const t = HSApp.teamOf(id);
+        if (!window.confirm('Delete team "' + (t ? t.name : id) + '" and its roster?'))
+            return;
+        try {
+            await HSApp.api('/teams/' + id, { method: 'DELETE' });
+            HSApp.toast('Team deleted', 'ok');
+            await HSApp.render();
+        }
+        catch (err) {
+            HSApp.toast(err.message || 'Could not delete the team', 'bad');
+        }
+    }
+    HSApp.deleteTeam = deleteTeam;
+    async function deletePlayer(id) {
+        const p = HSApp.playerInfo(id);
+        if (!window.confirm('Remove ' + (p ? p.name : 'this player') + ' from the roster?'))
+            return;
+        try {
+            await HSApp.api('/players/' + id, { method: 'DELETE' });
+            if (HSApp.state.rosterEditId === id)
+                HSApp.state.rosterEditId = null;
+            HSApp.toast('Player removed', 'ok');
+            await HSApp.render();
+        }
+        catch (err) {
+            HSApp.toast(err.message || 'Could not remove the player', 'bad');
+        }
+    }
+    HSApp.deletePlayer = deletePlayer;
+    async function deletePreset(id) {
+        const p = (HSApp.state.presets || []).find((x) => x.id === id);
+        if (!window.confirm('Delete preset "' + (p ? p.name : id) + '"? Games already calibrated with it keep their court points.'))
+            return;
+        try {
+            await HSApp.api('/presets/' + id, { method: 'DELETE' });
+            HSApp.toast('Preset deleted', 'ok');
+            await HSApp.refreshGame();
+            await HSApp.render();
+        }
+        catch (err) {
+            HSApp.toast(err.message || 'Could not delete the preset', 'bad');
+        }
+    }
+    HSApp.deletePreset = deletePreset;
+    function closeCal() { HSApp.state.cal = { open: false, dataUrl: null, width: 0, height: 0, clicks: [] }; }
+    HSApp.closeCal = closeCal;
+    async function saveManualCalibration() {
+        const c = HSApp.state.cal;
+        if (!c || c.clicks.length !== 4) {
+            HSApp.toast('Place all four corners first.', 'bad');
+            return;
+        }
+        const corners = HSApp.calCorners();
+        const points = c.clicks.map((pt, i) => ({ u: pt.u, v: pt.v, x: corners[i][0], y: corners[i][1] }));
+        try {
+            await HSApp.api('/games/' + HSApp.state.gameId + '/calibration', { method: 'PUT', body: JSON.stringify({ points }) });
+            closeCal();
+            HSApp.toast('Manual calibration saved', 'ok');
+            await HSApp.refreshGame();
+            await HSApp.render();
+        }
+        catch (err) {
+            HSApp.toast(err.message || 'Could not save the calibration', 'bad');
+        }
+    }
+    HSApp.saveManualCalibration = saveManualCalibration;
+    async function submitHandler(e) {
+        const form = e.target.closest('form[data-form]');
+        if (!form)
+            return;
+        e.preventDefault();
+        const kind = form.dataset.form;
+        const fd = new FormData(form);
+        try {
+            if (kind === 'new-game') {
+                const body = { title: String(fd.get('title') || '').trim(), home_team_id: Number(fd.get('home')), away_team_id: Number(fd.get('away')), court_standard: String(fd.get('court') || 'FIBA') };
+                const g = await HSApp.api('/games', { method: 'POST', body: JSON.stringify(body) });
+                HSApp.state.gamesFormOpen = false;
+                HSApp.toast('Game created — upload the video next', 'ok');
+                location.hash = '#/g/' + g.id + '/setup';
+            }
+            else if (kind === 'add-team') {
+                const name = String(fd.get('name') || '').trim();
+                if (!name)
+                    return;
+                const t = await HSApp.api('/teams', { method: 'POST', body: JSON.stringify({ name }) });
+                HSApp.toast('Team "' + t.name + '" added', 'ok');
+                await HSApp.render();
+                const input = document.querySelector('form[data-form="add-team"] input[name="name"]');
+                if (input)
+                    input.focus();
+            }
+            else if (kind === 'add-player') {
+                const teamId = form.dataset.team;
+                const body = { name: String(fd.get('name') || '').trim(), number: String(fd.get('number') || '').trim() };
+                await HSApp.api('/teams/' + teamId + '/players', { method: 'POST', body: JSON.stringify(body) });
+                HSApp.toast('Player added', 'ok');
+                await HSApp.render();
+            }
+            else if (kind === 'upload-video') {
+                const file = fd.get('file');
+                if (!file || !file.size) {
+                    HSApp.toast('Choose a video file first.', 'bad');
+                    return;
+                }
+                if (HSApp.state.upload)
+                    return;
+                const gid = HSApp.state.gameId;
+                HSApp.state.upload = { pct: 0, name: file.name || 'video' };
+                await HSApp.render();
+                try {
+                    await HSApp.uploadVideo(gid, file, HSApp.updateUploadProgress);
+                }
+                catch (err) {
+                    HSApp.state.upload = null;
+                    HSApp.toast(err.message || 'Could not upload the video', 'bad');
+                    await HSApp.render();
+                    return;
+                }
+                HSApp.state.upload = null;
+                HSApp.toast('Video uploaded', 'ok');
+                if (HSApp.state.gameId === gid)
+                    await HSApp.refreshGame();
+                await HSApp.render();
+            }
+            else if (kind === 'court-standard') {
+                const standard = String(fd.get('court_standard'));
+                if (standard === HSApp.state.game.court_standard) {
+                    HSApp.toast('Court standard unchanged');
+                    return;
+                }
+                await HSApp.api('/games/' + HSApp.state.gameId, { method: 'PATCH', body: JSON.stringify({ court_standard: standard }) });
+                HSApp.toast('Court standard set to ' + standard + '. Calibration cleared.', 'ok');
+                await HSApp.refreshGame();
+                await HSApp.render();
+            }
+            else if (kind === 'periods') {
+                const rows = Array.from(form.querySelectorAll('.dd-prow'));
+                const periods = [];
+                for (const row of rows) {
+                    const label = row.querySelector('[data-p="label"]').value.trim();
+                    const start = HSApp.parseClock(row.querySelector('[data-p="start"]').value);
+                    const end = HSApp.parseClock(row.querySelector('[data-p="end"]').value);
+                    if (!label) {
+                        HSApp.toast('Every period needs a label.', 'bad');
+                        return;
+                    }
+                    if (!isFinite(start) || !isFinite(end)) {
+                        HSApp.toast('Enter period times as seconds or m:ss (e.g. 10:00).', 'bad');
+                        return;
+                    }
+                    periods.push({ label, start_s: start, end_s: end });
+                }
+                await HSApp.api('/games/' + HSApp.state.gameId + '/periods', { method: 'PUT', body: JSON.stringify({ periods }) });
+                HSApp.toast('Periods saved', 'ok');
+                await HSApp.refreshGame();
+                await HSApp.render();
+            }
+            else if (kind === 'apply-preset') {
+                await HSApp.api('/games/' + HSApp.state.gameId + '/calibration', { method: 'PUT', body: JSON.stringify({ preset_id: Number(fd.get('preset_id')) }) });
+                HSApp.toast('Camera preset applied', 'ok');
+                await HSApp.refreshGame();
+                await HSApp.render();
+            }
+            else if (kind === 'rename-preset') {
+                const id = Number(form.dataset.id);
+                const name = String(fd.get('name') || '').trim();
+                if (!name) {
+                    HSApp.toast('Give the preset a name.', 'bad');
+                    return;
+                }
+                await HSApp.api('/presets/' + id, { method: 'PATCH', body: JSON.stringify({ name }) });
+                HSApp.toast('Preset renamed', 'ok');
+                await HSApp.refreshGame();
+                await HSApp.render();
+            }
+            else if (kind === 'rename-team') {
+                const id = Number(form.dataset.id);
+                const name = String(fd.get('name') || '').trim();
+                if (!name) {
+                    HSApp.toast('Give the team a name.', 'bad');
+                    return;
+                }
+                await HSApp.api('/teams/' + id, { method: 'PATCH', body: JSON.stringify({ name }) });
+                HSApp.toast('Team renamed', 'ok');
+                await HSApp.render();
+            }
+            else if (kind === 'edit-player') {
+                const id = Number(form.dataset.id);
+                const body = { name: String(fd.get('name') || '').trim(), number: String(fd.get('number') || '').trim() };
+                if (!body.name) {
+                    HSApp.toast('Give the player a name.', 'bad');
+                    return;
+                }
+                await HSApp.api('/players/' + id, { method: 'PATCH', body: JSON.stringify(body) });
+                HSApp.state.rosterEditId = null;
+                HSApp.toast('Player updated', 'ok');
+                await HSApp.render();
+            }
+            else if (kind === 'save-preset') {
+                const name = String(fd.get('name') || '').trim();
+                const cal = HSApp.state.game.calibration;
+                if (!name) {
+                    HSApp.toast('Give the preset a name.', 'bad');
+                    return;
+                }
+                if (!cal || !cal.points || cal.points.length < 4) {
+                    HSApp.toast('No calibration points to save yet.', 'bad');
+                    return;
+                }
+                await HSApp.api('/presets', { method: 'POST', body: JSON.stringify({ name, court_standard: HSApp.state.game.court_standard, points: cal.points }) });
+                HSApp.toast('Preset "' + name + '" saved', 'ok');
+                await HSApp.refreshGame();
+                await HSApp.render();
+            }
+            else if (kind === 'edit-title') {
+                const title = String(fd.get('title') || '').trim();
+                if (!title) {
+                    HSApp.toast('Give the game a title.', 'bad');
+                    return;
+                }
+                await HSApp.api('/games/' + HSApp.state.gameId, { method: 'PATCH', body: JSON.stringify({ title }) });
+                HSApp.toast('Title saved', 'ok');
+                await HSApp.refreshGame();
+                await HSApp.render();
+            }
+            else if (kind === 'tracking') {
+                const g = HSApp.state.game;
+                const fpsRaw = String(fd.get('tracking_fps') || '').trim();
+                const batchRaw = String(fd.get('tracking_batch_size') || '').trim();
+                const dev = String(fd.get('tracking_device') || '');
+                const modelRaw = String(fd.get('tracking_model') || '').trim();
+                const imgszRaw = String(fd.get('tracking_imgsz') || '').trim();
+                const ballConfRaw = String(fd.get('tracking_ball_conf') || '').trim();
+                const body = {};
+                if (fpsRaw === '') {
+                    if (g.tracking_fps != null)
+                        body.tracking_fps = '';
+                }
+                else {
+                    const fps = Number(fpsRaw);
+                    if (!isFinite(fps) || fps <= 0 || fps > 120) {
+                        HSApp.toast('FPS must be greater than 0 and at most 120.', 'bad');
+                        return;
+                    }
+                    if (fps !== g.tracking_fps)
+                        body.tracking_fps = fps;
+                }
+                if (batchRaw === '') {
+                    if (g.tracking_batch_size != null)
+                        body.tracking_batch_size = '';
+                }
+                else {
+                    const batch = Number(batchRaw);
+                    if (!Number.isInteger(batch) || batch < 1) {
+                        HSApp.toast('Batch size must be a positive whole number.', 'bad');
+                        return;
+                    }
+                    if (batch !== g.tracking_batch_size)
+                        body.tracking_batch_size = batch;
+                }
+                if (dev === '') {
+                    if (g.tracking_device != null)
+                        body.tracking_device = '';
+                }
+                else if (dev !== g.tracking_device) {
+                    body.tracking_device = dev;
+                }
+                if (modelRaw === '') {
+                    if (g.tracking_model != null)
+                        body.tracking_model = '';
+                }
+                else {
+                    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,95}\.pt$/.test(modelRaw)) {
+                        HSApp.toast('Model must be a YOLO .pt filename such as yolo11s.pt.', 'bad');
+                        return;
+                    }
+                    if (modelRaw !== g.tracking_model)
+                        body.tracking_model = modelRaw;
+                }
+                if (imgszRaw === '') {
+                    if (g.tracking_imgsz != null)
+                        body.tracking_imgsz = '';
+                }
+                else {
+                    const imgsz = Number(imgszRaw);
+                    if (!Number.isInteger(imgsz) || imgsz < 32 || imgsz > 4096) {
+                        HSApp.toast('Image size must be a whole number from 32 to 4096.', 'bad');
+                        return;
+                    }
+                    if (imgsz !== g.tracking_imgsz)
+                        body.tracking_imgsz = imgsz;
+                }
+                if (ballConfRaw === '') {
+                    if (g.tracking_ball_conf != null)
+                        body.tracking_ball_conf = '';
+                }
+                else {
+                    const ballConf = Number(ballConfRaw);
+                    if (!isFinite(ballConf) || ballConf <= 0 || ballConf > 1) {
+                        HSApp.toast('Ball confidence must be greater than 0 and at most 1.', 'bad');
+                        return;
+                    }
+                    if (ballConf !== g.tracking_ball_conf)
+                        body.tracking_ball_conf = ballConf;
+                }
+                if (!Object.keys(body).length) {
+                    HSApp.toast('Tracking settings unchanged');
+                    return;
+                }
+                await HSApp.api('/games/' + HSApp.state.gameId, { method: 'PATCH', body: JSON.stringify(body) });
+                HSApp.toast('Tracking settings saved', 'ok');
+                await HSApp.refreshGame();
+                await HSApp.render();
+            }
+            else if (kind === 'edit-event') {
+                const id = Number(form.dataset.id);
+                const ev = (HSApp.state.events || []).find((x) => x.id === id);
+                if (!ev) {
+                    HSApp.toast('That call no longer exists.', 'bad');
+                    return;
+                }
+                const start = HSApp.parseClock(fd.get('start_s'));
+                if (!isFinite(start)) {
+                    HSApp.toast('Enter the time as seconds or m:ss.', 'bad');
+                    return;
+                }
+                const body = { start_s: start, player_id: fd.get('player_id') ? Number(fd.get('player_id')) : null };
+                if (ev.type === 'shot' || ev.type === 'free_throw') {
+                    const payload = { made: String(fd.get('made')) === 'true' };
+                    if (ev.type === 'shot') {
+                        payload.points = Number(fd.get('points'));
+                        const xs = String(fd.get('x') || '').trim(), ys = String(fd.get('y') || '').trim();
+                        const x = xs === '' ? null : Number(xs), y = ys === '' ? null : Number(ys);
+                        if ((x !== null && !isFinite(x)) || (y !== null && !isFinite(y)) || (x === null) !== (y === null)) {
+                            HSApp.toast('Give both court x and y as numbers, or leave both empty.', 'bad');
+                            return;
+                        }
+                        payload.x = x;
+                        payload.y = y;
+                    }
+                    body.payload = payload;
+                }
+                await HSApp.api('/events/' + id, { method: 'PATCH', body: JSON.stringify(body) });
+                HSApp.state.editId = null;
+                HSApp.toast('Call updated', 'ok');
+                await HSApp.refreshGame();
+                await HSApp.render();
+            }
+            else if (kind === 'add-call') {
+                const sel = String(fd.get('kind') || '');
+                const playerId = Number(fd.get('player_id'));
+                const start = HSApp.parseClock(fd.get('start_s'));
+                if (!isFinite(start)) {
+                    HSApp.toast('Enter the time as seconds or m:ss.', 'bad');
+                    return;
+                }
+                const def = HSApp.manualCallDef(sel);
+                if (!def)
+                    return;
+                const created = await HSApp.api('/games/' + HSApp.state.gameId + '/events', { method: 'POST', body: JSON.stringify({ type: def.type, start_s: start, player_id: playerId, payload: def.payload }) });
+                HSApp.state.manualOpen = false;
+                HSApp.toast('Added ' + HSApp.eventLabel(created) + ' by hand', 'ok', { label: 'Undo', act: 'delete-event', id: created.id });
+                await HSApp.refreshGame();
+                await HSApp.render();
+            }
+            else if (kind === 'split-segment') {
+                const id = Number(form.dataset.id);
+                const key = 'split:' + id;
+                if (HSApp.state.inflight[key])
+                    return;
+                const at = HSApp.parseClock(fd.get('at_s'));
+                if (!isFinite(at)) {
+                    HSApp.toast('Enter the split time as seconds or m:ss.', 'bad');
+                    return;
+                }
+                if (!window.confirm('Split this segment at ' + HSApp.fmtTime(at) + '? Segments cannot be merged back in the UI.'))
+                    return;
+                HSApp.state.inflight[key] = true;
+                const btn = form.querySelector('button[type="submit"]');
+                const input = form.querySelector('input[name="at_s"]');
+                if (btn)
+                    btn.disabled = true;
+                if (input)
+                    input.disabled = true;
+                try {
+                    await HSApp.api('/segments/' + id + '/split', { method: 'POST', body: JSON.stringify({ at_s: at }) });
+                    delete HSApp.state.inflight[key];
+                    HSApp.toast('Segment split at ' + HSApp.fmtTime(at), 'ok');
+                    await HSApp.refreshGame();
+                    await HSApp.render();
+                }
+                catch (err) {
+                    delete HSApp.state.inflight[key];
+                    if (btn)
+                        btn.disabled = false;
+                    if (input)
+                        input.disabled = false;
+                    HSApp.toast(err.message || 'Could not split the segment', 'bad');
+                }
+                return;
+            }
+        }
+        catch (err) {
+            HSApp.toast(err.message || 'Something went wrong', 'bad');
+        }
+    }
+    HSApp.submitHandler = submitHandler;
+})(HSApp || (HSApp = {}));
