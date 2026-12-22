@@ -1,3 +1,4 @@
+import sqlite3
 import threading
 
 from hoopstats.config import Settings
@@ -20,7 +21,7 @@ class PipelineWorker:
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
-        self._conn = None
+        self._conn: sqlite3.Connection | None = None
 
     def run_once(self) -> bool:
         if self._conn is None:
