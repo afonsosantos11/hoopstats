@@ -67,7 +67,7 @@ namespace HSApp {
   export function afterPaint() {
     if (state.view === 'games') {
       const running = state.games.some((g) => { const sm = state.summaries[g.id]; return sm && (sm.status === 'queued' || sm.status === 'running'); });
-      if (running) pollTimer = setTimeout(async () => { if (state.view !== 'games') return; await loadSummaries(); if (state.view === 'games') paint(); }, 2000);
+      if (running) runtime.pollTimer = setTimeout(async () => { if (state.view !== 'games') return; await loadSummaries(); if (state.view === 'games') paint(); }, 2000);
       return;
     }
     if (state.view === 'setup') { schedulePoll(); return; }
@@ -93,7 +93,7 @@ namespace HSApp {
           state.videoSeekKey = key;
           const t = Number(cur.start_s) || 0;
           const seek = () => {
-            try { v.currentTime = Math.min(t + 0.01, Math.max(0, (isFinite(v.duration) ? v.duration : t + 1) - 0.05)); } catch (err) { /* ignore */ }
+            try { v.currentTime = Math.min(t + 0.01, Math.max(0, (Number.isFinite(v.duration) ? v.duration : t + 1) - 0.05)); } catch (err) { /* ignore */ }
           };
           if (v.readyState >= 1) seek(); else v.addEventListener('loadedmetadata', seek, { once: true });
         }
@@ -103,11 +103,11 @@ namespace HSApp {
   }
 
   export function schedulePoll() {
-    clearTimeout(pollTimer!);
+    clearTimeout(runtime.pollTimer!);
     const a = state.analysis;
     const view = state.view;
     if ((view !== 'setup' && view !== 'review') || !a || (a.status !== 'queued' && a.status !== 'running')) return;
-    pollTimer = setTimeout(async () => {
+    runtime.pollTimer = setTimeout(async () => {
       const gid = state.gameId;
       try {
         const [analysis, game, stats, queue, events] = await Promise.all([
@@ -150,14 +150,14 @@ namespace HSApp {
   }
 
   export async function render(): Promise<void> {
-    const seq = ++renderSeq;
-    clearTimeout(pollTimer!);
+    const seq = ++runtime.renderSeq;
+    clearTimeout(runtime.pollTimer!);
     const route = parseHash() || { view: state.view || 'games', gameId: state.gameId };
     let view: View = route.view || 'games';
     let gid: number | null = view === 'games' ? null : route.gameId;
     try {
       await loadShell();
-      if (seq !== renderSeq) return;
+      if (seq !== runtime.renderSeq) return;
       if (view !== 'games') {
         if (!gid || !state.games.some((g) => g.id === gid)) {
           view = 'games'; gid = null;
@@ -166,7 +166,7 @@ namespace HSApp {
         }
       }
       if (view === 'games') await loadSummaries();
-      if (seq !== renderSeq) return;
+      if (seq !== runtime.renderSeq) return;
       state.view = view; state.gameId = gid;
       if (view !== 'review') {
         state.editId = null; state.manualOpen = false;
@@ -179,7 +179,7 @@ namespace HSApp {
       if (location.hash !== want) { try { history.replaceState(null, '', want); } catch (err) { /* ignore */ } }
       paint();
     } catch (err) {
-      if (seq !== renderSeq) return;
+      if (seq !== runtime.renderSeq) return;
       const root = document.getElementById('app');
       if (root) root.innerHTML = shell(view, '<div class="dd-page"><div class="dd-empty"><h1>Could not load HoopStats.</h1><p>' + esc(err.message || String(err)) + '</p><div class="dd-emptybtns"><button type="button" class="dd-btn ink" data-act="reload">Try again</button></div></div></div>');
       toast(err.message || 'Could not load', 'bad');

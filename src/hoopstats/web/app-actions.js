@@ -363,7 +363,7 @@ var HSApp;
                         HSApp.toast('Every period needs a label.', 'bad');
                         return;
                     }
-                    if (!isFinite(start) || !isFinite(end)) {
+                    if (!Number.isFinite(start) || !Number.isFinite(end)) {
                         HSApp.toast('Enter period times as seconds or m:ss (e.g. 10:00).', 'bad');
                         return;
                     }
@@ -457,7 +457,7 @@ var HSApp;
                 }
                 else {
                     const fps = Number(fpsRaw);
-                    if (!isFinite(fps) || fps <= 0 || fps > 120) {
+                    if (!Number.isFinite(fps) || fps <= 0 || fps > 120) {
                         HSApp.toast('FPS must be greater than 0 and at most 120.', 'bad');
                         return;
                     }
@@ -515,7 +515,7 @@ var HSApp;
                 }
                 else {
                     const ballConf = Number(ballConfRaw);
-                    if (!isFinite(ballConf) || ballConf <= 0 || ballConf > 1) {
+                    if (!Number.isFinite(ballConf) || ballConf <= 0 || ballConf > 1) {
                         HSApp.toast('Ball confidence must be greater than 0 and at most 1.', 'bad');
                         return;
                     }
@@ -539,7 +539,7 @@ var HSApp;
                     return;
                 }
                 const start = HSApp.parseClock(fd.get('start_s'));
-                if (!isFinite(start)) {
+                if (!Number.isFinite(start)) {
                     HSApp.toast('Enter the time as seconds or m:ss.', 'bad');
                     return;
                 }
@@ -550,7 +550,7 @@ var HSApp;
                         payload.points = Number(fd.get('points'));
                         const xs = String(fd.get('x') || '').trim(), ys = String(fd.get('y') || '').trim();
                         const x = xs === '' ? null : Number(xs), y = ys === '' ? null : Number(ys);
-                        if ((x !== null && !isFinite(x)) || (y !== null && !isFinite(y)) || (x === null) !== (y === null)) {
+                        if ((x !== null && !Number.isFinite(x)) || (y !== null && !Number.isFinite(y)) || (x === null) !== (y === null)) {
                             HSApp.toast('Give both court x and y as numbers, or leave both empty.', 'bad');
                             return;
                         }
@@ -569,7 +569,7 @@ var HSApp;
                 const sel = String(fd.get('kind') || '');
                 const playerId = Number(fd.get('player_id'));
                 const start = HSApp.parseClock(fd.get('start_s'));
-                if (!isFinite(start)) {
+                if (!Number.isFinite(start)) {
                     HSApp.toast('Enter the time as seconds or m:ss.', 'bad');
                     return;
                 }
@@ -588,7 +588,7 @@ var HSApp;
                 if (HSApp.state.inflight[key])
                     return;
                 const at = HSApp.parseClock(fd.get('at_s'));
-                if (!isFinite(at)) {
+                if (!Number.isFinite(at)) {
                     HSApp.toast('Enter the split time as seconds or m:ss.', 'bad');
                     return;
                 }

@@ -27,8 +27,8 @@ namespace HSApp {
 
   export function fmtDate(iso: string | null | undefined): string {
     if (!iso) return '';
-    const d = new Date(String(iso).replace(' ', 'T') + (/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? '' : 'Z'));
-    if (isNaN(d.getTime())) return String(iso);
+    const d = new Date(String(iso).replace(' ', 'T') + (/(?:[zZ]|[+-]\d\d:?\d\d)$/.test(iso) ? '' : 'Z'));
+    if (Number.isNaN(d.getTime())) return String(iso);
     return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
   }
   // ---------- state ----------
@@ -82,8 +82,10 @@ namespace HSApp {
     videoEl: null, videoKey: null, videoSeekKey: null,
     cal: { open: false, dataUrl: null, width: 0, height: 0, clicks: [] },
   };
-  export let renderSeq = 0;
-  export let pollTimer: ReturnType<typeof setTimeout> | null = null;
+  export const runtime: { renderSeq: number; pollTimer: ReturnType<typeof setTimeout> | null } = {
+    renderSeq: 0,
+    pollTimer: null,
+  };
 
   export async function api(path: string, opts?: RequestInit): Promise<any> {
     const init: RequestInit = Object.assign({}, opts || {});

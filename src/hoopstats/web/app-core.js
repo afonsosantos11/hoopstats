@@ -105,7 +105,7 @@ var HSApp;
         if (HSApp.state.view === 'games') {
             const running = HSApp.state.games.some((g) => { const sm = HSApp.state.summaries[g.id]; return sm && (sm.status === 'queued' || sm.status === 'running'); });
             if (running)
-                HSApp.pollTimer = setTimeout(async () => { if (HSApp.state.view !== 'games')
+                HSApp.runtime.pollTimer = setTimeout(async () => { if (HSApp.state.view !== 'games')
                     return; await loadSummaries(); if (HSApp.state.view === 'games')
                     paint(); }, 2000);
             return;
@@ -143,7 +143,7 @@ var HSApp;
                     const t = Number(cur.start_s) || 0;
                     const seek = () => {
                         try {
-                            v.currentTime = Math.min(t + 0.01, Math.max(0, (isFinite(v.duration) ? v.duration : t + 1) - 0.05));
+                            v.currentTime = Math.min(t + 0.01, Math.max(0, (Number.isFinite(v.duration) ? v.duration : t + 1) - 0.05));
                         }
                         catch (err) { /* ignore */ }
                     };
@@ -158,12 +158,12 @@ var HSApp;
     }
     HSApp.afterPaint = afterPaint;
     function schedulePoll() {
-        clearTimeout(HSApp.pollTimer);
+        clearTimeout(HSApp.runtime.pollTimer);
         const a = HSApp.state.analysis;
         const view = HSApp.state.view;
         if ((view !== 'setup' && view !== 'review') || !a || (a.status !== 'queued' && a.status !== 'running'))
             return;
-        HSApp.pollTimer = setTimeout(async () => {
+        HSApp.runtime.pollTimer = setTimeout(async () => {
             const gid = HSApp.state.gameId;
             try {
                 const [analysis, game, stats, queue, events] = await Promise.all([
@@ -221,14 +221,14 @@ var HSApp;
     }
     HSApp.loadSummaries = loadSummaries;
     async function render() {
-        const seq = ++HSApp.renderSeq;
-        clearTimeout(HSApp.pollTimer);
+        const seq = ++HSApp.runtime.renderSeq;
+        clearTimeout(HSApp.runtime.pollTimer);
         const route = HSApp.parseHash() || { view: HSApp.state.view || 'games', gameId: HSApp.state.gameId };
         let view = route.view || 'games';
         let gid = view === 'games' ? null : route.gameId;
         try {
             await loadShell();
-            if (seq !== HSApp.renderSeq)
+            if (seq !== HSApp.runtime.renderSeq)
                 return;
             if (view !== 'games') {
                 if (!gid || !HSApp.state.games.some((g) => g.id === gid)) {
@@ -241,7 +241,7 @@ var HSApp;
             }
             if (view === 'games')
                 await loadSummaries();
-            if (seq !== HSApp.renderSeq)
+            if (seq !== HSApp.runtime.renderSeq)
                 return;
             HSApp.state.view = view;
             HSApp.state.gameId = gid;
@@ -274,7 +274,7 @@ var HSApp;
             paint();
         }
         catch (err) {
-            if (seq !== HSApp.renderSeq)
+            if (seq !== HSApp.runtime.renderSeq)
                 return;
             const root = document.getElementById('app');
             if (root)

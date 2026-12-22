@@ -254,7 +254,7 @@ namespace HSApp {
           const start = parseClock(row.querySelector<HTMLInputElement>('[data-p="start"]')!.value);
           const end = parseClock(row.querySelector<HTMLInputElement>('[data-p="end"]')!.value);
           if (!label) { toast('Every period needs a label.', 'bad'); return; }
-          if (!isFinite(start) || !isFinite(end)) { toast('Enter period times as seconds or m:ss (e.g. 10:00).', 'bad'); return; }
+          if (!Number.isFinite(start) || !Number.isFinite(end)) { toast('Enter period times as seconds or m:ss (e.g. 10:00).', 'bad'); return; }
           periods.push({ label, start_s: start, end_s: end });
         }
         await api('/games/' + state.gameId + '/periods', { method: 'PUT', body: JSON.stringify({ periods }) });
@@ -318,7 +318,7 @@ namespace HSApp {
           if (g.tracking_fps != null) body.tracking_fps = '';
         } else {
           const fps = Number(fpsRaw);
-          if (!isFinite(fps) || fps <= 0 || fps > 120) { toast('FPS must be greater than 0 and at most 120.', 'bad'); return; }
+          if (!Number.isFinite(fps) || fps <= 0 || fps > 120) { toast('FPS must be greater than 0 and at most 120.', 'bad'); return; }
           if (fps !== g.tracking_fps) body.tracking_fps = fps;
         }
         if (batchRaw === '') {
@@ -350,7 +350,7 @@ namespace HSApp {
           if (g.tracking_ball_conf != null) body.tracking_ball_conf = '';
         } else {
           const ballConf = Number(ballConfRaw);
-          if (!isFinite(ballConf) || ballConf <= 0 || ballConf > 1) { toast('Ball confidence must be greater than 0 and at most 1.', 'bad'); return; }
+          if (!Number.isFinite(ballConf) || ballConf <= 0 || ballConf > 1) { toast('Ball confidence must be greater than 0 and at most 1.', 'bad'); return; }
           if (ballConf !== g.tracking_ball_conf) body.tracking_ball_conf = ballConf;
         }
         if (!Object.keys(body).length) { toast('Tracking settings unchanged'); return; }
@@ -363,7 +363,7 @@ namespace HSApp {
         const ev = (state.events || []).find((x) => x.id === id);
         if (!ev) { toast('That call no longer exists.', 'bad'); return; }
         const start = parseClock(fd.get('start_s'));
-        if (!isFinite(start)) { toast('Enter the time as seconds or m:ss.', 'bad'); return; }
+        if (!Number.isFinite(start)) { toast('Enter the time as seconds or m:ss.', 'bad'); return; }
         const body: { start_s: number; player_id: number | null; payload?: { made: boolean; points?: number; x?: number | null; y?: number | null } } = { start_s: start, player_id: fd.get('player_id') ? Number(fd.get('player_id')) : null };
         if (ev.type === 'shot' || ev.type === 'free_throw') {
           const payload: { made: boolean; points?: number; x?: number | null; y?: number | null } = { made: String(fd.get('made')) === 'true' };
@@ -371,7 +371,7 @@ namespace HSApp {
             payload.points = Number(fd.get('points'));
             const xs = String(fd.get('x') || '').trim(), ys = String(fd.get('y') || '').trim();
             const x = xs === '' ? null : Number(xs), y = ys === '' ? null : Number(ys);
-            if ((x !== null && !isFinite(x)) || (y !== null && !isFinite(y)) || (x === null) !== (y === null)) {
+            if ((x !== null && !Number.isFinite(x)) || (y !== null && !Number.isFinite(y)) || (x === null) !== (y === null)) {
               toast('Give both court x and y as numbers, or leave both empty.', 'bad');
               return;
             }
@@ -388,7 +388,7 @@ namespace HSApp {
         const sel = String(fd.get('kind') || '');
         const playerId = Number(fd.get('player_id'));
         const start = parseClock(fd.get('start_s'));
-        if (!isFinite(start)) { toast('Enter the time as seconds or m:ss.', 'bad'); return; }
+        if (!Number.isFinite(start)) { toast('Enter the time as seconds or m:ss.', 'bad'); return; }
         const def = manualCallDef(sel);
         if (!def) return;
         const created = await api('/games/' + state.gameId + '/events', { method: 'POST', body: JSON.stringify({ type: def.type, start_s: start, player_id: playerId, payload: def.payload }) });
@@ -401,7 +401,7 @@ namespace HSApp {
         const key = 'split:' + id;
         if (state.inflight[key]) return;
         const at = parseClock(fd.get('at_s'));
-        if (!isFinite(at)) { toast('Enter the split time as seconds or m:ss.', 'bad'); return; }
+        if (!Number.isFinite(at)) { toast('Enter the split time as seconds or m:ss.', 'bad'); return; }
         if (!window.confirm('Split this segment at ' + fmtTime(at) + '? Segments cannot be merged back in the UI.')) return;
         state.inflight[key] = true;
         const btn = form.querySelector<HTMLButtonElement>('button[type="submit"]');

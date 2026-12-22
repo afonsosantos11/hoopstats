@@ -94,8 +94,8 @@ namespace HSApp {
     } else if (act === 'period-add') {
       const wrap = el.closest('form')!.querySelector('.dd-periods')!;
       const rows = wrap.querySelectorAll('.dd-prow');
-      const lastEnd = rows.length ? parseClock(rows[rows.length - 1].querySelector<HTMLInputElement>('[data-p="end"]')!.value) : NaN;
-      const start = isFinite(lastEnd) ? lastEnd : rows.length * 600;
+      const lastEnd = rows.length ? parseClock(rows[rows.length - 1].querySelector<HTMLInputElement>('[data-p="end"]')!.value) : Number.NaN;
+      const start = Number.isFinite(lastEnd) ? lastEnd : rows.length * 600;
       const div = document.createElement('div');
       div.className = 'dd-prow';
       div.innerHTML = '<input data-p="label" aria-label="Period label" placeholder="Q' + (rows.length + 1) + '" value="Q' + (rows.length + 1) + '">' +
@@ -138,23 +138,23 @@ namespace HSApp {
     if (key === 'z' || key === 'Z') {
       e.preventDefault();
       const target = lastDecidedTarget();
-      if (target) undoEvent(target.id);
+      if (target) void undoEvent(target.id);
       return;
     }
     if (!filteredQueue().length) return;
-    if (key === 'c' || key === 'C') { e.preventDefault(); decide('confirm'); }
-    else if (key === 'r' || key === 'R') { e.preventDefault(); decide('reject'); }
+    if (key === 'c' || key === 'C') { e.preventDefault(); void decide('confirm'); }
+    else if (key === 'r' || key === 'R') { e.preventDefault(); void decide('reject'); }
     else if (key === 'n' || key === 'N' || key === 'p' || key === 'P') {
       e.preventDefault();
       const q = filteredQueue(); if (!q.length) return;
       const cur = currentPending(); const i = q.findIndex((x) => x.id === cur!.id);
       const next = key.toLowerCase() === 'n' ? (i + 1) % q.length : (i - 1 + q.length) % q.length;
       state.selectedId = q[next].id;
-      render();
+      void render();
     }
   });
 
-  window.addEventListener('hashchange', () => render());
+  window.addEventListener('hashchange', () => { void render(); });
 
   window.addEventListener('DOMContentLoaded', async () => {
     const skip = document.querySelector('.skip-link');
@@ -170,6 +170,6 @@ namespace HSApp {
       const want = state.games.length ? '#/g/' + state.games[state.games.length - 1].id + '/review' : '#/games';
       try { history.replaceState(null, '', want); } catch (err) { /* ignore */ }
     }
-    render();
+    void render();
   });
 }

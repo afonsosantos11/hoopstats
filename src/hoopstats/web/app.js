@@ -138,8 +138,8 @@ var HSApp;
         else if (act === 'period-add') {
             const wrap = el.closest('form').querySelector('.dd-periods');
             const rows = wrap.querySelectorAll('.dd-prow');
-            const lastEnd = rows.length ? HSApp.parseClock(rows[rows.length - 1].querySelector('[data-p="end"]').value) : NaN;
-            const start = isFinite(lastEnd) ? lastEnd : rows.length * 600;
+            const lastEnd = rows.length ? HSApp.parseClock(rows[rows.length - 1].querySelector('[data-p="end"]').value) : Number.NaN;
+            const start = Number.isFinite(lastEnd) ? lastEnd : rows.length * 600;
             const div = document.createElement('div');
             div.className = 'dd-prow';
             div.innerHTML = '<input data-p="label" aria-label="Period label" placeholder="Q' + (rows.length + 1) + '" value="Q' + (rows.length + 1) + '">' +
@@ -204,18 +204,18 @@ var HSApp;
             e.preventDefault();
             const target = HSApp.lastDecidedTarget();
             if (target)
-                HSApp.undoEvent(target.id);
+                void HSApp.undoEvent(target.id);
             return;
         }
         if (!HSApp.filteredQueue().length)
             return;
         if (key === 'c' || key === 'C') {
             e.preventDefault();
-            HSApp.decide('confirm');
+            void HSApp.decide('confirm');
         }
         else if (key === 'r' || key === 'R') {
             e.preventDefault();
-            HSApp.decide('reject');
+            void HSApp.decide('reject');
         }
         else if (key === 'n' || key === 'N' || key === 'p' || key === 'P') {
             e.preventDefault();
@@ -226,10 +226,10 @@ var HSApp;
             const i = q.findIndex((x) => x.id === cur.id);
             const next = key.toLowerCase() === 'n' ? (i + 1) % q.length : (i - 1 + q.length) % q.length;
             HSApp.state.selectedId = q[next].id;
-            HSApp.render();
+            void HSApp.render();
         }
     });
-    window.addEventListener('hashchange', () => HSApp.render());
+    window.addEventListener('hashchange', () => { void HSApp.render(); });
     window.addEventListener('DOMContentLoaded', async () => {
         const skip = document.querySelector('.skip-link');
         if (skip)
@@ -251,6 +251,6 @@ var HSApp;
             }
             catch (err) { /* ignore */ }
         }
-        HSApp.render();
+        void HSApp.render();
     });
 })(HSApp || (HSApp = {}));

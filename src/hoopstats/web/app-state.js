@@ -26,8 +26,8 @@ var HSApp;
     function fmtDate(iso) {
         if (!iso)
             return '';
-        const d = new Date(String(iso).replace(' ', 'T') + (/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? '' : 'Z'));
-        if (isNaN(d.getTime()))
+        const d = new Date(String(iso).replace(' ', 'T') + (/(?:[zZ]|[+-]\d\d:?\d\d)$/.test(iso) ? '' : 'Z'));
+        if (Number.isNaN(d.getTime()))
             return String(iso);
         return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
     }
@@ -43,8 +43,10 @@ var HSApp;
         videoEl: null, videoKey: null, videoSeekKey: null,
         cal: { open: false, dataUrl: null, width: 0, height: 0, clicks: [] },
     };
-    HSApp.renderSeq = 0;
-    HSApp.pollTimer = null;
+    HSApp.runtime = {
+        renderSeq: 0,
+        pollTimer: null,
+    };
     async function api(path, opts) {
         const init = Object.assign({}, opts || {});
         if (init.body && !(init.body instanceof FormData)) {
