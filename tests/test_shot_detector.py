@@ -201,3 +201,36 @@ def test_non_invertible_homography_returns_no_candidates():
         tracks=[shooter, ball],
     )
     assert shot.detect(ctx) == []
+
+
+def test_made_crossing_interpolates_ball_x_at_rim_plane():
+    shooter = _player(18.0, 7.5)
+    sx = OX + 18.0 * SCALE
+    # At k, cx_k is 8px left of hoop center (outside ~4.5px radius), but the straight segment
+    # crosses y = hoop.v right through the rim center (hoop.u, hoop.v).
+    pts_made = [
+        (0.0, sx, 160),
+        (0.2, sx, 160),
+        (0.4, sx, 160),
+        (0.5, sx, 160),
+        (0.6, 450, 120),
+        (0.8, 520, 130),
+        (0.9, RIGHT_HOOP[0] - 8, RIGHT_HOOP[1] - 10),
+        (1.0, RIGHT_HOOP[0] + 8, RIGHT_HOOP[1] + 10),
+    ]
+    got_made = shot.detect(_ctx([shooter, _ball(pts_made)]))
+    assert len(got_made) == 1 and got_made[0].payload["made"] is True
+
+    # Conversely, cx_k sits at hoop.u above the rim, but crosses y = hoop.v outside the rim radius.
+    pts_miss = [
+        (0.0, sx, 160),
+        (0.2, sx, 160),
+        (0.4, sx, 160),
+        (0.5, sx, 160),
+        (0.6, 450, 120),
+        (0.8, 520, 130),
+        (0.9, RIGHT_HOOP[0], RIGHT_HOOP[1] - 10),
+        (1.0, RIGHT_HOOP[0] + 12, RIGHT_HOOP[1] + 2),
+    ]
+    got_miss = shot.detect(_ctx([shooter, _ball(pts_miss)]))
+    assert len(got_miss) == 1 and got_miss[0].payload["made"] is False

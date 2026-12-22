@@ -99,15 +99,15 @@ def _process_visit(
     range_end = min(last, len(ball_samples) - 2)
     for k in range(max(0, first - 1), range_end + 1):
         _t_k, cx_k, cy_k = ball_samples[k]
-        _t_next, _cx_next, cy_next = ball_samples[k + 1]
-        if (
-            cy_k <= hoop.v + CROSSING_EPS_PX
-            and cy_next > hoop.v + CROSSING_EPS_PX
-            and abs(cx_k - hoop.u) <= hoop.radius_px
-        ):
-            made = True
-            cross_cx = cx_k
-            break
+        _t_next, cx_next, cy_next = ball_samples[k + 1]
+        if cy_k <= hoop.v + CROSSING_EPS_PX and cy_next > hoop.v + CROSSING_EPS_PX:
+            dy = cy_next - cy_k
+            frac = min(1.0, max(0.0, (hoop.v - cy_k) / dy)) if dy > 0 else 0.0
+            cx_cross = cx_k + frac * (cx_next - cx_k)
+            if abs(cx_cross - hoop.u) <= hoop.radius_px:
+                made = True
+                cross_cx = cx_cross
+                break
 
     if made:
         clean = cross_cx is not None and abs(cross_cx - hoop.u) <= CLEAN_RADIUS_FACTOR * hoop.radius_px
