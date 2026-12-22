@@ -201,3 +201,27 @@ def test_non_invertible_homography_returns_no_candidates():
         tracks=[shooter, ball],
     )
     assert shot.detect(ctx) == []
+
+
+def test_corner_shot_inside_straight_line_is_two_pointer():
+    shooter = _player(2.5, 14.5)
+    sx = OX + 2.5 * SCALE  # (90, 330); box x 75..105, y 270..330
+    pts = [
+        (0.0, sx, 320),
+        (0.2, sx, 320),
+        (0.4, sx, 320),
+        (0.5, sx, 320),
+        (0.6, sx + 10, 250),
+        (0.7, sx, 180),
+        (0.8, sx - 12, 185),
+        (0.9, LEFT_HOOP[0], LEFT_HOOP[1]),
+        (1.0, LEFT_HOOP[0], LEFT_HOOP[1] + 20),
+    ]
+    got = shot.detect(_ctx([shooter, _ball(pts)]))
+    assert len(got) == 1
+    assert got[0].payload["made"] is True and got[0].payload["points"] == 2
+    # The same spot is a 3 in the NBA only if beyond the longer straight segment; 0.925 m is inside it.
+    assert geometry.is_three_point("FIBA", 1.575, 7.5, 2.5, 14.5) is False
+    assert geometry.is_three_point("FIBA", 1.575, 7.5, 3.5, 14.5) is True
+    assert geometry.is_three_point("NBA", 1.6, 7.62, 2.5, 14.8) is False
+    assert geometry.is_three_point("NBA", 1.6, 7.62, 4.5, 14.8) is True
