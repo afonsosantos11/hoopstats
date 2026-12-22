@@ -1192,6 +1192,7 @@
     const route = parseHash() || { view: state.view || 'games', gameId: state.gameId };
     let view: View = route.view || 'games';
     let gid: number | null = view === 'games' ? null : route.gameId;
+    const previousGameId = state.gameId;
     try {
       await loadShell();
       if (seq !== renderSeq) return;
@@ -1205,12 +1206,13 @@
       if (view === 'games') await loadSummaries();
       if (seq !== renderSeq) return;
       state.view = view; state.gameId = gid;
-      if (view !== 'review') {
+      const gameChanged = view !== 'games' && gid !== previousGameId;
+      if (gameChanged || view !== 'review') {
         state.editId = null; state.manualOpen = false;
         state.filters = { period: '', group: 'all', team: '' };
       }
       if (view !== 'games') state.rosterEditId = null;
-      if (view !== 'setup') state.cal = { open: false, dataUrl: null, width: 0, height: 0, clicks: [] };
+      if (gameChanged || view !== 'setup') state.cal = { open: false, dataUrl: null, width: 0, height: 0, clicks: [] };
       if (view === 'games') { state.game = null; state.stats = null; state.queue = []; state.events = []; state.analysis = null; state.tracks = []; state.reads = []; state.selectedId = null; }
       const want = view === 'games' ? '#/games' : '#/g/' + gid + '/' + view;
       if (location.hash !== want) { try { history.replaceState(null, '', want); } catch (err) { /* ignore */ } }

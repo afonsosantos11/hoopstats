@@ -1284,6 +1284,7 @@
         const route = parseHash() || { view: state.view || 'games', gameId: state.gameId };
         let view = route.view || 'games';
         let gid = view === 'games' ? null : route.gameId;
+        const previousGameId = state.gameId;
         try {
             await loadShell();
             if (seq !== renderSeq)
@@ -1303,14 +1304,15 @@
                 return;
             state.view = view;
             state.gameId = gid;
-            if (view !== 'review') {
+            const gameChanged = view !== 'games' && gid !== previousGameId;
+            if (gameChanged || view !== 'review') {
                 state.editId = null;
                 state.manualOpen = false;
                 state.filters = { period: '', group: 'all', team: '' };
             }
             if (view !== 'games')
                 state.rosterEditId = null;
-            if (view !== 'setup')
+            if (gameChanged || view !== 'setup')
                 state.cal = { open: false, dataUrl: null, width: 0, height: 0, clicks: [] };
             if (view === 'games') {
                 state.game = null;
