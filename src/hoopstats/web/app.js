@@ -584,8 +584,6 @@
         if (conf != null) {
             note = 'Proposed by ' + (cur.detector ? 'the <b>' + esc(cur.detector) + '</b> detector' : 'the pipeline') + ' at <b>' + conf.toFixed(2) + '</b> confidence' +
                 (below ? ', below the ' + threshold.toFixed(2) + ' auto line for ' + esc(cur.type.replace('_', ' ')) + ' calls.' : '. It is still open' + (cur.player_id == null ? ' because no player is resolved yet.' : '.'));
-            if (!below && cur.player_id == null)
-                note += ' It has no player resolved yet.';
         }
         else {
             note = 'Waiting in the review queue.';
