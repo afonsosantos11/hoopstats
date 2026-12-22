@@ -1,4 +1,3 @@
-import bisect
 import math
 
 from hoopstats import calibration
@@ -17,7 +16,6 @@ CLEAN_RADIUS_FACTOR = 0.6
 CLEAN_MISS_RADIUS_FACTOR = 1.5
 COOLDOWN_S = 1.0
 POSSESSION_WINDOW_S = 3.0
-BOX_TIME_TOLERANCE_S = 0.05
 EXPANDED_BOX_MARGIN = 0.2
 # Projected hoop coordinates carry sub-pixel float noise; keep an exact-center crossing a crossing.
 CROSSING_EPS_PX = 1e-6
@@ -26,34 +24,21 @@ Box = tuple[float, float, float, float, float]
 Player = tuple[ArtifactTrack, list[float], list[Box]]
 
 
-def _box_at(times: list[float], boxes: list[Box], t: float) -> Box | None:
-    idx = bisect.bisect_left(times, t)
-    best = None
-    best_dt = math.inf
-    for j in (idx - 1, idx):
-        if 0 <= j < len(boxes):
-            dt = abs(times[j] - t)
-            if dt <= BOX_TIME_TOLERANCE_S and dt < best_dt:
-                best = boxes[j]
-                best_dt = dt
-    return best
-
-
 def _find_shooter(
     players: list[Player],
     ball_samples: list[tuple[float, float, float]],
     start_s: float,
     end_s: float,
-) -> tuple[ArtifactTrack, list[float], list[Box], Box] | None:
+) -> tuple[ArtifactTrack, list[float], list[Box], tuple[float, float, float, float]] | None:
     best = None
     for track, times, boxes in players:
         for t, cx, cy in ball_samples:
             if not start_s <= t <= end_s:
                 continue
-            box = _box_at(times, boxes, t)
+            box = geometry.box_at(times, boxes, t)
             if box is None:
                 continue
-            if point_in_box((cx, cy), box[1:], EXPANDED_BOX_MARGIN) and (best is None or t > best[0]):
+            if point_in_box((cx, cy), box, EXPANDED_BOX_MARGIN) and (best is None or t > best[0]):
                 best = (t, track, times, boxes, box)
     if best is None:
         return None
@@ -71,8 +56,8 @@ def _release_time(
     for t, cx, cy in ball_samples:
         if not start_s <= t <= end_s:
             continue
-        box = _box_at(times, boxes, t)
-        if box is not None and point_in_box((cx, cy), box[1:]):
+        box = geometry.box_at(times, boxes, t)
+        if box is not None and point_in_box((cx, cy), box):
             latest = t
     return latest
 
@@ -131,8 +116,8 @@ def _process_visit(
         shooter_clear = True
         release_t = release
 
-    foot_u = box_center(box[1:])[0]
-    foot_v = box[4]
+    foot_u = box_center(box)[0]
+    foot_v = box[3]
     try:
         x, y = calibration.project(homography, foot_u, foot_v)
     except Invalid:
