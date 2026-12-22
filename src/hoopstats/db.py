@@ -95,14 +95,8 @@ CREATE TABLE IF NOT EXISTS jersey_reads (
 """
 
 
-def open_db(data_dir: Path) -> sqlite3.Connection:
-    data_dir = Path(data_dir)
-    data_dir.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(data_dir / "hoopstats.db", check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys=ON")
+def _initialize(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA busy_timeout = 5000")
     conn.executescript(SCHEMA)
     cols = {row["name"] for row in conn.execute("PRAGMA table_info(events)")}
     if "related_event_id" not in cols:
@@ -121,4 +115,20 @@ def open_db(data_dir: Path) -> sqlite3.Connection:
         if column not in game_cols:
             conn.execute(f"ALTER TABLE games ADD COLUMN {column} {decl}")
     conn.commit()
+
+
+def init_db(data_dir: Path) -> None:
+    conn = open_db(data_dir)
+    conn.close()
+
+
+def open_db(data_dir: Path, *, initialize: bool = True) -> sqlite3.Connection:
+    data_dir = Path(data_dir)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(data_dir / "hoopstats.db", check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA busy_timeout = 5000")
+    if initialize:
+        _initialize(conn)
     return conn

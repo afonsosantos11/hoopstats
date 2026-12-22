@@ -65,3 +65,17 @@ def test_open_db_adds_relation_column_to_old_db(tmp_path):
     tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"processing", "jersey_reads"} <= tables
     conn.close()
+
+
+def test_open_db_can_skip_initialization(tmp_path):
+    from hoopstats.db import init_db
+
+    data_dir = tmp_path / "data"
+    conn = open_db(data_dir, initialize=False)
+    assert conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall() == []
+    conn.close()
+    init_db(data_dir)
+    conn = open_db(data_dir, initialize=False)
+    tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert "games" in tables and "processing" in tables
+    conn.close()
