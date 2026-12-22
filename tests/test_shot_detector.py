@@ -225,3 +225,34 @@ def test_corner_shot_inside_straight_line_is_two_pointer():
     assert geometry.is_three_point("FIBA", 1.575, 7.5, 3.5, 14.5) is True
     assert geometry.is_three_point("NBA", 1.6, 7.62, 2.5, 14.8) is False
     assert geometry.is_three_point("NBA", 1.6, 7.62, 4.5, 14.8) is True
+
+
+def test_projected_rims_use_rim_height_for_angled_cameras():
+    import numpy as np
+
+    width, height = 1280, 720
+    focal, cx, cy = 800.0, width / 2, height / 2
+    position = np.array([14.0, -8.0, 7.0])
+    target = np.array([14.0, 7.5, 0.0])
+    forward = target - position
+    forward /= np.linalg.norm(forward)
+    right = np.cross(forward, np.array([0.0, 0.0, 1.0]))
+    right /= np.linalg.norm(right)
+    up = np.cross(right, forward)
+    R = np.vstack([right, -up, forward])
+    t = -R @ position
+    K = np.array([[focal, 0.0, cx], [0.0, focal, cy], [0.0, 0.0, 1.0]])
+    H = K @ np.column_stack([R[:, 0], R[:, 1], t])
+    H = H / H[2, 2]
+
+    def project_point(x, y, z):
+        cam = R @ np.array([x, y, z]) + t
+        return focal * cam[0] / cam[2] + cx, focal * cam[1] / cam[2] + cy
+
+    hoops = geometry.project_hoops(H.tolist(), "FIBA", width, height)
+    assert [h.side for h in hoops] == ["left", "right"]
+    for hoop in hoops:
+        expected = project_point(hoop.court_x, hoop.court_y, geometry.RIM_HEIGHT_M)
+        floor = project_point(hoop.court_x, hoop.court_y, 0.0)
+        assert (hoop.u, hoop.v) == pytest.approx(expected, abs=1e-6)
+        assert abs(hoop.v - floor[1]) > 1.0
