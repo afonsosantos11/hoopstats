@@ -340,13 +340,6 @@
         ['ft_made', 'Free throw made'], ['ft_miss', 'Free throw missed'], ['rebound', 'Rebound'], ['assist', 'Assist'],
         ['steal', 'Steal'], ['block', 'Block'], ['turnover', 'Turnover'], ['foul', 'Foul'],
     ];
-    function manualCall(type, payload) {
-        if (type === 'shot')
-            return { type, payload };
-        if (type === 'free_throw')
-            return { type, payload };
-        return { type, payload: {} };
-    }
     function manualAddForm() {
         if (!state.manualOpen)
             return '';
@@ -558,7 +551,6 @@
     function reviewEvidence(cur) {
         const g = currentGame();
         const p = playerInfo(cur.player_id);
-        const team = teamOf(eventTeamId(cur));
         const conf = typeof cur.confidence === 'number' ? cur.confidence : null;
         const threshold = conf != null ? Number(state.thresholds[cur.type] != null ? state.thresholds[cur.type] : 0.85) : null;
         const below = conf != null && threshold != null && conf < threshold;
@@ -854,7 +846,6 @@
         const fileName = g.video_path ? g.video_path.split('/').pop() : null;
         const up = state.upload;
         const stdOptions = ['FIBA', 'NBA'].map((s) => '<option value="' + s + '"' + (g.court_standard === s ? ' selected' : '') + '>' + s + (s === 'FIBA' ? ' · 28 × 15 m' : ' · 28.65 × 15.24 m') + '</option>').join('');
-        const pOptions = ['FIBA', 'NBA'].map((s) => '<option value="' + s + '"' + (g.court_standard === s ? ' selected' : '') + '>' + (s === 'FIBA' ? 'FIBA' : 'NBA') + '</option>').join('');
         const trackFps = g.tracking_fps != null ? String(g.tracking_fps) : '';
         const trackBatch = g.tracking_batch_size != null ? String(g.tracking_batch_size) : '';
         const trackDev = g.tracking_device || '';
@@ -1073,7 +1064,6 @@
                 '<button type="button" class="dd-iconbtn dd-del" data-act="delete-game" data-id="' + g.id + '" aria-label="Delete game ' + esc(g.title) + '">' + icon('x') + '</button></li>';
         }).join('') : '<li><div class="dd-gempty"><b>No games yet.</b><span>Add two teams and their rosters on the right, then create a game and upload your footage.</span></div></li>';
         const teams = state.teams.map((t) => {
-            const side = currentGame() ? (t.id === currentGame().home_team_id ? 'home' : t.id === currentGame().away_team_id ? 'away' : '') : '';
             const players = (t.players || []).map((p) => {
                 if (state.rosterEditId === p.id) {
                     return '<form class="dd-inline dd-playeredit" data-form="edit-player" data-id="' + p.id + '">' +
@@ -1088,7 +1078,7 @@
                     '<button type="button" class="dd-chipx" data-act="delete-player" data-id="' + p.id + '" aria-label="Remove ' + esc(p.name) + ' from ' + esc(t.name) + '">×</button></span>';
             }).join('');
             return '<div class="dd-teamblock">' +
-                '<div class="dd-teamname' + (side ? ' ' + side : '') + '"><i aria-hidden="true"></i>' + esc(t.name) + '<small>' + (t.players || []).length + ' player' + ((t.players || []).length === 1 ? '' : 's') + '</small>' +
+                '<div class="dd-teamname"><i aria-hidden="true"></i>' + esc(t.name) + '<small>' + (t.players || []).length + ' player' + ((t.players || []).length === 1 ? '' : 's') + '</small>' +
                 '<button type="button" class="dd-iconbtn dd-del" data-act="delete-team" data-id="' + t.id + '" aria-label="Delete team ' + esc(t.name) + '">' + icon('x') + '</button></div>' +
                 '<form class="dd-inline dd-teamrename" data-form="rename-team" data-id="' + t.id + '">' +
                 '<input type="text" name="name" value="' + esc(t.name) + '" aria-label="Rename team ' + esc(t.name) + '" required>' +
@@ -1451,10 +1441,10 @@
         const cur = currentPending();
         if (!cur || state.busy)
             return;
-        const map = { ft_made: ['free_throw', { made: true }], ft_miss: ['free_throw', { made: false }], rebound: ['rebound', {}], steal: ['steal', {}], block: ['block', {}], turnover: ['turnover', {}], foul: ['foul', {}] };
-        const def = map[kind];
+        const def = manualCallDef(kind || '');
         if (!def)
             return;
+        const payload = def.payload;
         const playerId = cur.player_id != null ? cur.player_id : null;
         const teamId = playerId != null ? null : eventTeamId(cur);
         if (playerId == null && teamId == null) {
@@ -1463,14 +1453,14 @@
         }
         state.busy = true;
         try {
-            const body = { type: def[0], start_s: cur.start_s, payload: def[1] };
+            const body = { type: def.type, start_s: cur.start_s, payload };
             if (playerId != null)
                 body.player_id = playerId;
             else
                 body.team_id = teamId;
             const created = await api('/games/' + state.gameId + '/events', { method: 'POST', body: JSON.stringify(body) });
             const p = playerInfo(playerId);
-            toast('Logged ' + eventLabel({ type: def[0], payload: def[1] }) + ' for ' + (p ? p.name : teamName(teamId)) + ' (manual)', 'ok', { label: 'Undo', act: 'delete-event', id: created.id });
+            toast('Logged ' + eventLabel({ type: def.type, payload }) + ' for ' + (p ? p.name : teamName(teamId)) + ' (manual)', 'ok', { label: 'Undo', act: 'delete-event', id: created.id });
             await refreshGame();
             await render();
         }
