@@ -62,27 +62,47 @@ Environment knobs (read at startup):
 | `HOOPSTATS_DEVICE` | `auto` | `auto`, `cpu`, `cuda`, `cuda:0`, `mps`, … passed to YOLO |
 | `HOOPSTATS_TRACK_BATCH_SIZE` | `8` | frames per YOLO inference batch (raise on a big GPU, lower if out of memory) |
 | `HOOPSTATS_TRACK_FPS` | `10` | frames sampled per second of video; lower is proportionally faster (e.g. `5` halves the work) |
+| `HOOPSTATS_TRACK_MODEL` | `yolo11n.pt` | YOLO weights filename (e.g. `yolo11s.pt`, `yolo11m.pt`; larger models see small players better but run slower) |
+| `HOOPSTATS_TRACK_IMGSZ` | `640` | YOLO inference image size, integer 32–4096; `1280` or `1920` helps tiny/far players and the ball on 1080p footage |
+| `HOOPSTATS_TRACK_BALL_CONF` | `0.10` | confidence threshold for ball detections in `(0, 1]`; person detections stay at 0.25 |
+| `HOOPSTATS_BALL_MAX_DIST` | `60.0` | max ball center jump in pixels between sampled frames before starting a new ball track |
+| `HOOPSTATS_BALL_MAX_MISSES` | `3` | missed sampled frames tolerated before a ball track is closed |
 
-The worker log prints the chosen device (`YOLO detector yolo11n.pt on cuda:0`),
+The worker log prints the chosen device and detector options
+(`YOLO detector yolo11n.pt on cuda:0 (imgsz=640, ball_conf=0.10)`),
 and the Setup screen's progress bar advances through the tracking stage
 (30% → 75%) as frames are processed rather than sitting at 30% until it ends.
 The identity stage (jersey-number OCR) runs its Tesseract calls in parallel
 (up to 8 workers) and reports progress from 80% → 89%.
 
 Per-game overrides live on the game (`Setup → Video & game → Tracking`, or
-`PATCH /api/games/{id}` with `tracking_fps`, `tracking_batch_size` and
-`tracking_device`). `tracking_fps` must be in `(0, 120]`, batch size a positive
-integer, and device one of `auto`, `cpu`, `cuda`, `cuda:<n>` or `mps`. A
+`PATCH /api/games/{id}` with `tracking_fps`, `tracking_batch_size`,
+`tracking_device`, `tracking_model`, `tracking_imgsz` and
+`tracking_ball_conf`). `tracking_fps` must be in `(0, 120]`, batch size a
+positive integer, device one of `auto`, `cpu`, `cuda`, `cuda:<n>` or `mps`,
+model a YOLO `.pt` filename such as `yolo11s.pt`, image size an integer in
+`[32, 4096]`, and ball confidence in `(0, 1]`. A
 non-null override replaces the Settings/env default for that game's next
 analysis (including `HOOPSTATS_DEVICE` when a device is set). To clear an
-override back to the default, send an empty string (or `auto` for fps/batch);
-explicit `null` is rejected like other game fields. For the device, `auto`
-(Setup's "Auto (detect)") is a real override that ignores `HOOPSTATS_DEVICE`,
-while "Auto (settings)" / `""` clears it. The effective fps, batch
-size and resolved device are logged at INFO and recorded in the game's
-capabilities as `tracking.fps`, `tracking.batch_size` and `tracking.device`
-(shown in Setup as "Last run: 10 fps · batch 8 · cuda:0"). A redetect keeps
-the previous run's tracking values.
+override back to the default, send an empty string (or `auto`/`default` for
+numeric fields); explicit `null` is rejected like other game fields. For the
+device, `auto` (Setup's "Auto (detect)") is a real override that ignores
+`HOOPSTATS_DEVICE`, while "Auto (settings)" / `""` clears it. The effective
+fps, batch size, resolved device, model, image size and ball confidence are
+logged at INFO and recorded in the game's capabilities as `tracking.fps`,
+`tracking.batch_size`, `tracking.device`, `tracking.model`, `tracking.imgsz`
+and `tracking.ball_conf` (shown in Setup as "Last run: 10 fps · batch 8 ·
+cuda:0 · yolo11n.pt @ 640 px · ball conf 0.10"). A redetect keeps the previous
+run's tracking values. Changing the model, image size, ball confidence or
+ball-tracking env knobs also invalidates a saved tracking checkpoint so a
+resumed run never mixes detector settings.
+
+For small or far players and a fast-moving ball on wide footage, try
+`yolo11s.pt` or `yolo11m.pt`, `imgsz` `1280` or `1920`, and a lower ball
+confidence such as `0.08`; when the ball jumps between samples or is occluded
+for a few frames, raise `HOOPSTATS_BALL_MAX_DIST` or
+`HOOPSTATS_BALL_MAX_MISSES`. Larger models and image sizes take more GPU time
+and the weights download the first time they are used.
 On NixOS with a CUDA torch wheel, run inside `nix-shell` (or export
 `LD_LIBRARY_PATH=/run/opengl-driver/lib:$LD_LIBRARY_PATH`) so `libcuda.so.1`
 is found; otherwise the same torch silently falls back to CPU.

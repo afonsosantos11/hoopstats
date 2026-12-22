@@ -6,7 +6,12 @@ import sqlite3
 from pathlib import Path
 from typing import BinaryIO
 
-from hoopstats.config import Settings
+from hoopstats.config import (
+    MAX_TRACK_IMGSZ,
+    MIN_TRACK_IMGSZ,
+    YOLO_MODEL_RE,
+    Settings,
+)
 from hoopstats.errors import Invalid, NotFound
 
 COURT_STANDARDS = {"FIBA": (28.0, 15.0), "NBA": (28.65, 15.24)}
@@ -62,6 +67,45 @@ def _clean_tracking_device(value) -> str | None:
     raise Invalid("tracking_device must be auto, cpu, cuda, cuda:<n> or mps")
 
 
+def _clean_tracking_model(value) -> str | None:
+    if not isinstance(value, str):
+        raise Invalid("tracking_model must be a YOLO .pt filename such as yolo11s.pt")
+    raw = value.strip()
+    if raw.lower() in _CLEAR_TOKENS:
+        return None
+    if not YOLO_MODEL_RE.fullmatch(raw):
+        raise Invalid("tracking_model must be a YOLO .pt filename such as yolo11s.pt")
+    return raw
+
+
+def _clean_tracking_imgsz(value) -> int | None:
+    if isinstance(value, str):
+        raw = value.strip().lower()
+        if raw in _CLEAR_TOKENS:
+            return None
+        try:
+            value = int(raw)
+        except ValueError as exc:
+            raise Invalid(f"tracking_imgsz must be an integer in [{MIN_TRACK_IMGSZ}, {MAX_TRACK_IMGSZ}]") from exc
+    if isinstance(value, bool) or not isinstance(value, int) or not MIN_TRACK_IMGSZ <= value <= MAX_TRACK_IMGSZ:
+        raise Invalid(f"tracking_imgsz must be an integer in [{MIN_TRACK_IMGSZ}, {MAX_TRACK_IMGSZ}]")
+    return value
+
+
+def _clean_tracking_ball_conf(value) -> float | None:
+    if isinstance(value, str):
+        raw = value.strip().lower()
+        if raw in _CLEAR_TOKENS:
+            return None
+        try:
+            value = float(raw)
+        except ValueError as exc:
+            raise Invalid("tracking_ball_conf must be a finite number in (0, 1]") from exc
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0 < value <= 1:
+        raise Invalid("tracking_ball_conf must be a finite number in (0, 1]")
+    return float(value)
+
+
 def _clean_title(title: str) -> str:
     if not isinstance(title, str) or not title.strip():
         raise Invalid("title must not be empty")
@@ -82,6 +126,9 @@ def _game_dict(row: sqlite3.Row) -> dict:
         "tracking_fps": data.get("tracking_fps"),
         "tracking_batch_size": data.get("tracking_batch_size"),
         "tracking_device": data.get("tracking_device"),
+        "tracking_model": data.get("tracking_model"),
+        "tracking_imgsz": data.get("tracking_imgsz"),
+        "tracking_ball_conf": data.get("tracking_ball_conf"),
         "status": row["status"],
         "capabilities": json.loads(row["capabilities_json"]),
         "periods": json.loads(row["periods_json"]),
@@ -140,19 +187,37 @@ def update_game(
     tracking_fps: float | str | None = None,
     tracking_batch_size: int | str | None = None,
     tracking_device: str | None = None,
+    tracking_model: str | None = None,
+    tracking_imgsz: int | str | None = None,
+    tracking_ball_conf: float | str | None = None,
 ) -> dict:
     game = get_game(conn, game_id)
     if title is not None:
         title = _clean_title(title)
     if court_standard is not None and court_standard not in COURT_STANDARDS:
         raise Invalid(f"unknown court standard {court_standard!r}")
-    if all(v is None for v in (title, court_standard, tracking_fps, tracking_batch_size, tracking_device)):
+    fields = (
+        title,
+        court_standard,
+        tracking_fps,
+        tracking_batch_size,
+        tracking_device,
+        tracking_model,
+        tracking_imgsz,
+        tracking_ball_conf,
+    )
+    if all(v is None for v in fields):
         return game
     fps = game["tracking_fps"] if tracking_fps is None else _clean_tracking_fps(tracking_fps)
     batch_size = (
         game["tracking_batch_size"] if tracking_batch_size is None else _clean_tracking_batch_size(tracking_batch_size)
     )
     device = game["tracking_device"] if tracking_device is None else _clean_tracking_device(tracking_device)
+    model = game["tracking_model"] if tracking_model is None else _clean_tracking_model(tracking_model)
+    imgsz = game["tracking_imgsz"] if tracking_imgsz is None else _clean_tracking_imgsz(tracking_imgsz)
+    ball_conf = (
+        game["tracking_ball_conf"] if tracking_ball_conf is None else _clean_tracking_ball_conf(tracking_ball_conf)
+    )
     clear_calibration = court_standard is not None and court_standard != game["court_standard"]
     with conn:
         conn.execute(
@@ -161,7 +226,8 @@ def update_game(
             SET title = ?, court_standard = ?,
                 calibration_json = CASE WHEN ? THEN NULL ELSE calibration_json END,
                 camera_preset_id = CASE WHEN ? THEN NULL ELSE camera_preset_id END,
-                tracking_fps = ?, tracking_batch_size = ?, tracking_device = ?
+                tracking_fps = ?, tracking_batch_size = ?, tracking_device = ?,
+                tracking_model = ?, tracking_imgsz = ?, tracking_ball_conf = ?
             WHERE id = ?
             """,
             (
@@ -172,6 +238,9 @@ def update_game(
                 fps,
                 batch_size,
                 device,
+                model,
+                imgsz,
+                ball_conf,
                 game_id,
             ),
         )

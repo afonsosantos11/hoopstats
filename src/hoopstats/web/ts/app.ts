@@ -770,11 +770,14 @@
     }
     const tr = caps && caps.tracking;
     let lastRun = '';
-    if (tr && (tr.fps != null || tr.batch_size != null || tr.device != null)) {
+    if (tr && (tr.fps != null || tr.batch_size != null || tr.device != null || tr.model != null || tr.imgsz != null || tr.ball_conf != null)) {
       const parts = [];
       if (tr.fps != null) parts.push(tr.fps + ' fps');
       if (tr.batch_size != null) parts.push('batch ' + tr.batch_size);
       if (tr.device != null) parts.push(String(tr.device));
+      if (tr.model != null) parts.push(String(tr.model) + (tr.imgsz != null ? ' @ ' + tr.imgsz + ' px' : ''));
+      else if (tr.imgsz != null) parts.push(tr.imgsz + ' px');
+      if (tr.ball_conf != null) parts.push('ball conf ' + Number(tr.ball_conf).toFixed(2));
       lastRun = '<p class="dd-formnote dd-lastrun">Last run: ' + esc(parts.join(' · ')) + '</p>';
     }
     let action;
@@ -814,6 +817,9 @@
     const trackFps = g.tracking_fps != null ? String(g.tracking_fps) : '';
     const trackBatch = g.tracking_batch_size != null ? String(g.tracking_batch_size) : '';
     const trackDev = g.tracking_device || '';
+    const trackModel = g.tracking_model || '';
+    const trackImgsz = g.tracking_imgsz != null ? String(g.tracking_imgsz) : '';
+    const trackBallConf = g.tracking_ball_conf != null ? String(g.tracking_ball_conf) : '';
     const devChoices = [['', 'Auto (settings)'], ['auto', 'Auto (detect)'], ['cpu', 'CPU'], ['cuda:0', 'CUDA 0'], ['mps', 'MPS']];
     if (trackDev && !devChoices.some(([v]) => v === trackDev)) devChoices.push([trackDev, trackDev]);
     const devOptions = devChoices.map(([v, label]) => '<option value="' + esc(v) + '"' + (trackDev === v ? ' selected' : '') + '>' + esc(label) + '</option>').join('');
@@ -854,9 +860,12 @@
           '<input type="number" name="tracking_fps" step="any" placeholder="FPS default" aria-label="Tracking frames per second" value="' + esc(trackFps) + '">' +
           '<input type="number" name="tracking_batch_size" step="1" min="1" placeholder="Batch default" aria-label="Tracking batch size" value="' + esc(trackBatch) + '">' +
           '<select name="tracking_device" class="dd-select" aria-label="Tracking device">' + devOptions + '</select>' +
+          '<input type="text" name="tracking_model" placeholder="Model default" aria-label="YOLO model" value="' + esc(trackModel) + '">' +
+          '<input type="number" name="tracking_imgsz" step="32" min="32" max="4096" placeholder="Image size" aria-label="YOLO image size" value="' + esc(trackImgsz) + '">' +
+          '<input type="number" name="tracking_ball_conf" step="0.01" min="0.01" max="1" placeholder="Ball conf" aria-label="Ball confidence threshold" value="' + esc(trackBallConf) + '">' +
           '<button class="dd-btn line small" type="submit">Save tracking</button>' +
         '</form>' +
-        '<p class="dd-formnote" style="margin-top:6px">Per-game overrides for the next analysis run. Leave FPS or batch empty and device on Auto to use the server defaults.</p>' +
+        '<p class="dd-formnote" style="margin-top:6px">Per-game overrides for the next analysis run. Leave a field empty and device on Auto to use the server defaults. For small or far players try model yolo11s.pt or yolo11m.pt, image size 1280 or 1920, and ball confidence 0.08.</p>' +
       '</div></section>';
   }
 
@@ -1523,6 +1532,9 @@
         const fpsRaw = String(fd.get('tracking_fps') || '').trim();
         const batchRaw = String(fd.get('tracking_batch_size') || '').trim();
         const dev = String(fd.get('tracking_device') || '');
+        const modelRaw = String(fd.get('tracking_model') || '').trim();
+        const imgszRaw = String(fd.get('tracking_imgsz') || '').trim();
+        const ballConfRaw = String(fd.get('tracking_ball_conf') || '').trim();
         const body: Record<string, string | number> = {};
         if (fpsRaw === '') {
           if (g.tracking_fps != null) body.tracking_fps = '';
@@ -1542,6 +1554,26 @@
           if (g.tracking_device != null) body.tracking_device = '';
         } else if (dev !== g.tracking_device) {
           body.tracking_device = dev;
+        }
+        if (modelRaw === '') {
+          if (g.tracking_model != null) body.tracking_model = '';
+        } else {
+          if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,95}\.pt$/.test(modelRaw)) { toast('Model must be a YOLO .pt filename such as yolo11s.pt.', 'bad'); return; }
+          if (modelRaw !== g.tracking_model) body.tracking_model = modelRaw;
+        }
+        if (imgszRaw === '') {
+          if (g.tracking_imgsz != null) body.tracking_imgsz = '';
+        } else {
+          const imgsz = Number(imgszRaw);
+          if (!Number.isInteger(imgsz) || imgsz < 32 || imgsz > 4096) { toast('Image size must be a whole number from 32 to 4096.', 'bad'); return; }
+          if (imgsz !== g.tracking_imgsz) body.tracking_imgsz = imgsz;
+        }
+        if (ballConfRaw === '') {
+          if (g.tracking_ball_conf != null) body.tracking_ball_conf = '';
+        } else {
+          const ballConf = Number(ballConfRaw);
+          if (!isFinite(ballConf) || ballConf <= 0 || ballConf > 1) { toast('Ball confidence must be greater than 0 and at most 1.', 'bad'); return; }
+          if (ballConf !== g.tracking_ball_conf) body.tracking_ball_conf = ballConf;
         }
         if (!Object.keys(body).length) { toast('Tracking settings unchanged'); return; }
         await api('/games/' + state.gameId, { method: 'PATCH', body: JSON.stringify(body) });

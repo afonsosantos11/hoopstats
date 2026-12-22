@@ -152,18 +152,131 @@ def test_open_db_migrates_tracking_columns_on_old_games_table(tmp_path):
     conn = open_db(data_dir)
     try:
         cols = {row["name"] for row in conn.execute("PRAGMA table_info(games)")}
-        assert {"tracking_fps", "tracking_batch_size", "tracking_device"} <= cols
+        assert {
+            "tracking_fps",
+            "tracking_batch_size",
+            "tracking_device",
+            "tracking_model",
+            "tracking_imgsz",
+            "tracking_ball_conf",
+        } <= cols
         game = games.get_game(conn, 1)
         assert game["title"] == "Old"
-        assert game["tracking_fps"] is None and game["tracking_batch_size"] is None and game["tracking_device"] is None
-        updated = games.update_game(conn, 1, tracking_fps=5, tracking_batch_size=4, tracking_device="cuda:1")
-        assert (updated["tracking_fps"], updated["tracking_batch_size"], updated["tracking_device"]) == (
-            5.0,
-            4,
-            "cuda:1",
+        assert (
+            game["tracking_fps"] is None
+            and game["tracking_batch_size"] is None
+            and game["tracking_device"] is None
+            and game["tracking_model"] is None
+            and game["tracking_imgsz"] is None
+            and game["tracking_ball_conf"] is None
         )
+        updated = games.update_game(
+            conn,
+            1,
+            tracking_fps=5,
+            tracking_batch_size=4,
+            tracking_device="cuda:1",
+            tracking_model="yolo11s.pt",
+            tracking_imgsz=1280,
+            tracking_ball_conf=0.08,
+        )
+        assert (
+            updated["tracking_fps"],
+            updated["tracking_batch_size"],
+            updated["tracking_device"],
+            updated["tracking_model"],
+            updated["tracking_imgsz"],
+            updated["tracking_ball_conf"],
+        ) == (5.0, 4, "cuda:1", "yolo11s.pt", 1280, 0.08)
     finally:
         conn.close()
+
+
+def test_detector_tuning_validation_and_clearing(conn):
+    h, a = _teams(conn)
+    g = games.create_game(conn, "G", h["id"], a["id"])
+    assert g["tracking_model"] is None and g["tracking_imgsz"] is None and g["tracking_ball_conf"] is None
+    updated = games.update_game(
+        conn, g["id"], tracking_model="yolo11m.pt", tracking_imgsz=1920, tracking_ball_conf=0.07
+    )
+    assert (updated["tracking_model"], updated["tracking_imgsz"], updated["tracking_ball_conf"]) == (
+        "yolo11m.pt",
+        1920,
+        0.07,
+    )
+    assert games.update_game(conn, g["id"], tracking_imgsz=32)["tracking_imgsz"] == 32
+    assert games.update_game(conn, g["id"], tracking_imgsz=4096)["tracking_imgsz"] == 4096
+    assert games.update_game(conn, g["id"], tracking_ball_conf=1)["tracking_ball_conf"] == 1.0
+    assert games.update_game(conn, g["id"], tracking_model="yolo11s.pt")["tracking_model"] == "yolo11s.pt"
+    for bad in (
+        {"tracking_model": "yolo11s"},
+        {"tracking_model": "../yolo11s.pt"},
+        {"tracking_model": "yolo 11s.pt"},
+        {"tracking_model": 1},
+        {"tracking_model": True},
+        {"tracking_imgsz": 31},
+        {"tracking_imgsz": 4097},
+        {"tracking_imgsz": 1280.5},
+        {"tracking_imgsz": "1280.5"},
+        {"tracking_imgsz": True},
+        {"tracking_ball_conf": 0},
+        {"tracking_ball_conf": -0.1},
+        {"tracking_ball_conf": 1.01},
+        {"tracking_ball_conf": float("nan")},
+        {"tracking_ball_conf": float("inf")},
+        {"tracking_ball_conf": True},
+        {"tracking_ball_conf": "low"},
+    ):
+        with pytest.raises(Invalid):
+            games.update_game(conn, g["id"], **bad)
+    kept = games.get_game(conn, g["id"])
+    assert (kept["tracking_model"], kept["tracking_imgsz"], kept["tracking_ball_conf"]) == (
+        "yolo11s.pt",
+        4096,
+        1.0,
+    )
+    cleared = games.update_game(conn, g["id"], tracking_model="", tracking_imgsz="auto", tracking_ball_conf="default")
+    assert (
+        cleared["tracking_model"] is None
+        and cleared["tracking_imgsz"] is None
+        and cleared["tracking_ball_conf"] is None
+    )
+    other = games.update_game(conn, g["id"], tracking_imgsz=1280)
+    assert other["tracking_imgsz"] == 1280 and other["tracking_model"] is None
+    assert games.update_game(conn, g["id"], title="Renamed")["tracking_imgsz"] == 1280
+
+
+def test_detector_tuning_api_validation_and_round_trip(client):
+    h = client.post("/api/teams", json={"name": "H"}).json()
+    a = client.post("/api/teams", json={"name": "A"}).json()
+    g = client.post("/api/games", json={"title": "G", "home_team_id": h["id"], "away_team_id": a["id"]}).json()
+    url = f"/api/games/{g['id']}"
+    assert g["tracking_model"] is None and g["tracking_imgsz"] is None and g["tracking_ball_conf"] is None
+    r = client.patch(url, json={"tracking_model": "yolo11s.pt", "tracking_imgsz": 1280, "tracking_ball_conf": 0.08})
+    assert r.status_code == 200
+    body = r.json()
+    assert (body["tracking_model"], body["tracking_imgsz"], body["tracking_ball_conf"]) == ("yolo11s.pt", 1280, 0.08)
+    assert client.get(url).json()["tracking_model"] == "yolo11s.pt"
+    for bad in (
+        {"tracking_model": "yolo11s"},
+        {"tracking_model": "../yolo11s.pt"},
+        {"tracking_imgsz": 31},
+        {"tracking_imgsz": 1.5},
+        {"tracking_imgsz": True},
+        {"tracking_ball_conf": 0},
+        {"tracking_ball_conf": 1.1},
+        {"tracking_ball_conf": True},
+        {"tracking_model": None},
+        {"tracking_imgsz": None},
+        {"tracking_ball_conf": None},
+    ):
+        resp = client.patch(url, json=bad)
+        assert resp.status_code == 422, (bad, resp.status_code, resp.text)
+    assert client.get(url).json()["tracking_imgsz"] == 1280
+    cleared = client.patch(url, json={"tracking_model": "", "tracking_imgsz": "", "tracking_ball_conf": ""})
+    assert cleared.status_code == 200
+    body = cleared.json()
+    assert (body["tracking_model"], body["tracking_imgsz"], body["tracking_ball_conf"]) == (None, None, None)
 
 
 def test_tracking_override_validation_and_clearing(conn):

@@ -79,9 +79,20 @@ def checkpoint_path(settings: Settings, game_id: int) -> Path:
     return state.tracking_checkpoint_path(settings, game_id)
 
 
-def checkpoint_signature(path: Path, *, fps: float, width: int, height: int) -> dict:
+def checkpoint_signature(
+    path: Path,
+    *,
+    fps: float,
+    width: int,
+    height: int,
+    model: str | None = None,
+    imgsz: int | None = None,
+    ball_conf: float | None = None,
+    ball_max_center_dist: float | None = None,
+    ball_max_misses: int | None = None,
+) -> dict:
     stat = path.stat()
-    return {
+    signature = {
         "video_path": str(path),
         "video_mtime_ns": int(stat.st_mtime_ns),
         "video_size": int(stat.st_size),
@@ -89,6 +100,17 @@ def checkpoint_signature(path: Path, *, fps: float, width: int, height: int) -> 
         "width": int(width),
         "height": int(height),
     }
+    optional = {
+        "model": model,
+        "imgsz": imgsz,
+        "ball_conf": ball_conf,
+        "ball_max_center_dist": ball_max_center_dist,
+        "ball_max_misses": ball_max_misses,
+    }
+    for key, value in optional.items():
+        if value is not None:
+            signature[key] = value
+    return signature
 
 
 def _valid_checkpoint_state(st) -> bool:
@@ -241,6 +263,8 @@ def track_video(
     checkpoint_path: Path | None = None,
     checkpoint_signature: dict | None = None,
     checkpoint_interval_s: float = CHECKPOINT_INTERVAL_S,
+    ball_max_center_dist: float = BALL_MAX_CENTER_DIST,
+    ball_max_misses: int = MAX_BALL_MISSES,
 ) -> TrackingResult:
     if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
         raise Invalid("batch_size must be a positive integer")
@@ -251,6 +275,15 @@ def track_video(
         or checkpoint_interval_s < 0
     ):
         raise Invalid("checkpoint_interval_s must be a non-negative finite number")
+    if (
+        isinstance(ball_max_center_dist, bool)
+        or not isinstance(ball_max_center_dist, (int, float))
+        or not math.isfinite(ball_max_center_dist)
+        or ball_max_center_dist <= 0
+    ):
+        raise Invalid("ball_max_center_dist must be a positive finite number")
+    if isinstance(ball_max_misses, bool) or not isinstance(ball_max_misses, int) or ball_max_misses < 1:
+        raise Invalid("ball_max_misses must be a positive integer")
     open_states: dict[str, list[dict]] = {"player": [], "ball": []}
     closed: list[dict] = []
     frames_count = 0
@@ -289,7 +322,7 @@ def track_video(
                                 continue
                         else:
                             dist = _center_dist(last, bbox)
-                            if dist > BALL_MAX_CENTER_DIST:
+                            if dist > ball_max_center_dist:
                                 continue
                             score = 1.0 / (1.0 + dist)
                         pairs.append((score, di, si))
@@ -313,7 +346,8 @@ def track_video(
                         remaining.append(st)
                         continue
                     st["misses"] += 1
-                    if st["misses"] > _MAX_MISSES[kind]:
+                    max_misses = ball_max_misses if kind == "ball" else _MAX_MISSES[kind]
+                    if st["misses"] > max_misses:
                         if len(st["boxes"]) >= _MIN_HITS[kind]:
                             closed.append(st)
                     else:

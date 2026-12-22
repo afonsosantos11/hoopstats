@@ -17,26 +17,58 @@ MANUAL_ONLY_EVENTS = ["free_throw", "steal", "block", "turnover", "foul"]
 logger = logging.getLogger(__name__)
 
 
-def _build_detector(factory, device: str | None):
-    if device is None:
+def _build_detector(
+    factory,
+    device: str | None,
+    *,
+    model_name: str | None = None,
+    imgsz: int | None = None,
+    ball_conf: float | None = None,
+):
+    wanted = {
+        "device": device,
+        "model_name": model_name,
+        "imgsz": imgsz,
+        "ball_conf": ball_conf,
+    }
+    wanted = {name: value for name, value in wanted.items() if value is not None}
+    if not wanted:
         return factory()
     try:
         params = list(inspect.signature(factory).parameters.values())
     except (TypeError, ValueError):
         return factory()
-    for index, param in enumerate(params):
-        if param.name != "device":
+    by_name = {param.name: param for param in params}
+    has_var_kwargs = any(param.kind is inspect.Parameter.VAR_KEYWORD for param in params)
+    kwargs = {}
+    positional: dict[int, object] = {}
+    for name, value in wanted.items():
+        param = by_name.get(name)
+        if param is None:
+            if has_var_kwargs:
+                kwargs[name] = value
             continue
         if param.kind is inspect.Parameter.POSITIONAL_ONLY:
+            index = params.index(param)
             before = params[:index]
-            if all(p.default is not inspect.Parameter.empty for p in before):
-                return factory(*(p.default for p in before), device)
-            return factory()
-        if param.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY):
-            return factory(device=device)
-    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params):
-        return factory(device=device)
-    return factory()
+            if all(
+                p.kind is inspect.Parameter.POSITIONAL_ONLY
+                and (p.name in wanted or p.default is not inspect.Parameter.empty)
+                for p in before
+            ):
+                for slot, p in enumerate(params[: index + 1]):
+                    if p.name in wanted:
+                        positional[slot] = wanted[p.name]
+                    elif p.kind is inspect.Parameter.POSITIONAL_ONLY and p.default is not inspect.Parameter.empty:
+                        positional[slot] = p.default
+        elif param.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY):
+            kwargs[name] = value
+    args: tuple = ()
+    if positional:
+        last = max(positional)
+        if all(slot in positional for slot in range(last + 1)):
+            args = tuple(positional[slot] for slot in range(last + 1))
+    return factory(*args, **kwargs)
 
 
 def build_capabilities(
@@ -51,6 +83,9 @@ def build_capabilities(
     tracking_fps: float | None = None,
     tracking_batch_size: int | None = None,
     tracking_device: str | None = None,
+    tracking_model: str | None = None,
+    tracking_imgsz: int | None = None,
+    tracking_ball_conf: float | None = None,
 ) -> dict:
     player_tracks = [t for t in tracks if t.kind == "player"]
     ball_detected = any(t.kind == "ball" for t in tracks)
@@ -81,6 +116,9 @@ def build_capabilities(
             "fps": tracking_fps,
             "batch_size": tracking_batch_size,
             "device": tracking_device,
+            "model": tracking_model,
+            "imgsz": tracking_imgsz,
+            "ball_conf": tracking_ball_conf,
         },
         "jersey_ocr": bool(jersey_ocr),
         "detectors": {"shot": enabled, "assist": enabled, "rebound": enabled},
@@ -158,15 +196,27 @@ def run_analysis(
 
     track_fps = game["tracking_fps"] if game["tracking_fps"] is not None else settings.track_fps
     batch_size = game["tracking_batch_size"] if game["tracking_batch_size"] is not None else settings.track_batch_size
+    track_model = game["tracking_model"] if game["tracking_model"] is not None else settings.track_model
+    track_imgsz = game["tracking_imgsz"] if game["tracking_imgsz"] is not None else settings.track_imgsz
+    track_ball_conf = game["tracking_ball_conf"] if game["tracking_ball_conf"] is not None else settings.track_ball_conf
     state.mark_stage(conn, game_id, "tracking", 0.3)
-    detector = _build_detector(detector_factory, game["tracking_device"])
+    detector = _build_detector(
+        detector_factory,
+        game["tracking_device"],
+        model_name=track_model,
+        imgsz=track_imgsz,
+        ball_conf=track_ball_conf,
+    )
     device = getattr(detector, "device", None) or "custom"
     logger.info(
-        "Analysis game %s tracking: fps=%s batch_size=%s device=%s",
+        "Analysis game %s tracking: fps=%s batch_size=%s device=%s model=%s imgsz=%s ball_conf=%s",
         game_id,
         track_fps,
         batch_size,
         device,
+        track_model,
+        track_imgsz,
+        track_ball_conf,
     )
     total_track_frames = max(1.0, info.duration_s * track_fps)
     last_progress = {"at": 0.0, "value": 0.3}
@@ -191,8 +241,20 @@ def run_analysis(
         batch_size=batch_size,
         progress=on_track_progress,
         checkpoint_path=tracking.checkpoint_path(settings, game_id),
-        checkpoint_signature=tracking.checkpoint_signature(path, fps=track_fps, width=info.width, height=info.height),
+        checkpoint_signature=tracking.checkpoint_signature(
+            path,
+            fps=track_fps,
+            width=info.width,
+            height=info.height,
+            model=track_model,
+            imgsz=track_imgsz,
+            ball_conf=track_ball_conf,
+            ball_max_center_dist=settings.ball_max_center_dist,
+            ball_max_misses=settings.ball_max_misses,
+        ),
         checkpoint_interval_s=settings.track_checkpoint_interval_s,
+        ball_max_center_dist=settings.ball_max_center_dist,
+        ball_max_misses=settings.ball_max_misses,
     )
     tracking.classify_teams(result, home_team_id=game["home_team_id"], away_team_id=game["away_team_id"])
     tracking.store_tracks(conn, game_id, result)
@@ -232,6 +294,9 @@ def run_analysis(
         tracking_fps=track_fps,
         tracking_batch_size=batch_size,
         tracking_device=device,
+        tracking_model=track_model,
+        tracking_imgsz=track_imgsz,
+        tracking_ball_conf=track_ball_conf,
     )
     ctx = DetectorContext(
         game_id=game_id,
@@ -261,12 +326,18 @@ def run_redetect(conn, settings: Settings, game_id: int) -> None:
         tracking_fps = artifact.fps
     tracking_batch_size = old_tracking.get("batch_size")
     tracking_device = old_tracking.get("device")
+    tracking_model = old_tracking.get("model")
+    tracking_imgsz = old_tracking.get("imgsz")
+    tracking_ball_conf = old_tracking.get("ball_conf")
     logger.info(
-        "Redetect game %s (previous tracking: fps=%s batch_size=%s device=%s)",
+        "Redetect game %s (previous tracking: fps=%s batch_size=%s device=%s model=%s imgsz=%s ball_conf=%s)",
         game_id,
         tracking_fps,
         tracking_batch_size,
         tracking_device,
+        tracking_model,
+        tracking_imgsz,
+        tracking_ball_conf,
     )
     caps = build_capabilities(
         calibration=game["calibration"],
@@ -279,6 +350,9 @@ def run_redetect(conn, settings: Settings, game_id: int) -> None:
         tracking_fps=tracking_fps,
         tracking_batch_size=tracking_batch_size,
         tracking_device=tracking_device,
+        tracking_model=tracking_model,
+        tracking_imgsz=tracking_imgsz,
+        tracking_ball_conf=tracking_ball_conf,
     )
     ctx = DetectorContext(
         game_id=game_id,

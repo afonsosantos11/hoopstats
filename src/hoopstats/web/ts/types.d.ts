@@ -57,6 +57,9 @@ declare namespace HS {
       fps?: number | null;
       batch_size?: number | null;
       device?: string | null;
+      model?: string | null;
+      imgsz?: number | null;
+      ball_conf?: number | null;
     };
     jersey_ocr?: boolean;
     detectors?: Record<string, boolean>;
@@ -80,6 +83,9 @@ declare namespace HS {
     tracking_fps: number | null;
     tracking_batch_size: number | null;
     tracking_device: string | null;
+    tracking_model: string | null;
+    tracking_imgsz: number | null;
+    tracking_ball_conf: number | null;
     created_at: string;
   }
 
