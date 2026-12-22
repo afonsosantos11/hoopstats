@@ -113,39 +113,40 @@ def _resolve_segment(context: dict, track_id: int, t: float) -> int | None:
 
 
 def effective_event(conn: sqlite3.Connection, row: sqlite3.Row, context: dict | None = None) -> dict:
+    data = dict(row)
     if context is None:
-        context = _event_context(conn, row["game_id"])
+        context = _event_context(conn, data["game_id"])
     game = context["game"]
-    player_id = row["player_id"]
-    if player_id is None and row["source"] == "auto" and row["track_id"] is not None:
-        player_id = _resolve_segment(context, row["track_id"], row["start_s"])
+    player_id = data["player_id"]
+    if player_id is None and data["source"] == "auto" and data["track_id"] is not None:
+        player_id = _resolve_segment(context, data["track_id"], data["start_s"])
     if player_id is not None:
-        team_id = context["players"][player_id] if player_id in context["players"] else row["team_id"]
+        team_id = context["players"][player_id] if player_id in context["players"] else data["team_id"]
     else:
-        team_id = row["team_id"]
-        if row["source"] == "auto" and row["track_id"] is not None:
-            track_team = context["tracks"].get(row["track_id"])
+        team_id = data["team_id"]
+        if data["source"] == "auto" and data["track_id"] is not None:
+            track_team = context["tracks"].get(data["track_id"])
             if track_team is not None:
                 team_id = track_team
     return {
-        "id": row["id"],
-        "game_id": row["game_id"],
-        "type": row["type"],
-        "status": row["status"],
-        "source": row["source"],
-        "confidence": row["confidence"],
-        "detector": row["detector"],
-        "detector_version": row["detector_version"],
-        "track_id": row["track_id"],
+        "id": data["id"],
+        "game_id": data["game_id"],
+        "type": data["type"],
+        "status": data["status"],
+        "source": data["source"],
+        "confidence": data["confidence"],
+        "detector": data["detector"],
+        "detector_version": data["detector_version"],
+        "track_id": data["track_id"],
         "player_id": player_id,
         "team_id": team_id,
-        "start_s": row["start_s"],
-        "end_s": row["end_s"],
-        "payload": json.loads(row["payload_json"]),
-        "related_event_id": row["related_event_id"],
-        "period": period_at(game["periods"], row["start_s"]),
-        "decided_at": row["decided_at"],
-        "reopened_at": row["reopened_at"],
+        "start_s": data["start_s"],
+        "end_s": data["end_s"],
+        "payload": json.loads(data["payload_json"]),
+        "related_event_id": data["related_event_id"],
+        "period": period_at(game["periods"], data["start_s"]),
+        "decided_at": data["decided_at"],
+        "reopened_at": data["reopened_at"],
     }
 
 
