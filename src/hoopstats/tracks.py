@@ -71,7 +71,24 @@ def list_tracks(conn: sqlite3.Connection, game_id: int) -> list[dict]:
     if conn.execute("SELECT 1 FROM games WHERE id = ?", (game_id,)).fetchone() is None:
         raise NotFound(f"game {game_id} not found")
     rows = conn.execute("SELECT * FROM tracks WHERE game_id = ? ORDER BY id", (game_id,)).fetchall()
-    return [_track_dict(conn, row) for row in rows]
+    segment_rows = conn.execute(
+        "SELECT ts.* FROM track_segments ts JOIN tracks t ON t.id = ts.track_id "
+        "WHERE t.game_id = ? ORDER BY ts.track_id, ts.start_s, ts.id",
+        (game_id,),
+    ).fetchall()
+    by_track: dict[int, list[dict]] = {}
+    for segment in segment_rows:
+        by_track.setdefault(segment["track_id"], []).append(_segment_dict(segment))
+    return [
+        {
+            "id": row["id"],
+            "game_id": row["game_id"],
+            "kind": row["kind"],
+            "team_id": row["team_id"],
+            "segments": by_track.get(row["id"], []),
+        }
+        for row in rows
+    ]
 
 
 def get_segment(conn: sqlite3.Connection, segment_id: int) -> dict:
