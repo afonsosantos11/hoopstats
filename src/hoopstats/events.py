@@ -78,20 +78,55 @@ def validate_payload(event_type: str, payload: dict) -> dict:
         raise Invalid(f"invalid {event_type} payload: {exc}") from exc
 
 
-def effective_event(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
-    game = get_game(conn, row["game_id"])
+def _event_context(conn: sqlite3.Connection, game_id: int) -> dict:
+    game = get_game(conn, game_id)
+    team_ids = game_team_ids(game)
+    players = {
+        row["id"]: row["team_id"]
+        for row in conn.execute("SELECT id, team_id FROM players WHERE team_id IN (?, ?)", team_ids)
+    }
+    tracks = {
+        row["id"]: row["team_id"]
+        for row in conn.execute("SELECT id, team_id FROM tracks WHERE game_id = ?", (game_id,))
+    }
+    segments: dict[int, list[tuple[float, float, int | None]]] = {}
+    rows = conn.execute(
+        """
+        SELECT ts.track_id, ts.start_s, ts.end_s, ts.player_id
+        FROM track_segments ts
+        JOIN tracks t ON t.id = ts.track_id
+        WHERE t.game_id = ?
+        ORDER BY ts.id
+        """,
+        (game_id,),
+    ).fetchall()
+    for row in rows:
+        segments.setdefault(row["track_id"], []).append((row["start_s"], row["end_s"], row["player_id"]))
+    return {"game": game, "players": players, "tracks": tracks, "segments": segments}
+
+
+def _resolve_segment(context: dict, track_id: int, t: float) -> int | None:
+    for start_s, end_s, player_id in context["segments"].get(track_id, ()):
+        if start_s <= t < end_s:
+            return player_id
+    return None
+
+
+def effective_event(conn: sqlite3.Connection, row: sqlite3.Row, context: dict | None = None) -> dict:
+    if context is None:
+        context = _event_context(conn, row["game_id"])
+    game = context["game"]
     player_id = row["player_id"]
     if player_id is None and row["source"] == "auto" and row["track_id"] is not None:
-        player_id = resolve_segment_player(conn, row["track_id"], row["start_s"])
+        player_id = _resolve_segment(context, row["track_id"], row["start_s"])
     if player_id is not None:
-        player = conn.execute("SELECT team_id FROM players WHERE id = ?", (player_id,)).fetchone()
-        team_id = player["team_id"] if player is not None else row["team_id"]
+        team_id = context["players"][player_id] if player_id in context["players"] else row["team_id"]
     else:
         team_id = row["team_id"]
         if row["source"] == "auto" and row["track_id"] is not None:
-            track = conn.execute("SELECT team_id FROM tracks WHERE id = ?", (row["track_id"],)).fetchone()
-            if track is not None and track["team_id"] is not None:
-                team_id = track["team_id"]
+            track_team = context["tracks"].get(row["track_id"])
+            if track_team is not None:
+                team_id = track_team
     return {
         "id": row["id"],
         "game_id": row["game_id"],
@@ -128,7 +163,7 @@ def list_events(
     status: str | None = None,
     type: str | None = None,
 ) -> list[dict]:
-    get_game(conn, game_id)
+    context = _event_context(conn, game_id)
     sql = "SELECT * FROM events WHERE game_id = ?"
     params: list[object] = [game_id]
     if status is not None:
@@ -139,7 +174,7 @@ def list_events(
         params.append(type)
     sql += " ORDER BY start_s, id"
     rows = conn.execute(sql, params).fetchall()
-    return [effective_event(conn, row) for row in rows]
+    return [effective_event(conn, row, context) for row in rows]
 
 
 def create_manual_event(
@@ -430,13 +465,14 @@ def replace_pending_auto_events(
             )
 
         final_statuses: dict[int, str] = {}
+        context = _event_context(conn, game_id)
         for relational in (False, True):
             for position, (candidate, _) in enumerate(validated):
                 has_relation = candidate.related_index is not None or candidate.related_event_id is not None
                 if has_relation != relational:
                     continue
                 row = conn.execute("SELECT * FROM events WHERE id = ?", (ids[position],)).fetchone()
-                effective = effective_event(conn, row)
+                effective = effective_event(conn, row, context)
                 threshold = thresholds.get(candidate.type, DEFAULT_THRESHOLD)
                 resolvable = effective["player_id"] is not None or effective["team_id"] is not None
                 confirmed = candidate.confidence >= threshold and resolvable

@@ -95,11 +95,14 @@ def _minutes(conn: sqlite3.Connection, game_id: int) -> dict[int, float]:
     return totals
 
 
-def game_stats(conn: sqlite3.Connection, game_id: int) -> dict:
-    game = get_game(conn, game_id)
-    home = get_team(conn, game["home_team_id"])
-    away = get_team(conn, game["away_team_id"])
-
+def _build_stats(
+    conn: sqlite3.Connection,
+    game: dict,
+    home: dict,
+    away: dict,
+    confirmed_events: list[dict],
+    pending_count: int,
+) -> dict:
     players: list[dict] = []
     player_by_id: dict[int, dict] = {}
     for team in (home, away):
@@ -115,7 +118,7 @@ def game_stats(conn: sqlite3.Connection, game_id: int) -> dict:
             players.append(row)
             player_by_id[player["id"]] = row
 
-    minutes = _minutes(conn, game_id)
+    minutes = _minutes(conn, game["id"])
     for player_id, row in player_by_id.items():
         row["minutes"] = minutes.get(player_id, 0.0)
 
@@ -126,7 +129,7 @@ def game_stats(conn: sqlite3.Connection, game_id: int) -> dict:
     team_by_id = {home["id"]: teams["home"], away["id"]: teams["away"]}
 
     shots = []
-    for event in list_events(conn, game_id, status="confirmed"):
+    for event in confirmed_events:
         player_row = player_by_id.get(event["player_id"])
         team_id = player_row["team_id"] if player_row is not None else event["team_id"]
         team_row = team_by_id.get(team_id)
@@ -150,17 +153,24 @@ def game_stats(conn: sqlite3.Connection, game_id: int) -> dict:
                     }
                 )
 
-    pending_count = conn.execute(
-        "SELECT COUNT(*) FROM events WHERE game_id = ? AND status = 'pending'",
-        (game_id,),
-    ).fetchone()[0]
-
     return {
         "players": players,
         "teams": teams,
         "shots": shots,
         "pending_count": pending_count,
     }
+
+
+def game_stats(conn: sqlite3.Connection, game_id: int) -> dict:
+    game = get_game(conn, game_id)
+    home = get_team(conn, game["home_team_id"])
+    away = get_team(conn, game["away_team_id"])
+    confirmed = list_events(conn, game_id, status="confirmed")
+    pending_count = conn.execute(
+        "SELECT COUNT(*) FROM events WHERE game_id = ? AND status = 'pending'",
+        (game_id,),
+    ).fetchone()[0]
+    return _build_stats(conn, game, home, away, confirmed, pending_count)
 
 
 def _fmt_minutes(minutes: float) -> str:
@@ -222,13 +232,15 @@ def game_export_csv(conn: sqlite3.Connection, game_id: int) -> str:
 
 def game_export_json(conn: sqlite3.Connection, game_id: int) -> dict:
     game = get_game(conn, game_id)
+    home = get_team(conn, game["home_team_id"])
+    away = get_team(conn, game["away_team_id"])
+    all_events = list_events(conn, game_id)
+    confirmed = [event for event in all_events if event["status"] == "confirmed"]
+    pending_count = sum(1 for event in all_events if event["status"] == "pending")
     return {
         "game": game,
-        "teams": {
-            "home": get_team(conn, game["home_team_id"]),
-            "away": get_team(conn, game["away_team_id"]),
-        },
-        "stats": game_stats(conn, game_id),
-        "events": list_events(conn, game_id),
+        "teams": {"home": home, "away": away},
+        "stats": _build_stats(conn, game, home, away, confirmed, pending_count),
+        "events": all_events,
         "periods": game["periods"],
     }
