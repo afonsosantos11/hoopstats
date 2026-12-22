@@ -23,6 +23,7 @@ MAX_PLAYER_MISSES = 10
 MAX_BALL_MISSES = 3
 PLAYER_MIN_IOU = 0.3
 BALL_MAX_CENTER_DIST = 60.0
+BALL_MAX_CENTER_DIST_REFERENCE_WIDTH = 640.0
 COLOR_SAMPLE_INTERVAL_S = 0.5
 JERSEY_SAMPLE_INTERVAL_S = 2.0
 JERSEY_MAX_CROPS = 5
@@ -263,7 +264,7 @@ def track_video(
     checkpoint_path: Path | None = None,
     checkpoint_signature: dict | None = None,
     checkpoint_interval_s: float = CHECKPOINT_INTERVAL_S,
-    ball_max_center_dist: float = BALL_MAX_CENTER_DIST,
+    ball_max_center_dist: float | None = None,
     ball_max_misses: int = MAX_BALL_MISSES,
 ) -> TrackingResult:
     if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
@@ -275,6 +276,8 @@ def track_video(
         or checkpoint_interval_s < 0
     ):
         raise Invalid("checkpoint_interval_s must be a non-negative finite number")
+    if ball_max_center_dist is None:
+        ball_max_center_dist = BALL_MAX_CENTER_DIST * width / BALL_MAX_CENTER_DIST_REFERENCE_WIDTH
     if (
         isinstance(ball_max_center_dist, bool)
         or not isinstance(ball_max_center_dist, (int, float))

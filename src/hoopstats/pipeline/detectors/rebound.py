@@ -69,12 +69,14 @@ def detect(ctx: DetectorContext, shots: list[DetectedEvent]) -> list[DetectedEve
         if best is None:
             continue
         gain_t, player = best
+        delay = max(0.0, gain_t - window_start)
+        confidence = round(0.5 + 0.34 * max(0.0, 1.0 - delay / WINDOW_S), 2)
         events.append(
             DetectedEvent(
                 type="rebound",
                 start_s=float(gain_t),
                 payload={},
-                confidence=0.6,
+                confidence=confidence,
                 detector=DETECTOR_NAME,
                 detector_version=DETECTOR_VERSION,
                 track_id=player.db_track_id,

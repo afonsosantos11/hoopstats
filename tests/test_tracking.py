@@ -368,6 +368,12 @@ def test_track_video_ball_tuning_controls_distance_and_misses():
     jumps = [[ball(100)]] * 3 + [[ball(130)]] * 3
     merged = tracking.track_video(_frames(6), FakeDetector(jumps), fps=10.0, width=320, height=240)
     assert [len(t.boxes) for t in merged.tracks if t.kind == "ball"] == [6]
+    # The default distance scales with frame width: 60 px at 640 px wide is 30 px at 320 px wide.
+    mid_jump = [[ball(100)]] * 3 + [[ball(140)]] * 3
+    small = tracking.track_video(_frames(6), FakeDetector(mid_jump), fps=10.0, width=320, height=240)
+    assert [len(t.boxes) for t in small.tracks if t.kind == "ball"] == [3, 3]
+    scaled = tracking.track_video(_frames(6), FakeDetector(mid_jump), fps=10.0, width=640, height=480)
+    assert [len(t.boxes) for t in scaled.tracks if t.kind == "ball"] == [6]
     split = tracking.track_video(
         _frames(6), FakeDetector(jumps), fps=10.0, width=320, height=240, ball_max_center_dist=10.0
     )

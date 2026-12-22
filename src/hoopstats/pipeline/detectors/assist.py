@@ -75,26 +75,29 @@ def detect(ctx: DetectorContext, shots: list[DetectedEvent]) -> list[DetectedEve
                         t_m = t
             if t_m is None:
                 continue
-            passed_to_shooter = False
+            received_t = None
             for t, cx, cy in ball_samples:
                 if not (t_m < t <= shot.start_s and t >= possession_start):
                     continue
                 box = _box_at(shooter_times, shooter_boxes, t)
                 if box is not None and point_in_box((cx, cy), box, EXPANDED_BOX_MARGIN):
-                    passed_to_shooter = True
+                    received_t = t
                     break
-            if passed_to_shooter and (best is None or t_m > best[0]):
-                best = (t_m, track)
+            if received_t is not None and (best is None or t_m > best[0]):
+                best = (t_m, track, received_t)
 
         if best is None:
             continue
-        _t_m, teammate = best
+        t_m, teammate, received_t = best
+        recent_holder = 1.0 if shot.start_s - t_m <= SHOT_POSSESSION_WINDOW_S else 0.0
+        recent_receive = 1.0 if shot.start_s - received_t <= 1.0 else 0.0
+        confidence = round(min(0.95, 0.55 + 0.15 * recent_holder + 0.15 * recent_receive), 2)
         events.append(
             DetectedEvent(
                 type="assist",
                 start_s=shot.start_s,
                 payload={},
-                confidence=0.75,
+                confidence=confidence,
                 detector=DETECTOR_NAME,
                 detector_version=DETECTOR_VERSION,
                 track_id=teammate.db_track_id,

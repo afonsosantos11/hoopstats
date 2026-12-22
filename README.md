@@ -65,7 +65,7 @@ Environment knobs (read at startup):
 | `HOOPSTATS_TRACK_MODEL` | `yolo11n.pt` | YOLO weights filename (e.g. `yolo11s.pt`, `yolo11m.pt`; larger models see small players better but run slower) |
 | `HOOPSTATS_TRACK_IMGSZ` | `640` | YOLO inference image size, integer 32–4096; `1280` or `1920` helps tiny/far players and the ball on 1080p footage |
 | `HOOPSTATS_TRACK_BALL_CONF` | `0.10` | confidence threshold for ball detections in `(0, 1]`; person detections stay at 0.25 |
-| `HOOPSTATS_BALL_MAX_DIST` | `60.0` | max ball center jump in pixels between sampled frames before starting a new ball track |
+| `HOOPSTATS_BALL_MAX_DIST` | auto (`60 px` at `640 px` width) | max ball center jump in pixels between sampled frames before starting a new ball track; the default scales with video width |
 | `HOOPSTATS_BALL_MAX_MISSES` | `3` | missed sampled frames tolerated before a ball track is closed |
 
 The worker log prints the chosen device and detector options

@@ -14,7 +14,7 @@ DEFAULT_TRACK_CHECKPOINT_INTERVAL_S = 5.0
 DEFAULT_TRACK_MODEL = "yolo11n.pt"
 DEFAULT_TRACK_IMGSZ = 640
 DEFAULT_TRACK_BALL_CONF = 0.10
-DEFAULT_BALL_MAX_CENTER_DIST = 60.0
+DEFAULT_BALL_MAX_CENTER_DIST: float | None = None
 DEFAULT_BALL_MAX_MISSES = 3
 MIN_TRACK_IMGSZ = 32
 MAX_TRACK_IMGSZ = 4096
@@ -57,6 +57,13 @@ def _env_model(name: str, default: str) -> str:
     return value
 
 
+def _env_optional_float(name: str) -> float | None:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return None
+    return _env_float(name, 0)
+
+
 def _env_imgsz(name: str, default: int) -> int:
     raw = os.environ.get(name)
     if raw is None or not raw.strip():
@@ -87,7 +94,7 @@ class Settings:
     track_model: str = DEFAULT_TRACK_MODEL
     track_imgsz: int = DEFAULT_TRACK_IMGSZ
     track_ball_conf: float = DEFAULT_TRACK_BALL_CONF
-    ball_max_center_dist: float = DEFAULT_BALL_MAX_CENTER_DIST
+    ball_max_center_dist: float | None = DEFAULT_BALL_MAX_CENTER_DIST
     ball_max_misses: int = DEFAULT_BALL_MAX_MISSES
 
     @classmethod
@@ -99,6 +106,6 @@ class Settings:
             track_model=_env_model("HOOPSTATS_TRACK_MODEL", DEFAULT_TRACK_MODEL),
             track_imgsz=_env_imgsz("HOOPSTATS_TRACK_IMGSZ", DEFAULT_TRACK_IMGSZ),
             track_ball_conf=_env_ball_conf("HOOPSTATS_TRACK_BALL_CONF", DEFAULT_TRACK_BALL_CONF),
-            ball_max_center_dist=_env_float("HOOPSTATS_BALL_MAX_DIST", DEFAULT_BALL_MAX_CENTER_DIST),
+            ball_max_center_dist=_env_optional_float("HOOPSTATS_BALL_MAX_DIST"),
             ball_max_misses=_env_positive_int("HOOPSTATS_BALL_MAX_MISSES", DEFAULT_BALL_MAX_MISSES),
         )
