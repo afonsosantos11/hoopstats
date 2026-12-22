@@ -256,3 +256,24 @@ def test_projected_rims_use_rim_height_for_angled_cameras():
         floor = project_point(hoop.court_x, hoop.court_y, 0.0)
         assert (hoop.u, hoop.v) == pytest.approx(expected, abs=1e-6)
         assert abs(hoop.v - floor[1]) > 1.0
+
+
+def test_made_shot_interpolates_ball_x_at_rim_plane():
+    shooter = _player(18.0, 7.5)
+    sx = OX + 18.0 * SCALE
+    base = [
+        (0.0, sx, 160),
+        (0.2, sx, 160),
+        (0.4, sx, 160),
+        (0.5, sx, 160),
+        (0.6, 430, 130),
+        (0.7, 470, 115),
+        (0.8, 530, 150),
+    ]
+    inside = _ball([*base, (0.9, RIGHT_HOOP[0] + 8, 180), (1.0, RIGHT_HOOP[0] - 2, 200)])
+    got = shot.detect(_ctx([shooter, inside]))
+    assert len(got) == 1 and got[0].payload["made"] is True
+
+    outside = _ball([*base, (0.9, RIGHT_HOOP[0], 180), (1.0, RIGHT_HOOP[0] + 20, 200)])
+    got = shot.detect(_ctx([shooter, outside]))
+    assert len(got) == 1 and got[0].payload["made"] is False
