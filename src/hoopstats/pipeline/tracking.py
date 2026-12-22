@@ -12,9 +12,10 @@ import numpy as np
 
 from hoopstats.config import Settings
 from hoopstats.errors import Invalid
+from hoopstats.games import game_team_ids, get_game
 from hoopstats.pipeline import state
 from hoopstats.pipeline.detect import Detector, detect_batch
-from hoopstats.tracks import TRACK_KINDS, create_track
+from hoopstats.tracks import TRACK_KINDS
 
 TRACK_FPS = 10.0
 MIN_PLAYER_HITS = 5
@@ -431,11 +432,34 @@ def classify_teams(result: TrackingResult, *, home_team_id: int, away_team_id: i
 
 
 def store_tracks(conn, game_id: int, result: TrackingResult) -> None:
+    game = get_game(conn, game_id)
+    team_ids = game_team_ids(game)
+    spans: list[tuple[float, float]] = []
     for track in result.tracks:
+        if track.kind not in TRACK_KINDS:
+            raise Invalid(f"unknown track kind {track.kind!r}")
         start_s = track.boxes[0][0]
-        end_s = track.boxes[-1][0] + 1.0 / result.fps
-        created = create_track(conn, game_id, track.kind, start_s, float(end_s), team_id=track.team_id)
-        track.db_track_id = created["id"]
+        end_s = float(track.boxes[-1][0] + 1.0 / result.fps)
+        if not math.isfinite(start_s) or not math.isfinite(end_s):
+            raise Invalid("track bounds must be finite")
+        if start_s < 0:
+            raise Invalid("start_s must be >= 0")
+        if end_s <= start_s:
+            raise Invalid("end_s must be greater than start_s")
+        if track.team_id is not None and track.team_id not in team_ids:
+            raise Invalid(f"team {track.team_id} does not belong to game {game_id}")
+        spans.append((start_s, end_s))
+    with conn:
+        for track, (start_s, end_s) in zip(result.tracks, spans, strict=True):
+            cur = conn.execute(
+                "INSERT INTO tracks (game_id, kind, team_id) VALUES (?, ?, ?)",
+                (game_id, track.kind, track.team_id),
+            )
+            conn.execute(
+                "INSERT INTO track_segments (track_id, start_s, end_s) VALUES (?, ?, ?)",
+                (cur.lastrowid, start_s, end_s),
+            )
+            track.db_track_id = cur.lastrowid
 
 
 def _write_artifact_file(settings: Settings, game_id: int, artifact: TrackingArtifact) -> Path:
@@ -467,8 +491,8 @@ def _write_artifact_file(settings: Settings, game_id: int, artifact: TrackingArt
     return path
 
 
-def write_artifact(settings: Settings, game_id: int, result: TrackingResult) -> Path:
-    artifact = TrackingArtifact(
+def artifact_from_result(result: TrackingResult) -> TrackingArtifact:
+    return TrackingArtifact(
         fps=float(result.fps),
         width=int(result.width),
         height=int(result.height),
@@ -479,7 +503,36 @@ def write_artifact(settings: Settings, game_id: int, result: TrackingResult) -> 
             if t.db_track_id is not None
         ],
     )
-    return _write_artifact_file(settings, game_id, artifact)
+
+
+def write_artifact(settings: Settings, game_id: int, result: TrackingResult) -> Path:
+    return _write_artifact_file(settings, game_id, artifact_from_result(result))
+
+
+def write_result_artifact(
+    conn,
+    settings: Settings,
+    game_id: int,
+    result: TrackingResult,
+    *,
+    initial: TrackingArtifact | None = None,
+) -> TrackingArtifact:
+    rows = conn.execute("SELECT id, team_id FROM tracks WHERE game_id = ?", (game_id,)).fetchall()
+    current = {row["id"]: row["team_id"] for row in rows}
+    artifact = TrackingArtifact(
+        fps=float(result.fps),
+        width=int(result.width),
+        height=int(result.height),
+        frames=int(result.frames),
+        tracks=[
+            ArtifactTrack(t.db_track_id, t.kind, current.get(t.db_track_id, t.team_id), list(t.boxes))
+            for t in result.tracks
+            if t.db_track_id is not None
+        ],
+    )
+    if initial is None or artifact != initial:
+        _write_artifact_file(settings, game_id, artifact)
+    return artifact
 
 
 def update_artifact_teams(settings: Settings, conn, game_id: int, artifact: TrackingArtifact) -> TrackingArtifact:

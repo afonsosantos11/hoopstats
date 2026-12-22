@@ -258,6 +258,7 @@ def run_analysis(
     )
     tracking.classify_teams(result, home_team_id=game["home_team_id"], away_team_id=game["away_team_id"])
     tracking.store_tracks(conn, game_id, result)
+    initial_artifact = tracking.artifact_from_result(result)
     tracking.write_artifact(settings, game_id, result)
 
     state.mark_stage(conn, game_id, "identity", 0.8)
@@ -277,9 +278,7 @@ def run_analysis(
 
     identity.record_reads_from_tracks(conn, game_id, result, reader, progress=on_identity_progress)
     identity.auto_assign_identities(conn, game_id)
-    artifact = tracking.load_artifact(settings, game_id)
-    assert artifact is not None
-    artifact = tracking.update_artifact_teams(settings, conn, game_id, artifact)
+    artifact = tracking.write_result_artifact(conn, settings, game_id, result, initial=initial_artifact)
 
     state.mark_stage(conn, game_id, "detecting", 0.9)
     game = games.get_game(conn, game_id)
