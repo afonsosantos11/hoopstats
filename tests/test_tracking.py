@@ -53,7 +53,13 @@ def test_yolo_adapter_with_fake_module(monkeypatch):
 
     class FakeResult:
         names = {0: "person", 32: "sports ball", 2: "car"}
-        boxes = [FakeBox([1, 2, 30, 60], 0.9, 0), FakeBox([5, 6, 10, 12], 0.8, 32), FakeBox([0, 0, 5, 5], 0.7, 2)]
+        boxes = [
+            FakeBox([1, 2, 30, 60], 0.9, 0),
+            FakeBox([5, 6, 10, 12], 0.8, 32),
+            FakeBox([0, 0, 5, 5], 0.7, 2),
+            FakeBox([7, 7, 20, 30], 0.2, 0),
+            FakeBox([8, 8, 12, 12], 0.05, 32),
+        ]
 
     class FakeYOLO:
         def __init__(self, name):
@@ -72,29 +78,70 @@ def test_yolo_adapter_with_fake_module(monkeypatch):
     frame = np.zeros((10, 10, 3), np.uint8)
     got = det.detect(frame)
     assert calls["model"] == "yolo11n.pt" and det.device == "cpu"
-    assert calls["predicts"][-1] == ("ndarray", {"verbose": False, "conf": 0.25, "device": "cpu"})
+    assert calls["predicts"][-1] == ("ndarray", {"verbose": False, "conf": 0.10, "imgsz": 640, "device": "cpu"})
     assert [(d.label, d.bbox, d.confidence) for d in got] == [
         ("player", (1.0, 2.0, 30.0, 60.0), 0.9),
         ("ball", (5.0, 6.0, 10.0, 12.0), 0.8),
     ]
     batch = det.detect_batch([frame, frame])
-    assert calls["predicts"][-1] == ("list", {"verbose": False, "conf": 0.25, "device": "cpu"})
+    assert calls["predicts"][-1] == ("list", {"verbose": False, "conf": 0.10, "imgsz": 640, "device": "cpu"})
     assert len(batch) == 2 and all(len(dets) == 2 for dets in batch)
     assert det.detect_batch([]) == []
+
+
+def test_yolo_adapter_configurable_model_imgsz_and_ball_conf(monkeypatch):
+    calls = {}
+
+    class FakeBox:
+        def __init__(self, xyxy, conf, cls):
+            self.xyxy = [np.array(xyxy, dtype=float)]
+            self.conf = [conf]
+            self.cls = [cls]
+
+    class FakeResult:
+        names = {0: "person", 32: "sports ball"}
+        boxes = [
+            FakeBox([1, 2, 30, 60], 0.3, 0),
+            FakeBox([2, 2, 20, 30], 0.2, 0),
+            FakeBox([5, 6, 10, 12], 0.06, 32),
+            FakeBox([6, 6, 10, 12], 0.04, 32),
+        ]
+
+    class FakeYOLO:
+        def __init__(self, name):
+            calls["model"] = name
+
+        def predict(self, source, **kwargs):
+            calls["kwargs"] = kwargs
+            return [FakeResult()]
+
+    mod = types.ModuleType("ultralytics")
+    mod.YOLO = FakeYOLO
+    monkeypatch.setitem(sys.modules, "ultralytics", mod)
+    det = detect.YoloDetector("yolo11s.pt", device="cpu", imgsz=1280, ball_conf=0.05)
+    got = det.detect(np.zeros((10, 10, 3), np.uint8))
+    assert calls["model"] == "yolo11s.pt"
+    assert calls["kwargs"] == {"verbose": False, "conf": 0.05, "imgsz": 1280, "device": "cpu"}
+    assert [(d.label, d.confidence) for d in got] == [("player", 0.3), ("ball", 0.06)]
+    for kwargs in ({"imgsz": 31}, {"imgsz": True}, {"ball_conf": 0}, {"ball_conf": 1.1}, {"person_conf": float("nan")}):
+        with pytest.raises(Invalid):
+            detect.YoloDetector("yolo11n.pt", device="cpu", **kwargs)
 
 
 def test_default_detector_factory_passes_device(monkeypatch):
     seen = {}
 
     class FakeDetector:
-        def __init__(self, device=None):
-            seen["device"] = device
+        def __init__(self, device=None, model_name=None, imgsz=None, ball_conf=None):
+            seen.update(device=device, model_name=model_name, imgsz=imgsz, ball_conf=ball_conf)
 
     monkeypatch.setattr(detect, "YoloDetector", FakeDetector)
     assert isinstance(detect.default_detector_factory("cuda:1"), FakeDetector)
-    assert seen["device"] == "cuda:1"
+    assert seen == {"device": "cuda:1", "model_name": None, "imgsz": None, "ball_conf": None}
     detect.default_detector_factory()
     assert seen["device"] is None
+    detect.default_detector_factory("cuda:1", model_name="yolo11m.pt", imgsz=1920, ball_conf=0.07)
+    assert seen == {"device": "cuda:1", "model_name": "yolo11m.pt", "imgsz": 1920, "ball_conf": 0.07}
 
 
 def test_resolve_device_preference_and_auto(monkeypatch):
@@ -310,6 +357,59 @@ def test_track_video_ignores_corrupt_or_mismatched_checkpoint(tmp_path):
         checkpoint_interval_s=0,
     )
     assert wrong_size.calls == 12 and result.frames == 12 and not checkpoint.exists()
+
+
+def test_track_video_ball_tuning_controls_distance_and_misses():
+    D = detect.Detection
+
+    def ball(cx):
+        return D("ball", (cx - 5, 100, cx + 5, 110), 0.8)
+
+    jumps = [[ball(100)]] * 3 + [[ball(130)]] * 3
+    merged = tracking.track_video(_frames(6), FakeDetector(jumps), fps=10.0, width=320, height=240)
+    assert [len(t.boxes) for t in merged.tracks if t.kind == "ball"] == [6]
+    split = tracking.track_video(
+        _frames(6), FakeDetector(jumps), fps=10.0, width=320, height=240, ball_max_center_dist=10.0
+    )
+    balls = [t for t in split.tracks if t.kind == "ball"]
+    assert [len(t.boxes) for t in balls] == [3, 3]
+    assert balls[0].boxes[0][1] < balls[1].boxes[0][1]
+
+    gaps = [[ball(100)]] * 3 + [[]] * 2 + [[ball(100)]] * 3
+    survives = tracking.track_video(_frames(8), FakeDetector(gaps), fps=10.0, width=320, height=240)
+    assert [len(t.boxes) for t in survives.tracks if t.kind == "ball"] == [6]
+    splits = tracking.track_video(_frames(8), FakeDetector(gaps), fps=10.0, width=320, height=240, ball_max_misses=1)
+    assert [len(t.boxes) for t in splits.tracks if t.kind == "ball"] == [3, 3]
+    for kwargs in (
+        {"ball_max_center_dist": 0},
+        {"ball_max_center_dist": float("inf")},
+        {"ball_max_center_dist": True},
+        {"ball_max_misses": 0},
+        {"ball_max_misses": True},
+        {"ball_max_misses": 1.5},
+    ):
+        with pytest.raises(Invalid):
+            tracking.track_video([], FakeDetector([]), fps=10.0, width=320, height=240, **kwargs)
+
+
+def test_checkpoint_signature_includes_detector_and_ball_tuning(tmp_path):
+    video = tmp_path / "video.mp4"
+    video.write_bytes(b"x")
+    plain = tracking.checkpoint_signature(video, fps=10.0, width=320, height=240)
+    assert "model" not in plain and "imgsz" not in plain
+    tuned = tracking.checkpoint_signature(
+        video,
+        fps=10.0,
+        width=320,
+        height=240,
+        model="yolo11s.pt",
+        imgsz=1280,
+        ball_conf=0.08,
+        ball_max_center_dist=80.0,
+        ball_max_misses=5,
+    )
+    assert tuned["model"] == "yolo11s.pt" and tuned["imgsz"] == 1280 and tuned["ball_conf"] == 0.08
+    assert tuned["ball_max_center_dist"] == 80.0 and tuned["ball_max_misses"] == 5
 
 
 def test_yolo_adapter_missing_extra(monkeypatch):

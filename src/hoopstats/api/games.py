@@ -25,8 +25,11 @@ class GamePatch(BaseModel):
     tracking_fps: float | str | None = None
     tracking_batch_size: int | str | None = None
     tracking_device: str | None = None
+    tracking_model: str | None = None
+    tracking_imgsz: int | str | None = None
+    tracking_ball_conf: float | str | None = None
 
-    @field_validator("tracking_fps", "tracking_batch_size", mode="before")
+    @field_validator("tracking_fps", "tracking_batch_size", "tracking_imgsz", "tracking_ball_conf", mode="before")
     @classmethod
     def _reject_booleans(cls, value):
         if isinstance(value, bool):

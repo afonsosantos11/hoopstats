@@ -117,6 +117,9 @@ def test_run_analysis_end_to_end(conn, settings):
     assert caps["calibration"]["available"] is True and caps["calibration"]["source"] == "manual"
     assert caps["hoop_visible"] is True and caps["camera_moved"] is False
     assert caps["tracking"]["player_tracks"] == 2 and caps["tracking"]["ball_detected"] is True
+    assert caps["tracking"]["model"] == "yolo11n.pt"
+    assert caps["tracking"]["imgsz"] == 640
+    assert caps["tracking"]["ball_conf"] == 0.1
     assert caps["jersey_ocr"] is True
     assert caps["detectors"] == {"shot": True, "assist": True, "rebound": True}
     assert "free_throw" in caps["manual_only"]
@@ -263,15 +266,31 @@ def test_tracking_progress_batches_and_custom_fps(conn, settings, monkeypatch):
     assert any(0.8 < value <= 0.89 for value in identity_seen[1:]), identity_seen
 
 
-def test_run_analysis_uses_per_game_tracking_overrides_and_preserves_on_redetect(conn, settings, caplog):
+def test_run_analysis_uses_per_game_tracking_overrides_and_preserves_on_redetect(conn, settings, caplog, monkeypatch):
     from dataclasses import replace
 
     from hoopstats.pipeline import runner
 
     g, h, a, ana, bea = _fixture_game(conn, settings)
     _manual_calibration(conn, g["id"])
-    games.update_game(conn, g["id"], tracking_fps=5.0, tracking_batch_size=4, tracking_device="cpu")
+    games.update_game(
+        conn,
+        g["id"],
+        tracking_fps=5.0,
+        tracking_batch_size=4,
+        tracking_device="cpu",
+        tracking_model="yolo11s.pt",
+        tracking_imgsz=1280,
+    )
     created = {}
+    track_kwargs = {}
+    original_track = tracking.track_video
+
+    def spy_track(frames, detector, **kwargs):
+        track_kwargs.update(kwargs)
+        return original_track(frames, detector, **kwargs)
+
+    monkeypatch.setattr(tracking, "track_video", spy_track)
 
     class BatchSpy(E2EDetector):
         def __init__(self, device=None):
@@ -283,26 +302,53 @@ def test_run_analysis_uses_per_game_tracking_overrides_and_preserves_on_redetect
             self.batch_sizes.append(len(frames))
             return [self.detect(frame) for frame in frames]
 
-    def factory(device=None):
+    def factory(device=None, model_name=None, imgsz=None, ball_conf=None):
         created["device_arg"] = device
+        created["model_arg"] = model_name
+        created["imgsz_arg"] = imgsz
+        created["ball_conf_arg"] = ball_conf
         created["detector"] = BatchSpy(device=device)
         return created["detector"]
 
-    cfg = replace(settings, track_fps=7.0, track_batch_size=9)
+    cfg = replace(
+        settings,
+        track_fps=7.0,
+        track_batch_size=9,
+        track_model="yolo11m.pt",
+        track_imgsz=1920,
+        track_ball_conf=0.06,
+        ball_max_center_dist=80.0,
+        ball_max_misses=5,
+    )
     state.start_analysis(conn, g["id"])
     with caplog.at_level("INFO"):
         runner.run_analysis(conn, cfg, g["id"], detector_factory=factory, jersey_reader_factory=ColorReader)
     assert created["device_arg"] == "cpu"
+    assert created["model_arg"] == "yolo11s.pt"
+    assert created["imgsz_arg"] == 1280
+    assert created["ball_conf_arg"] == 0.06
     detector = created["detector"]
     assert detector.device == "cpu"
     assert detector.batch_sizes and max(detector.batch_sizes) == 4
+    assert track_kwargs["ball_max_center_dist"] == 80.0 and track_kwargs["ball_max_misses"] == 5
+    assert track_kwargs["checkpoint_signature"]["model"] == "yolo11s.pt"
+    assert track_kwargs["checkpoint_signature"]["imgsz"] == 1280
+    assert track_kwargs["checkpoint_signature"]["ball_conf"] == 0.06
+    assert track_kwargs["checkpoint_signature"]["ball_max_center_dist"] == 80.0
+    assert track_kwargs["checkpoint_signature"]["ball_max_misses"] == 5
     artifact = tracking.load_artifact(cfg, g["id"])
     assert artifact.fps == 5.0
     caps = games.get_game(conn, g["id"])["capabilities"]
     assert caps["tracking"]["fps"] == 5.0
     assert caps["tracking"]["batch_size"] == 4
     assert caps["tracking"]["device"] == "cpu"
-    assert any("fps=5.0 batch_size=4 device=cpu" in r.message for r in caplog.records)
+    assert caps["tracking"]["model"] == "yolo11s.pt"
+    assert caps["tracking"]["imgsz"] == 1280
+    assert caps["tracking"]["ball_conf"] == 0.06
+    assert any(
+        "fps=5.0 batch_size=4 device=cpu model=yolo11s.pt imgsz=1280 ball_conf=0.06" in r.message
+        for r in caplog.records
+    )
 
     assert state.schedule_redetect(conn, cfg, g["id"]) is True
     runner.run_redetect(conn, cfg, g["id"])
@@ -310,6 +356,9 @@ def test_run_analysis_uses_per_game_tracking_overrides_and_preserves_on_redetect
     assert redetected["tracking"]["fps"] == 5.0
     assert redetected["tracking"]["batch_size"] == 4
     assert redetected["tracking"]["device"] == "cpu"
+    assert redetected["tracking"]["model"] == "yolo11s.pt"
+    assert redetected["tracking"]["imgsz"] == 1280
+    assert redetected["tracking"]["ball_conf"] == 0.06
 
 
 def test_build_detector_passes_device_only_when_overridden_and_handles_signatures():
@@ -333,6 +382,32 @@ def test_build_detector_passes_device_only_when_overridden_and_handles_signature
 
     assert runner._build_detector(takes_kwargs, None) == "default"
     assert runner._build_detector(takes_kwargs, "cuda:1") == "cuda:1"
+
+    def capture_kwargs(**kwargs):
+        return kwargs
+
+    assert runner._build_detector(capture_kwargs, None, model_name="yolo11s.pt", imgsz=1280, ball_conf=0.08) == {
+        "model_name": "yolo11s.pt",
+        "imgsz": 1280,
+        "ball_conf": 0.08,
+    }
+    assert runner._build_detector(capture_kwargs, "cpu", model_name="yolo11s.pt", imgsz=1280, ball_conf=0.08) == {
+        "device": "cpu",
+        "model_name": "yolo11s.pt",
+        "imgsz": 1280,
+        "ball_conf": 0.08,
+    }
+
+    def tuned(device="cpu", model_name="yolo11n.pt", imgsz=640, ball_conf=0.10):
+        return (device, model_name, imgsz, ball_conf)
+
+    assert runner._build_detector(tuned, None, model_name="yolo11m.pt", imgsz=1920, ball_conf=0.07) == (
+        "cpu",
+        "yolo11m.pt",
+        1920,
+        0.07,
+    )
+    assert runner._build_detector(keyword_default, "mps", model_name="yolo11s.pt", imgsz=1280) == "mps"
 
     class ClassFactory:
         def __init__(self, device="cpu"):
