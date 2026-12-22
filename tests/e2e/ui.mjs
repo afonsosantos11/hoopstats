@@ -41,10 +41,31 @@ async function ev(expr) {
   return r.result?.result?.value;
 }
 await send('Runtime.enable'); await send('Page.enable'); await send('Log.enable');
+await send('Page.addScriptToEvaluateOnNewDocument', { source: `
+(() => {
+  let active = 0;
+  const realFetch = window.fetch.bind(window);
+  window.fetch = function (...args) {
+    active += 1;
+    let result;
+    try { result = realFetch(...args); } catch (err) { active -= 1; throw err; }
+    return Promise.resolve(result).finally(() => { active -= 1; });
+  };
+  const origSend = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.send = function (...args) {
+    active += 1;
+    this.addEventListener('loadend', () => { active -= 1; }, { once: true });
+    try { return origSend.apply(this, args); } catch (err) { active -= 1; throw err; }
+  };
+  window.__hsNet = () => ({ active });
+})();
+` });
 async function go(url, w = 1440, h = 900) {
   await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
-  await send('Page.navigate', { url: 'about:blank' }); await sleep(120);
-  await send('Page.navigate', { url }); await sleep(900);
+  await send('Page.navigate', { url: 'about:blank' });
+  await waitFor(`location.href === 'about:blank'`);
+  await send('Page.navigate', { url });
+  await waitFor(`location.href === ${JSON.stringify(url)} && document.readyState === 'complete' && !!document.querySelector('#app .dd') && window.__hsNet && window.__hsNet().active === 0`);
 }
 async function shot(name) { const r = await send('Page.captureScreenshot', { format: 'png' }); if (r.result?.data) writeFileSync(`${OUT}/${name}.png`, Buffer.from(r.result.data, 'base64')); }
 let fails = 0;
@@ -61,17 +82,20 @@ async function waitFor(expr, timeout = 15000) {
 async function waitQueue(n, timeout = 15000) {
   return waitFor(`(async () => (await (await fetch('/api/games/1/review')).json()).length === ${n} && document.querySelectorAll('.dd-qcard').length === ${n})()`, timeout);
 }
+async function idle(timeout = 15000) {
+  await waitFor(`window.__hsNet && window.__hsNet().active === 0`, timeout);
+}
 async function change(sel, value) {
   await ev(`const el = document.querySelector(${JSON.stringify(sel)}); el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event('change', { bubbles: true })); return true;`);
-  await sleep(800);
+  await idle();
 }
 async function focusedChange(sel, value) {
   await ev(`const el = document.querySelector(${JSON.stringify(sel)}); el.focus(); el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event('change', { bubbles: true })); return true;`);
-  await sleep(800);
+  await idle();
 }
 async function key(k) {
   await ev(`const el = document.activeElement && document.activeElement !== document.body ? document.activeElement : document; el.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, bubbles: true })); return true;`);
-  await sleep(800);
+  await idle();
 }
 
 // ---------- Review ----------
@@ -143,28 +167,28 @@ await change('[data-change="filter-group"]', 'free_throws');
 s = await ev(`return { empty: document.querySelector('.dd-empty h1') && document.querySelector('.dd-empty h1').textContent, clear: !!document.querySelector('[data-act="clear-filters"]'), badge: document.querySelector('.dd-snavbadge') && document.querySelector('.dd-snavbadge').textContent, q: document.querySelectorAll('.dd-qcard').length };`);
 check(/No calls match these filters/.test(s.empty || '') && s.clear && s.badge === '6' && s.q === 0, 'Empty filtered result shows friendly message + Clear filters, badge still 6', s);
 await ev(`document.querySelector('[data-act="clear-filters"]').click(); return true;`);
-await sleep(800);
+await idle();
 s = await ev(`return { q: document.querySelectorAll('.dd-qcard').length, period: document.querySelector('[data-change="filter-period"]').value, group: document.querySelector('[data-change="filter-group"]').value, team: document.querySelector('[data-change="filter-team"]').value, badge: document.querySelector('.dd-snavbadge') && document.querySelector('.dd-snavbadge').textContent };`);
 check(s.q === 6 && s.period === '' && s.group === 'all' && s.team === '' && s.badge === '6', 'Clear filters restores all 6 pending calls', s);
 await change('[data-change="filter-group"]', 'shots');
 await ev(`document.querySelector('.dd-snavlink[href="#/g/1/stats"]').click(); return true;`);
-await sleep(800);
+await waitFor(`location.hash === '#/g/1/stats' && !!document.querySelector('.dd-bs')`);
 await ev(`document.querySelector('.dd-snavlink[href="#/g/1/review"]').click(); return true;`);
-await sleep(1000);
+await waitFor(`location.hash === '#/g/1/review' && document.querySelectorAll('.dd-qcard').length === 6`);
 s = await ev(`return { q: document.querySelectorAll('.dd-qcard').length, period: document.querySelector('[data-change="filter-period"]').value, group: document.querySelector('[data-change="filter-group"]').value, team: document.querySelector('[data-change="filter-team"]').value };`);
 check(s.q === 6 && s.period === '' && s.group === 'all' && s.team === '', 'Leaving and returning to Review resets filters', s);
 const filterGameId = await ev(`const teams = await (await fetch('/api/teams')).json(); const g = await (await fetch('/api/games', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'Filter Switch Temp', home_team_id: teams[0].id, away_team_id: teams[1].id }) })).json(); return g.id;`);
 await change('[data-change="filter-team"]', '2');
 await ev(`location.hash = '#/g/${filterGameId}/review'; return true;`);
-await sleep(1200);
+await waitFor(`location.hash === '#/g/${filterGameId}/review' && !!document.querySelector('.dd-empty h1') && /All caught up/.test(document.querySelector('.dd-empty h1').textContent)`);
 const tmpReview = await ev(`return { h1: document.querySelector('h1') && document.querySelector('h1').textContent };`);
 await ev(`location.hash = '#/g/1/review'; return true;`);
-await sleep(1200);
+await waitFor(`location.hash === '#/g/1/review' && document.querySelectorAll('.dd-qcard').length === 6`);
 s = await ev(`return { q: document.querySelectorAll('.dd-qcard').length, period: document.querySelector('[data-change="filter-period"]') && document.querySelector('[data-change="filter-period"]').value, group: document.querySelector('[data-change="filter-group"]') && document.querySelector('[data-change="filter-group"]').value, team: document.querySelector('[data-change="filter-team"]') && document.querySelector('[data-change="filter-team"]').value };`);
 check(/All caught up/.test(tmpReview.h1 || '') && s.q === 6 && s.period === '' && s.group === 'all' && s.team === '', 'Switching games resets filters', { tmp: tmpReview.h1, ...s });
 await ev(`await fetch('/api/games/${filterGameId}', { method: 'DELETE' }); return true;`);
 await ev(`document.querySelector('.dd-qcard[data-id="13"]').click(); return true;`);
-await sleep(700);
+await idle();
 
 // video actually has metadata / can seek
 const vinfo = await ev(`const v = document.querySelector('video.dd-video'); await new Promise(r => { if (v.readyState >= 1) r(); else v.addEventListener('loadedmetadata', r, { once: true }); setTimeout(r, 2500); }); return { readyState: v.readyState, duration: v.duration, currentTime: v.currentTime, error: v.error ? v.error.code : null };`);
@@ -173,34 +197,34 @@ check(vinfo.readyState >= 1 && vinfo.duration > 0, 'video metadata loads and see
 // persistent video: same element across panels and call switches, paused when leaving review
 let pv = await ev(`const v = document.querySelector('video.dd-video'); window.__vid = v; v.muted = true; v.currentTime = 1.2; await new Promise(r => { v.addEventListener('seeked', r, { once: true }); setTimeout(r, 600); }); return { t: v.currentTime, same: document.querySelector('video.dd-video') === window.__vid };`);
 await ev(`document.querySelector('.dd-addcallbtn').click(); return true;`);
-await sleep(500);
+await idle();
 let pv2 = await ev(`const v = document.querySelector('video.dd-video'); return { same: v === window.__vid, t: v && v.currentTime, form: !!document.querySelector('form[data-form="add-call"]') };`);
 check(pv.same && pv2.same && pv2.form && Math.abs(pv2.t - 1.2) < 0.5, 'Opening a panel keeps the same video element and position', { before: pv.t, after: pv2.t, same: pv2.same });
 await ev(`document.querySelector('.dd-addcallbtn').click(); return true;`);
-await sleep(400);
+await idle();
 await ev(`document.querySelector('.dd-qcard[data-id="14"]').click(); return true;`);
-await sleep(900);
+await idle();
 pv2 = await ev(`const v = document.querySelector('video.dd-video'); return { same: v === window.__vid, t: v && v.currentTime, h1: document.querySelector('h1').textContent };`);
 check(pv2.same && /3PT missed/.test(pv2.h1) && pv2.t > 6.5, 'Switching calls reuses the video element and seeks to the new call', pv2);
 await ev(`const v = document.querySelector('video.dd-video'); v.muted = true; await v.play().catch(() => {}); await new Promise(r => setTimeout(r, 250)); return true;`);
 await ev(`document.querySelector('.dd-snavlink[href="#/g/1/stats"]').click(); return true;`);
-await sleep(600);
+await waitFor(`location.hash === '#/g/1/stats' && !!document.querySelector('.dd-bs')`);
 const pvPaused = await ev(`return window.__vid.paused === true`);
 check(pvPaused, 'Leaving Review pauses the persistent video');
 await ev(`document.querySelector('.dd-snavlink[href="#/g/1/review"]').click(); return true;`);
-await sleep(900);
+await waitFor(`location.hash === '#/g/1/review' && document.querySelector('video.dd-video') === window.__vid && !!document.querySelector('h1')`);
 pv2 = await ev(`return { same: document.querySelector('video.dd-video') === window.__vid, h1: document.querySelector('h1') && document.querySelector('h1').textContent };`);
 check(pv2.same && /3PT (made|missed)/.test(pv2.h1 || ''), 'Returning to Review re-attaches the same video element', pv2);
 
 // select the unassigned 2PT call (event 15)
 const pick = await ev(`const b = document.querySelector('.dd-qcard[data-id="15"]'); b.click(); return true;`);
-await sleep(450);
+await idle();
 s = await ev(`return { h1: document.querySelector('h1').textContent, fill: document.querySelector('.dd-gaugefill').style.width, sub: document.querySelector('.dd-gaugesub').textContent, identity: !!document.querySelector('[data-change="assign-player"]'), on: document.querySelectorAll('.dd-qcard.on').length, aria: document.querySelectorAll('.dd-qcard[aria-current="true"]').length };`);
 check(pick && /2PT missed/.test(s.h1) && s.fill === '72%' && s.sub.includes('below the 0.85') && s.identity && s.on === 1 && s.aria === 1, 'Selecting 0.72 call updates gauge, headline and shows "Who is this?"', s);
 
 // assign a player to the call through the segment
 const asg = await ev(`const sel = document.querySelector('[data-change="assign-player"]'); sel.value = '3'; sel.dispatchEvent(new Event('change', { bubbles: true })); return true;`);
-await sleep(800);
+await idle();
 s = await ev(`const evt = await (await fetch('/api/games/1/review')).json(); const cur = evt.find(e => e.id === 15); return { player: cur && cur.player_id, h1: document.querySelector('h1').textContent, hasSelect: !!document.querySelector('[data-change="assign-player"]') };`);
 check(asg && s.player === 3 && /Dee Santos/.test(s.h1) && !s.hasSelect, 'Assigning player resolves the call through its track segment', s);
 
@@ -252,7 +276,7 @@ let st = await apiGet('/games/1/stats');
 const beforeHome = st.teams.home.pts + st.teams.away.pts;
 await ev(`const cur = document.querySelector('.dd-tag[data-kind="ft_made"]'); if (cur && !cur.disabled) cur.click(); return true;`);
 await waitFor(`(async () => { const s = await (await fetch('/api/games/1/stats')).json(); return s.teams.home.pts + s.teams.away.pts === ${beforeHome + 1}; })()`);
-await sleep(200);
+await idle();
 const st2 = await apiGet('/games/1/stats');
 const afterT = st2.teams.home.pts + st2.teams.away.pts;
 check(afterT === beforeHome + 1, 'Manual "FT made" adds a confirmed point', { beforeHome, afterT });
@@ -261,7 +285,7 @@ await shot('review-after');
 // ---------- Stats ----------
 console.log('=== Stats ===');
 await ev(`document.querySelector('.dd-snavlink[href="#/g/1/stats"]').click(); return true;`);
-await sleep(900);
+await waitFor(`location.hash === '#/g/1/stats' && !!document.querySelector('.dd-bs')`);
 s = await ev(`return {
   h1: document.querySelector('h1').textContent,
   hash: location.hash,
@@ -295,7 +319,7 @@ await shot('stats');
 // ---------- Setup ----------
 console.log('=== Setup ===');
 await ev(`document.querySelector('.dd-snavlink[href="#/g/1/setup"]').click(); return true;`);
-await sleep(900);
+await waitFor(`location.hash === '#/g/1/setup' && !!document.querySelector('form[data-form="tracking"]')`);
 s = await ev(`return {
   h1: document.querySelector('h1').textContent,
   pill: document.querySelector('.dd-pill') && document.querySelector('.dd-pill').textContent,
@@ -343,7 +367,7 @@ await ev(`
   return true;
 `);
 const tchg = await ev(`const sel = document.querySelector('[data-change="track-team"][data-track="2"]'); sel.value = '2'; sel.dispatchEvent(new Event('change', { bubbles: true })); const dis = sel.disabled; sel.value = '1'; sel.dispatchEvent(new Event('change', { bubbles: true })); return { dis };`);
-await sleep(1300);
+await waitFor(`window.__trackPuts === 1 && (async () => { const t = (await (await fetch('/api/games/1/tracks')).json()).find(t => t.id === 2); return Boolean(t && t.team_id === 2); })()`);
 let trk = (await apiGet('/games/1/tracks')).find(t => t.id === 2);
 const trackPuts = await ev(`const n = window.__trackPuts; window.fetch = window.__origFetch; return n;`);
 check(tchg.dis && trackPuts === 1 && trk.team_id === 2, 'Track team select disables while pending and ignores concurrent changes (one PUT)', { tchg, trackPuts, team: trk.team_id });
@@ -353,7 +377,7 @@ check(trk.team_id === 1, 'Track team can be set back to the home team', trk);
 const segCount = async (trackId) => ((await apiGet('/games/1/tracks')).find(t => t.id === trackId) || { segments: [] }).segments.length;
 const segsBefore = await segCount(2);
 await ev(`document.getElementById('toast-root').innerHTML = ''; window.__confirms = []; const f = document.querySelector('form[data-form="split-segment"][data-id="2"]'); f.querySelector('input[name="at_s"]').value = '01:00'; f.querySelector('button[type="submit"]').click(); return true;`);
-await sleep(700);
+await idle();
 s = await ev(`return { toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | '), forms: document.querySelectorAll('form[data-form="split-segment"][data-id="2"]').length, confirms: window.__confirms.slice() };`);
 check((await segCount(2)) === segsBefore && /strictly inside/.test(s.toast) && s.forms === 1 && s.confirms.length === 1 && /Split this segment at 01:00/.test(s.confirms[0]), 'Splitting outside the segment asks for confirmation and is rejected with a toast', { before: segsBefore, toast: s.toast, confirms: s.confirms });
 await ev(`
@@ -377,40 +401,40 @@ await ev(`
   f.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
   return true;
 `);
-await sleep(1300);
+await waitFor(`window.__splitPosts === 1 && document.querySelectorAll('.dd-segrow').length === 4 && [...document.querySelectorAll('.toast')].some(t => /Segment split at 08:50/.test(t.textContent))`);
 const trk2 = (await apiGet('/games/1/tracks')).find(t => t.id === 2);
 s = await ev(`const n = window.__splitPosts; window.fetch = window.__origFetch; return { rows: document.querySelectorAll('.dd-segrow').length, splitForms: document.querySelectorAll('form[data-form="split-segment"]').length, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | '), disabled: window.__splitDisabled, posts: n, confirms: window.__confirms.slice() };`);
 check(trk2.segments.length === 2 && trk2.segments[0].end_s === 530 && trk2.segments[1].start_s === 530 && s.rows === 4 && s.splitForms === 4 && s.disabled && s.posts === 1 && s.confirms.length === 1 && /Split this segment at 08:50/.test(s.confirms[0]) && /Segment split at 08:50/.test(s.toast) && !/strictly inside/.test(s.toast), 'Split disables while pending, ignores double submits, confirms first, and shows only the success toast', { segs: trk2.segments, rows: s.rows, toast: s.toast, disabled: s.disabled, posts: s.posts, confirms: s.confirms });
 
 // add a period row via DOM button then save
 await ev(`document.querySelector('[data-act="period-add"]').click(); return true;`);
-await sleep(120);
+await waitFor(`document.querySelectorAll('.dd-prow').length === 5`);
 s = await ev(`return document.querySelectorAll('.dd-prow').length`);
 check(s === 5, 'Add period appends a row', s);
 await ev(`const rows = [...document.querySelectorAll('.dd-prow')]; const last = rows[rows.length - 1]; last.remove(); document.querySelector('form[data-form="periods"] button[type="submit"]').click(); return true;`);
-await sleep(800);
+await idle();
 const game1 = await apiGet('/games/1');
 check(game1.periods.length === 4, 'Periods save round-trips', game1.periods.length);
 
 // save per-game tracking overrides then clear them back to the server defaults
 await ev(`const f = document.querySelector('form[data-form="tracking"]'); f.querySelector('[name="tracking_fps"]').value = '0.05'; f.querySelector('[name="tracking_batch_size"]').value = '12'; f.querySelector('[name="tracking_device"]').value = 'cpu'; f.querySelector('[name="tracking_model"]').value = 'yolo11m.pt'; f.querySelector('[name="tracking_imgsz"]').value = '1920'; f.querySelector('[name="tracking_ball_conf"]').value = '0.07'; f.querySelector('button[type="submit"]').click(); return true;`);
-await sleep(800);
+await idle();
 let gameTrack = await apiGet('/games/1');
 check(typeof gameTrack.tracking_fps === 'number' && Math.abs(gameTrack.tracking_fps - 0.05) < 1e-9 && gameTrack.tracking_batch_size === 12 && gameTrack.tracking_device === 'cpu' && gameTrack.tracking_model === 'yolo11m.pt' && gameTrack.tracking_imgsz === 1920 && Math.abs(gameTrack.tracking_ball_conf - 0.07) < 1e-9, 'Tracking overrides save via PATCH (including fps < 0.1 and detector tuning)', { fps: gameTrack.tracking_fps, batch: gameTrack.tracking_batch_size, device: gameTrack.tracking_device, model: gameTrack.tracking_model, imgsz: gameTrack.tracking_imgsz, ballConf: gameTrack.tracking_ball_conf });
 s = await ev(`return { fps: document.querySelector('form[data-form="tracking"] [name="tracking_fps"]').value, model: document.querySelector('form[data-form="tracking"] [name="tracking_model"]').value, imgsz: document.querySelector('form[data-form="tracking"] [name="tracking_imgsz"]').value, ballConf: document.querySelector('form[data-form="tracking"] [name="tracking_ball_conf"]').value, lastRun: document.querySelector('.dd-lastrun') && document.querySelector('.dd-lastrun').textContent, devLabels: [...document.querySelectorAll('form[data-form="tracking"] [name="tracking_device"] option')].map(o => o.textContent) };`);
 check(s.fps === '0.05' && s.model === 'yolo11m.pt' && s.imgsz === '1920' && s.ballConf === '0.07' && s.lastRun === 'Last run: 10 fps · batch 8 · cuda:0 · yolo11n.pt @ 640 px · ball conf 0.10' && new Set(s.devLabels).size === s.devLabels.length && s.devLabels.length === 5, 'Setup reflects saved tracking overrides, keeps last run values, and has distinct device labels', s);
 await ev(`const f = document.querySelector('form[data-form="tracking"]'); f.querySelector('[name="tracking_fps"]').value = ''; f.querySelector('[name="tracking_batch_size"]').value = ''; f.querySelector('[name="tracking_device"]').value = ''; f.querySelector('[name="tracking_model"]').value = ''; f.querySelector('[name="tracking_imgsz"]').value = ''; f.querySelector('[name="tracking_ball_conf"]').value = ''; f.querySelector('button[type="submit"]').click(); return true;`);
-await sleep(800);
+await idle();
 gameTrack = await apiGet('/games/1');
 check(gameTrack.tracking_fps === null && gameTrack.tracking_batch_size === null && gameTrack.tracking_device === null && gameTrack.tracking_model === null && gameTrack.tracking_imgsz === null && gameTrack.tracking_ball_conf === null, 'Clearing tracking fields resets overrides to null', { fps: gameTrack.tracking_fps, batch: gameTrack.tracking_batch_size, device: gameTrack.tracking_device, model: gameTrack.tracking_model, imgsz: gameTrack.tracking_imgsz, ballConf: gameTrack.tracking_ball_conf });
 await ev(`const f = document.querySelector('form[data-form="tracking"]'); f.querySelector('[name="tracking_fps"]').value = '10'; f.querySelector('[name="tracking_batch_size"]').value = '8'; f.querySelector('[name="tracking_device"]').value = 'cuda:0'; f.querySelector('[name="tracking_model"]').value = 'yolo11s.pt'; f.querySelector('[name="tracking_imgsz"]').value = '1280'; f.querySelector('[name="tracking_ball_conf"]').value = '0.08'; f.querySelector('button[type="submit"]').click(); return true;`);
-await sleep(800);
+await idle();
 gameTrack = await apiGet('/games/1');
 check(gameTrack.tracking_fps === 10 && gameTrack.tracking_batch_size === 8 && gameTrack.tracking_device === 'cuda:0' && gameTrack.tracking_model === 'yolo11s.pt' && gameTrack.tracking_imgsz === 1280 && Math.abs(gameTrack.tracking_ball_conf - 0.08) < 1e-9, 'Tracking overrides restore via PATCH', { fps: gameTrack.tracking_fps, batch: gameTrack.tracking_batch_size, device: gameTrack.tracking_device, model: gameTrack.tracking_model, imgsz: gameTrack.tracking_imgsz, ballConf: gameTrack.tracking_ball_conf });
 
 // save preset
 await ev(`const f = document.querySelector('form[data-form="save-preset"]'); f.querySelector('input[name="name"]').value = 'Tripod A'; f.querySelector('button[type="submit"]').click(); return true;`);
-await sleep(800);
+await idle();
 const presets = await apiGet('/presets');
 check(presets.some(p => p.name === 'Tripod A'), 'Calibration saved as a preset', presets.map(p => p.name));
 s = await ev(`return { rows: document.querySelectorAll('.dd-presetrow').length, applyDisabled: document.querySelector('form[data-form="apply-preset"] button[type="submit"]').disabled };`);
@@ -418,16 +442,16 @@ check(s.rows === 1 && s.applyDisabled === false, 'Saved preset appears as a row 
 
 // rename the preset inline through the UI
 await ev(`const f = document.querySelector('form[data-form="rename-preset"]'); f.querySelector('input[name="name"]').value = 'Tripod Main'; f.querySelector('button[type="submit"]').click(); return true;`);
-await sleep(800);
+await idle();
 const renamedPresets = await apiGet('/presets');
 s = await ev(`return { rows: document.querySelectorAll('.dd-presetrow').length, val: document.querySelector('form[data-form="rename-preset"] input[name="name"]').value, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };`);
 check(renamedPresets.length === 1 && renamedPresets[0].name === 'Tripod Main' && s.rows === 1 && s.val === 'Tripod Main' && /Preset renamed/.test(s.toast), 'Preset rename updates API and inline list', { names: renamedPresets.map(p => p.name), ...s });
 
 // apply the preset, then delete it via the UI: the game keeps its calibration
 await ev(`document.querySelector('form[data-form="apply-preset"] button[type="submit"]').click(); return true;`);
-await sleep(800);
+await idle();
 await ev(`window.confirm = () => true; document.querySelector('[data-act="delete-preset"]').click(); return true;`);
-await sleep(800);
+await idle();
 const presetsAfter = await apiGet('/presets');
 const gameAfterPresetDelete = await apiGet('/games/1');
 s = await ev(`const b = [...document.querySelectorAll('.dd-card button')].find(x => /Apply preset/.test(x.textContent)); return { rows: document.querySelectorAll('.dd-presetrow').length, applyDisabled: b ? b.disabled : null, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };`);
@@ -437,33 +461,33 @@ check(gameAfterPresetDelete.camera_preset_id === null && gameAfterPresetDelete.c
 // ---------- Games ----------
 console.log('=== Games ===');
 await ev(`document.querySelector('.dd-snavlink[href="#/games"]').click(); return true;`);
-await sleep(800);
+await waitFor(`location.hash === '#/games' && !!document.querySelector('.dd-gamesside')`);
 s = await ev(`return { h1: document.querySelector('h1').textContent, rows: document.querySelectorAll('.dd-grow').length, teams: document.querySelectorAll('.dd-teamblock').length, hash: location.hash, side: document.querySelectorAll('.dd-side').length };`);
 check(/Games/.test(s.h1) && s.rows === 1 && s.teams === 2 && s.hash === '#/games', 'Games view: 1 game, 2 teams', s);
 await shot('games');
 await ev(`document.querySelector('[data-form="add-team"] input[name="name"]').value = 'Riverside'; document.querySelector('[data-form="add-team"] button[type="submit"]').click(); return true;`);
-await sleep(800);
+await idle();
 const tb = await ev(`return document.querySelectorAll('.dd-teamblock').length`);
 check((await apiGet('/teams')).length === 3 && tb === 3, 'Add team form adds a team', { api: (await apiGet('/teams')).length, dom: tb });
 await ev(`const f = document.querySelector('form[data-form="add-player"][data-team="3"]'); f.querySelector('[name="name"]').value = 'Test Player'; f.querySelector('[name="number"]').value = '9'; f.querySelector('button[type="submit"]').click(); return true;`);
-await sleep(800);
+await idle();
 const teams3 = await apiGet('/teams');
 check(teams3.find(t => t.id === 3).players.length === 1, 'Add player form adds a player to a team');
 
 // rename team via inline form
 await ev(`const f = document.querySelector('form[data-form="rename-team"][data-id="3"]'); f.querySelector('input[name="name"]').value = 'Riverside B'; f.querySelector('button[type="submit"]').click(); return true;`);
-await sleep(800);
+await idle();
 let renamedTeams = await apiGet('/teams');
 s = await ev(`return { input: document.querySelector('form[data-form="rename-team"][data-id="3"] input').value, aria: document.querySelector('form[data-form="add-player"][data-team="3"] input[name="name"]').getAttribute('aria-label'), toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };`);
 check(renamedTeams.some(t => t.id === 3 && t.name === 'Riverside B') && s.input === 'Riverside B' && s.aria === 'Player name for Riverside B' && /Team renamed/.test(s.toast), 'Rename team form updates the team and roster controls', { teams: renamedTeams.map(t => t.name), ...s });
 
 // edit a player inline (name + number via PATCH /api/players/{id})
 await ev(`document.querySelector('[aria-label="Edit Test Player"]').click(); return true;`);
-await sleep(700);
+await idle();
 s = await ev(`const f = document.querySelector('form[data-form="edit-player"]'); return { open: !!f, name: f && f.querySelector('input[name="name"]').value, number: f && f.querySelector('input[name="number"]').value };`);
 check(s.open && s.name === 'Test Player' && s.number === '9', 'Edit player opens inline name + number inputs prefilled', s);
 await ev(`const f = document.querySelector('form[data-form="edit-player"]'); f.querySelector('input[name="name"]').value = 'Test Player Two'; f.querySelector('input[name="number"]').value = '10'; f.querySelector('button[type="submit"]').click(); return true;`);
-await sleep(800);
+await idle();
 renamedTeams = await apiGet('/teams');
 const editedPlayer = renamedTeams.find(t => t.id === 3).players[0];
 s = await ev(`return { form: !!document.querySelector('form[data-form="edit-player"]'), chip: [...document.querySelectorAll('.dd-rosterc span')].map(x => x.textContent.trim()).join(' | '), toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };`);
@@ -471,7 +495,7 @@ check(editedPlayer && editedPlayer.name === 'Test Player Two' && editedPlayer.nu
 
 // open new game form
 await ev(`document.querySelector('[data-act="new-game-toggle"]').click(); return true;`);
-await sleep(300);
+await idle();
 const nf = await ev(`return { form: !!document.querySelector('form[data-form="new-game"]'), awayOpts: document.querySelectorAll('form[data-form="new-game"] select[name="away"] option').length };`);
 check(nf.form && nf.awayOpts === 3, 'New game form opens with team options', nf);
 
@@ -485,22 +509,22 @@ await ev(`window.confirm = () => true; return true;`);
 s = await ev(`return { del: !!document.querySelector('[aria-label="Delete game Temp Game"]'), rows: document.querySelectorAll('.dd-grow').length, badges: [...document.querySelectorAll('.dd-grow .dd-badge')].map(b => b.textContent) };`);
 check(s.del && s.rows === 2, 'Games list shows both games with delete buttons', s);
 await ev(`document.querySelector('[aria-label="Delete game Temp Game"]').click(); return true;`);
-await sleep(1000);
+await idle();
 s = await ev(`return { rows: document.querySelectorAll('.dd-grow').length, badges: [...document.querySelectorAll('.dd-grow .dd-badge')].map(b => b.textContent) };`);
 const gamesNow = await apiGet('/games');
 check(s.rows === 1 && gamesNow.length === 1 && gamesNow[0].id === 1, 'Delete game removes it from list + API', { rows: s.rows, ids: gamesNow.map(g => g.id) });
 check(/Ready · 4 pending/.test(s.badges[0] || ''), 'Games badge shows per-game pending count from summaries', s.badges);
 // delete the temp player and team, and refuse deleting a team in use
 await ev(`document.querySelector('[aria-label="Remove Test Player Two from Riverside B"]').click(); return true;`);
-await sleep(800);
+await idle();
 let teamsNow = await apiGet('/teams');
 check(teamsNow.find(t => t.name === 'Riverside B').players.length === 0, 'Player delete button removes a player');
 await ev(`document.querySelector('[aria-label="Delete team Riverside B"]').click(); return true;`);
-await sleep(800);
+await idle();
 teamsNow = await apiGet('/teams');
 check(teamsNow.length === 2 && !teamsNow.some(t => t.name === 'Riverside B'), 'Team delete button removes an unused team', teamsNow.map(t => t.name));
 await ev(`document.querySelector('[aria-label="Delete team Harbor City"]').click(); return true;`);
-await sleep(800);
+await idle();
 teamsNow = await apiGet('/teams');
 s = await ev(`return [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ')`);
 check(teamsNow.length === 2 && /used by a game/.test(s), 'Deleting a team used by a game is refused with a toast', s);
@@ -518,19 +542,11 @@ await ev(`
   form.querySelector('button[type="submit"]').click();
   return true;
 `);
-let upMid = null;
-for (let i = 0; i < 25; i++) {
-  await sleep(50);
-  upMid = await ev(`const box = document.querySelector('.dd-upload'); const btn = document.querySelector('form[data-form="upload-video"] button[type="submit"]'); return { bar: !!box, role: box && box.getAttribute('role'), pct: box && box.textContent, disabled: btn && btn.disabled, label: btn && btn.textContent, used: !!window.__usedXHR };`);
-  if (upMid.bar && upMid.disabled && upMid.used) break;
-}
+await waitFor(`!!document.querySelector('.dd-upload') && document.querySelector('form[data-form="upload-video"] button[type="submit"]').disabled && !!window.__usedXHR`);
+const upMid = await ev(`const box = document.querySelector('.dd-upload'); const btn = document.querySelector('form[data-form="upload-video"] button[type="submit"]'); return { bar: !!box, role: box && box.getAttribute('role'), pct: box && box.textContent, disabled: btn && btn.disabled, label: btn && btn.textContent, used: !!window.__usedXHR };`);
 check(upMid.bar && upMid.role === 'progressbar' && upMid.disabled && /Uploading/.test(upMid.label || '') && /Uploading tiny\.mp4/.test(upMid.pct || '') && upMid.used, 'Video upload shows progress bar, disables Upload while the XHR is in flight', upMid);
-let upDone = null;
-for (let i = 0; i < 40; i++) {
-  await sleep(100);
-  upDone = await ev(`return { bar: !!document.querySelector('.dd-upload'), disabled: document.querySelector('form[data-form="upload-video"] button[type="submit"]').disabled, file: document.querySelector('[aria-label="Video and periods"] strong') && document.querySelector('[aria-label="Video and periods"] strong').textContent, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };`);
-  if (!upDone.bar && /Video uploaded/.test(upDone.toast || '')) break;
-}
+await waitFor(`!document.querySelector('.dd-upload') && !document.querySelector('form[data-form="upload-video"] button[type="submit"]').disabled && [...document.querySelectorAll('.toast')].some(t => /Video uploaded/.test(t.textContent))`);
+const upDone = await ev(`return { bar: !!document.querySelector('.dd-upload'), disabled: document.querySelector('form[data-form="upload-video"] button[type="submit"]').disabled, file: document.querySelector('[aria-label="Video and periods"] strong') && document.querySelector('[aria-label="Video and periods"] strong').textContent, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };`);
 const upGame = await apiGet('/games/' + uploadGameId);
 check(upGame.video_path && /source\.mp4$/.test(upGame.video_path) && !upDone.bar && !upDone.disabled && upDone.file === 'source.mp4' && /Video uploaded/.test(upDone.toast), 'Video upload completes via XHR, refreshes game and clears progress', { path: upGame.video_path, ...upDone });
 await ev(`await fetch('/api/games/${uploadGameId}', { method: 'DELETE' }); return true;`);
@@ -541,23 +557,23 @@ await ev(`window.confirm = () => true; return true;`);
 s = await ev(`return { head: document.querySelector('.dd-manuallist .dd-decidedlbl') && document.querySelector('.dd-manuallist .dd-decidedlbl').textContent, rows: document.querySelectorAll('.dd-manuallist .dd-decideditem').length, toggle: !!document.querySelector('[data-act="toggle-manual"]') };`);
 check(/Manual calls · 13/.test(s.head || '') && s.rows === 0 && s.toggle, 'Manual calls panel is collapsed by default with its count', s);
 await ev(`document.querySelector('[data-act="toggle-manual"]').click(); return true;`);
-await sleep(400);
+await idle();
 s = await ev(`return { rows: document.querySelectorAll('.dd-manuallist .dd-decideditem').length, first: document.querySelector('.dd-manuallist .dd-decideditem') && document.querySelector('.dd-manuallist .dd-decideditem').textContent, buttons: document.querySelectorAll('.dd-manuallist [data-act="edit-event"]').length + document.querySelectorAll('.dd-manuallist [data-act="delete-event"]').length };`);
 check(s.rows === 13 && /3PT made/.test(s.first || '') && s.buttons === 26, 'Manual calls panel lists every manual call with Edit and Delete', { rows: s.rows, first: s.first, buttons: s.buttons });
 await ev(`document.querySelector('.dd-manuallist [data-act="edit-event"]').click(); return true;`);
-await sleep(500);
+await idle();
 s = await ev(`const f = document.querySelector('form[data-form="edit-event"]'); return { open: !!f, options: f ? f.querySelectorAll('select[name="player_id"] option').length : 0, label: f ? f.querySelector('select[name="player_id"] option').textContent : '' };`);
 check(s.open && s.options === 10 && s.label.indexOf('Track segment default') < 0, 'Editing a manual call offers the roster (no track default)', s);
 await ev(`document.querySelector('[data-act="edit-close"]').click(); return true;`);
-await sleep(400);
+await idle();
 await ev(`document.querySelector('.dd-qcard[data-id="16"]').click(); return true;`);
-await sleep(600);
+await idle();
 s = await ev(`const dl = document.querySelector('.dd-decided[aria-label="Decided calls"]'); return { logged: [...document.querySelectorAll('.dd-manualtag')].map(x => x.textContent), editBtns: dl.querySelectorAll('[data-act="edit-event"]').length, undoBtns: dl.querySelectorAll('[data-act="undo-event"]').length, decided: dl.querySelectorAll('.dd-decideditem').length, addBtn: !!document.querySelector('.dd-addcallbtn') };`);
 check(s.logged.length === 1 && /Free throw made/.test(s.logged[0]) && s.editBtns === 2 && s.undoBtns === 2 && s.decided === 2 && s.addBtn, 'Selected call lists its manual tag with remove button; decided calls have Edit + Undo', s);
 const ptsBeforeDel = await ev(`return (await (await fetch('/api/games/1/stats')).json()).teams.home.pts`);
 await ev(`document.querySelector('.dd-manualtag button[data-act="delete-event"]').click(); return true;`);
 await waitFor(`document.querySelectorAll('.dd-manualtag').length === 0 && (async () => { const s = await (await fetch('/api/games/1/stats')).json(); return s.teams.home.pts === ${ptsBeforeDel - 1}; })()`);
-await sleep(150);
+await idle();
 const ptsAfterDel = await ev(`return (await (await fetch('/api/games/1/stats')).json()).teams.home.pts`);
 s = await ev(`return { logged: document.querySelectorAll('.dd-manualtag').length, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };`);
 check(ptsAfterDel === ptsBeforeDel - 1 && s.logged === 0 && /Manual event removed/.test(s.toast), 'Removing a manual tag updates stats', { ptsBeforeDel, ptsAfterDel, toast: s.toast });
@@ -565,30 +581,30 @@ check(ptsAfterDel === ptsBeforeDel - 1 && s.logged === 0 && /Manual event remove
 // add a manual call outside the queue (steal at 0:12 for player 1) and undo it from the toast
 const manualCountBefore = await ev(`return (await (await fetch('/api/games/1/events')).json()).filter(e => e.source === 'manual').length`);
 await ev(`document.querySelector('.dd-addcallbtn').click(); return true;`);
-await sleep(400);
+await idle();
 s = await ev(`return { form: !!document.querySelector('form[data-form="add-call"]'), options: document.querySelectorAll('form[data-form="add-call"] select[name="kind"] option').length };`);
 check(s.form && s.options === 12, 'Add a call by hand opens a form with 12 call types', s);
 await ev(`const f = document.querySelector('form[data-form="add-call"]'); f.querySelector('[name="kind"]').value = 'steal'; f.querySelector('[name="player_id"]').value = '1'; f.querySelector('[name="start_s"]').value = '0:12'; f.querySelector('button[type="submit"]').click(); return true;`);
 await waitFor(`!document.querySelector('form[data-form="add-call"]') && (async () => { const evs = await (await fetch('/api/games/1/events')).json(); return evs.some(e => e.source === 'manual' && e.type === 'steal' && e.start_s === 12); })()`);
-await sleep(150);
+await idle();
 let evs = await apiGet('/games/1/events');
 const added = evs.filter(e => e.source === 'manual');
 s = await ev(`return { form: !!document.querySelector('form[data-form="add-call"]'), undo: !!document.querySelector('.toast .toast-act[data-act="delete-event"]') };`);
 check(added.length === manualCountBefore + 1 && added.some(e => e.type === 'steal' && e.start_s === 12 && e.player_id === 1 && e.status === 'confirmed') && !s.form && s.undo, 'Manual call added outside the queue, toast offers Undo', { n: added.length, undo: s.undo });
 await ev(`const b = [...document.querySelectorAll('.toast .toast-act[data-act="delete-event"]')].pop(); b.click(); return true;`);
 await waitFor(`!document.querySelector('.toast .toast-act[data-act="delete-event"]')`);
-await sleep(200);
+await idle();
 evs = await apiGet('/games/1/events');
 check(evs.filter(e => e.source === 'manual').length === manualCountBefore, 'Toast Undo deletes the manual call');
 
 // edit the 2PT missed (event 15) to made: stats gain 2 points
 await ev(`const item = [...document.querySelectorAll('.dd-decided[aria-label="Decided calls"] .dd-decideditem')].find(x => /2PT missed/.test(x.textContent)); item.querySelector('[data-act="edit-event"]').click(); return true;`);
-await sleep(500);
+await idle();
 s = await ev(`const f = document.querySelector('form[data-form="edit-event"]'); return { id: f && f.dataset.id, fields: f ? f.querySelectorAll('select, input').length : 0, made: f && f.querySelector('[name="made"]').value };`);
 check(s.id === '15' && s.made === 'false' && s.fields >= 5, 'Edit panel opens for the decided 2PT call with its fields', s);
 await ev(`const f = document.querySelector('form[data-form="edit-event"]'); f.querySelector('[name="made"]').value = 'true'; f.querySelector('button[type="submit"]').click(); return true;`);
 await waitFor(`!document.querySelector('.dd-edit') && [...document.querySelectorAll('.toast')].some(t => /Call updated/.test(t.textContent))`);
-await sleep(100);
+await idle();
 const e15 = (await apiGet('/games/1/events')).find(e => e.id === 15);
 const stEdit = await apiGet('/games/1/stats');
 s = await ev(`return { panel: !!document.querySelector('.dd-edit'), t: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };`);
@@ -596,30 +612,30 @@ check(e15.payload.made === true && e15.status === 'confirmed' && e15.payload.poi
 
 // setup: title edit + manual calibration on a captured video frame
 await ev(`document.querySelector('.dd-snavlink[href="#/g/1/setup"]').click(); return true;`);
-await sleep(900);
+await waitFor(`location.hash === '#/g/1/setup' && !!document.querySelector('form[data-form="edit-title"]')`);
 await ev(`const f = document.querySelector('form[data-form="edit-title"]'); f.querySelector('[name="title"]').value = 'Harbor City vs Northside — Film'; f.querySelector('button[type="submit"]').click(); return true;`);
-await sleep(800);
+await idle();
 check((await apiGet('/games/1')).title === 'Harbor City vs Northside — Film', 'Game title can be edited in Setup');
 await ev(`const f = document.querySelector('form[data-form="edit-title"]'); f.querySelector('[name="title"]').value = 'Harbor City vs Northside'; f.querySelector('button[type="submit"]').click(); return true;`);
-await sleep(700);
+await idle();
 await ev(`document.querySelector('[data-act="cal-open"]').click(); return true;`);
-await sleep(500);
+await waitFor(`!!document.querySelector('.dd-calvid')`);
 const vinfo2 = await ev(`const v = document.querySelector('.dd-calvid'); await new Promise(r => { if (v.readyState >= 1) r(); else v.addEventListener('loadedmetadata', r, { once: true }); setTimeout(r, 2500); }); return { w: v.videoWidth, h: v.videoHeight };`);
 check(vinfo2.w > 0 && vinfo2.h > 0, 'Calibration editor loads the video for frame capture', vinfo2);
 await ev(`document.querySelector('[data-act="cal-capture"]').click(); return true;`);
-await sleep(500);
+await idle();
 s = await ev(`return { stage: !!document.querySelector('.dd-calstage img'), list: document.querySelectorAll('.dd-calcornerlist li').length, saveDisabled: document.querySelector('[data-act="cal-save"]').disabled };`);
 check(s.stage && s.list === 4 && s.saveDisabled, 'Captured frame opens the corner picker with 4 corners armed', s);
 const fracs = [[0.2, 0.3], [0.8, 0.3], [0.8, 0.9], [0.2, 0.9]];
-for (const [fx, fy] of fracs) {
+for (const [i, [fx, fy]] of fracs.entries()) {
   await ev(`const img = document.querySelector('.dd-calstage img'); const r = img.getBoundingClientRect(); const el = document.querySelector('.dd-calstage'); el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + r.width * ${fx}, clientY: r.top + r.height * ${fy} })); return true;`);
-  await sleep(250);
+  await waitFor(`document.querySelectorAll('.dd-calpt').length === ${i + 1}`);
 }
 s = await ev(`return { pts: document.querySelectorAll('.dd-calpt').length, saveDisabled: document.querySelector('[data-act="cal-save"]').disabled, hint: document.querySelector('.dd-calhint').textContent };`);
 check(s.pts === 4 && !s.saveDisabled && /All four corners placed/.test(s.hint), 'Four corner clicks are recorded and Save is enabled', s);
 await ev(`document.querySelector('[data-act="cal-save"]').click(); return true;`);
 await waitFor(`!document.querySelector('.dd-caleditor')`);
-await sleep(150);
+await idle();
 const gcal = await apiGet('/games/1');
 s = await ev(`return { editor: !!document.querySelector('.dd-caleditor'), calPill: [...document.querySelectorAll('.dd-pill')].map(p => p.textContent) };`);
 check(gcal.calibration.source === 'manual' && gcal.calibration.points.length === 4 && gcal.calibration.points[0].x === 0 && gcal.calibration.points[0].y === 0 && gcal.calibration.points[2].x === 28 && gcal.calibration.points[2].y === 15 && gcal.calibration.points[0].u > 150 && gcal.calibration.points[0].u < 240 && !s.editor && s.calPill.includes('Manual corners'), 'Manual calibration saved with pixel clicks mapped to court corners', { cal: gcal.calibration.points[0], pills: s.calPill });
@@ -644,7 +660,7 @@ await go(BASE + '/#/g/1/setup');
 s = await ev(`return { btn: !!document.querySelector('[data-act="analysis-restart"]'), pill: [...document.querySelectorAll('.dd-pill')].map(p => p.textContent) };`);
 check(s.btn && s.pill.includes('Complete'), 'Setup shows "Run analysis again" when the job is complete', s);
 await ev(`window.__confirms = []; window.confirm = (m) => { window.__confirms.push(m); return false; }; document.querySelector('[data-act="analysis-restart"]').click(); return true;`);
-await sleep(700);
+await waitFor(`window.__confirms.length === 1`);
 s = await ev(`return { confirms: window.__confirms, analysis: (await (await fetch('/api/games/1/analysis')).json()).status, toast: document.querySelectorAll('.toast').length };`);
 check(s.confirms.length === 1 && /cleared and regenerated/.test(s.confirms[0]) && s.analysis === 'done', 'Restart asks for confirmation and cancelling does nothing', s);
 dbState('clear');
@@ -655,7 +671,7 @@ await go(BASE + '/#/g/1/review');
 s = await ev(`const dl = document.querySelector('.dd-decided[aria-label="Decided calls"]'); return { h1: document.querySelector('h1') && document.querySelector('h1').textContent, rows: dl.querySelectorAll('.dd-decidedrows .dd-decideditem').length, toggle: dl.querySelector('[data-act="toggle-decided"]') && dl.querySelector('[data-act="toggle-decided"]').textContent, manuallist: !!document.querySelector('.dd-manuallist') };`);
 check(/All caught up/.test(s.h1 || '') && s.rows === 4 && s.toggle === 'Show all 6' && s.manuallist, 'Empty state keeps 4 recent decisions and offers "Show all 6"', s);
 await ev(`document.querySelector('[data-act="toggle-decided"]').click(); return true;`);
-await sleep(500);
+await idle();
 s = await ev(`const dl = document.querySelector('.dd-decided[aria-label="Decided calls"]'); return { rows: dl.querySelectorAll('.dd-decidedrows .dd-decideditem').length, toggle: dl.querySelector('[data-act="toggle-decided"]').textContent, label: dl.querySelector('.dd-decidedlbl').textContent };`);
 check(s.rows === 6 && s.toggle === 'Show recent' && /All decided calls · 6/.test(s.label), 'Show all expands every decided call with Edit/Undo', s);
 await shot('review-all-caught-up');
