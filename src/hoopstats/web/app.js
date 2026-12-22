@@ -1256,7 +1256,7 @@
                 else
                     toast('Analysis failed' + (analysis.error ? ': ' + analysis.error : ''), 'bad');
                 await refreshGame();
-                await render();
+                paint();
             }
             catch (err) {
                 schedulePoll();
@@ -1360,7 +1360,7 @@
             const nextList = filteredQueue();
             const next = nextList[Math.min(idx, nextList.length - 1)];
             state.selectedId = next ? next.id : null;
-            await render();
+            paint();
         }
         catch (err) {
             toast(err.message || 'Could not update the call', 'bad');
@@ -1385,7 +1385,7 @@
             state.selectedId = ev.id;
             toast('Restored ' + eventLabel(ev) + ' to the queue');
             await refreshGame();
-            await render();
+            paint();
         }
         catch (err) {
             toast(err.message || 'Could not undo the decision', 'bad');
@@ -1407,7 +1407,7 @@
             const p = playerInfo(Number(playerId));
             toast('Assigned to ' + (p ? p.name : 'player'), 'ok');
             await refreshGame();
-            await render();
+            paint();
         }
         catch (err) {
             toast(err.message || 'Could not assign the player', 'bad');
@@ -1422,7 +1422,7 @@
             const p = playerInfo(Number(playerId));
             toast('Track segment assigned to ' + (p ? p.name : 'player'), 'ok');
             await refreshGame();
-            await render();
+            paint();
         }
         catch (err) {
             toast(err.message || 'Could not assign the segment', 'bad');
@@ -1445,7 +1445,7 @@
             toast(err.message || 'Could not set the track team', 'bad');
         }
         delete state.inflight[key];
-        await render();
+        paint();
     }
     async function addManual(kind) {
         const cur = currentPending();
@@ -1472,7 +1472,7 @@
             const p = playerInfo(playerId);
             toast('Logged ' + eventLabel({ type: def[0], payload: def[1] }) + ' for ' + (p ? p.name : teamName(teamId)) + ' (manual)', 'ok', { label: 'Undo', act: 'delete-event', id: created.id });
             await refreshGame();
-            await render();
+            paint();
         }
         catch (err) {
             toast(err.message || 'Could not add the event', 'bad');
@@ -1490,7 +1490,7 @@
             state.analysis = await api('/games/' + state.gameId + (restart ? '/analysis/restart' : '/analysis'), { method: 'POST' });
             toast(restart ? 'Restarting analysis' : 'Analysis queued', 'ok');
             await refreshGame();
-            await render();
+            paint();
         }
         catch (err) {
             toast(err.message || 'Could not start the analysis', 'bad');
@@ -1509,7 +1509,7 @@
             await api('/events/' + id, { method: 'DELETE' });
             toast('Manual event removed', 'ok');
             await refreshGame();
-            await render();
+            paint();
         }
         catch (err) {
             toast(err.message || 'Could not remove the event', 'bad');
@@ -1582,7 +1582,7 @@
             await api('/presets/' + id, { method: 'DELETE' });
             toast('Preset deleted', 'ok');
             await refreshGame();
-            await render();
+            paint();
         }
         catch (err) {
             toast(err.message || 'Could not delete the preset', 'bad');
@@ -1602,7 +1602,7 @@
             closeCal();
             toast('Manual calibration saved', 'ok');
             await refreshGame();
-            await render();
+            paint();
         }
         catch (err) {
             toast(err.message || 'Could not save the calibration', 'bad');
@@ -1665,7 +1665,7 @@
                 toast('Video uploaded', 'ok');
                 if (state.gameId === gid)
                     await refreshGame();
-                await render();
+                paint();
             }
             else if (kind === 'court-standard') {
                 const standard = String(fd.get('court_standard'));
@@ -1676,7 +1676,7 @@
                 await api('/games/' + state.gameId, { method: 'PATCH', body: JSON.stringify({ court_standard: standard }) });
                 toast('Court standard set to ' + standard + '. Calibration cleared.', 'ok');
                 await refreshGame();
-                await render();
+                paint();
             }
             else if (kind === 'periods') {
                 const rows = Array.from(form.querySelectorAll('.dd-prow'));
@@ -1698,13 +1698,13 @@
                 await api('/games/' + state.gameId + '/periods', { method: 'PUT', body: JSON.stringify({ periods }) });
                 toast('Periods saved', 'ok');
                 await refreshGame();
-                await render();
+                paint();
             }
             else if (kind === 'apply-preset') {
                 await api('/games/' + state.gameId + '/calibration', { method: 'PUT', body: JSON.stringify({ preset_id: Number(fd.get('preset_id')) }) });
                 toast('Camera preset applied', 'ok');
                 await refreshGame();
-                await render();
+                paint();
             }
             else if (kind === 'rename-preset') {
                 const id = Number(form.dataset.id);
@@ -1716,7 +1716,7 @@
                 await api('/presets/' + id, { method: 'PATCH', body: JSON.stringify({ name }) });
                 toast('Preset renamed', 'ok');
                 await refreshGame();
-                await render();
+                paint();
             }
             else if (kind === 'rename-team') {
                 const id = Number(form.dataset.id);
@@ -1755,7 +1755,7 @@
                 await api('/presets', { method: 'POST', body: JSON.stringify({ name, court_standard: state.game.court_standard, points: cal.points }) });
                 toast('Preset "' + name + '" saved', 'ok');
                 await refreshGame();
-                await render();
+                paint();
             }
             else if (kind === 'edit-title') {
                 const title = String(fd.get('title') || '').trim();
@@ -1766,7 +1766,7 @@
                 await api('/games/' + state.gameId, { method: 'PATCH', body: JSON.stringify({ title }) });
                 toast('Title saved', 'ok');
                 await refreshGame();
-                await render();
+                paint();
             }
             else if (kind === 'tracking') {
                 const g = state.game;
@@ -1855,7 +1855,7 @@
                 await api('/games/' + state.gameId, { method: 'PATCH', body: JSON.stringify(body) });
                 toast('Tracking settings saved', 'ok');
                 await refreshGame();
-                await render();
+                paint();
             }
             else if (kind === 'edit-event') {
                 const id = Number(form.dataset.id);
@@ -1889,7 +1889,7 @@
                 state.editId = null;
                 toast('Call updated', 'ok');
                 await refreshGame();
-                await render();
+                paint();
             }
             else if (kind === 'add-call') {
                 const sel = String(fd.get('kind') || '');
@@ -1906,7 +1906,7 @@
                 state.manualOpen = false;
                 toast('Added ' + eventLabel(created) + ' by hand', 'ok', { label: 'Undo', act: 'delete-event', id: created.id });
                 await refreshGame();
-                await render();
+                paint();
             }
             else if (kind === 'split-segment') {
                 const id = Number(form.dataset.id);
@@ -1932,7 +1932,7 @@
                     delete state.inflight[key];
                     toast('Segment split at ' + fmtTime(at), 'ok');
                     await refreshGame();
-                    await render();
+                    paint();
                 }
                 catch (err) {
                     delete state.inflight[key];
@@ -1957,11 +1957,11 @@
         const act = el.dataset.act;
         if (act === 'select-call') {
             state.selectedId = Number(el.dataset.id);
-            await render();
+            paint();
         }
         else if (act === 'clear-filters') {
             state.filters = { period: '', group: 'all', team: '' };
-            await render();
+            paint();
         }
         else if (act === 'decide') {
             await decide(el.dataset.decision);
@@ -1974,20 +1974,20 @@
         }
         else if (act === 'toggle-decided') {
             state.showAllDecided = !state.showAllDecided;
-            await render();
+            paint();
         }
         else if (act === 'toggle-manual') {
             state.manualShow = !state.manualShow;
-            await render();
+            paint();
         }
         else if (act === 'edit-event') {
             state.editId = Number(el.dataset.id);
             state.manualOpen = false;
-            await render();
+            paint();
         }
         else if (act === 'edit-close') {
             state.editId = null;
-            await render();
+            paint();
         }
         else if (act === 'manual') {
             await addManual(el.dataset.kind);
@@ -1995,7 +1995,7 @@
         else if (act === 'manual-toggle') {
             state.manualOpen = !state.manualOpen;
             state.editId = null;
-            await render();
+            paint();
         }
         else if (act === 'delete-game') {
             await deleteGame(Number(el.dataset.id));
@@ -2008,26 +2008,26 @@
         }
         else if (act === 'edit-player') {
             state.rosterEditId = Number(el.dataset.id);
-            await render();
+            paint();
         }
         else if (act === 'edit-player-cancel') {
             state.rosterEditId = null;
-            await render();
+            paint();
         }
         else if (act === 'delete-preset') {
             await deletePreset(Number(el.dataset.id));
         }
         else if (act === 'cal-open') {
             state.cal = { open: true, dataUrl: null, width: 0, height: 0, clicks: [] };
-            await render();
+            paint();
         }
         else if (act === 'cal-close') {
             closeCal();
-            await render();
+            paint();
         }
         else if (act === 'cal-retake') {
             state.cal = { open: true, dataUrl: null, width: 0, height: 0, clicks: [] };
-            await render();
+            paint();
         }
         else if (act === 'cal-capture') {
             const v = $('.dd-calvid');
@@ -2049,7 +2049,7 @@
             state.cal.width = v.videoWidth;
             state.cal.height = v.videoHeight;
             state.cal.clicks = [];
-            await render();
+            paint();
         }
         else if (act === 'cal-click') {
             const c = state.cal;
@@ -2062,19 +2062,19 @@
             if (u < 0 || v < 0 || u > c.width || v > c.height)
                 return;
             c.clicks.push({ u, v });
-            await render();
+            paint();
         }
         else if (act === 'cal-undo') {
             if (state.cal.clicks.length)
                 state.cal.clicks.pop();
-            await render();
+            paint();
         }
         else if (act === 'cal-save') {
             await saveManualCalibration();
         }
         else if (act === 'new-game-toggle') {
             state.gamesFormOpen = !state.gamesFormOpen;
-            await render();
+            paint();
         }
         else if (act === 'analysis-start') {
             await startAnalysis(false);
@@ -2118,19 +2118,19 @@
             await assignSegment(el.dataset.segment, el.value);
         else if (kind === 'filter-period') {
             state.filters.period = el.value;
-            await render();
+            paint();
         }
         else if (kind === 'filter-group') {
             state.filters.group = el.value;
-            await render();
+            paint();
         }
         else if (kind === 'filter-team') {
             state.filters.team = el.value;
-            await render();
+            paint();
         }
         else if (kind === 'jump-call') {
             state.selectedId = Number(el.value);
-            await render();
+            paint();
         }
         else if (kind === 'track-team')
             await setTrackTeam(Number(el.dataset.track), el.value === '' ? null : Number(el.value));
@@ -2173,7 +2173,7 @@
             const i = q.findIndex((x) => x.id === cur.id);
             const next = key.toLowerCase() === 'n' ? (i + 1) % q.length : (i - 1 + q.length) % q.length;
             state.selectedId = q[next].id;
-            render();
+            paint();
         }
     });
     window.addEventListener('hashchange', () => render());
