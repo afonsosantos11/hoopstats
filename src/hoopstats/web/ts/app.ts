@@ -860,7 +860,7 @@
           '<input type="number" name="tracking_batch_size" step="1" min="1" placeholder="Batch default" aria-label="Tracking batch size" value="' + esc(trackBatch) + '">' +
           '<select name="tracking_device" class="dd-select" aria-label="Tracking device">' + devOptions + '</select>' +
           '<input type="text" name="tracking_model" placeholder="Model default" aria-label="YOLO model" value="' + esc(trackModel) + '">' +
-          '<input type="number" name="tracking_imgsz" step="32" min="32" max="4096" placeholder="Image size" aria-label="YOLO image size" value="' + esc(trackImgsz) + '">' +
+          '<input type="number" name="tracking_imgsz" step="1" min="32" max="4096" placeholder="Image size" aria-label="YOLO image size" value="' + esc(trackImgsz) + '">' +
           '<input type="number" name="tracking_ball_conf" step="0.01" min="0.01" max="1" placeholder="Ball conf" aria-label="Ball confidence threshold" value="' + esc(trackBallConf) + '">' +
           '<button class="dd-btn line small" type="submit">Save tracking</button>' +
         '</form>' +
