@@ -193,8 +193,8 @@ thresholds.
 - `POST /api/games/{id}/analysis` queues a background analysis job (`202`;
   `422` without a video, `409` while a job is active or when analysis is already
   complete — use restart to run it again). Tracking checkpoints periodically
-  (every ~5 s) to `tracking.partial.pkl` in the game directory (a pickle of local,
-  trusted data including frame crops). Retrying a `failed` job clears the partial
+  (every ~5 s) to `tracking.partial.json` plus `tracking.partial.npz` crops in the
+  game directory (no pickle files are loaded). Retrying a `failed` job clears the partial
   automatic results but keeps a valid checkpoint, so tracking skips the frames
   already processed and resumes progress from there; a corrupt or mismatched
   checkpoint (different video, fps or dimensions) is ignored and tracking starts

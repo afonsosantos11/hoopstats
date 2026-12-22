@@ -1,6 +1,5 @@
 import json
 import math
-import pickle
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -29,7 +28,7 @@ JERSEY_SAMPLE_INTERVAL_S = 2.0
 JERSEY_MAX_CROPS = 5
 FAR_PLAYER_MIN_MEDIAN_PX = 40.0
 REFEREE_MIN_DISTANCE = 35.0
-CHECKPOINT_VERSION = 1
+CHECKPOINT_VERSION = 2
 CHECKPOINT_INTERVAL_S = 5.0
 
 _MIN_HITS = {"player": MIN_PLAYER_HITS, "ball": MIN_BALL_HITS}
@@ -114,32 +113,89 @@ def checkpoint_signature(
     return signature
 
 
-def _valid_checkpoint_state(st) -> bool:
-    if not isinstance(st, dict) or st.get("kind") not in ("player", "ball"):
-        return False
-    boxes = st.get("boxes")
-    if not isinstance(boxes, list) or not boxes:
-        return False
-    for box in boxes:
-        if not isinstance(box, tuple) or len(box) != 5:
-            return False
-        if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in box):
-            return False
-    if isinstance(st.get("misses"), bool) or not isinstance(st.get("misses"), int):
-        return False
-    return isinstance(st.get("color_samples"), list) and isinstance(st.get("crops"), list)
+def _checkpoint_arrays_path(path: Path) -> Path:
+    return path.with_suffix(".npz")
+
+
+def _checkpoint_state_meta(st: dict, index: int, arrays: dict) -> dict:
+    if st["color_samples"]:
+        arrays[f"color_{index}"] = np.stack(st["color_samples"])
+    crop_times = []
+    for crop_index, (t, crop) in enumerate(st["crops"]):
+        arrays[f"crop_{index}_{crop_index}"] = crop
+        crop_times.append(float(t))
+    return {
+        "kind": st["kind"],
+        "boxes": [[float(v) for v in box] for box in st["boxes"]],
+        "misses": st["misses"],
+        "last_color_t": st["last_color_t"],
+        "last_crop_t": st["last_crop_t"],
+        "n_color": len(st["color_samples"]),
+        "crop_times": crop_times,
+    }
+
+
+def _load_checkpoint_state(meta: object, index: int, npz) -> dict:
+    if not isinstance(meta, dict):
+        raise ValueError
+    kind = meta["kind"]
+    if kind not in ("player", "ball"):
+        raise ValueError
+    boxes_raw = meta["boxes"]
+    if not isinstance(boxes_raw, list) or not boxes_raw:
+        raise ValueError
+    boxes = []
+    for box in boxes_raw:
+        if not isinstance(box, list) or len(box) != 5:
+            raise ValueError
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in box):
+            raise ValueError
+        boxes.append(tuple(float(v) for v in box))
+    misses = meta["misses"]
+    if isinstance(misses, bool) or not isinstance(misses, int):
+        raise ValueError
+    n_color = meta["n_color"]
+    if isinstance(n_color, bool) or not isinstance(n_color, int) or n_color < 0:
+        raise ValueError
+    color_samples = []
+    if n_color:
+        colors = npz[f"color_{index}"]
+        if colors.ndim != 2 or colors.shape != (n_color, 3):
+            raise ValueError
+        color_samples = [np.asarray(row, dtype=float) for row in colors]
+    crop_times = meta["crop_times"]
+    if not isinstance(crop_times, list):
+        raise ValueError
+    crops = []
+    for crop_index, t in enumerate(crop_times):
+        if isinstance(t, bool) or not isinstance(t, (int, float)) or not math.isfinite(t):
+            raise ValueError
+        crop = npz[f"crop_{index}_{crop_index}"]
+        if crop.ndim != 3 or crop.shape[2] != 3:
+            raise ValueError
+        crops.append((float(t), crop.copy()))
+    last_color_t = meta["last_color_t"]
+    last_crop_t = meta["last_crop_t"]
+    for value in (last_color_t, last_crop_t):
+        if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
+            raise ValueError
+    return {
+        "kind": kind,
+        "boxes": boxes,
+        "misses": misses,
+        "last_color_t": last_color_t,
+        "last_crop_t": last_crop_t,
+        "color_samples": color_samples,
+        "crops": crops,
+    }
 
 
 def _load_checkpoint(path: Path, *, signature: dict, fps: float, width: int, height: int) -> dict | None:
-    # Checkpoints are local trusted files written by _save_checkpoint below; a corrupt or foreign file is ignored.
-    if not path.is_file():
+    arrays_path = _checkpoint_arrays_path(path)
+    if not path.is_file() or not arrays_path.is_file():
         return None
     try:
-        with path.open("rb") as fh:
-            payload = pickle.load(fh)
-    except Exception:
-        return None
-    try:
+        payload = json.loads(path.read_text())
         if not isinstance(payload, dict) or payload.get("version") != CHECKPOINT_VERSION:
             return None
         if payload.get("signature") != signature:
@@ -154,30 +210,69 @@ def _load_checkpoint(path: Path, *, signature: dict, fps: float, width: int, hei
         frames_count = payload["frames_count"]
         if any(isinstance(v, bool) or not isinstance(v, int) or v < 0 for v in (frames_done, frames_count)):
             return None
-        open_states = payload["open_states"]
-        closed = payload["closed"]
-        if not isinstance(open_states, dict) or set(open_states) != {"player", "ball"}:
+        open_meta = payload["open_states"]
+        closed_meta = payload["closed"]
+        if not isinstance(open_meta, dict) or set(open_meta) != {"player", "ball"}:
             return None
-        if any(not isinstance(open_states[kind], list) for kind in ("player", "ball")):
+        if any(not isinstance(open_meta[kind], list) for kind in ("player", "ball")):
             return None
-        if not isinstance(closed, list):
+        if not isinstance(closed_meta, list):
             return None
-        if any(not _valid_checkpoint_state(st) for st in [*open_states["player"], *open_states["ball"], *closed]):
-            return None
-    except (KeyError, TypeError, ValueError):
+        with np.load(arrays_path, allow_pickle=False) as npz:
+            open_states: dict[str, list[dict]] = {"player": [], "ball": []}
+            index = 0
+            for kind in ("player", "ball"):
+                for meta in open_meta[kind]:
+                    open_states[kind].append(_load_checkpoint_state(meta, index, npz))
+                    index += 1
+            closed = []
+            for meta in closed_meta:
+                closed.append(_load_checkpoint_state(meta, index, npz))
+                index += 1
+    except Exception:
         return None
+    payload["open_states"] = open_states
+    payload["closed"] = closed
     return payload
 
 
 def _save_checkpoint(path: Path, payload: dict) -> None:
+    arrays: dict[str, np.ndarray] = {}
+    open_meta: dict[str, list[dict]] = {"player": [], "ball": []}
+    index = 0
+    for kind in ("player", "ball"):
+        for st in payload["open_states"][kind]:
+            open_meta[kind].append(_checkpoint_state_meta(st, index, arrays))
+            index += 1
+    closed_meta = []
+    for st in payload["closed"]:
+        closed_meta.append(_checkpoint_state_meta(st, index, arrays))
+        index += 1
+    meta = {
+        "version": CHECKPOINT_VERSION,
+        "signature": payload["signature"],
+        "fps": payload["fps"],
+        "width": payload["width"],
+        "height": payload["height"],
+        "batch_size": payload["batch_size"],
+        "frames_done": payload["frames_done"],
+        "frames_count": payload["frames_count"],
+        "open_states": open_meta,
+        "closed": closed_meta,
+    }
+    arrays_path = _checkpoint_arrays_path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.tmp")
+    tmp_json = path.with_name(f".{path.name}.tmp")
+    tmp_npz = arrays_path.with_name(f".{arrays_path.name}.tmp")
     try:
-        with tmp.open("wb") as fh:
-            pickle.dump(payload, fh, protocol=pickle.HIGHEST_PROTOCOL)
-        tmp.replace(path)
+        with tmp_npz.open("wb") as fh:
+            np.savez_compressed(fh, **arrays)  # type: ignore[arg-type]
+        tmp_json.write_text(json.dumps(meta, allow_nan=False))
+        tmp_npz.replace(arrays_path)
+        tmp_json.replace(path)
     except BaseException:
-        tmp.unlink(missing_ok=True)
+        tmp_json.unlink(missing_ok=True)
+        tmp_npz.unlink(missing_ok=True)
         raise
 
 
@@ -390,6 +485,7 @@ def track_video(
                 closed.append(st)
     if checkpoint_path is not None:
         checkpoint_path.unlink(missing_ok=True)
+        _checkpoint_arrays_path(checkpoint_path).unlink(missing_ok=True)
     result_tracks = [
         TrackedTrack(
             kind=st["kind"],

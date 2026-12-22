@@ -1,5 +1,5 @@
+import json
 import math
-import pickle
 import time
 
 import cv2
@@ -210,7 +210,7 @@ def test_interrupted_tracking_resumes_from_checkpoint(conn, settings):
     proc = state.get_processing(conn, g["id"])
     assert proc["status"] == "failed" and "interrupted" in proc["error"]
     assert checkpoint.is_file()
-    saved = pickle.loads(checkpoint.read_bytes())
+    saved = json.loads(checkpoint.read_text())
     frames_done = saved["frames_done"]
     assert 0 < frames_done < baseline_frames
 

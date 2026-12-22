@@ -1,4 +1,4 @@
-import pickle
+import json
 import sys
 import types
 
@@ -243,7 +243,7 @@ def _track_summary(result):
 def test_track_video_resumes_from_checkpoint(tmp_path):
     script = _script(16)
     signature = {"video": "game.avi", "fps": 10.0}
-    checkpoint = tmp_path / "tracking.partial.pkl"
+    checkpoint = tmp_path / "tracking.partial.json"
     reference = tracking.track_video(_frames(16), ScriptDetector(script), fps=10.0, width=320, height=240, batch_size=4)
 
     interrupted = ScriptDetector(script, fail_at=10)
@@ -260,7 +260,8 @@ def test_track_video_resumes_from_checkpoint(tmp_path):
             checkpoint_interval_s=0,
         )
     assert checkpoint.is_file()
-    saved = pickle.loads(checkpoint.read_bytes())
+    saved = json.loads(checkpoint.read_text())
+    assert checkpoint.with_suffix(".npz").is_file()
     assert (saved["frames_done"], saved["frames_count"]) == (8, 8)
     assert saved["batch_size"] == 4 and saved["signature"] == signature
 
@@ -287,9 +288,9 @@ def test_track_video_resumes_from_checkpoint(tmp_path):
 
 def test_track_video_ignores_corrupt_or_mismatched_checkpoint(tmp_path):
     script = _script(12)
-    checkpoint = tmp_path / "tracking.partial.pkl"
+    checkpoint = tmp_path / "tracking.partial.json"
 
-    checkpoint.write_bytes(b"not a pickle")
+    checkpoint.write_text("{not json")
     full = ScriptDetector(script)
     result = tracking.track_video(
         _frames(12),
@@ -316,7 +317,7 @@ def test_track_video_ignores_corrupt_or_mismatched_checkpoint(tmp_path):
             checkpoint_signature={"video": "a"},
             checkpoint_interval_s=0,
         )
-    assert checkpoint.is_file()
+    assert checkpoint.is_file() and checkpoint.with_suffix(".npz").is_file()
 
     mismatched = ScriptDetector(script)
     result = tracking.track_video(
