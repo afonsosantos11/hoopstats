@@ -772,11 +772,11 @@
             '</div></div>';
     }
     // ---------- setup view ----------
+    const ANALYSIS_LABELS = { idle: 'Not started', queued: 'Queued', running: 'Running', done: 'Complete', failed: 'Failed' };
     function analysisCard() {
         const g = currentGame();
         const a = state.analysis || { status: 'idle' };
         const active = a.status === 'queued' || a.status === 'running';
-        const labels = { idle: 'Not started', queued: 'Queued', running: 'Running', done: 'Complete', failed: 'Failed' };
         const cls = a.status === 'done' ? 'ok' : a.status === 'failed' ? 'bad' : active ? 'warn' : '';
         const prog = active || a.status === 'done' ? Math.max(0, Math.min(1, a.status === 'done' ? 1 : (a.progress || 0))) : 0;
         const caps = g.capabilities && Object.keys(g.capabilities).length ? g.capabilities : null;
@@ -828,9 +828,9 @@
             action = '<button type="button" class="dd-btn ink small" data-act="analysis-start">' + icon('play') + (a.status === 'failed' ? 'Retry analysis' : 'Start analysis') + '</button>';
         return '<section class="dd-card" aria-label="Video analysis">' +
             '<div class="dd-cardhead"><h2>Analysis</h2><span>' + esc(a.kind === 'redetect' ? 'Re-derive from tracking' : 'Tracking, identity, detection') + '</span></div>' +
-            '<div class="dd-cardbody"><div class="dd-runstate"><span class="dd-pill ' + cls + '">' + esc(labels[a.status] || a.status) + '</span>' +
-            (active ? '<span class="dd-formnote">' + esc(a.stage || 'queued') + ' · ' + Math.round((a.progress || 0) * 100) + '%</span>' : '') + '</div>' +
-            (prog ? '<div class="dd-prog" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.round(prog * 100) + '"><i style="transform:scaleX(' + prog.toFixed(3) + ')"></i></div>' : '') +
+            '<div class="dd-cardbody"><div class="dd-runstate"><span class="dd-pill ' + cls + '" data-analysis-pill>' + esc(ANALYSIS_LABELS[a.status] || a.status) + '</span>' +
+            (active ? '<span class="dd-formnote" data-analysis-stage>' + esc(a.stage || 'queued') + ' · ' + Math.round((a.progress || 0) * 100) + '%</span>' : '') + '</div>' +
+            (prog ? '<div class="dd-prog" data-analysis-progress role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.round(prog * 100) + '"><i style="transform:scaleX(' + prog.toFixed(3) + ')"></i></div>' : '') +
             (a.error ? '<p class="dd-anaerr">' + esc(a.error) + '</p>' : '') +
             '</div>' + capsHtml + lastRun +
             '<div class="dd-cardfoot">' + action + '<span class="dd-formnote">Runs the detectors on the uploaded video and fills the review queue.</span></div>' +
@@ -1242,7 +1242,9 @@
                 state.events = events || [];
                 const active = analysis.status === 'queued' || analysis.status === 'running';
                 if (active) {
-                    if (view === 'setup' || prevStatus !== analysis.status || prevPending !== state.stats.pending_count)
+                    if (view === 'setup')
+                        updateAnalysisProgress(analysis);
+                    else if (prevStatus !== analysis.status || prevPending !== state.stats.pending_count)
                         paint();
                     else
                         updateProgressPill(analysis);
@@ -1264,6 +1266,25 @@
     function updateProgressPill(analysis) {
         const text = 'Analyzing' + (analysis.stage ? ' · ' + analysis.stage : '') + ' · ' + Math.round((analysis.progress || 0) * 100) + '%';
         document.querySelectorAll('.dd-meta .dd-pill.warn, .dd-empty-note .dd-pill.warn').forEach((el) => { el.textContent = text; });
+    }
+    function updateAnalysisProgress(analysis) {
+        const card = document.querySelector('.dd-card[aria-label="Video analysis"]');
+        if (!card)
+            return;
+        const pill = card.querySelector('[data-analysis-pill]');
+        if (pill)
+            pill.textContent = ANALYSIS_LABELS[analysis.status] || analysis.status;
+        const stage = card.querySelector('[data-analysis-stage]');
+        if (stage)
+            stage.textContent = (analysis.stage || 'queued') + ' · ' + Math.round((analysis.progress || 0) * 100) + '%';
+        const bar = card.querySelector('[data-analysis-progress]');
+        if (bar) {
+            const prog = Math.max(0, Math.min(1, analysis.progress || 0));
+            bar.setAttribute('aria-valuenow', String(Math.round(prog * 100)));
+            const fill = bar.querySelector('i');
+            if (fill)
+                fill.style.transform = 'scaleX(' + prog.toFixed(3) + ')';
+        }
     }
     async function loadSummaries() {
         const out = {};
