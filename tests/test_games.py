@@ -382,3 +382,30 @@ def test_save_video_cleans_up_on_failure_and_replaces_old_file(conn, settings):
     assert second["video_path"] == f"games/{g['id']}/source.mov"
     assert (folder / "source.mov").read_bytes() == b"new"
     assert not (folder / "source.mp4").exists()
+
+
+def test_save_video_clears_stale_metadata_and_tracking_artifacts(conn, settings):
+    h, a = _teams(conn)
+    g = games.create_game(conn, "G", h["id"], a["id"])
+    with conn:
+        conn.execute(
+            """
+            UPDATE games
+            SET status = 'ready', duration_s = 42.0, fps = 25.0,
+                calibration_json = '{"source": "manual"}', capabilities_json = '{"stale": true}'
+            WHERE id = ?
+            """,
+            (g["id"],),
+        )
+    folder = settings.data_dir / "games" / str(g["id"])
+    folder.mkdir(parents=True, exist_ok=True)
+    artifact = folder / "tracking.json"
+    checkpoint = folder / "tracking.partial.pkl"
+    artifact.write_text("{}")
+    checkpoint.write_bytes(b"partial")
+    updated = games.save_video(conn, settings, g["id"], "new.mp4", io.BytesIO(b"new"))
+    assert updated["status"] == "uploaded"
+    assert updated["duration_s"] is None and updated["fps"] is None
+    assert updated["calibration"] is None and updated["camera_preset_id"] is None
+    assert updated["capabilities"] == {}
+    assert not artifact.exists() and not checkpoint.exists()
