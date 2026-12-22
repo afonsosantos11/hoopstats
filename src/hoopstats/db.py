@@ -92,6 +92,9 @@ CREATE TABLE IF NOT EXISTS jersey_reads (
   confidence REAL NOT NULL,
   at_s REAL NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_tracks_game ON tracks(game_id);
+CREATE INDEX IF NOT EXISTS idx_track_segments_track ON track_segments(track_id, start_s, end_s);
+CREATE INDEX IF NOT EXISTS idx_jersey_reads_track ON jersey_reads(track_id);
 """
 
 
@@ -103,6 +106,7 @@ def _initialize(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE events ADD COLUMN related_event_id INTEGER REFERENCES events(id) ON DELETE SET NULL")
     if "reopened_at" not in cols:
         conn.execute("ALTER TABLE events ADD COLUMN reopened_at TEXT")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_events_related ON events(related_event_id)")
     game_cols = {row["name"] for row in conn.execute("PRAGMA table_info(games)")}
     for column, decl in (
         ("tracking_fps", "REAL"),
