@@ -22,7 +22,7 @@ small review queue. Stats are derived from confirmed events only.
 - **Auto candidates are gated.** Shot, assist and rebound detectors propose events with a confidence; `confidence >= threshold` (0.85 for shots, 0.80 for assists and rebounds) auto-confirms only when a team or player resolves, otherwise the event waits in the review queue.
 - **Identity follows track segments.** A tracked player can be split into segments and reassigned when a track switches players; its confirmed events move with it. Manual overrides win.
 - **Confirmed facts are frozen.** Correcting calibration, court standard or rosters never rewrites a confirmed event's facts (made/missed, points, spot, time); only the player follows the segment it belongs to.
-- **Calibration is per game.** Court corners map the frame to court coordinates (FIBA or NBA). Saved camera presets make repeat games at the same venue a one-click setup.
+- **Calibration is per game.** Four court corners — or any four or more known floor landmarks when corners aren't visible — map the frame to court coordinates (FIBA or NBA). Saved camera presets make repeat games at the same venue a one-click setup.
 
 ## Quickstart
 
@@ -173,9 +173,12 @@ analysis on **Setup**.
   capabilities), game title, video upload (with a progress bar and percentage
   while a file uploads), court standard, periods, calibration (current
   source/quality, saved presets with Apply plus inline Rename and Delete,
-  saving the current calibration as a preset, and **manual four-point
-  calibration**: capture a frame from the video, click the four court corners
-  in order and save) and identity (per-track team select calling
+  saving the current calibration as a preset, **manual four-corner
+  calibration**: capture a frame, click the four court corners in order and
+  save, and **known-point calibration**: capture a frame, pick visible court
+  landmarks (center/free-throw circles, lane corners, 3-point arcs, hoops,
+  corners), click them in any quantity >= 4, see a live projected preview of
+  guides and hoops, then save) and identity (per-track team select calling
   `PUT /api/tracks/{id}`, per-segment player assignment and a **Split** control
   that splits a segment at a chosen `m:ss`/seconds time via
   `POST /api/segments/{id}/split`, with jersey reads as context). Deleting a
@@ -191,10 +194,10 @@ capable), `DELETE /api/games/{id}` (also removes the game's files),
 `DELETE /api/teams/{id}` (409 while a game uses the team),
 `DELETE /api/players/{id}`, `PATCH /api/presets/{id}` (rename; 409 on
 duplicate name), `DELETE /api/presets/{id}` (204; applied games keep their
-stored calibration and lose only the preset link) and `DELETE /api/events/{id}`
-(manual events only).
-
-Not wired into the UI yet: more than four calibration points.
+stored calibration and lose only the preset link), `DELETE /api/events/{id}`
+(manual events only) and `POST /api/calibration/preview` (validate arbitrary
+known points and return the homography, rim-height hoop markers and projected
+floor guides without saving).
 
 `GET /api/games/{id}/video` streams the uploaded file with HTTP range support
 for the `<video>` element, and `GET /api/config` exposes the detection
@@ -352,7 +355,7 @@ tests/                              # pytest integration tests against SQLite + 
 
 1. **Core service** — data, review workflow, derived stats, HTTP API (done).
 2. **Processing pipeline** — video probe, automatic court calibration, player/ball tracking, jersey-number identity suggestions, shot/assist/rebound detectors, background worker (done).
-3. **Web UI** — implemented: games and upload (with progress), setup (analysis, periods, calibration incl. manual four-point picking and preset apply/rename/delete, identity), roster management (team rename, player add/edit/delete), review with footage, confidence gauge, undo, edit, manual calls, stats and shot chart, delete flows.
+3. **Web UI** — implemented: games and upload (with progress), setup (analysis, periods, calibration incl. four-corner and known-point picking with live preview plus preset apply/rename/delete, identity), roster management (team rename, player add/edit/delete), review with footage, confidence gauge, undo, edit, manual calls, stats and shot chart, delete flows.
 
 ## License
 
