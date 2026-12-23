@@ -148,10 +148,14 @@ test('courtSVG draws made/missed shots per team, focus ring and escaped label', 
 test('calLandmarks covers FIBA and NBA floor landmarks with coordinates', () => {
   const fiba = lib.calLandmarks('FIBA');
   const byId = Object.fromEntries(fiba.map((l) => [l.id, l]));
-  assert.equal(fiba.length, 21);
+  assert.equal(fiba.length, 25);
   assert.deepEqual([byId['corner-0-0'].x, byId['corner-0-0'].y], [0, 0]);
   assert.deepEqual([byId['corner-L-W'].x, byId['corner-L-W'].y], [28, 15]);
   assert.deepEqual([byId['center'].x, byId['center'].y], [14, 7.5]);
+  assert.deepEqual([byId['center-circle-left'].x, byId['center-circle-left'].y], [12.2, 7.5]);
+  assert.deepEqual([byId['center-circle-right'].x, byId['center-circle-right'].y], [15.8, 7.5]);
+  assert.deepEqual([byId['center-circle-far'].x, byId['center-circle-far'].y], [14, 9.3]);
+  assert.deepEqual([byId['center-circle-near'].x, byId['center-circle-near'].y], [14, 5.7]);
   assert.deepEqual([byId['ft-left'].x, byId['ft-left'].y], [5.8, 7.5]);
   assert.deepEqual([byId['ft-right'].x, byId['ft-right'].y], [22.2, 7.5]);
   assert.deepEqual([byId['arc-left'].x, byId['arc-left'].y], [8.325, 7.5]);
