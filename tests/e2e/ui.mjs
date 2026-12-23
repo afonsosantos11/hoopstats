@@ -671,7 +671,7 @@ await ev(`const v = document.querySelector('.dd-calvid'); await new Promise(r =>
 await ev(`document.querySelector('[data-act="cal-capture"]').click(); return true;`);
 await idle();
 s = await ev(`return { mode: !!document.querySelector('.dd-calcustom'), opts: document.querySelectorAll('[data-change="cal-landmark"] option').length, first: document.querySelector('[data-change="cal-landmark"] option').textContent, saveDisabled: document.querySelector('[data-act="cal-save"]').disabled, status: document.querySelector('.dd-calpreview').textContent };`);
-check(s.mode && s.opts === 21 && /Baseline left \(0, 0\)/.test(s.first) && s.saveDisabled && /Preview: place 4 more points/.test(s.status), 'Custom calibration opens with 21 court landmarks and a disabled Save', s);
+check(s.mode && s.opts === 25 && /Baseline left \(0, 0\)/.test(s.first) && s.saveDisabled && /Preview: place 4 more points/.test(s.status), 'Custom calibration opens with 25 court landmarks and a disabled Save', s);
 const cf = [[0.2, 0.9], [0.8, 0.9], [0.8, 0.35], [0.2, 0.35]];
 for (const [i, [fx, fy]] of cf.entries()) {
   await ev(`const img = document.querySelector('.dd-calstage img'); const r = img.getBoundingClientRect(); const el = document.querySelector('.dd-calstage'); el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + r.width * ${fx}, clientY: r.top + r.height * ${fy} })); return true;`);

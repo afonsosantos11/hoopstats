@@ -107,12 +107,13 @@ def _project_at_height(camera, x: float, y: float, z: float) -> tuple[float, flo
 
 
 def project_hoops(homography: list[list[float]], court_standard: str, width: int, height: int) -> list[HoopROI]:
+    """Project rim-height hoop centers from a pixel-to-court calibration homography."""
     points = hoop_court_points(court_standard)
     try:
         inverse = np.linalg.inv(np.asarray(homography, dtype=float)).tolist()
     except (np.linalg.LinAlgError, ValueError, TypeError) as exc:
         raise Invalid("homography is not invertible") from exc
-    camera = _camera_projection(homography, width, height)
+    camera = _camera_projection(inverse, width, height)
     hoops = []
     for side, (court_x, court_y) in zip(("left", "right"), points, strict=True):
         rim = _project_at_height(camera, court_x, court_y, RIM_HEIGHT_M) if camera is not None else None
