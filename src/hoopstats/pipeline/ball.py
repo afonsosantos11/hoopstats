@@ -14,24 +14,43 @@ from hoopstats.pipeline.detect import Detection
 _REFERENCE_AREA = 1920.0 * 1080.0
 # Orange/brown basketball in OpenCV HSV (hue 0..179). Wood, skin and clothing
 # may also match; the temporal filter rejects them unless they move.
-_HSV_LOWER = np.array([5, 80, 55], dtype=np.uint8)
-_HSV_UPPER = np.array([25, 255, 255], dtype=np.uint8)
+_HSV_LOWER = np.array([5, 70, 50], dtype=np.uint8)
+_HSV_UPPER = np.array([36, 255, 255], dtype=np.uint8)
 _MIN_AREA = 20.0
-_MAX_AREA = 450.0
-_MAX_DIM = 30.0
-_MIN_ASPECT = 0.6
-_MAX_ASPECT = 1.65
-_MIN_FILL = 0.55
-_MIN_CIRCULARITY = 0.6
+_MAX_AREA = 800.0
+_MAX_DIM = 40.0
+_MIN_ASPECT = 0.55
+_MAX_ASPECT = 1.9
+_MIN_FILL = 0.4
+_MIN_CIRCULARITY = 0.4
 _MOTION_DIFF = 15
 _MIN_MOTION_FRACTION = 0.3
 _MIN_MEAN_DIFF = 10.0
+# Shots stay above the foreground benches; scanning the lower frame only adds noise.
+_SCAN_FRACTION = 0.55
+# The far-side ball is tiny and desaturated, so also track small dark blobs there.
+_DARK_MIN_V = 10
+_DARK_MAX_V = 125
+_DARK_ORANGE_SAT = 130
+_DARK_ORANGE_MAX_HUE = 25
+_DARK_MIN_AREA = 5.0
+_DARK_MAX_AREA = 300.0
+_DARK_MAX_DIM = 18.0
+_DARK_MIN_FILL = 0.45
+_DARK_MIN_CIRCULARITY = 0.5
+_DARK_MIN_MOTION_FRACTION = 0.25
+_DARK_MIN_MEAN_DIFF = 8.0
+_DARK_ROI_X0 = 0.42
+_DARK_ROI_Y1 = 0.38
 _MIN_HITS = 2
 _MAX_MISSES = 2
 _BASE_GATE = 60.0
 _MIN_STEP = 5.0
 _MIN_SPEED = 6.0
 _MIN_DISPLACEMENT = 6.0
+_DARK_MIN_STEP = 4.0
+_DARK_MIN_SPEED = 7.0
+_DARK_MIN_DISPLACEMENT = 10.0
 _IOU_MATCH = 0.1
 _CONF_BASE = 0.35
 _CONF_STEP = 0.1
@@ -42,6 +61,7 @@ _CONF_MAX = 0.8
 class _Candidate:
     center: tuple[float, float]
     bbox: tuple[float, float, float, float]
+    source: str = "orange"
 
 
 @dataclass
@@ -54,6 +74,7 @@ class _Track:
     misses: int = 0
     max_displacement: float = 0.0
     last_step: float = 0.0
+    source: str = "orange"
 
 
 def _iou(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
@@ -89,7 +110,7 @@ class MotionBallDetector:
 
     def detect(self, frame_bgr: np.ndarray) -> list[Detection]:
         base_detections = list(self._base.detect(frame_bgr))
-        return self._merge(base_detections, self._motion_detections(frame_bgr))
+        return self._merge(base_detections, self._motion_detections(frame_bgr, base_detections))
 
     def detect_batch(self, frames: Sequence[np.ndarray]) -> list[list[Detection]]:
         if not frames:
@@ -102,7 +123,7 @@ class MotionBallDetector:
         else:
             base_batch = [list(self._base.detect(frame)) for frame in frames]
         return [
-            self._merge(list(base), self._motion_detections(frame))
+            self._merge(list(base), self._motion_detections(frame, base))
             for base, frame in zip(base_batch, frames, strict=True)
         ]
 
@@ -125,7 +146,7 @@ class MotionBallDetector:
         radius = max(a[2] - a[0], a[3] - a[1], b[2] - b[0], b[3] - b[1]) / 2.0
         return dist <= max(1.0, radius)
 
-    def _motion_detections(self, frame_bgr: np.ndarray) -> list[Detection]:
+    def _motion_detections(self, frame_bgr: np.ndarray, base_detections: Sequence[Detection] = ()) -> list[Detection]:
         if frame_bgr is None or frame_bgr.size == 0 or frame_bgr.ndim != 3 or frame_bgr.shape[2] < 3:
             self._prev_gray = None
             self._tracks.clear()
@@ -137,68 +158,151 @@ class MotionBallDetector:
         self._frame_shape = shape
         gray = cv2.cvtColor(frame_bgr[:, :, :3], cv2.COLOR_BGR2GRAY)
         scale = math.sqrt((shape[0] * shape[1]) / _REFERENCE_AREA)
+        persons = tuple(d.bbox for d in base_detections if d.label == "player")
         if self._prev_gray is None:
             # Seed tracks with colour candidates; the next frame must show motion.
             self._prev_gray = gray
-            candidates = self._extract_candidates(frame_bgr, None, scale)
+            candidates = self._extract_candidates(frame_bgr, None, scale, persons)
             self._update_tracks(candidates, scale)
             return []
         diff = cv2.absdiff(self._prev_gray, gray)
         self._prev_gray = gray
-        candidates = self._extract_candidates(frame_bgr, diff, scale)
+        candidates = self._extract_candidates(frame_bgr, diff, scale, persons)
         return self._update_tracks(candidates, scale)
 
     @staticmethod
-    def _extract_candidates(frame_bgr: np.ndarray, diff: np.ndarray | None, scale: float) -> list[_Candidate]:
-        hsv = cv2.cvtColor(frame_bgr[:, :, :3], cv2.COLOR_BGR2HSV)
-        mask = cv2.inRange(hsv, _HSV_LOWER, _HSV_UPPER)
+    def _inside_person(center: tuple[float, float], persons: Sequence[tuple[float, float, float, float]]) -> bool:
+        cx, cy = center
+        for x0, y0, x1, y1 in persons:
+            if x0 <= cx <= x1 and y0 <= cy <= y1:
+                return True
+        return False
+
+    @staticmethod
+    def _extract_candidates(
+        frame_bgr: np.ndarray,
+        diff: np.ndarray | None,
+        scale: float,
+        person_boxes: Sequence[tuple[float, float, float, float]] = (),
+    ) -> list[_Candidate]:
+        height, width = frame_bgr.shape[:2]
+        scan_y = max(1, int(height * _SCAN_FRACTION))
+        hsv = cv2.cvtColor(frame_bgr[:scan_y, :, :3], cv2.COLOR_BGR2HSV)
         kernel = np.ones((3, 3), dtype=np.uint8)
-        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
-        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
-        min_area = max(6.0, _MIN_AREA * scale * scale)
-        max_area = max(min_area * 4.0, _MAX_AREA * scale * scale)
-        count, labels, stats, centroids = cv2.connectedComponentsWithStats(mask, connectivity=8)
         out: list[_Candidate] = []
-        for index in range(1, count):
-            area = float(stats[index, cv2.CC_STAT_AREA])
-            if area < min_area or area > max_area:
-                continue
-            x = int(stats[index, cv2.CC_STAT_LEFT])
-            y = int(stats[index, cv2.CC_STAT_TOP])
-            w = int(stats[index, cv2.CC_STAT_WIDTH])
-            h = int(stats[index, cv2.CC_STAT_HEIGHT])
-            if w <= 0 or h <= 0:
-                continue
-            if max(w, h) > max(6.0, _MAX_DIM * scale):
-                continue
-            aspect = w / h
-            if not _MIN_ASPECT <= aspect <= _MAX_ASPECT:
-                continue
-            if area / (w * h) < _MIN_FILL:
-                continue
-            sub = labels[y : y + h, x : x + w] == index
-            contours, _ = cv2.findContours(sub.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-            perimeter = sum(cv2.arcLength(contour, True) for contour in contours)
-            if perimeter <= 0.0:
-                continue
-            circularity = 4.0 * math.pi * area / (perimeter * perimeter)
-            if circularity < _MIN_CIRCULARITY:
-                continue
-            if diff is not None:
-                diff_crop = diff[y : y + h, x : x + w]
-                moving = np.count_nonzero(sub & (diff_crop >= _MOTION_DIFF))
-                if moving / area < _MIN_MOTION_FRACTION:
+
+        def collect(
+            mask: np.ndarray,
+            source: str,
+            *,
+            min_area: float,
+            max_area: float,
+            max_dim: float,
+            min_fill: float,
+            min_circularity: float,
+            motion_fraction: float,
+            mean_diff: float,
+        ) -> None:
+            count, labels, stats, centroids = cv2.connectedComponentsWithStats(mask, connectivity=8)
+            for index in range(1, count):
+                area = float(stats[index, cv2.CC_STAT_AREA])
+                if area < min_area or area > max_area:
                     continue
-                if float(diff_crop[sub].mean()) < _MIN_MEAN_DIFF:
+                x = int(stats[index, cv2.CC_STAT_LEFT])
+                y = int(stats[index, cv2.CC_STAT_TOP])
+                w = int(stats[index, cv2.CC_STAT_WIDTH])
+                h = int(stats[index, cv2.CC_STAT_HEIGHT])
+                if w <= 0 or h <= 0:
                     continue
-            cx, cy = float(centroids[index][0]), float(centroids[index][1])
-            out.append(_Candidate(center=(cx, cy), bbox=(float(x), float(y), float(x + w), float(y + h))))
+                if max(w, h) > max(6.0, max_dim):
+                    continue
+                aspect = w / h
+                if not _MIN_ASPECT <= aspect <= _MAX_ASPECT:
+                    continue
+                if area / (w * h) < min_fill:
+                    continue
+                sub = labels[y : y + h, x : x + w] == index
+                contours, _ = cv2.findContours(sub.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                perimeter = sum(cv2.arcLength(contour, True) for contour in contours)
+                if perimeter <= 0.0:
+                    continue
+                circularity = 4.0 * math.pi * area / (perimeter * perimeter)
+                if circularity < min_circularity:
+                    continue
+                if diff is not None:
+                    diff_crop = diff[y : y + h, x : x + w]
+                    moving = np.count_nonzero(sub & (diff_crop >= _MOTION_DIFF))
+                    if moving / area < motion_fraction:
+                        continue
+                    if float(diff_crop[sub].mean()) < mean_diff:
+                        continue
+                cx, cy = float(centroids[index][0]), float(centroids[index][1])
+                if MotionBallDetector._inside_person((cx, cy), person_boxes):
+                    continue
+                out.append(
+                    _Candidate(
+                        center=(cx, cy),
+                        bbox=(float(x), float(y), float(x + w), float(y + h)),
+                        source=source,
+                    )
+                )
+
+        orange_mask = cv2.inRange(hsv, _HSV_LOWER, _HSV_UPPER)
+        orange_mask = cv2.morphologyEx(orange_mask, cv2.MORPH_OPEN, kernel)
+        orange_mask = cv2.morphologyEx(orange_mask, cv2.MORPH_CLOSE, kernel)
+        orange_min = max(6.0, _MIN_AREA * scale * scale)
+        collect(
+            orange_mask,
+            "orange",
+            min_area=orange_min,
+            max_area=max(orange_min * 4.0, _MAX_AREA * scale * scale),
+            max_dim=_MAX_DIM * scale,
+            min_fill=_MIN_FILL,
+            min_circularity=_MIN_CIRCULARITY,
+            motion_fraction=_MIN_MOTION_FRACTION,
+            mean_diff=_MIN_MEAN_DIFF,
+        )
+
+        dark_y = max(1, int(height * _DARK_ROI_Y1))
+        dark_x = max(0, int(width * _DARK_ROI_X0))
+        dark_hsv = hsv[:dark_y, :, :]
+        value = dark_hsv[:, :, 2]
+        saturation = dark_hsv[:, :, 1]
+        hue = dark_hsv[:, :, 0]
+        excluded = (saturation >= _DARK_ORANGE_SAT) & (hue <= _DARK_ORANGE_MAX_HUE)
+        dark_mask: np.ndarray = np.zeros_like(value, dtype=np.uint8)
+        dark_mask[(value >= _DARK_MIN_V) & (value <= _DARK_MAX_V) & ~excluded] = 255
+        dark_mask[:, :dark_x] = 0
+        dark_mask = cv2.morphologyEx(dark_mask, cv2.MORPH_OPEN, kernel)
+        before_dark = len(out)
+        dark_min = max(4.0, _DARK_MIN_AREA * scale * scale)
+        collect(
+            dark_mask,
+            "dark",
+            min_area=dark_min,
+            max_area=max(dark_min * 4.0, _DARK_MAX_AREA * scale * scale),
+            max_dim=_DARK_MAX_DIM * scale,
+            min_fill=_DARK_MIN_FILL,
+            min_circularity=_DARK_MIN_CIRCULARITY,
+            motion_fraction=_DARK_MIN_MOTION_FRACTION,
+            mean_diff=_DARK_MIN_MEAN_DIFF,
+        )
+        orange_boxes = [candidate.bbox for candidate in out[:before_dark]]
+        if orange_boxes:
+            out[before_dark:] = [
+                candidate
+                for candidate in out[before_dark:]
+                if not any(MotionBallDetector._overlaps_ball(candidate.bbox, box) for box in orange_boxes)
+            ]
         return out
 
     def _update_tracks(self, candidates: list[_Candidate], scale: float) -> list[Detection]:
         min_disp = max(3.0, _MIN_DISPLACEMENT * scale)
         min_step = max(3.0, _MIN_STEP * scale)
         min_speed = max(3.0, _MIN_SPEED * scale)
+        dark_min_disp = max(3.0, _DARK_MIN_DISPLACEMENT * scale)
+        dark_min_step = max(3.0, _DARK_MIN_STEP * scale)
+        dark_min_speed = max(3.0, _DARK_MIN_SPEED * scale)
         gate_base = max(15.0, _BASE_GATE * scale)
         predicted = []
         for track in self._tracks:
@@ -215,6 +319,8 @@ class MotionBallDetector:
         pairs = []
         for ci, cand in enumerate(candidates):
             for ti, (px, py, gate) in enumerate(predicted):
+                if self._tracks[ti].source != cand.source:
+                    continue
                 dist = math.hypot(cand.center[0] - px, cand.center[1] - py)
                 if dist <= gate:
                     pairs.append((dist, ci, ti))
@@ -252,12 +358,21 @@ class MotionBallDetector:
                 disp = math.hypot(cand.center[0] - track.origin[0], cand.center[1] - track.origin[1])
                 track.max_displacement = max(track.max_displacement, disp)
                 speed = math.hypot(track.velocity[0], track.velocity[1])
-                if (
-                    track.hits >= _MIN_HITS
-                    and track.max_displacement >= min_disp
-                    and track.last_step >= min_step
-                    and speed >= min_speed
-                ):
+                if track.source == "dark":
+                    ready = (
+                        track.hits >= _MIN_HITS
+                        and track.max_displacement >= dark_min_disp
+                        and track.last_step >= dark_min_step
+                        and speed >= dark_min_speed
+                    )
+                else:
+                    ready = (
+                        track.hits >= _MIN_HITS
+                        and track.max_displacement >= min_disp
+                        and track.last_step >= min_step
+                        and speed >= min_speed
+                    )
+                if ready:
                     confidence = min(_CONF_MAX, _CONF_BASE + _CONF_STEP * (track.hits - _MIN_HITS))
                     detections.append(Detection(label="ball", bbox=cand.bbox, confidence=confidence))
             if track.misses <= _MAX_MISSES:
@@ -265,6 +380,6 @@ class MotionBallDetector:
 
         for ci, cand in enumerate(candidates):
             if ci not in matched_candidates:
-                surviving.append(_Track(center=cand.center, origin=cand.center, bbox=cand.bbox))
+                surviving.append(_Track(center=cand.center, origin=cand.center, bbox=cand.bbox, source=cand.source))
         self._tracks = surviving
         return detections

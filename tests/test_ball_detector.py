@@ -214,3 +214,27 @@ def test_empty_frame_resets_previous_frame_and_tracks():
     empty = np.zeros((0, 0, 3), dtype=np.uint8)
     assert detector.detect(empty) == []
     assert detector.detect(with_ball(court_frame(), 400, 400, 11)) == []
+
+
+def test_small_dark_ball_in_far_roi_is_detected():
+    import cv2
+
+    def frame_at(x):
+        frame = np.full((1080, 1920, 3), (200, 200, 200), dtype=np.uint8)
+        cv2.circle(frame, (x, 110), 5, (60, 65, 70), -1)
+        return frame
+
+    detector = MotionBallDetector(FakeBase())
+    frames = [frame_at(1200 + 25 * i) for i in range(4)]
+    results = detector.detect_batch(frames)
+    assert results[0] == []
+    assert all(any(det.label == "ball" for det in res) for res in results[1:])
+
+
+def test_ball_candidate_inside_player_box_is_ignored():
+    person = Detection(label="player", bbox=(100.0, 300.0, 700.0, 650.0), confidence=0.9)
+    detector = MotionBallDetector(FakeBase(lambda _index: [person]))
+    frames = [with_ball(court_frame(), 200 + 35 * i, 400, 11) for i in range(5)]
+    results = detector.detect_batch(frames)
+    assert all(not any(det.label == "ball" for det in res) for res in results)
+    assert all(res == [person] for res in results)

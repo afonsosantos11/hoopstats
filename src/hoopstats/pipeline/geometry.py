@@ -276,6 +276,31 @@ def _is_stationary_ball_track(track: ArtifactTrack) -> bool:
     return max(xs) - min(xs) < STATIC_BALL_MAX_RANGE_PX and max(ys) - min(ys) < STATIC_BALL_MAX_RANGE_PX
 
 
+def ball_tracks(
+    tracks: Iterable[ArtifactTrack], *, min_median_size: float = 0.0
+) -> list[list[tuple[float, float, float]]]:
+    """Return each plausible ball track as its own time-ordered sample list."""
+    trajectories: list[list[tuple[float, float, float]]] = []
+    for track in tracks:
+        if track.kind != "ball" or not track.boxes or _is_stationary_ball_track(track):
+            continue
+        sizes = [max(box[3] - box[1], box[4] - box[2]) for box in track.boxes]
+        if float(np.median(sizes)) < min_median_size:
+            continue
+        samples: list[tuple[float, float, float]] = []
+        last_t: float | None = None
+        for box in sorted(track.boxes, key=lambda item: item[0]):
+            t = float(box[0])
+            if last_t is not None and t == last_t:
+                continue
+            cx, cy = box_center((box[1], box[2], box[3], box[4]))
+            samples.append((t, cx, cy))
+            last_t = t
+        if samples:
+            trajectories.append(samples)
+    return trajectories
+
+
 def ball_positions(tracks: Iterable[ArtifactTrack]) -> list[tuple[float, float, float]]:
     samples: list[tuple[float, float, float]] = []
     for track in tracks:

@@ -316,3 +316,65 @@ def test_made_shot_interpolates_ball_x_at_rim_plane():
     outside = _ball([*base, (0.9, RIGHT_HOOP[0], 180), (1.0, RIGHT_HOOP[0] + 20, 200)])
     got = shot.detect(_ctx([shooter, outside]))
     assert len(got) == 1 and got[0].payload["made"] is False
+
+
+def test_made_shot_entering_visit_below_rim_then_crossing_down():
+    shooter = _player(10.0, 7.5)
+    sx = OX + 10.0 * SCALE  # (240, 190); box x 225..255, y 130..190
+    pts = [
+        (0.0, sx, 160),
+        (0.2, sx, 160),
+        (0.4, sx, 160),
+        (0.5, sx, 160),
+        (0.6, 545, 210),
+        (0.7, 560, 196),
+        (0.8, 568, 180),
+        (0.9, 568, 170),
+        (1.0, 570, 200),
+    ]
+    got = shot.detect(_ctx([shooter, _ball(pts)]))
+    assert len(got) == 1
+    assert got[0].payload["made"] is True
+
+
+def test_noise_ball_track_at_same_times_does_not_hide_shot():
+    shooter, ball = _three_pt_made()
+    noise = _ball([(box[0], 100 + 10 * i, 100) for i, box in enumerate(ball.boxes[:4])], tid=100)
+    got = shot.detect(_ctx([shooter, noise, ball]))
+    assert len(got) == 1
+    assert got[0].payload["made"] is True
+
+
+def test_shooter_attributed_to_nearest_player_when_ball_stays_above_box():
+    shooter = _player(18.0, 7.5, tid=7)  # box x 385..415, y 130..190
+    pts = [
+        (0.0, 425, 110),
+        (0.1, 450, 105),
+        (0.2, 490, 110),
+        (0.3, 530, 140),
+        (0.4, 555, 170),
+        (0.5, RIGHT_HOOP[0], RIGHT_HOOP[1]),
+        (0.6, RIGHT_HOOP[0], RIGHT_HOOP[1] + 25),
+    ]
+    got = shot.detect(_ctx([shooter, _ball(pts)]))
+    assert len(got) == 1
+    ev = got[0]
+    assert ev.track_id == 7 and ev.team_id == 10
+    assert ev.payload["made"] is True
+    assert ev.confidence == pytest.approx(0.8)
+    assert ev.start_s == pytest.approx(0.0)
+
+
+def test_calibration_valid_from_ignores_earlier_visits():
+    shooter, ball = _three_pt_made()
+    ctx = _ctx([shooter, ball])
+    ctx = base.DetectorContext(
+        game_id=1,
+        duration_s=10.0,
+        court_standard="FIBA",
+        calibration={"source": "manual", "homography": _homography(), "valid_from_s": 2.0},
+        width=W,
+        height=H,
+        tracks=[shooter, ball],
+    )
+    assert shot.detect(ctx) == []

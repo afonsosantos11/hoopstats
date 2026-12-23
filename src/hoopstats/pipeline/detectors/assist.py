@@ -42,16 +42,17 @@ def detect(ctx: DetectorContext, shots: list[DetectedEvent]) -> list[DetectedEve
         lookback_start = shot.start_s - LOOKBACK_S
         possession_start = shot.start_s - SHOT_POSSESSION_WINDOW_S
 
+        window = [sample for sample in ball_samples if lookback_start <= sample[0] <= shot.start_s]
         best = None
         for track, times, boxes in players:
             if track.team_id is None or track.team_id != shot.team_id:
                 continue
             if track.db_track_id == shot.track_id:
                 continue
+            if not times or times[0] > shot.start_s or times[-1] < lookback_start:
+                continue
             t_m = None
-            for t, cx, cy in ball_samples:
-                if not lookback_start <= t <= shot.start_s:
-                    continue
+            for t, cx, cy in window:
                 box = geometry.box_at(times, boxes, t)
                 if box is not None and point_in_box((cx, cy), box, EXPANDED_BOX_MARGIN):
                     if t_m is None or t > t_m:
@@ -59,7 +60,7 @@ def detect(ctx: DetectorContext, shots: list[DetectedEvent]) -> list[DetectedEve
             if t_m is None:
                 continue
             received_t = None
-            for t, cx, cy in ball_samples:
+            for t, cx, cy in window:
                 if not (t_m < t <= shot.start_s and t >= possession_start):
                     continue
                 box = geometry.box_at(shooter_times, shooter_boxes, t)
