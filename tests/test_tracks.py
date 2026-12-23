@@ -74,6 +74,22 @@ def test_identity_api(client, settings):
     assert client.put("/api/segments/999", json={"player_id": p["id"]}).status_code == 404
 
 
+def test_list_tracks_loads_segments_in_bulk(conn):
+    h, a, g = _game(conn)
+    created = [tracks.create_track(conn, g["id"], "player", 0, 60) for _ in range(6)]
+    for track in created:
+        tracks.split_segment(conn, track["segments"][0]["id"], 30)
+    statements = []
+    conn.set_trace_callback(statements.append)
+    try:
+        listed = tracks.list_tracks(conn, g["id"])
+    finally:
+        conn.set_trace_callback(None)
+    assert len(listed) == 6 and all(len(track["segments"]) == 2 for track in listed)
+    assert [segment["start_s"] for segment in listed[0]["segments"]] == [0, 30]
+    assert len(statements) <= 4, statements
+
+
 def test_track_rejects_non_finite_bounds(conn):
     h, a, g = _game(conn)
     for start_s, end_s in (

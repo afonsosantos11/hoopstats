@@ -8,6 +8,7 @@
   const { esc, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, courtDims, courtSVG, manualCallDef } = window.HS_LIB;
   type View = HS.View;
   const $ = <T extends Element = HTMLElement>(sel: string, root?: ParentNode | null): T | null => (root || document).querySelector<T>(sel);
+  const IDENTITY_PAGE_SIZE = 50;
 
   const ICON_PATHS: Record<string, string> = {
     film: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4"/>',
@@ -72,6 +73,7 @@
     videoKey: string | null;
     videoSeekKey: string | null;
     cal: CalState;
+    identityPage: number;
   }
   const state: State = {
     teams: [], games: [], thresholds: {}, view: 'games', gameId: null,
@@ -83,6 +85,7 @@
     inflight: {},
     videoEl: null, videoKey: null, videoSeekKey: null,
     cal: { open: false, dataUrl: null, width: 0, height: 0, clicks: [] },
+    identityPage: 0,
   };
   let renderSeq = 0;
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
@@ -413,6 +416,7 @@
     ]);
     if (state.gameId !== id) {
       state.selectedId = null; state.lastDecidedId = null;
+      state.identityPage = 0;
       state.filters = { period: '', group: 'all', team: '' };
     }
     state.gameId = id;
@@ -928,11 +932,23 @@
     const home = gameSideTeam(g, 'home'), away = gameSideTeam(g, 'away');
     const teamOptions = (selectedId: number | null): string => '<option value=""' + (selectedId == null ? ' selected' : '') + '>Team unknown</option>' +
       [home, away].filter(Boolean).map((tm) => '<option value="' + tm!.id + '"' + (selectedId === tm!.id ? ' selected' : '') + '>' + esc(tm!.name) + '</option>').join('');
+    const n = playerTracks.length;
+    const pages = Math.max(1, Math.ceil(n / IDENTITY_PAGE_SIZE));
+    const page = Math.min(Math.max(0, state.identityPage), pages - 1);
+    const first = page * IDENTITY_PAGE_SIZE;
+    const pageTracks = playerTracks.slice(first, first + IDENTITY_PAGE_SIZE);
     let body: string;
-    if (!playerTracks.length) {
+    let pager = '';
+    if (!n) {
       body = '<p class="dd-emptyline">No player tracks yet. Run the analysis to create tracks, then assign the ones without a confident identity.</p>';
     } else {
-      body = playerTracks.map((t) => {
+      if (pages > 1) {
+        pager = '<div class="dd-checkrow dd-identitypager" style="margin-bottom:8px">' +
+          '<button type="button" class="dd-btn line small" data-act="identity-prev"' + (page === 0 ? ' disabled' : '') + '>Previous</button>' +
+          '<span class="dd-formnote">Tracks ' + (first + 1) + '–' + Math.min(n, first + IDENTITY_PAGE_SIZE) + ' of ' + n + '</span>' +
+          '<button type="button" class="dd-btn line small" data-act="identity-next"' + (page >= pages - 1 ? ' disabled' : '') + '>Next</button></div>';
+      }
+      body = pageTracks.map((t) => {
         const reads = (readsBy[t.id] || []).slice(0, 3);
         const readText = reads.length ? ' · jersey reads ' + reads.map((r) => '#' + esc(r.number) + ' (' + r.confidence.toFixed(2) + ')').join(', ') : '';
         const head = '<div class="dd-trackhead"><b>Track #' + t.id + '</b>' +
@@ -952,10 +968,9 @@
         return head + segs;
       }).join('');
     }
-    const n = playerTracks.length;
     return '<section class="dd-card" aria-label="Player identity">' +
-      '<div class="dd-cardhead"><h2>Identity</h2><span>' + n + ' player track' + (n === 1 ? '' : 's') + '</span></div>' +
-      '<div class="dd-cardbody">' + body + '</div>' +
+      '<div class="dd-cardhead"><h2>Identity</h2><span>' + n + ' player track' + (n === 1 ? '' : 's') + (pages > 1 ? ' · page ' + (page + 1) + ' of ' + pages : '') + '</span></div>' +
+      '<div class="dd-cardbody">' + pager + body + '</div>' +
       '<div class="dd-cardfoot"><span class="dd-formnote">Assigning a segment links every automatic call on that stretch of video to the player; confirmed events move with it.</span></div>' +
     '</section>';
   }
@@ -1729,6 +1744,11 @@
       paint();
     } else if (act === 'cal-save') {
       await saveManualCalibration();
+    } else if (act === 'identity-prev') {
+      if (state.identityPage > 0) { state.identityPage -= 1; await render(); }
+    } else if (act === 'identity-next') {
+      const n = state.tracks.filter((t) => t.kind === 'player').length;
+      if ((state.identityPage + 1) * IDENTITY_PAGE_SIZE < n) { state.identityPage += 1; await render(); }
     } else if (act === 'new-game-toggle') {
       state.gamesFormOpen = !state.gamesFormOpen;
       paint();

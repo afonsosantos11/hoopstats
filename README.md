@@ -102,7 +102,9 @@ For small or far players and a fast-moving ball on wide footage, try
 confidence such as `0.08`; when the ball jumps between samples or is occluded
 for a few frames, raise `HOOPSTATS_BALL_MAX_DIST` or
 `HOOPSTATS_BALL_MAX_MISSES`. Larger models and image sizes take more GPU time
-and the weights download the first time they are used.
+and the weights download the first time they are used. Long stationary ball
+tracks (8+ samples moving less than 25 px total) are ignored by the trajectory
+detectors as false positives.
 On NixOS with a CUDA torch wheel, run inside `nix-shell` (or export
 `LD_LIBRARY_PATH=/run/opengl-driver/lib:$LD_LIBRARY_PATH`) so `libcuda.so.1`
 is found; otherwise the same torch silently falls back to CPU.
