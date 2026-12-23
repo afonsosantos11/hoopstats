@@ -18,6 +18,7 @@ namespace HSApp {
     ]);
     if (state.gameId !== id) {
       state.selectedId = null; state.lastDecidedId = null;
+      state.identityPage = 0;
       state.filters = { period: '', group: 'all', team: '' };
     }
     state.gameId = id;

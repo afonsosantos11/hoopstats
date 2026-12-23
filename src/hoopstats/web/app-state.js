@@ -22,6 +22,7 @@ var HSApp;
         refresh: '<path d="M20 11a8 8 0 10-2.3 6.3"/><path d="M20 5v6h-6"/>',
         ball: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5v17M6 5.7c3 2 3 10.6 0 12.6M18 5.7c-3 2-3 10.6 0 12.6"/>',
     };
+    HSApp.IDENTITY_PAGE_SIZE = 50;
     HSApp.icon = (name) => '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (HSApp.ICON_PATHS[name] || HSApp.ICON_PATHS.ball) + '</svg>';
     function fmtDate(iso) {
         if (!iso)
@@ -42,6 +43,7 @@ var HSApp;
         inflight: {},
         videoEl: null, videoKey: null, videoSeekKey: null,
         cal: { open: false, dataUrl: null, width: 0, height: 0, clicks: [] },
+        identityPage: 0,
     };
     HSApp.runtime = {
         renderSeq: 0,

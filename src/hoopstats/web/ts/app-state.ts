@@ -23,6 +23,7 @@ namespace HSApp {
     refresh: '<path d="M20 11a8 8 0 10-2.3 6.3"/><path d="M20 5v6h-6"/>',
     ball: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5v17M6 5.7c3 2 3 10.6 0 12.6M18 5.7c-3 2-3 10.6 0 12.6"/>',
   };
+  export const IDENTITY_PAGE_SIZE = 50;
   export const icon = (name: string): string => '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICON_PATHS[name] || ICON_PATHS.ball) + '</svg>';
 
   export function fmtDate(iso: string | null | undefined): string {
@@ -70,6 +71,7 @@ namespace HSApp {
     videoKey: string | null;
     videoSeekKey: string | null;
     cal: CalState;
+    identityPage: number;
   }
   export const state: State = {
     teams: [], games: [], thresholds: {}, view: 'games', gameId: null,
@@ -81,6 +83,7 @@ namespace HSApp {
     inflight: {},
     videoEl: null, videoKey: null, videoSeekKey: null,
     cal: { open: false, dataUrl: null, width: 0, height: 0, clicks: [] },
+    identityPage: 0,
   };
   export const runtime: { renderSeq: number; pollTimer: ReturnType<typeof setTimeout> | null } = {
     renderSeq: 0,

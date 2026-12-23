@@ -498,11 +498,23 @@ namespace HSApp {
     const home = gameSideTeam(g, 'home'), away = gameSideTeam(g, 'away');
     const teamOptions = (selectedId: number | null): string => '<option value=""' + (selectedId == null ? ' selected' : '') + '>Team unknown</option>' +
       [home, away].filter(Boolean).map((tm) => '<option value="' + tm!.id + '"' + (selectedId === tm!.id ? ' selected' : '') + '>' + esc(tm!.name) + '</option>').join('');
+    const n = playerTracks.length;
+    const pages = Math.max(1, Math.ceil(n / IDENTITY_PAGE_SIZE));
+    const page = Math.min(Math.max(0, state.identityPage), pages - 1);
+    const first = page * IDENTITY_PAGE_SIZE;
+    const pageTracks = playerTracks.slice(first, first + IDENTITY_PAGE_SIZE);
     let body: string;
-    if (!playerTracks.length) {
+    let pager = '';
+    if (!n) {
       body = '<p class="dd-emptyline">No player tracks yet. Run the analysis to create tracks, then assign the ones without a confident identity.</p>';
     } else {
-      body = playerTracks.map((t) => {
+      if (pages > 1) {
+        pager = '<div class="dd-checkrow dd-identitypager" style="margin-bottom:8px">' +
+          '<button type="button" class="dd-btn line small" data-act="identity-prev"' + (page === 0 ? ' disabled' : '') + '>Previous</button>' +
+          '<span class="dd-formnote">Tracks ' + (first + 1) + '–' + Math.min(n, first + IDENTITY_PAGE_SIZE) + ' of ' + n + '</span>' +
+          '<button type="button" class="dd-btn line small" data-act="identity-next"' + (page >= pages - 1 ? ' disabled' : '') + '>Next</button></div>';
+      }
+      body = pageTracks.map((t) => {
         const reads = (readsBy[t.id] || []).slice(0, 3);
         const readText = reads.length ? ' · jersey reads ' + reads.map((r) => '#' + esc(r.number) + ' (' + r.confidence.toFixed(2) + ')').join(', ') : '';
         const head = '<div class="dd-trackhead"><b>Track #' + t.id + '</b>' +
@@ -522,10 +534,9 @@ namespace HSApp {
         return head + segs;
       }).join('');
     }
-    const n = playerTracks.length;
     return '<section class="dd-card" aria-label="Player identity">' +
-      '<div class="dd-cardhead"><h2>Identity</h2><span>' + n + ' player track' + (n === 1 ? '' : 's') + '</span></div>' +
-      '<div class="dd-cardbody">' + body + '</div>' +
+      '<div class="dd-cardhead"><h2>Identity</h2><span>' + n + ' player track' + (n === 1 ? '' : 's') + (pages > 1 ? ' · page ' + (page + 1) + ' of ' + pages : '') + '</span></div>' +
+      '<div class="dd-cardbody">' + pager + body + '</div>' +
       '<div class="dd-cardfoot"><span class="dd-formnote">Assigning a segment links every automatic call on that stretch of video to the player; confirmed events move with it.</span></div>' +
     '</section>';
   }

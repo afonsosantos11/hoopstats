@@ -20,6 +20,7 @@ var HSApp;
         if (HSApp.state.gameId !== id) {
             HSApp.state.selectedId = null;
             HSApp.state.lastDecidedId = null;
+            HSApp.state.identityPage = 0;
             HSApp.state.filters = { period: '', group: 'all', team: '' };
         }
         HSApp.state.gameId = id;

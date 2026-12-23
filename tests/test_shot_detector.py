@@ -177,6 +177,32 @@ def test_ball_positions_merges_sorts_and_dedupes_multiple_ball_tracks():
     assert geometry.ball_positions([player]) == []
 
 
+def test_ball_positions_ignores_long_stationary_false_tracks():
+    static = ArtifactTrack(
+        db_track_id=1,
+        kind="ball",
+        team_id=None,
+        boxes=[(i * 0.1, 100 + i, 100, 110 + i, 110) for i in range(10)],
+    )
+    short_static = ArtifactTrack(
+        db_track_id=2,
+        kind="ball",
+        team_id=None,
+        boxes=[(10 + i * 0.1, 300, 300, 308, 308) for i in range(7)],
+    )
+    moving = ArtifactTrack(
+        db_track_id=3,
+        kind="ball",
+        team_id=None,
+        boxes=[(20 + i * 0.1, 400 + 10 * i, 400, 408 + 10 * i, 408) for i in range(10)],
+    )
+    got = geometry.ball_positions([static, short_static, moving])
+    assert [sample[0] for sample in got if sample[1] < 250] == []
+    assert len([sample for sample in got if 295 <= sample[1] <= 315]) == 7
+    assert len([sample for sample in got if sample[1] >= 400]) == 10
+    assert len(got) == 17
+
+
 def test_made_shot_across_split_ball_tracks():
     shooter, ball = _three_pt_made()
     assert len(ball.boxes) > 4
