@@ -14,6 +14,8 @@ THREE_POINT_DISTANCE = {"FIBA": 6.75, "NBA": 7.24}
 THREE_POINT_CORNER_DISTANCE = {"FIBA": 0.90, "NBA": 0.91}
 RIM_RADIUS_M = 0.225
 RIM_HEIGHT_M = 3.05
+STATIC_BALL_MIN_BOXES = 8
+STATIC_BALL_MAX_RANGE_PX = 25.0
 
 
 @dataclass(frozen=True)
@@ -148,10 +150,19 @@ def point_in_box(
     return x0 <= x <= x1 and y0 <= y <= y1
 
 
+def _is_stationary_ball_track(track: ArtifactTrack) -> bool:
+    if len(track.boxes) < STATIC_BALL_MIN_BOXES:
+        return False
+    centers = [box_center((box[1], box[2], box[3], box[4])) for box in track.boxes]
+    xs = [center[0] for center in centers]
+    ys = [center[1] for center in centers]
+    return max(xs) - min(xs) < STATIC_BALL_MAX_RANGE_PX and max(ys) - min(ys) < STATIC_BALL_MAX_RANGE_PX
+
+
 def ball_positions(tracks: Iterable[ArtifactTrack]) -> list[tuple[float, float, float]]:
     samples: list[tuple[float, float, float]] = []
     for track in tracks:
-        if track.kind != "ball":
+        if track.kind != "ball" or _is_stationary_ball_track(track):
             continue
         for box in track.boxes:
             t = float(box[0])
