@@ -271,8 +271,8 @@ def update_event(conn: sqlite3.Connection, event_id: int, changes: dict) -> dict
                 effective_team_id = track["team_id"]
 
     status = row["status"]
-    status_changed = "status" in changes
-    if status_changed:
+    status_changed = "status" in changes and changes["status"] != row["status"]
+    if "status" in changes:
         status = changes["status"]
         if status not in ("confirmed", "rejected", "pending"):
             raise Invalid(f"invalid status {status!r}")

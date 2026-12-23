@@ -41,6 +41,7 @@
     width: number;
     height: number;
     clicks: { u: number; v: number }[];
+    cursor?: { u: number; v: number } | null;
   }
   interface State {
     teams: HS.Team[];
@@ -380,6 +381,7 @@
     const names = calCornerNames();
     const corners = calCorners();
     const marks = c.clicks.map((pt, i) => '<span class="dd-calpt" style="left:' + ((pt.u / c.width) * 100).toFixed(2) + '%;top:' + ((pt.v / c.height) * 100).toFixed(2) + '%"><b>' + (i + 1) + '</b></span>').join('');
+    const cursor = c.cursor ? '<span class="dd-calcur" style="left:' + (c.cursor.u * 100).toFixed(2) + '%;top:' + (c.cursor.v * 100).toFixed(2) + '%" aria-hidden="true"></span>' : '';
     let hint;
     if (c.clicks.length < 4) {
       const nx = corners[c.clicks.length];
@@ -389,8 +391,8 @@
     }
     return '<div class="dd-caleditor">' +
       '<p class="dd-calhint">' + hint + '</p>' +
-      '<div class="dd-calstage" data-act="cal-click" role="button" tabindex="0" aria-label="Captured frame. Click to place the next court corner.">' +
-        '<img src="' + c.dataUrl + '" alt="Captured video frame for manual court calibration" draggable="false" width="' + c.width + '" height="' + c.height + '">' + marks + '</div>' +
+      '<div class="dd-calstage" data-act="cal-click" data-focus-key="cal-stage" role="button" tabindex="0" aria-label="Captured frame. Click, or use arrow keys and Enter, to place the next court corner.">' +
+        '<img src="' + c.dataUrl + '" alt="Captured video frame for manual court calibration" draggable="false" width="' + c.width + '" height="' + c.height + '">' + marks + cursor + '</div>' +
       '<ol class="dd-calcornerlist">' + names.map((n, i) => '<li' + (i < c.clicks.length ? ' class="done"' : '') + '><b>' + (i + 1) + '</b> ' + esc(n) + '</li>').join('') + '</ol>' +
       '<div class="dd-checkrow">' +
         '<button type="button" class="dd-btn ink small" data-act="cal-save"' + (c.clicks.length === 4 ? '' : ' disabled') + '>Save calibration</button>' +
@@ -558,7 +560,6 @@
     if (conf != null) {
       note = 'Proposed by ' + (cur.detector ? 'the <b>' + esc(cur.detector) + '</b> detector' : 'the pipeline') + ' at <b>' + conf.toFixed(2) + '</b> confidence' +
         (below ? ', below the ' + threshold!.toFixed(2) + ' auto line for ' + esc(cur.type.replace('_', ' ')) + ' calls.' : '. It is still open' + (cur.player_id == null ? ' because no player is resolved yet.' : '.'));
-      if (!below && cur.player_id == null) note += ' It has no player resolved yet.';
     } else {
       note = 'Waiting in the review queue.';
     }
@@ -752,11 +753,11 @@
   }
 
   // ---------- setup view ----------
+  const ANALYSIS_LABELS: Record<string, string> = { idle: 'Not started', queued: 'Queued', running: 'Running', done: 'Complete', failed: 'Failed' };
   function analysisCard(): string {
     const g = currentGame()!;
     const a = state.analysis || ({ status: 'idle' } as HS.Analysis);
     const active = a.status === 'queued' || a.status === 'running';
-    const labels: Record<string, string> = { idle: 'Not started', queued: 'Queued', running: 'Running', done: 'Complete', failed: 'Failed' };
     const cls = a.status === 'done' ? 'ok' : a.status === 'failed' ? 'bad' : active ? 'warn' : '';
     const prog = active || a.status === 'done' ? Math.max(0, Math.min(1, a.status === 'done' ? 1 : (a.progress || 0))) : 0;
     const caps = g.capabilities && Object.keys(g.capabilities).length ? g.capabilities : null;
@@ -791,9 +792,9 @@
     else action = '<button type="button" class="dd-btn ink small" data-act="analysis-start">' + icon('play') + (a.status === 'failed' ? 'Retry analysis' : 'Start analysis') + '</button>';
     return '<section class="dd-card" aria-label="Video analysis">' +
       '<div class="dd-cardhead"><h2>Analysis</h2><span>' + esc(a.kind === 'redetect' ? 'Re-derive from tracking' : 'Tracking, identity, detection') + '</span></div>' +
-      '<div class="dd-cardbody"><div class="dd-runstate"><span class="dd-pill ' + cls + '">' + esc(labels[a.status] || a.status) + '</span>' +
-        (active ? '<span class="dd-formnote">' + esc(a.stage || 'queued') + ' · ' + Math.round((a.progress || 0) * 100) + '%</span>' : '') + '</div>' +
-        (prog ? '<div class="dd-prog" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.round(prog * 100) + '"><i style="transform:scaleX(' + prog.toFixed(3) + ')"></i></div>' : '') +
+      '<div class="dd-cardbody"><div class="dd-runstate"><span class="dd-pill ' + cls + '" data-analysis-pill>' + esc(ANALYSIS_LABELS[a.status] || a.status) + '</span>' +
+        (active ? '<span class="dd-formnote" data-analysis-stage>' + esc(a.stage || 'queued') + ' · ' + Math.round((a.progress || 0) * 100) + '%</span>' : '') + '</div>' +
+        (prog ? '<div class="dd-prog" data-analysis-progress role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.round(prog * 100) + '"><i style="transform:scaleX(' + prog.toFixed(3) + ')"></i></div>' : '') +
         (a.error ? '<p class="dd-anaerr">' + esc(a.error) + '</p>' : '') +
       '</div>' + capsHtml + lastRun +
       '<div class="dd-cardfoot">' + action + '<span class="dd-formnote">Runs the detectors on the uploaded video and fills the review queue.</span></div>' +
@@ -865,7 +866,7 @@
           '<input type="number" name="tracking_batch_size" step="1" min="1" placeholder="Batch default" aria-label="Tracking batch size" value="' + esc(trackBatch) + '">' +
           '<select name="tracking_device" class="dd-select" aria-label="Tracking device">' + devOptions + '</select>' +
           '<input type="text" name="tracking_model" placeholder="Model default" aria-label="YOLO model" value="' + esc(trackModel) + '">' +
-          '<input type="number" name="tracking_imgsz" step="32" min="32" max="4096" placeholder="Image size" aria-label="YOLO image size" value="' + esc(trackImgsz) + '">' +
+          '<input type="number" name="tracking_imgsz" step="1" min="32" max="4096" placeholder="Image size" aria-label="YOLO image size" value="' + esc(trackImgsz) + '">' +
           '<input type="number" name="tracking_ball_conf" step="0.01" min="0.01" max="1" placeholder="Ball conf" aria-label="Ball confidence threshold" value="' + esc(trackBallConf) + '">' +
           '<button class="dd-btn line small" type="submit">Save tracking</button>' +
         '</form>' +
@@ -1173,7 +1174,8 @@
         state.analysis = analysis; state.game = game; state.stats = stats; state.queue = queue || []; state.events = events || [];
         const active = analysis.status === 'queued' || analysis.status === 'running';
         if (active) {
-          if (view === 'setup' || prevStatus !== analysis.status || prevPending !== state.stats!.pending_count) paint();
+          if (view === 'setup') updateAnalysisProgress(analysis);
+          else if (prevStatus !== analysis.status || prevPending !== state.stats!.pending_count) paint();
           else updateProgressPill(analysis);
           schedulePoll();
           return;
@@ -1189,6 +1191,22 @@
   function updateProgressPill(analysis: HS.Analysis): void {
     const text = 'Analyzing' + (analysis.stage ? ' · ' + analysis.stage : '') + ' · ' + Math.round((analysis.progress || 0) * 100) + '%';
     document.querySelectorAll('.dd-meta .dd-pill.warn, .dd-empty-note .dd-pill.warn').forEach((el) => { el.textContent = text; });
+  }
+
+  function updateAnalysisProgress(analysis: HS.Analysis): void {
+    const card = document.querySelector('.dd-card[aria-label="Video analysis"]');
+    if (!card) return;
+    const pill = card.querySelector<HTMLElement>('[data-analysis-pill]');
+    if (pill) pill.textContent = ANALYSIS_LABELS[analysis.status] || analysis.status;
+    const stage = card.querySelector<HTMLElement>('[data-analysis-stage]');
+    if (stage) stage.textContent = (analysis.stage || 'queued') + ' · ' + Math.round((analysis.progress || 0) * 100) + '%';
+    const bar = card.querySelector<HTMLElement>('[data-analysis-progress]');
+    if (bar) {
+      const prog = Math.max(0, Math.min(1, analysis.progress || 0));
+      bar.setAttribute('aria-valuenow', String(Math.round(prog * 100)));
+      const fill = bar.querySelector<HTMLElement>('i');
+      if (fill) fill.style.transform = 'scaleX(' + prog.toFixed(3) + ')';
+    }
   }
 
   async function loadSummaries(): Promise<void> {
@@ -1208,6 +1226,7 @@
     const route = parseHash() || { view: state.view || 'games', gameId: state.gameId };
     let view: View = route.view || 'games';
     let gid: number | null = view === 'games' ? null : route.gameId;
+    const previousGameId = state.gameId;
     try {
       await loadShell();
       if (seq !== renderSeq) return;
@@ -1221,12 +1240,13 @@
       if (view === 'games') await loadSummaries();
       if (seq !== renderSeq) return;
       state.view = view; state.gameId = gid;
-      if (view !== 'review') {
+      const gameChanged = view !== 'games' && gid !== previousGameId;
+      if (gameChanged || view !== 'review') {
         state.editId = null; state.manualOpen = false;
         state.filters = { period: '', group: 'all', team: '' };
       }
       if (view !== 'games') state.rosterEditId = null;
-      if (view !== 'setup') state.cal = { open: false, dataUrl: null, width: 0, height: 0, clicks: [] };
+      if (gameChanged || view !== 'setup') state.cal = { open: false, dataUrl: null, width: 0, height: 0, clicks: [] };
       if (view === 'games') { state.game = null; state.stats = null; state.queue = []; state.events = []; state.analysis = null; state.tracks = []; state.reads = []; state.selectedId = null; }
       const want = view === 'games' ? '#/games' : '#/g/' + gid + '/' + view;
       if (location.hash !== want) { try { history.replaceState(null, '', want); } catch (err) { /* ignore */ } }
@@ -1639,7 +1659,7 @@
         if (state.inflight[key]) return;
         const at = parseClock(fd.get('at_s'));
         if (!isFinite(at)) { toast('Enter the split time as seconds or m:ss.', 'bad'); return; }
-        if (!window.confirm('Split this segment at ' + fmtTime(at) + '? Segments cannot be merged back in the UI.')) return;
+        if (!window.confirm('Split this segment at ' + fmtTimeExact(at) + '? Segments cannot be merged back in the UI.')) return;
         state.inflight[key] = true;
         const btn = form.querySelector<HTMLButtonElement>('button[type="submit"]');
         const input = form.querySelector<HTMLInputElement>('input[name="at_s"]');
@@ -1648,7 +1668,7 @@
         try {
           await api('/segments/' + id + '/split', { method: 'POST', body: JSON.stringify({ at_s: at }) });
           delete state.inflight[key];
-          toast('Segment split at ' + fmtTime(at), 'ok');
+          toast('Segment split at ' + fmtTimeExact(at), 'ok');
           await refreshGame();
           paint();
         } catch (err) {
@@ -1794,6 +1814,33 @@
   document.addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const target = e.target as HTMLElement | null;
+    const calStage = target && target.closest ? target.closest<HTMLElement>('[data-act="cal-click"]') : null;
+    if (calStage) {
+      const c = state.cal;
+      if (!c.open || !c.width || !c.height) return;
+      const step = e.shiftKey ? 0.05 : 0.01;
+      const cursor = c.cursor || { u: 0.5, v: 0.5 };
+      const key = e.key;
+      if (key === 'ArrowLeft' || key === 'ArrowRight' || key === 'ArrowUp' || key === 'ArrowDown') {
+        e.preventDefault();
+        if (key === 'ArrowLeft') cursor.u = Math.max(0, cursor.u - step);
+        else if (key === 'ArrowRight') cursor.u = Math.min(1, cursor.u + step);
+        else if (key === 'ArrowUp') cursor.v = Math.max(0, cursor.v - step);
+        else cursor.v = Math.min(1, cursor.v + step);
+        c.cursor = cursor;
+        paint();
+        return;
+      }
+      if (key === 'Enter' || key === ' ') {
+        e.preventDefault();
+        if (c.clicks.length >= 4) return;
+        c.cursor = cursor;
+        c.clicks.push({ u: cursor.u * c.width, v: cursor.v * c.height });
+        paint();
+        return;
+      }
+      return;
+    }
     const tag = (target && target.tagName) || '';
     const onCallControl = !!(target && target.matches &&
       target.matches('select[data-change="filter-period"], select[data-change="filter-group"], select[data-change="filter-team"], select[data-change="jump-call"]'));

@@ -99,15 +99,14 @@ def _process_visit(
     range_end = min(last, len(ball_samples) - 2)
     for k in range(max(0, first - 1), range_end + 1):
         _t_k, cx_k, cy_k = ball_samples[k]
-        _t_next, _cx_next, cy_next = ball_samples[k + 1]
-        if (
-            cy_k <= hoop.v + CROSSING_EPS_PX
-            and cy_next > hoop.v + CROSSING_EPS_PX
-            and abs(cx_k - hoop.u) <= hoop.radius_px
-        ):
-            made = True
-            cross_cx = cx_k
-            break
+        _t_next, cx_next, cy_next = ball_samples[k + 1]
+        if cy_k <= hoop.v + CROSSING_EPS_PX and cy_next > hoop.v + CROSSING_EPS_PX:
+            frac = (hoop.v - cy_k) / (cy_next - cy_k) if cy_next != cy_k else 0.0
+            crossing_cx = cx_k + frac * (cx_next - cx_k)
+            if abs(crossing_cx - hoop.u) <= hoop.radius_px:
+                made = True
+                cross_cx = crossing_cx
+                break
 
     if made:
         clean = cross_cx is not None and abs(cross_cx - hoop.u) <= CLEAN_RADIUS_FACTOR * hoop.radius_px
@@ -143,8 +142,7 @@ def _process_visit(
     if not (0.0 <= x <= length and 0.0 <= y <= width):
         return None
 
-    distance = math.hypot(x - hoop.court_x, y - hoop.court_y)
-    points = 3 if distance > geometry.THREE_POINT_DISTANCE[ctx.court_standard] else 2
+    points = 3 if geometry.is_three_point(ctx.court_standard, hoop.court_x, hoop.court_y, x, y) else 2
     confidence = round(min(0.98, 0.6 + (0.2 if shooter_clear else 0.0) + (0.2 if clean else 0.0)), 2)
     if not all(math.isfinite(val) for val in (x, y, release_t, visit_last_t, confidence)):
         return None
