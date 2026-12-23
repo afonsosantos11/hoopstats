@@ -168,3 +168,49 @@ def test_scene_change_resets_tracks():
     # A different frame shape clears stale tracks, so the first new frame emits nothing.
     big = with_ball(court_frame(), 1000, 500, 12)
     assert detector.detect(big) == []
+
+
+def test_slow_drifting_orange_object_is_rejected():
+    detector = MotionBallDetector(FakeBase())
+    # 2 px/frame at 1080p moves only 10 px total, below the per-frame motion gate.
+    frames = [with_ball(court_frame(), 900 + 2 * i, 700, 12) for i in range(6)]
+    assert detector.detect_batch(frames) == [[] for _ in frames]
+
+
+def test_moving_elongated_or_large_orange_object_is_rejected():
+    import cv2
+
+    detector = MotionBallDetector(FakeBase())
+    elongated = []
+    large = []
+    for i in range(4):
+        bar_frame = court_frame()
+        cv2.rectangle(bar_frame, (300 + 40 * i, 400), (340 + 40 * i, 412), ORANGE, -1)
+        elongated.append(bar_frame)
+        block_frame = court_frame()
+        cv2.rectangle(block_frame, (300 + 40 * i, 400), (360 + 40 * i, 460), ORANGE, -1)
+        large.append(block_frame)
+    assert detector.detect_batch(elongated) == [[] for _ in elongated]
+    assert detector.detect_batch([]) == []
+    detector2 = MotionBallDetector(FakeBase())
+    assert detector2.detect_batch(large) == [[] for _ in large]
+
+
+def test_static_orange_object_rejected_when_only_other_objects_move():
+    import cv2
+
+    detector = MotionBallDetector(FakeBase())
+    results = []
+    for i in range(4):
+        frame = with_ball(court_frame(), 900, 700, 12)
+        cv2.rectangle(frame, (1500 + 30 * i, 200), (1560 + 30 * i, 260), (255, 0, 0), -1)
+        results.append(detector.detect(frame))
+    assert results == [[] for _ in results]
+
+
+def test_empty_frame_resets_previous_frame_and_tracks():
+    detector = MotionBallDetector(FakeBase())
+    assert detector.detect(with_ball(court_frame(), 300, 400, 11)) == []
+    empty = np.zeros((0, 0, 3), dtype=np.uint8)
+    assert detector.detect(empty) == []
+    assert detector.detect(with_ball(court_frame(), 400, 400, 11)) == []

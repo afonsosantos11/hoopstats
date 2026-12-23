@@ -110,9 +110,11 @@ detectors as false positives.
 When the base detector is the built-in YOLO detector, `HOOPSTATS_MOTION_BALL`
 (default `true`) also runs a lightweight OpenCV orange-blob tracker on each
 frame and adds moving ball candidates that YOLO missed, deduplicating any
-overlap with YOLO's own ball boxes. Static orange objects are filtered out by
-requiring at least two consecutive hits and real displacement over time. Set
-`HOOPSTATS_MOTION_BALL=false` to use YOLO detections alone.
+overlap with YOLO's own ball boxes. Candidates must be compact, round-ish
+orange blobs that overlap frame-to-frame pixel changes and keep moving at
+ball-like per-frame speed, so static orange objects and moving crowd/clothing
+are largely filtered out. Set `HOOPSTATS_MOTION_BALL=false` to use YOLO
+detections alone.
 On NixOS with a CUDA torch wheel, run inside `nix-shell` (or export
 `LD_LIBRARY_PATH=/run/opengl-driver/lib:$LD_LIBRARY_PATH`) so `libcuda.so.1`
 is found; otherwise the same torch silently falls back to CPU.
