@@ -84,6 +84,18 @@ def _env_ball_conf(name: str, default: float) -> float:
     return value
 
 
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    value = raw.strip().lower()
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    if value in {"0", "false", "no", "off"}:
+        return False
+    raise Invalid(f"{name} must be a boolean (true/false)")
+
+
 @dataclass(frozen=True)
 class Settings:
     data_dir: Path
@@ -96,6 +108,7 @@ class Settings:
     track_ball_conf: float = DEFAULT_TRACK_BALL_CONF
     ball_max_center_dist: float | None = DEFAULT_BALL_MAX_CENTER_DIST
     ball_max_misses: int = DEFAULT_BALL_MAX_MISSES
+    motion_ball: bool = True
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -108,4 +121,5 @@ class Settings:
             track_ball_conf=_env_ball_conf("HOOPSTATS_TRACK_BALL_CONF", DEFAULT_TRACK_BALL_CONF),
             ball_max_center_dist=_env_optional_float("HOOPSTATS_BALL_MAX_DIST"),
             ball_max_misses=_env_positive_int("HOOPSTATS_BALL_MAX_MISSES", DEFAULT_BALL_MAX_MISSES),
+            motion_ball=_env_bool("HOOPSTATS_MOTION_BALL", True),
         )

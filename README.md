@@ -67,6 +67,7 @@ Environment knobs (read at startup):
 | `HOOPSTATS_TRACK_BALL_CONF` | `0.10` | confidence threshold for ball detections in `(0, 1]`; person detections stay at 0.25 |
 | `HOOPSTATS_BALL_MAX_DIST` | auto (`60 px` at `640 px` width) | max ball center jump in pixels between sampled frames before starting a new ball track; the default scales with video width |
 | `HOOPSTATS_BALL_MAX_MISSES` | `3` | missed sampled frames tolerated before a ball track is closed |
+| `HOOPSTATS_MOTION_BALL` | `true` | add a fast OpenCV motion+colour ball candidate detector on top of YOLO; accepts `1/true/yes/on` or `0/false/no/off` |
 
 The worker log prints the chosen device and detector options
 (`YOLO detector yolo11n.pt on cuda:0 (imgsz=640, ball_conf=0.10)`),
@@ -105,6 +106,13 @@ for a few frames, raise `HOOPSTATS_BALL_MAX_DIST` or
 and the weights download the first time they are used. Long stationary ball
 tracks (8+ samples moving less than 25 px total) are ignored by the trajectory
 detectors as false positives.
+
+When the base detector is the built-in YOLO detector, `HOOPSTATS_MOTION_BALL`
+(default `true`) also runs a lightweight OpenCV orange-blob tracker on each
+frame and adds moving ball candidates that YOLO missed, deduplicating any
+overlap with YOLO's own ball boxes. Static orange objects are filtered out by
+requiring at least two consecutive hits and real displacement over time. Set
+`HOOPSTATS_MOTION_BALL=false` to use YOLO detections alone.
 On NixOS with a CUDA torch wheel, run inside `nix-shell` (or export
 `LD_LIBRARY_PATH=/run/opengl-driver/lib:$LD_LIBRARY_PATH`) so `libcuda.so.1`
 is found; otherwise the same torch silently falls back to CPU.

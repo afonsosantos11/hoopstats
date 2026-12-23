@@ -14,6 +14,7 @@ ENV_NAMES = (
     "HOOPSTATS_TRACK_BALL_CONF",
     "HOOPSTATS_BALL_MAX_DIST",
     "HOOPSTATS_BALL_MAX_MISSES",
+    "HOOPSTATS_MOTION_BALL",
 )
 
 
@@ -28,6 +29,7 @@ def test_settings_defaults(monkeypatch):
     assert s.track_ball_conf == 0.1
     assert s.ball_max_center_dist is None
     assert s.ball_max_misses == 3
+    assert s.motion_ball is True
 
 
 def test_settings_env_overrides(monkeypatch):
@@ -39,6 +41,7 @@ def test_settings_env_overrides(monkeypatch):
     monkeypatch.setenv("HOOPSTATS_TRACK_BALL_CONF", "0.08")
     monkeypatch.setenv("HOOPSTATS_BALL_MAX_DIST", "90")
     monkeypatch.setenv("HOOPSTATS_BALL_MAX_MISSES", "5")
+    monkeypatch.setenv("HOOPSTATS_MOTION_BALL", "off")
     s = Settings.from_env()
     assert s.data_dir == Path("/tmp/hs") and s.track_fps == 5.0 and s.track_batch_size == 16
     assert s.track_model == "yolo11s.pt"
@@ -46,6 +49,7 @@ def test_settings_env_overrides(monkeypatch):
     assert s.track_ball_conf == 0.08
     assert s.ball_max_center_dist == 90.0
     assert s.ball_max_misses == 5
+    assert s.motion_ball is False
 
 
 @pytest.mark.parametrize("value", ["0", "-1", "nan", "inf", "abc"])
@@ -86,5 +90,30 @@ def test_settings_rejects_bad_batch_size(monkeypatch, value):
 )
 def test_settings_rejects_bad_detector_tuning(monkeypatch, name, value):
     monkeypatch.setenv(name, value)
+    with pytest.raises(Invalid):
+        Settings.from_env()
+
+
+@pytest.mark.parametrize("value", ["1", "true", "TRUE", "yes", "on", " On "])
+def test_settings_motion_ball_truthy(monkeypatch, value):
+    monkeypatch.setenv("HOOPSTATS_MOTION_BALL", value)
+    assert Settings.from_env().motion_ball is True
+
+
+@pytest.mark.parametrize("value", ["0", "false", "FALSE", "no", "off", " Off "])
+def test_settings_motion_ball_falsy(monkeypatch, value):
+    monkeypatch.setenv("HOOPSTATS_MOTION_BALL", value)
+    assert Settings.from_env().motion_ball is False
+
+
+@pytest.mark.parametrize("value", ["", "   "])
+def test_settings_motion_ball_blank_uses_default(monkeypatch, value):
+    monkeypatch.setenv("HOOPSTATS_MOTION_BALL", value)
+    assert Settings.from_env().motion_ball is True
+
+
+@pytest.mark.parametrize("value", ["maybe", "2", "y", "n"])
+def test_settings_motion_ball_rejects_bad(monkeypatch, value):
+    monkeypatch.setenv("HOOPSTATS_MOTION_BALL", value)
     with pytest.raises(Invalid):
         Settings.from_env()
