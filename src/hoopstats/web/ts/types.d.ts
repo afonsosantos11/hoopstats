@@ -229,6 +229,20 @@ declare namespace HS {
     hoopOff: number;
   }
 
+  interface CalLandmark {
+    id: string;
+    label: string;
+    short: string;
+    x: number;
+    y: number;
+  }
+
+  interface CalPreview {
+    homography: number[][];
+    hoops: { side: string; u: number; v: number; radius_px: number }[];
+    guides: { name: string; points: number[][] }[];
+  }
+
   interface CourtFocus {
     x: number;
     y: number;
@@ -256,6 +270,7 @@ declare namespace HS {
     eventLabel(ev: { type?: string; payload?: EventPayload } | null | undefined): string;
     courtDims(standard?: string): CourtDims;
     courtSVG(opts?: CourtSVGOptions): string;
+    calLandmarks(standard?: string): CalLandmark[];
     manualCallDef(sel: string): ManualCallDef | null;
     MANUAL_DEFS: Record<string, [string, Record<string, unknown>]>;
   }

@@ -278,7 +278,7 @@ var HSApp;
             if (view !== 'games')
                 HSApp.state.rosterEditId = null;
             if (gameChanged || view !== 'setup')
-                HSApp.state.cal = { open: false, dataUrl: null, width: 0, height: 0, clicks: [] };
+                HSApp.state.cal = HSApp.blankCal();
             if (view === 'games') {
                 HSApp.state.game = null;
                 HSApp.state.stats = null;

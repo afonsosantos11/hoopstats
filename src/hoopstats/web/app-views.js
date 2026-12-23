@@ -509,7 +509,8 @@ var HSApp;
             '<h3 class="dd-subhead">Manual calibration</h3>' +
             (g.video_path
                 ? '<div class="dd-checkrow"><button type="button" class="dd-btn line small" data-act="cal-open">' + HSApp.icon('court') + 'Pick 4 corners on a frame</button>' +
-                    '<span class="dd-formnote">Capture a video frame and click the four court corners.</span></div>'
+                    '<button type="button" class="dd-btn line small" data-act="cal-open-custom">' + HSApp.icon('court') + 'Pick known points on a frame</button></div>' +
+                    '<p class="dd-formnote">Capture a video frame and click the four court corners, or mark any visible court landmarks for a least-squares fit with a live guide preview.</p>'
                 : '<p class="dd-formnote">Upload a video first to calibrate from a frame.</p>') +
             HSApp.calibrationEditor() +
             '<h3 class="dd-subhead">Saved presets · ' + HSApp.esc(g.court_standard) + '</h3>' + presetForm +

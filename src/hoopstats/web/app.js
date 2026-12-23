@@ -71,15 +71,18 @@ var HSApp;
             await HSApp.deletePreset(Number(el.dataset.id));
         }
         else if (act === 'cal-open') {
-            HSApp.state.cal = { open: true, dataUrl: null, width: 0, height: 0, clicks: [] };
-            HSApp.paint();
+            HSApp.openCal('corners');
+        }
+        else if (act === 'cal-open-custom') {
+            HSApp.openCal('custom');
         }
         else if (act === 'cal-close') {
             HSApp.closeCal();
             HSApp.paint();
         }
         else if (act === 'cal-retake') {
-            HSApp.state.cal = { open: true, dataUrl: null, width: 0, height: 0, clicks: [] };
+            const mode = HSApp.state.cal.mode;
+            HSApp.state.cal = HSApp.blankCal(true, mode);
             HSApp.paint();
         }
         else if (act === 'cal-capture') {
@@ -98,29 +101,51 @@ var HSApp;
                 HSApp.toast('Could not read this frame from the video.', 'bad');
                 return;
             }
-            HSApp.state.cal.dataUrl = cv.toDataURL('image/jpeg', 0.86);
-            HSApp.state.cal.width = v.videoWidth;
-            HSApp.state.cal.height = v.videoHeight;
-            HSApp.state.cal.clicks = [];
+            const c = HSApp.state.cal;
+            c.dataUrl = cv.toDataURL('image/jpeg', 0.86);
+            c.width = v.videoWidth;
+            c.height = v.videoHeight;
+            c.clicks = [];
+            c.points = [];
+            c.landmarkId = '';
+            c.preview = null;
+            c.previewError = null;
+            c.previewLoading = false;
+            c.previewSeq++;
             HSApp.paint();
         }
         else if (act === 'cal-click') {
             const c = HSApp.state.cal;
             const img = el.querySelector('img');
-            if (!c.open || !img || c.clicks.length >= 4)
+            if (!c.open || !img)
+                return;
+            if (c.mode === 'corners' && c.clicks.length >= 4)
                 return;
             const r = img.getBoundingClientRect();
             const u = ((e.clientX - r.left) / r.width) * c.width;
             const v = ((e.clientY - r.top) / r.height) * c.height;
             if (u < 0 || v < 0 || u > c.width || v > c.height)
                 return;
+            if (c.mode === 'custom') {
+                HSApp.addCustomCalPoint(u, v);
+                return;
+            }
             c.clicks.push({ u, v });
             HSApp.paint();
         }
         else if (act === 'cal-undo') {
-            if (HSApp.state.cal.clicks.length)
-                HSApp.state.cal.clicks.pop();
-            HSApp.paint();
+            const c = HSApp.state.cal;
+            if (c.mode === 'custom') {
+                const removed = c.points.pop();
+                if (removed)
+                    c.landmarkId = removed.landmarkId;
+                void HSApp.requestCalPreview();
+            }
+            else {
+                if (c.clicks.length)
+                    c.clicks.pop();
+                HSApp.paint();
+            }
         }
         else if (act === 'cal-save') {
             await HSApp.saveManualCalibration();
@@ -198,6 +223,10 @@ var HSApp;
             HSApp.state.selectedId = Number(el.value);
             HSApp.paint();
         }
+        else if (kind === 'cal-landmark') {
+            HSApp.state.cal.landmarkId = el.value;
+            HSApp.paint();
+        }
         else if (kind === 'track-team')
             await HSApp.setTrackTeam(Number(el.dataset.track), el.value === '' ? null : Number(el.value));
     });
@@ -229,9 +258,13 @@ var HSApp;
             }
             if (key === 'Enter' || key === ' ') {
                 e.preventDefault();
+                c.cursor = cursor;
+                if (c.mode === 'custom') {
+                    HSApp.addCustomCalPoint(cursor.u * c.width, cursor.v * c.height);
+                    return;
+                }
                 if (c.clicks.length >= 4)
                     return;
-                c.cursor = cursor;
                 c.clicks.push({ u: cursor.u * c.width, v: cursor.v * c.height });
                 HSApp.paint();
                 return;
