@@ -23,13 +23,15 @@ def _nearest_gain(players, window):
                 continue
             x0, y0, x1, y1 = box
             gap = math.hypot(max(x0 - cx, 0.0, cx - x1), max(y0 - cy, 0.0, cy - y1))
-            if gap <= 0.0 or gap > 0.5 * min(x1 - x0, y1 - y0):
+            size = min(x1 - x0, y1 - y0)
+            if gap <= 0.0 or gap > 0.5 * size:
                 continue
+            gap_ratio = gap / max(1.0, size)
             if best is None or (t, gap) < (best[0], best[1]):
-                best = (t, gap, track)
+                best = (t, gap, track, gap_ratio)
     if best is None:
         return None
-    return best[0], best[2]
+    return best[0], best[2], best[3]
 
 
 def detect(ctx: DetectorContext, shots: list[DetectedEvent]) -> list[DetectedEvent]:
@@ -77,15 +79,18 @@ def detect(ctx: DetectorContext, shots: list[DetectedEvent]) -> list[DetectedEve
             if gain_t is not None and (best is None or gain_t < best[0]):
                 best = (gain_t, track)
         if best is None:
-            best = _nearest_gain(players, window)
-            if best is None:
+            fallback = _nearest_gain(players, window)
+            if fallback is None:
                 continue
-            gain_t, player = best
-            confidence = 0.5
+            gain_t, player, gap_ratio = fallback
+            delay = max(0.0, gain_t - window_start)
+            confidence = round(
+                min(0.95, 0.74 + 0.14 * (1.0 - min(1.0, gap_ratio)) + 0.06 * max(0.0, 1.0 - delay / WINDOW_S)), 2
+            )
         else:
             gain_t, player = best
             delay = max(0.0, gain_t - window_start)
-            confidence = round(0.5 + 0.34 * max(0.0, 1.0 - delay / WINDOW_S), 2)
+            confidence = round(min(0.96, 0.88 + 0.07 * max(0.0, 1.0 - delay / WINDOW_S)), 2)
         events.append(
             DetectedEvent(
                 type="rebound",

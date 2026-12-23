@@ -43,7 +43,7 @@ def _find_shooter(
     ball_samples: list[tuple[float, float, float]],
     start_s: float,
     end_s: float,
-) -> tuple[ArtifactTrack, list[float], list[Box], tuple[float, float, float, float]] | None:
+) -> tuple[ArtifactTrack, list[float], list[Box], tuple[float, float, float, float], float] | None:
     window = _window_samples(ball_samples, start_s, end_s)
     if not window:
         return None
@@ -55,11 +55,11 @@ def _find_shooter(
             box = geometry.box_at(times, boxes, t)
             if box is None:
                 continue
-            if point_in_box((cx, cy), box, EXPANDED_BOX_MARGIN) and (best is None or t > best[0]):
+            if point_in_box((cx, cy), box, EXPANDED_BOX_MARGIN) and (best is None or t < best[0]):
                 best = (t, track, times, boxes, box)
     if best is None:
         return None
-    return best[1], best[2], best[3], best[4]
+    return best[1], best[2], best[3], best[4], best[0]
 
 
 def _nearest_shooter(
@@ -67,7 +67,7 @@ def _nearest_shooter(
     ball_samples: list[tuple[float, float, float]],
     start_s: float,
     end_s: float,
-) -> tuple[ArtifactTrack, list[float], list[Box], tuple[float, float, float, float], float] | None:
+) -> tuple[ArtifactTrack, list[float], list[Box], tuple[float, float, float, float], float, float, float] | None:
     window = _window_samples(ball_samples, start_s, end_s)
     best = None
     for t, cx, cy in window:
@@ -82,7 +82,7 @@ def _nearest_shooter(
             dy = max(y0 - cy, 0.0, cy - y1)
             dist = math.hypot(dx, dy)
             if best is None or dist < best[0] or (dist == best[0] and t > best[1][4]):
-                best = (dist, (track, times, boxes, box, t))
+                best = (dist, (track, times, boxes, box, t, dist, min(x1 - x0, y1 - y0)))
     if best is None:
         return None
     return best[1]
@@ -154,35 +154,46 @@ def _process_visit(
         )
 
     window_start = visit_start_t - POSSESSION_WINDOW_S
-    shooter = _find_shooter(players, trajectory, window_start, visit_start_t)
-    release_pool = trajectory
-    if shooter is None:
-        shooter = _find_shooter(players, all_samples, window_start, visit_start_t)
-        release_pool = all_samples
-    fallback_release: float | None = None
-    if shooter is None:
-        earliest = _earliest_sample(trajectory, window_start, visit_start_t)
-        if earliest is not None:
-            nearest = _nearest_shooter(players, trajectory, earliest, earliest + NEAREST_RELEASE_WINDOW_S)
-            if nearest is not None:
-                shooter = nearest[:4]
-                fallback_release = nearest[4]
-    if shooter is None:
+    traj_window = _window_samples(trajectory, window_start, visit_start_t)
+    if not traj_window:
         return None
+    stage = "trajectory"
+    gap_ratio = 0.0
+    found = _find_shooter(players, trajectory, window_start, visit_start_t)
+    match_t = found[4] if found is not None else None
+    shooter = found[:4] if found is not None else None
+    if shooter is None:
+        stage = "nearest"
+        first_t = traj_window[0][0]
+        nearest = _nearest_shooter(players, trajectory, first_t, first_t + NEAREST_RELEASE_WINDOW_S)
+        if nearest is not None:
+            track_n, times_n, boxes_n, box_n, match_t, gap, box_size = nearest
+            shooter = (track_n, times_n, boxes_n, box_n)
+            gap_ratio = gap / max(1.0, box_size)
+    if shooter is None:
+        stage = "global"
+        found = _find_shooter(players, all_samples, window_start, visit_start_t)
+        if found is None:
+            return None
+        shooter = found[:4]
+        match_t = found[4]
     track, times, boxes, box = shooter
-    if fallback_release is not None:
-        shooter_clear = False
-        release_t = fallback_release
-    else:
-        release = _release_time(times, boxes, release_pool, window_start, visit_start_t)
-        if release is None and release_pool is not trajectory:
-            release = _release_time(times, boxes, trajectory, window_start, visit_start_t)
+    if stage == "global":
+        release = _release_time(times, boxes, all_samples, window_start, visit_start_t)
         if release is None:
-            shooter_clear = False
-            release_t = visit_start_t
-        else:
-            shooter_clear = True
-            release_t = release
+            release = _release_time(times, boxes, trajectory, window_start, visit_start_t)
+    else:
+        release = _release_time(times, boxes, trajectory, window_start, visit_start_t)
+        if release is None:
+            anchor = match_t if match_t is not None else traj_window[0][0]
+            end = min(visit_start_t, anchor + NEAREST_RELEASE_WINDOW_S)
+            release = _release_time(times, boxes, all_samples, window_start, end)
+    if release is None:
+        shooter_clear = False
+        release_t = traj_window[0][0]
+    else:
+        shooter_clear = True
+        release_t = release
 
     foot_u = box_center(box)[0]
     foot_v = box[3]
@@ -201,16 +212,37 @@ def _process_visit(
     x = min(max(x, 0.0), length)
     y = min(max(y, 0.0), width)
 
-    points = 3 if geometry.is_three_point(ctx.court_standard, hoop.court_x, hoop.court_y, x, y) else 2
-    confidence = round(min(0.98, 0.6 + (0.2 if shooter_clear else 0.0) + (0.2 if clean else 0.0)), 2)
+    confidence = 0.80
+    if made:
+        confidence += 0.12
+    elif clean:
+        confidence += 0.08
+    if shooter_clear:
+        confidence += 0.08
+    elif stage == "trajectory":
+        confidence += 0.06
+    elif stage == "nearest" and gap_ratio <= 1.5:
+        confidence += 0.06
+    if len(trajectory) >= 4:
+        confidence += 0.04
+    confidence = round(min(0.98, confidence), 2)
     end_t = cross_t if cross_t is not None else visit_last_t
     if not all(math.isfinite(val) for val in (x, y, release_t, end_t, confidence)):
         return None
+    ft_y = width / 2.0
+    is_free_throw = min(math.hypot(x - 5.8, y - ft_y), math.hypot(x - (length - 5.8), y - ft_y)) <= 0.65
+    if is_free_throw:
+        event_type = "free_throw"
+        payload: dict = {"made": made}
+    else:
+        event_type = "shot"
+        points = 3 if geometry.is_three_point(ctx.court_standard, hoop.court_x, hoop.court_y, x, y) else 2
+        payload = {"made": made, "points": points, "x": float(x), "y": float(y)}
     return DetectedEvent(
-        type="shot",
+        type=event_type,
         start_s=release_t,
         end_s=end_t if end_t > release_t else None,
-        payload={"made": made, "points": points, "x": float(x), "y": float(y)},
+        payload=payload,
         confidence=confidence,
         detector=DETECTOR_NAME,
         detector_version=DETECTOR_VERSION,

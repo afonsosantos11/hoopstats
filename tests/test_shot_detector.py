@@ -80,7 +80,7 @@ def test_made_three_pointer_with_clear_shooter():
     assert (ev.detector, ev.detector_version) == (shot.DETECTOR_NAME, shot.DETECTOR_VERSION)
 
 
-def test_pending_low_confidence_when_shooter_not_clearly_possessing():
+def test_clean_make_confirms_even_when_ball_is_only_in_expanded_box():
     shooter = _player(18.0, 7.5)
     # Ball only inside expanded box (x=419 is between the box edge 415 and the expanded edge 421), not inside the box itself
     pts = [
@@ -97,7 +97,19 @@ def test_pending_low_confidence_when_shooter_not_clearly_possessing():
     ]
     got = shot.detect(_ctx([shooter, _ball(pts)]))
     assert len(got) == 1
-    assert got[0].confidence == pytest.approx(0.8)
+    assert got[0].confidence >= 0.85
+
+
+def test_weak_miss_with_distant_shooter_and_short_track_stays_pending():
+    shooter = _player(18.0, 7.5)
+    pts = [
+        (0.0, 480, 100),
+        (0.1, 555, 170),
+        (0.2, 585, 200),
+    ]
+    got = shot.detect(_ctx([shooter, _ball(pts)]))
+    assert len(got) == 1
+    assert got[0].payload["made"] is False
     assert got[0].confidence < 0.85
 
 
@@ -361,7 +373,7 @@ def test_shooter_attributed_to_nearest_player_when_ball_stays_above_box():
     ev = got[0]
     assert ev.track_id == 7 and ev.team_id == 10
     assert ev.payload["made"] is True
-    assert ev.confidence == pytest.approx(0.8)
+    assert ev.confidence >= 0.85
     assert ev.start_s == pytest.approx(0.0)
 
 
@@ -378,3 +390,23 @@ def test_calibration_valid_from_ignores_earlier_visits():
         tracks=[shooter, ball],
     )
     assert shot.detect(ctx) == []
+
+
+def test_shot_from_free_throw_line_is_classified_as_free_throw():
+    shooter = _player(5.8, 7.5, tid=4)
+    sx = OX + 5.8 * SCALE
+    pts = [
+        (0.0, sx, 160),
+        (0.2, sx, 160),
+        (0.4, sx, 160),
+        (0.6, 130, 140),
+        (0.8, 100, 160),
+        (0.9, LEFT_HOOP[0], LEFT_HOOP[1]),
+        (1.0, LEFT_HOOP[0], LEFT_HOOP[1] + 25),
+    ]
+    got = shot.detect(_ctx([shooter, _ball(pts)]))
+    assert len(got) == 1
+    ev = got[0]
+    assert ev.type == "free_throw"
+    assert ev.payload == {"made": True}
+    assert ev.track_id == 4

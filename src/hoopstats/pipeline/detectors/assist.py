@@ -75,7 +75,7 @@ def detect(ctx: DetectorContext, shots: list[DetectedEvent]) -> list[DetectedEve
         t_m, teammate, received_t = best
         recent_holder = 1.0 if shot.start_s - t_m <= SHOT_POSSESSION_WINDOW_S else 0.0
         recent_receive = 1.0 if shot.start_s - received_t <= 1.0 else 0.0
-        confidence = round(min(0.95, 0.55 + 0.15 * recent_holder + 0.15 * recent_receive), 2)
+        confidence = round(min(0.95, 0.78 + 0.10 * recent_holder + 0.07 * recent_receive), 2)
         events.append(
             DetectedEvent(
                 type="assist",
