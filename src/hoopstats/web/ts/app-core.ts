@@ -193,7 +193,7 @@ namespace HSApp {
         state.filters = { period: '', group: 'all', team: '' };
       }
       if (view !== 'games') state.rosterEditId = null;
-      if (gameChanged || view !== 'setup') state.cal = { open: false, dataUrl: null, width: 0, height: 0, clicks: [] };
+      if (gameChanged || view !== 'setup') state.cal = blankCal();
       if (view === 'games') { state.game = null; state.stats = null; state.queue = []; state.events = []; state.analysis = null; state.tracks = []; state.reads = []; state.selectedId = null; }
       const want = view === 'games' ? '#/games' : '#/g/' + gid + '/' + view;
       if (location.hash !== want) { try { history.replaceState(null, '', want); } catch (err) { /* ignore */ } }

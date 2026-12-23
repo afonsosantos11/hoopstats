@@ -640,6 +640,81 @@ const gcal = await apiGet('/games/1');
 s = await ev(`return { editor: !!document.querySelector('.dd-caleditor'), calPill: [...document.querySelectorAll('.dd-pill')].map(p => p.textContent) };`);
 check(gcal.calibration.source === 'manual' && gcal.calibration.points.length === 4 && gcal.calibration.points[0].x === 0 && gcal.calibration.points[0].y === 0 && gcal.calibration.points[2].x === 28 && gcal.calibration.points[2].y === 15 && gcal.calibration.points[0].u > 150 && gcal.calibration.points[0].u < 240 && !s.editor && s.calPill.includes('Manual corners'), 'Manual calibration saved with pixel clicks mapped to court corners', { cal: gcal.calibration.points[0], pills: s.calPill });
 
+// custom known-point calibration: mocked preview endpoint, guide overlay, undo, error and save
+await ev(`
+  window.__previewCalls = [];
+  window.__previewFail = false;
+  window.__origFetchCal = window.fetch;
+  window.fetch = function (url, opts) {
+    if (String(url).endsWith('/api/calibration/preview')) {
+      const body = JSON.parse(opts.body);
+      window.__previewCalls.push(body);
+      if (window.__previewFail) {
+        return Promise.resolve(new Response(JSON.stringify({ detail: 'Points are degenerate.' }), { status: 422, headers: { 'Content-Type': 'application/json' } }));
+      }
+      return Promise.resolve(new Response(JSON.stringify({
+        homography: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+        hoops: [{ side: 'left', u: 200, v: 300, radius_px: 14 }, { side: 'right', u: 700, v: 300, radius_px: 14 }],
+        guides: [
+          { name: 'boundary', points: [[100, 100], [900, 100], [900, 700], [100, 700], [100, 100]] },
+          { name: 'center_circle', points: [[450, 350], [500, 350], [500, 400], [450, 400], [450, 350]] }
+        ]
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    }
+    return window.__origFetchCal.apply(this, arguments);
+  };
+  return true;
+`);
+await ev(`document.querySelector('[data-act="cal-open-custom"]').click(); return true;`);
+await waitFor(`!!document.querySelector('.dd-calvid')`);
+await ev(`const v = document.querySelector('.dd-calvid'); await new Promise(r => { if (v.readyState >= 1) r(); else v.addEventListener('loadedmetadata', r, { once: true }); setTimeout(r, 2500); }); return true;`);
+await ev(`document.querySelector('[data-act="cal-capture"]').click(); return true;`);
+await idle();
+s = await ev(`return { mode: !!document.querySelector('.dd-calcustom'), opts: document.querySelectorAll('[data-change="cal-landmark"] option').length, first: document.querySelector('[data-change="cal-landmark"] option').textContent, saveDisabled: document.querySelector('[data-act="cal-save"]').disabled, status: document.querySelector('.dd-calpreview').textContent };`);
+check(s.mode && s.opts === 21 && /Baseline left \(0, 0\)/.test(s.first) && s.saveDisabled && /Preview: place 4 more points/.test(s.status), 'Custom calibration opens with 21 court landmarks and a disabled Save', s);
+const cf = [[0.2, 0.9], [0.8, 0.9], [0.8, 0.35], [0.2, 0.35]];
+for (const [i, [fx, fy]] of cf.entries()) {
+  await ev(`const img = document.querySelector('.dd-calstage img'); const r = img.getBoundingClientRect(); const el = document.querySelector('.dd-calstage'); el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + r.width * ${fx}, clientY: r.top + r.height * ${fy} })); return true;`);
+  await waitFor(`window.__previewCalls.length === ${i + 1} && document.querySelectorAll('.dd-calmark').length === ${i + 1}`);
+}
+await waitFor(`document.querySelectorAll('.dd-calmark').length === 4 && !document.querySelector('[data-act="cal-save"]').disabled`);
+s = await ev(`return {
+  marks: document.querySelectorAll('.dd-calmark').length,
+  guides: document.querySelectorAll('.dd-caloverlay polyline').length,
+  hoops: document.querySelectorAll('.dd-caloverlay .dd-calhoop').length,
+  nextLandmark: document.querySelector('[data-change="cal-landmark"]').value,
+  status: document.querySelector('.dd-calpreview').textContent,
+  lastBody: window.__previewCalls[window.__previewCalls.length - 1],
+  saveDisabled: document.querySelector('[data-act="cal-save"]').disabled
+};`);
+check(s.marks === 4 && s.guides === 2 && s.hoops === 2 && s.nextLandmark === 'center' && /Preview: 2 hoops · 2 guides/.test(s.status) && !s.saveDisabled, 'Known-point clicks place markers, auto-select the next landmark, and draw projected guides/hoops', s);
+check(s.lastBody.court_standard === 'FIBA' && s.lastBody.width === vinfo2.w && s.lastBody.height === vinfo2.h && s.lastBody.points.length === 4 && s.lastBody.points[3].x === 0 && s.lastBody.points[3].y === 15, 'Preview request carries court standard, frame size and mapped court points', s.lastBody);
+await ev(`document.querySelector('[data-act="cal-undo"]').click(); return true;`);
+await waitFor(`document.querySelectorAll('.dd-calmark').length === 3 && document.querySelector('[data-change="cal-landmark"]').value === 'corner-0-W'`);
+s = await ev(`return { marks: document.querySelectorAll('.dd-calmark').length, sel: document.querySelector('[data-change="cal-landmark"]').value };`);
+check(s.marks === 3 && s.sel === 'corner-0-W', 'Undo removes the last known point and restores its landmark selection', s);
+await ev(`window.__previewFail = true; const img = document.querySelector('.dd-calstage img'); const r = img.getBoundingClientRect(); const el = document.querySelector('.dd-calstage'); el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + r.width * 0.2, clientY: r.top + r.height * 0.35 })); return true;`);
+await waitFor(`/degenerate/i.test(document.querySelector('.dd-calpreview').textContent)`);
+s = await ev(`return { status: document.querySelector('.dd-calpreview').textContent, bad: document.querySelector('.dd-calpreview').classList.contains('bad'), saveDisabled: document.querySelector('[data-act="cal-save"]').disabled };`);
+check(s.bad && /Points are degenerate/.test(s.status) && s.saveDisabled, 'Preview errors are shown and block Save', s);
+await ev(`window.__previewFail = false; return true;`);
+s = await ev(`return { sel: document.querySelector('[data-change="cal-landmark"]').value };`);
+check(s.sel === 'center', 'After the fourth corner the next unused landmark is the center circle', s);
+await ev(`const img = document.querySelector('.dd-calstage img'); const r = img.getBoundingClientRect(); const el = document.querySelector('.dd-calstage'); el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + r.width * 0.5, clientY: r.top + r.height * 0.62 })); return true;`);
+await waitFor(`document.querySelectorAll('.dd-calmark').length === 5 && !document.querySelector('[data-act="cal-save"]').disabled`);
+s = await ev(`return { marks: document.querySelectorAll('.dd-calmark').length, calls: window.__previewCalls.length, lastPts: window.__previewCalls[window.__previewCalls.length - 1].points.length };`);
+check(s.marks === 5 && s.lastPts === 5, 'More than four known points are allowed', s);
+await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 800, deviceScaleFactor: 1, mobile: false });
+s = await ev(`return { overflow: document.documentElement.scrollWidth - window.innerWidth };`);
+check(s.overflow <= 0, 'Custom calibration editor does not overflow on mobile', s);
+await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+await ev(`document.querySelector('[data-act="cal-save"]').click(); return true;`);
+await waitFor(`!document.querySelector('.dd-caleditor')`);
+await idle();
+const gcal2 = await apiGet('/games/1');
+s = await ev(`window.fetch = window.__origFetchCal; return { editor: !!document.querySelector('.dd-caleditor'), toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };`);
+check(gcal2.calibration.points.length === 5 && gcal2.calibration.points[0].x === 0 && gcal2.calibration.points[4].x === 14 && gcal2.calibration.points[4].y === 7.5 && !s.editor && /Manual calibration saved/.test(s.toast), 'Known-point calibration saves the mapped points and closes the editor', { cal: gcal2.calibration.points, toast: s.toast });
+
 // simulated running analysis shows on the Review screen and in the Games summary
 dbState('running');
 await go(BASE + '/#/g/1/review');

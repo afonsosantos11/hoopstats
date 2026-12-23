@@ -1,9 +1,9 @@
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from hoopstats import calibration
 from hoopstats.api.deps import get_conn, get_settings, get_worker
-from hoopstats.pipeline import state
+from hoopstats.pipeline import geometry, state
 
 router = APIRouter(prefix="/api")
 
@@ -28,6 +28,25 @@ class PresetPatch(BaseModel):
 class CalibrationIn(BaseModel):
     points: list[CalibPointIn] | None = None
     preset_id: int | None = None
+
+
+class PreviewIn(BaseModel):
+    court_standard: str
+    width: int = Field(gt=0, strict=True)
+    height: int = Field(gt=0, strict=True)
+    points: list[CalibPointIn]
+
+
+@router.post("/calibration/preview")
+def preview_calibration(body: PreviewIn):
+    points = [point.model_dump() for point in body.points]
+    homography = calibration.compute_homography(points)
+    hoops = [
+        {"side": hoop.side, "u": hoop.u, "v": hoop.v, "radius_px": hoop.radius_px}
+        for hoop in geometry.project_hoops(homography, body.court_standard, body.width, body.height)
+    ]
+    guides = geometry.project_guides(homography, body.court_standard, body.width, body.height)
+    return {"homography": homography, "hoops": hoops, "guides": guides}
 
 
 @router.post("/presets", status_code=201)

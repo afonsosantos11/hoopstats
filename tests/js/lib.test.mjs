@@ -144,3 +144,27 @@ test('courtSVG draws made/missed shots per team, focus ring and escaped label', 
   assert.match(nba, /viewBox="-5 -5 296\.5 162\.4"/);
   assert.match(nba, /class="focus-miss"/);
 });
+
+test('calLandmarks covers FIBA and NBA floor landmarks with coordinates', () => {
+  const fiba = lib.calLandmarks('FIBA');
+  const byId = Object.fromEntries(fiba.map((l) => [l.id, l]));
+  assert.equal(fiba.length, 21);
+  assert.deepEqual([byId['corner-0-0'].x, byId['corner-0-0'].y], [0, 0]);
+  assert.deepEqual([byId['corner-L-W'].x, byId['corner-L-W'].y], [28, 15]);
+  assert.deepEqual([byId['center'].x, byId['center'].y], [14, 7.5]);
+  assert.deepEqual([byId['ft-left'].x, byId['ft-left'].y], [5.8, 7.5]);
+  assert.deepEqual([byId['ft-right'].x, byId['ft-right'].y], [22.2, 7.5]);
+  assert.deepEqual([byId['arc-left'].x, byId['arc-left'].y], [8.325, 7.5]);
+  assert.deepEqual([byId['arc-right'].x, byId['arc-right'].y], [19.675, 7.5]);
+  assert.equal(Number(byId['lane-ft-left-top'].y.toFixed(2)), 5.05);
+  assert.equal(Number(byId['lane-ft-left-bottom'].y.toFixed(2)), 9.95);
+  assert.match(byId['center'].label, /Center circle center \(14, 7\.5\)/);
+  assert.match(byId['arc-left'].label, /\(8\.32, 7\.5\)/);
+  const nba = lib.calLandmarks('NBA');
+  const nbaById = Object.fromEntries(nba.map((l) => [l.id, l]));
+  assert.deepEqual([nbaById['corner-L-W'].x, nbaById['corner-L-W'].y], [28.65, 15.24]);
+  assert.equal(nbaById['center'].x, 14.325);
+  assert.equal(nbaById['ft-left'].x, 5.79);
+  assert.equal(nbaById['arc-left'].x, 8.84);
+  assert.equal(new Set(fiba.map((l) => l.id)).size, fiba.length);
+});

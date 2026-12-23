@@ -52,13 +52,15 @@ namespace HSApp {
     } else if (act === 'delete-preset') {
       await deletePreset(Number(el.dataset.id));
     } else if (act === 'cal-open') {
-      state.cal = { open: true, dataUrl: null, width: 0, height: 0, clicks: [] };
-      paint();
+      openCal('corners');
+    } else if (act === 'cal-open-custom') {
+      openCal('custom');
     } else if (act === 'cal-close') {
       closeCal();
       paint();
     } else if (act === 'cal-retake') {
-      state.cal = { open: true, dataUrl: null, width: 0, height: 0, clicks: [] };
+      const mode = state.cal.mode;
+      state.cal = blankCal(true, mode);
       paint();
     } else if (act === 'cal-capture') {
       const v = $<HTMLVideoElement>('.dd-calvid');
@@ -66,22 +68,34 @@ namespace HSApp {
       const cv = document.createElement('canvas');
       cv.width = v.videoWidth; cv.height = v.videoHeight;
       try { cv.getContext('2d')!.drawImage(v, 0, 0); } catch (err) { toast('Could not read this frame from the video.', 'bad'); return; }
-      state.cal.dataUrl = cv.toDataURL('image/jpeg', 0.86);
-      state.cal.width = v.videoWidth; state.cal.height = v.videoHeight; state.cal.clicks = [];
+      const c = state.cal;
+      c.dataUrl = cv.toDataURL('image/jpeg', 0.86);
+      c.width = v.videoWidth; c.height = v.videoHeight;
+      c.clicks = []; c.points = []; c.landmarkId = '';
+      c.preview = null; c.previewError = null; c.previewLoading = false; c.previewSeq++;
       paint();
     } else if (act === 'cal-click') {
       const c = state.cal;
       const img = el.querySelector<HTMLImageElement>('img');
-      if (!c.open || !img || c.clicks.length >= 4) return;
+      if (!c.open || !img) return;
+      if (c.mode === 'corners' && c.clicks.length >= 4) return;
       const r = img.getBoundingClientRect();
       const u = ((e.clientX - r.left) / r.width) * c.width;
       const v = ((e.clientY - r.top) / r.height) * c.height;
       if (u < 0 || v < 0 || u > c.width || v > c.height) return;
+      if (c.mode === 'custom') { addCustomCalPoint(u, v); return; }
       c.clicks.push({ u, v });
       paint();
     } else if (act === 'cal-undo') {
-      if (state.cal.clicks.length) state.cal.clicks.pop();
-      paint();
+      const c = state.cal;
+      if (c.mode === 'custom') {
+        const removed = c.points.pop();
+        if (removed) c.landmarkId = removed.landmarkId;
+        void requestCalPreview();
+      } else {
+        if (c.clicks.length) c.clicks.pop();
+        paint();
+      }
     } else if (act === 'cal-save') {
       await saveManualCalibration();
     } else if (act === 'identity-prev') {
@@ -128,6 +142,7 @@ namespace HSApp {
     else if (kind === 'filter-group') { state.filters.group = el.value; paint(); }
     else if (kind === 'filter-team') { state.filters.team = el.value; paint(); }
     else if (kind === 'jump-call') { state.selectedId = Number(el.value); paint(); }
+    else if (kind === 'cal-landmark') { state.cal.landmarkId = el.value; paint(); }
     else if (kind === 'track-team') await setTrackTeam(Number(el.dataset.track), el.value === '' ? null : Number(el.value));
   });
 
@@ -153,8 +168,9 @@ namespace HSApp {
       }
       if (key === 'Enter' || key === ' ') {
         e.preventDefault();
-        if (c.clicks.length >= 4) return;
         c.cursor = cursor;
+        if (c.mode === 'custom') { addCustomCalPoint(cursor.u * c.width, cursor.v * c.height); return; }
+        if (c.clicks.length >= 4) return;
         c.clicks.push({ u: cursor.u * c.width, v: cursor.v * c.height });
         paint();
         return;

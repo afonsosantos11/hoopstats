@@ -646,6 +646,26 @@ body { font-family: 'Inter', system-ui, -apple-system, sans-serif; -webkit-font-
 }
 @media (max-width: 640px) { .dd-calcornerlist { grid-template-columns: 1fr; } }
 
+/* known-point calibration: landmark select, projected guide overlay, point markers */
+.dd-callandmark { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.dd-callandmark .dd-field { flex: 1 1 220px; min-width: 0; }
+.dd-callandmark .dd-select { width: 100%; height: 34px; min-width: 0; max-width: 100%; font-size: 12.5px; }
+.dd-caloverlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.dd-calguide { fill: none; stroke: #7bdff2; stroke-width: 1.8; stroke-opacity: .78; stroke-dasharray: 7 5; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.dd-calguide.bound { stroke: #fff3b0; stroke-width: 2.2; stroke-opacity: .9; stroke-dasharray: none; }
+.dd-calhoop { fill: rgba(255, 255, 255, .08); stroke: #ffb703; stroke-width: 2.4; vector-effect: non-scaling-stroke; }
+.dd-calhooplbl { fill: #ffd166; font-weight: 700; paint-order: stroke; stroke: rgba(0, 0, 0, .65); stroke-width: 3px; vector-effect: non-scaling-stroke; }
+.dd-calmarkdot { fill: var(--accent); stroke: #fff; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.dd-calmarknum { fill: #fff; font-weight: 700; paint-order: stroke; stroke: rgba(0, 0, 0, .35); stroke-width: 2px; vector-effect: non-scaling-stroke; }
+.dd-calmarklbl { fill: #fff; font-weight: 600; paint-order: stroke; stroke: rgba(0, 0, 0, .72); stroke-width: 3px; vector-effect: non-scaling-stroke; }
+.dd-calpreview { font-size: 12px; line-height: 1.4; color: var(--ink2); margin: 0; }
+.dd-calpreview.bad { color: var(--red); }
+.dd-calcustom .dd-calstage { max-width: 100%; }
+@media (max-width: 640px) {
+  .dd-callandmark .dd-field { flex-basis: 100%; }
+  .dd-calcustom .dd-checkrow .dd-btn { flex: 1 1 auto; }
+}
+
 /* safety batch: all-calls history, manual calls list, toggles */
 .dd-decidedhead { display: flex; align-items: baseline; justify-content: space-between; gap: 10px 12px; flex-wrap: wrap; margin-bottom: 2px; }
 .dd-decidedhead .dd-decidedlbl { margin-bottom: 0; }

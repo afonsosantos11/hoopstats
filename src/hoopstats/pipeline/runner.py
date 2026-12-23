@@ -8,7 +8,7 @@ from hoopstats import calibration, events, games
 from hoopstats.config import Settings
 from hoopstats.errors import Invalid
 from hoopstats.events import CandidateEvent
-from hoopstats.pipeline import court, detect, detectors, geometry, identity, state, tracking, video
+from hoopstats.pipeline import ball, court, detect, detectors, geometry, identity, state, tracking, video
 from hoopstats.pipeline.detectors import DetectorContext
 from hoopstats.pipeline.tracking import ArtifactTrack
 
@@ -211,6 +211,9 @@ def run_analysis(
         imgsz=track_imgsz,
         ball_conf=track_ball_conf,
     )
+    if settings.motion_ball and isinstance(detector, detect.YoloDetector):
+        detector = ball.MotionBallDetector(detector)
+        logger.info("Motion-ball augmentation enabled for game %s", game_id)
     device = getattr(detector, "device", None) or "custom"
     logger.info(
         "Analysis game %s tracking: fps=%s batch_size=%s device=%s model=%s imgsz=%s ball_conf=%s",

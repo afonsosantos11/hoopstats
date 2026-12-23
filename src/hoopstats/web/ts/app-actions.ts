@@ -178,13 +178,67 @@ namespace HSApp {
     } catch (err) { toast(err.message || 'Could not delete the preset', 'bad'); }
   }
 
-  export function closeCal(): void { state.cal = { open: false, dataUrl: null, width: 0, height: 0, clicks: [] }; }
+  export function closeCal(): void { state.cal = blankCal(); }
+
+  export function openCal(mode: CalMode): void { state.cal = blankCal(true, mode); paint(); }
+
+  export async function requestCalPreview(): Promise<void> {
+    const c = state.cal;
+    if (!c.open || c.mode !== 'custom' || !c.dataUrl || !c.width || !c.height) return;
+    const seq = ++c.previewSeq;
+    c.preview = null;
+    c.previewError = null;
+    if (!c.points.length) { c.previewLoading = false; paint(); return; }
+    c.previewLoading = true;
+    paint();
+    const g = currentGame();
+    try {
+      const res = await api('/calibration/preview', {
+        method: 'POST',
+        body: JSON.stringify({
+          court_standard: g ? g.court_standard : 'FIBA',
+          width: c.width,
+          height: c.height,
+          points: c.points.map((p) => ({ u: p.u, v: p.v, x: p.x, y: p.y })),
+        }),
+      });
+      if (state.cal !== c || c.previewSeq !== seq || !c.open) return;
+      c.preview = res;
+      c.previewError = null;
+    } catch (err) {
+      if (state.cal !== c || c.previewSeq !== seq || !c.open) return;
+      c.preview = null;
+      c.previewError = err.message || 'Preview failed';
+    } finally {
+      if (state.cal === c && c.previewSeq === seq) { c.previewLoading = false; paint(); }
+    }
+  }
+
+  export function addCustomCalPoint(u: number, v: number): void {
+    const c = state.cal;
+    if (!c.open || c.mode !== 'custom') return;
+    const lm = calCurrentLandmark(c);
+    c.points.push({ u, v, x: lm.x, y: lm.y, landmarkId: lm.id, label: lm.short });
+    const used = new Set(c.points.map((p) => p.landmarkId));
+    const next = calLandmarkList().find((l) => !used.has(l.id));
+    if (next) c.landmarkId = next.id;
+    void requestCalPreview();
+  }
 
   export async function saveManualCalibration(): Promise<void> {
     const c = state.cal;
-    if (!c || c.clicks.length !== 4) { toast('Place all four corners first.', 'bad'); return; }
-    const corners = calCorners();
-    const points = c.clicks.map((pt, i) => ({ u: pt.u, v: pt.v, x: corners[i][0], y: corners[i][1] }));
+    if (!c) { toast('Open the calibration editor first.', 'bad'); return; }
+    let points: { u: number; v: number; x: number; y: number }[];
+    if (c.mode === 'custom') {
+      if (c.points.length < 4) { toast('Place at least four known points first.', 'bad'); return; }
+      if (c.previewLoading) { toast('Wait for the preview to finish.', 'bad'); return; }
+      if (!c.preview || c.previewError) { toast('Fix the preview error before saving.', 'bad'); return; }
+      points = c.points.map((pt) => ({ u: pt.u, v: pt.v, x: pt.x, y: pt.y }));
+    } else {
+      if (c.clicks.length !== 4) { toast('Place all four corners first.', 'bad'); return; }
+      const corners = calCorners();
+      points = c.clicks.map((pt, i) => ({ u: pt.u, v: pt.v, x: corners[i][0], y: corners[i][1] }));
+    }
     try {
       await api('/games/' + state.gameId + '/calibration', { method: 'PUT', body: JSON.stringify({ points }) });
       closeCal();
@@ -243,6 +297,7 @@ namespace HSApp {
         const standard = String(fd.get('court_standard'));
         if (standard === state.game!.court_standard) { toast('Court standard unchanged'); return; }
         await api('/games/' + state.gameId, { method: 'PATCH', body: JSON.stringify({ court_standard: standard }) });
+        state.cal = blankCal();
         toast('Court standard set to ' + standard + '. Calibration cleared.', 'ok');
         await refreshGame();
         paint();

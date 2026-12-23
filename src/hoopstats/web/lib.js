@@ -103,6 +103,35 @@
             '<rect class="cl-floor" x="-5" y="-5" width="' + (L + 10) + '" height="' + (W + 10) + '"/>' +
             '<g class="cl">' + lines + '</g><g class="shots">' + shots + '</g>' + focus + '</svg>';
     }
+    function calLandmarks(standard) {
+        const d = courtDims(standard);
+        const L = d.L, W = d.W, half = W / 2, pl = d.paintL, py = d.paintW / 2;
+        const f = (n) => String(Number(n.toFixed(2)));
+        const pt = (id, name, short, x, y) => ({ id, label: name + ' (' + f(x) + ', ' + f(y) + ')', short, x, y });
+        return [
+            pt('corner-0-0', 'Baseline left', 'BL', 0, 0),
+            pt('corner-L-0', 'Baseline right', 'BR', L, 0),
+            pt('corner-L-W', 'Far right', 'FR', L, W),
+            pt('corner-0-W', 'Far left', 'FL', 0, W),
+            pt('center', 'Center circle center', 'Center', L / 2, half),
+            pt('ft-left', 'Left free-throw line center', 'FT-L', pl, half),
+            pt('ft-right', 'Right free-throw line center', 'FT-R', L - pl, half),
+            pt('lane-left-top', 'Left lane corner, far side', 'Lane L-far', 0, half - py),
+            pt('lane-left-bottom', 'Left lane corner, near side', 'Lane L-near', 0, half + py),
+            pt('lane-ft-left-top', 'Left free-throw corner, far side', 'FTL L-far', pl, half - py),
+            pt('lane-ft-left-bottom', 'Left free-throw corner, near side', 'FTL L-near', pl, half + py),
+            pt('lane-right-top', 'Right lane corner, far side', 'Lane R-far', L, half - py),
+            pt('lane-right-bottom', 'Right lane corner, near side', 'Lane R-near', L, half + py),
+            pt('lane-ft-right-top', 'Right free-throw corner, far side', 'FTL R-far', L - pl, half - py),
+            pt('lane-ft-right-bottom', 'Right free-throw corner, near side', 'FTL R-near', L - pl, half + py),
+            pt('arc-left', 'Left 3-point arc apex', 'Arc-L', d.hoopOff + d.arcR, half),
+            pt('arc-right', 'Right 3-point arc apex', 'Arc-R', L - d.hoopOff - d.arcR, half),
+            pt('hoop-left', 'Left hoop center', 'Hoop-L', d.hoopOff, half),
+            pt('hoop-right', 'Right hoop center', 'Hoop-R', L - d.hoopOff, half),
+            pt('mid-top', 'Midcourt boundary, far side', 'Mid-far', L / 2, 0),
+            pt('mid-bottom', 'Midcourt boundary, near side', 'Mid-near', L / 2, W),
+        ];
+    }
     const MANUAL_DEFS = {
         shot_2_made: ['shot', { made: true, points: 2 }], shot_2_miss: ['shot', { made: false, points: 2 }],
         shot_3_made: ['shot', { made: true, points: 3 }], shot_3_miss: ['shot', { made: false, points: 3 }],
@@ -113,7 +142,7 @@
         const def = MANUAL_DEFS[sel];
         return def ? { type: def[0], payload: Object.assign({}, def[1]) } : null;
     }
-    const api = { esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, courtDims, courtSVG, manualCallDef, MANUAL_DEFS };
+    const api = { esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, courtDims, courtSVG, calLandmarks, manualCallDef, MANUAL_DEFS };
     root.HS_LIB = api;
     if (typeof module !== 'undefined' && module.exports)
         module.exports = api;
