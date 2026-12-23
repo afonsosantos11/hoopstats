@@ -73,3 +73,13 @@ def test_missing_binary(monkeypatch, clip):
         video.probe_video(clip)
     with pytest.raises(Invalid):
         video.extract_frame(clip, 0.0, 160, 120)
+
+
+def test_extract_frames_matches_single_frame_extraction(clip):
+    frames = video.extract_frames(clip, [0.0, 1.5], 160, 120)
+    assert len(frames) == 2
+    for frame, t in zip(frames, [0.0, 1.5], strict=True):
+        assert (frame == video.extract_frame(clip, t, 160, 120)).all()
+    assert video.extract_frames(clip, [], 160, 120) == []
+    with pytest.raises(Invalid):
+        video.extract_frames(clip, [-1.0], 160, 120)

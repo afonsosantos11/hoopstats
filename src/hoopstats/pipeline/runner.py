@@ -179,9 +179,12 @@ def run_analysis(
     games.set_video_meta(conn, game_id, duration_s=info.duration_s, fps=info.fps)
 
     state.mark_stage(conn, game_id, "calibrating", 0.15)
-    if game["calibration"] is None:
-        frame = video.extract_frame(path, info.duration_s / 2, info.width, info.height)
-        detection = court.detect_court(frame, game["court_standard"])
+    calibration_time = info.duration_s / 2 if game["calibration"] is None else None
+    times = list(dict.fromkeys((i + 0.5) * info.duration_s / 6 for i in range(6)))
+    wanted = ([calibration_time] if calibration_time is not None else []) + times
+    frames = video.extract_frames(path, wanted, info.width, info.height)
+    if calibration_time is not None:
+        detection = court.detect_court(frames[0], game["court_standard"])
         if detection is not None and detection.quality >= court.AUTO_CALIBRATION_MIN_QUALITY:
             calibration.store_auto_calibration(
                 conn,
@@ -190,8 +193,9 @@ def run_analysis(
                 detection.homography,
                 quality=detection.quality,
             )
-    times = list(dict.fromkeys((i + 0.5) * info.duration_s / 6 for i in range(6)))
-    motion_frames = [video.extract_frame(path, t, info.width, info.height) for t in times]
+        motion_frames = frames[1:]
+    else:
+        motion_frames = frames
     moved = court.detect_camera_motion(motion_frames)
 
     track_fps = game["tracking_fps"] if game["tracking_fps"] is not None else settings.track_fps
@@ -258,6 +262,7 @@ def run_analysis(
     )
     tracking.classify_teams(result, home_team_id=game["home_team_id"], away_team_id=game["away_team_id"])
     tracking.store_tracks(conn, game_id, result)
+    initial_artifact = tracking.artifact_from_result(result)
     tracking.write_artifact(settings, game_id, result)
 
     state.mark_stage(conn, game_id, "identity", 0.8)
@@ -277,9 +282,7 @@ def run_analysis(
 
     identity.record_reads_from_tracks(conn, game_id, result, reader, progress=on_identity_progress)
     identity.auto_assign_identities(conn, game_id)
-    artifact = tracking.load_artifact(settings, game_id)
-    assert artifact is not None
-    artifact = tracking.update_artifact_teams(settings, conn, game_id, artifact)
+    artifact = tracking.write_result_artifact(conn, settings, game_id, result, initial=initial_artifact)
 
     state.mark_stage(conn, game_id, "detecting", 0.9)
     game = games.get_game(conn, game_id)

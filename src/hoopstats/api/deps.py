@@ -13,7 +13,7 @@ def get_worker(request: Request):
 
 
 def get_conn(request: Request):
-    conn = open_db(request.app.state.settings.data_dir)
+    conn = open_db(request.app.state.settings.data_dir, initialize=False)
     try:
         yield conn
     finally:

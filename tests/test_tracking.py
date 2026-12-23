@@ -574,3 +574,27 @@ def test_store_tracks_and_artifact_roundtrip(conn, settings):
     bad.write_text("{not json")
     with pytest.raises(Invalid):
         tracking.load_artifact(settings, g["id"])
+
+
+def test_store_tracks_is_atomic(conn):
+    h = rosters.create_team(conn, "H")
+    a = rosters.create_team(conn, "A")
+    g = games.create_game(conn, "G", h["id"], a["id"])
+    result = tracking.TrackingResult(
+        fps=10.0,
+        width=320,
+        height=240,
+        frames=2,
+        tracks=[
+            tracking.TrackedTrack(
+                kind="player", boxes=[(0.0, 10, 20, 30, 60)], color_samples=[], crops=[], team_id=h["id"]
+            ),
+            tracking.TrackedTrack(
+                kind="ball", boxes=[(0.0, 10, 20, 30, 60)], color_samples=[], crops=[], team_id=a["id"] + 999
+            ),
+        ],
+    )
+    with pytest.raises(Invalid):
+        tracking.store_tracks(conn, g["id"], result)
+    assert tracks.list_tracks(conn, g["id"]) == []
+    assert result.tracks[0].db_track_id is None
