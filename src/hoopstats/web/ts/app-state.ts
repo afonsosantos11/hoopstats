@@ -6,6 +6,7 @@ namespace HSApp {
   export const { esc, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, courtDims, courtSVG, manualCallDef } = window.HS_LIB;
   export type View = HS.View;
   export const $ = <T extends Element = HTMLElement>(sel: string, root?: ParentNode | null): T | null => (root || document).querySelector<T>(sel);
+  export const IDENTITY_PAGE_SIZE = 50;
 
   export const ICON_PATHS: Record<string, string> = {
     film: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4"/>',
@@ -23,7 +24,6 @@ namespace HSApp {
     refresh: '<path d="M20 11a8 8 0 10-2.3 6.3"/><path d="M20 5v6h-6"/>',
     ball: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5v17M6 5.7c3 2 3 10.6 0 12.6M18 5.7c-3 2-3 10.6 0 12.6"/>',
   };
-  export const IDENTITY_PAGE_SIZE = 50;
   export const icon = (name: string): string => '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICON_PATHS[name] || ICON_PATHS.ball) + '</svg>';
 
   export function fmtDate(iso: string | null | undefined): string {
@@ -39,6 +39,7 @@ namespace HSApp {
     width: number;
     height: number;
     clicks: { u: number; v: number }[];
+    cursor?: { u: number; v: number } | null;
   }
   export interface State {
     teams: HS.Team[];
@@ -375,6 +376,7 @@ namespace HSApp {
     const names = calCornerNames();
     const corners = calCorners();
     const marks = c.clicks.map((pt, i) => '<span class="dd-calpt" style="left:' + ((pt.u / c.width) * 100).toFixed(2) + '%;top:' + ((pt.v / c.height) * 100).toFixed(2) + '%"><b>' + (i + 1) + '</b></span>').join('');
+    const cursor = c.cursor ? '<span class="dd-calcur" style="left:' + (c.cursor.u * 100).toFixed(2) + '%;top:' + (c.cursor.v * 100).toFixed(2) + '%" aria-hidden="true"></span>' : '';
     let hint;
     if (c.clicks.length < 4) {
       const nx = corners[c.clicks.length];
@@ -384,8 +386,8 @@ namespace HSApp {
     }
     return '<div class="dd-caleditor">' +
       '<p class="dd-calhint">' + hint + '</p>' +
-      '<div class="dd-calstage" data-act="cal-click" role="button" tabindex="0" aria-label="Captured frame. Click to place the next court corner.">' +
-        '<img src="' + c.dataUrl + '" alt="Captured video frame for manual court calibration" draggable="false" width="' + c.width + '" height="' + c.height + '">' + marks + '</div>' +
+      '<div class="dd-calstage" data-act="cal-click" data-focus-key="cal-stage" role="button" tabindex="0" aria-label="Captured frame. Click, or use arrow keys and Enter, to place the next court corner.">' +
+        '<img src="' + c.dataUrl + '" alt="Captured video frame for manual court calibration" draggable="false" width="' + c.width + '" height="' + c.height + '">' + marks + cursor + '</div>' +
       '<ol class="dd-calcornerlist">' + names.map((n, i) => '<li' + (i < c.clicks.length ? ' class="done"' : '') + '><b>' + (i + 1) + '</b> ' + esc(n) + '</li>').join('') + '</ol>' +
       '<div class="dd-checkrow">' +
         '<button type="button" class="dd-btn ink small" data-act="cal-save"' + (c.clicks.length === 4 ? '' : ' disabled') + '>Save calibration</button>' +

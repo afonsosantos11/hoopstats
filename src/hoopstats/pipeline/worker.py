@@ -1,4 +1,5 @@
 import logging
+import sqlite3
 import threading
 
 from hoopstats.config import Settings
@@ -23,36 +24,36 @@ class PipelineWorker:
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
+        self._conn: sqlite3.Connection | None = None
 
     def run_once(self) -> bool:
-        conn = open_db(self.settings.data_dir)
+        if self._conn is None:
+            self._conn = open_db(self.settings.data_dir)
+        conn = self._conn
+        job = state.claim_next_job(conn)
+        if job is None:
+            return False
+        game_id, kind = job
         try:
-            job = state.claim_next_job(conn)
-            if job is None:
-                return False
-            game_id, kind = job
+            if kind == "full":
+                runner.run_analysis(
+                    conn,
+                    self.settings,
+                    game_id,
+                    detector_factory=self._detector_factory,
+                    jersey_reader_factory=self._jersey_reader_factory,
+                )
+            else:
+                runner.run_redetect(conn, self.settings, game_id)
+        except Exception as exc:
+            logger.exception("pipeline job failed for game %s", game_id)
+            message = str(exc).strip() or exc.__class__.__name__
             try:
-                if kind == "full":
-                    runner.run_analysis(
-                        conn,
-                        self.settings,
-                        game_id,
-                        detector_factory=self._detector_factory,
-                        jersey_reader_factory=self._jersey_reader_factory,
-                    )
-                else:
-                    runner.run_redetect(conn, self.settings, game_id)
-            except Exception as exc:
-                logger.exception("pipeline job failed for game %s", game_id)
-                message = str(exc).strip() or exc.__class__.__name__
-                try:
-                    state.fail_job(conn, game_id, message)
-                except Exception:
-                    logger.exception("could not record failure for game %s", game_id)
-                    # the worker loop must survive a failed failure-record
-            return True
-        finally:
-            conn.close()
+                state.fail_job(conn, game_id, message)
+            except Exception:
+                logger.exception("could not record failure for game %s", game_id)
+                # the worker loop must survive a failed failure-record
+        return True
 
     def _loop(self) -> None:
         while not self._stop.is_set():
@@ -88,3 +89,6 @@ class PipelineWorker:
         with self._lock:
             if self._thread is thread and not (thread is not None and thread.is_alive()):
                 self._thread = None
+                if self._conn is not None:
+                    self._conn.close()
+                    self._conn = None

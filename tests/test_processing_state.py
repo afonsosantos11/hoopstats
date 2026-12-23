@@ -277,3 +277,40 @@ def test_recover_interrupted_jobs_marks_running_failed_and_keeps_queued(conn, se
     assert state.recover_interrupted_jobs(conn) == 0
     retried = state.start_analysis(conn, g1["id"], settings)
     assert retried["status"] == "queued"
+
+
+def test_concurrent_start_analysis_cannot_overwrite_active_job(conn, settings):
+    import threading
+
+    from hoopstats.db import open_db
+
+    g, *_ = _game_with_video(conn, settings)
+    other = open_db(settings.data_dir)
+    try:
+        other.execute("BEGIN IMMEDIATE")
+        other.execute(
+            """
+            INSERT INTO processing (game_id, kind, stage, status, progress, error, updated_at)
+            VALUES (?, 'full', NULL, 'queued', 0, NULL, datetime('now'))
+            """,
+            (g["id"],),
+        )
+        result: list[object] = []
+
+        def run():
+            try:
+                state.start_analysis(conn, g["id"], settings)
+            except Exception as exc:
+                result.append(exc)
+
+        thread = threading.Thread(target=run)
+        thread.start()
+        import time
+
+        time.sleep(0.1)
+        other.commit()
+        thread.join(timeout=5)
+        assert not thread.is_alive()
+        assert len(result) == 1 and isinstance(result[0], Conflict)
+    finally:
+        other.close()

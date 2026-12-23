@@ -97,6 +97,49 @@ def extract_frame(path: Path, at_s: float, width: int, height: int) -> np.ndarra
     return np.frombuffer(output, np.uint8).reshape(height, width, 3).copy()
 
 
+def extract_frames(path: Path, times: list[float], width: int, height: int) -> list[np.ndarray]:
+    for at_s in times:
+        if not math.isfinite(at_s) or at_s < 0:
+            raise Invalid("frame time must be a finite non-negative number")
+    if not times:
+        return []
+    inputs: list[str] = []
+    labels: list[str] = []
+    for index, at_s in enumerate(times):
+        inputs.extend(["-ss", str(float(at_s)), "-i", str(path)])
+        labels.append(f"[{index}:v]trim=end_frame=1,setpts=PTS-STARTPTS[v{index}]")
+    graph = ";".join(labels) + ";" + "".join(f"[v{i}]" for i in range(len(times)))
+    graph += f"concat=n={len(times)}:v=1:a=0,format=bgr24[out]"
+    output = _run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            *inputs,
+            "-filter_complex",
+            graph,
+            "-map",
+            "[out]",
+            "-frames:v",
+            str(len(times)),
+            "-fps_mode",
+            "passthrough",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "bgr24",
+            "-",
+        ]
+    )
+    frame_size = width * height * 3
+    if len(output) != frame_size * len(times):
+        raise Invalid("could not extract frames")
+    return [
+        np.frombuffer(output[i * frame_size : (i + 1) * frame_size], np.uint8).reshape(height, width, 3).copy()
+        for i in range(len(times))
+    ]
+
+
 def _read_exact(stream, size: int) -> bytearray:
     buf = bytearray()
     while len(buf) < size:

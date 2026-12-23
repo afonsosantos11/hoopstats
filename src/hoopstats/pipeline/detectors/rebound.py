@@ -26,8 +26,9 @@ def detect(ctx: DetectorContext, shots: list[DetectedEvent]) -> list[DetectedEve
     for shot in shots:
         if shot.type != "shot" or shot.payload.get("made") is not False:
             continue
-        window_start = shot.start_s
-        window_end = shot.start_s + WINDOW_S
+        # The ball is not available for a rebound until it reaches the rim.
+        window_start = shot.end_s if shot.end_s is not None else shot.start_s
+        window_end = window_start + WINDOW_S
         best = None
         for track, times, boxes in players:
             run_start = None

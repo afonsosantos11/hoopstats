@@ -141,3 +141,31 @@ def test_manual_event_rejects_non_finite_payload(conn):
         conn, g["id"], "shot", 10, {"made": True, "points": 2, "x": 1.0, "y": 2.0}, player_id=p1["id"]
     )
     assert valid["payload"]["x"] == 1.0
+
+
+def test_list_events_preloads_related_rows(conn):
+    g, p1, p2 = _setup(conn)
+    track = tracks.create_track(conn, g["id"], "player", 0, 100, team_id=p1["team_id"])
+    for i in range(6):
+        events.create_manual_event(conn, g["id"], "rebound", 10 + i, {}, player_id=p1["id"])
+    statements: list[str] = []
+    conn.set_trace_callback(statements.append)
+    try:
+        got = events.list_events(conn, g["id"])
+    finally:
+        conn.set_trace_callback(None)
+    assert len(got) == 6
+    selects = [s for s in statements if s.lstrip().upper().startswith("SELECT")]
+    assert len(selects) <= 5, selects
+    auto = events.CandidateEvent(
+        type="shot",
+        start_s=10,
+        confidence=0.9,
+        detector="test",
+        detector_version="1",
+        payload={"made": True, "points": 2},
+        track_id=track["id"],
+    )
+    events.replace_pending_auto_events(conn, g["id"], [auto], {"shot": 0.85})
+    shot = events.list_events(conn, g["id"], type="shot")[0]
+    assert shot["team_id"] == p1["team_id"]

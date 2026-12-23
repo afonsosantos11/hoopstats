@@ -121,7 +121,8 @@ namespace HSApp {
         state.analysis = analysis; state.game = game; state.stats = stats; state.queue = queue || []; state.events = events || [];
         const active = analysis.status === 'queued' || analysis.status === 'running';
         if (active) {
-          if (view === 'setup' || prevStatus !== analysis.status || prevPending !== state.stats!.pending_count) paint();
+          if (view === 'setup') updateAnalysisProgress(analysis);
+          else if (prevStatus !== analysis.status || prevPending !== state.stats!.pending_count) paint();
           else updateProgressPill(analysis);
           schedulePoll();
           return;
@@ -129,7 +130,7 @@ namespace HSApp {
         if (analysis.status === 'done') toast('Analysis complete', 'ok');
         else toast('Analysis failed' + (analysis.error ? ': ' + analysis.error : ''), 'bad');
         await refreshGame();
-        await render();
+        paint();
       } catch (err) { schedulePoll(); }
     }, 1400);
   }
@@ -137,6 +138,22 @@ namespace HSApp {
   export function updateProgressPill(analysis: HS.Analysis): void {
     const text = 'Analyzing' + (analysis.stage ? ' · ' + analysis.stage : '') + ' · ' + Math.round((analysis.progress || 0) * 100) + '%';
     document.querySelectorAll('.dd-meta .dd-pill.warn, .dd-empty-note .dd-pill.warn').forEach((el) => { el.textContent = text; });
+  }
+
+  export function updateAnalysisProgress(analysis: HS.Analysis): void {
+    const card = document.querySelector('.dd-card[aria-label="Video analysis"]');
+    if (!card) return;
+    const pill = card.querySelector<HTMLElement>('[data-analysis-pill]');
+    if (pill) pill.textContent = ANALYSIS_LABELS[analysis.status] || analysis.status;
+    const stage = card.querySelector<HTMLElement>('[data-analysis-stage]');
+    if (stage) stage.textContent = (analysis.stage || 'queued') + ' · ' + Math.round((analysis.progress || 0) * 100) + '%';
+    const bar = card.querySelector<HTMLElement>('[data-analysis-progress]');
+    if (bar) {
+      const prog = Math.max(0, Math.min(1, analysis.progress || 0));
+      bar.setAttribute('aria-valuenow', String(Math.round(prog * 100)));
+      const fill = bar.querySelector<HTMLElement>('i');
+      if (fill) fill.style.transform = 'scaleX(' + prog.toFixed(3) + ')';
+    }
   }
 
   export async function loadSummaries(): Promise<void> {
@@ -156,6 +173,7 @@ namespace HSApp {
     const route = parseHash() || { view: state.view || 'games', gameId: state.gameId };
     let view: View = route.view || 'games';
     let gid: number | null = view === 'games' ? null : route.gameId;
+    const previousGameId = state.gameId;
     try {
       await loadShell();
       if (seq !== runtime.renderSeq) return;
@@ -169,12 +187,13 @@ namespace HSApp {
       if (view === 'games') await loadSummaries();
       if (seq !== runtime.renderSeq) return;
       state.view = view; state.gameId = gid;
-      if (view !== 'review') {
+      const gameChanged = view !== 'games' && gid !== previousGameId;
+      if (gameChanged || view !== 'review') {
         state.editId = null; state.manualOpen = false;
         state.filters = { period: '', group: 'all', team: '' };
       }
       if (view !== 'games') state.rosterEditId = null;
-      if (view !== 'setup') state.cal = { open: false, dataUrl: null, width: 0, height: 0, clicks: [] };
+      if (gameChanged || view !== 'setup') state.cal = { open: false, dataUrl: null, width: 0, height: 0, clicks: [] };
       if (view === 'games') { state.game = null; state.stats = null; state.queue = []; state.events = []; state.analysis = null; state.tracks = []; state.reads = []; state.selectedId = null; }
       const want = view === 'games' ? '#/games' : '#/g/' + gid + '/' + view;
       if (location.hash !== want) { try { history.replaceState(null, '', want); } catch (err) { /* ignore */ } }

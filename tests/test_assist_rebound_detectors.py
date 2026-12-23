@@ -17,10 +17,11 @@ def _ctx(tracks):
     )
 
 
-def _shot_ev(made=True, track_id=1, team_id=10, start_s=5.0):
+def _shot_ev(made=True, track_id=1, team_id=10, start_s=5.0, end_s=None):
     return DetectedEvent(
         type="shot",
         start_s=start_s,
+        end_s=end_s,
         payload={"made": made, "points": 2, "x": 5.0, "y": 7.0},
         confidence=0.95,
         detector="trajectory-shot",
@@ -174,3 +175,22 @@ def test_assist_and_rebound_confidence_scales_with_evidence():
     quick = _track(3, "ball", [(5.1, 198, 198, 202, 202), (5.2, 198, 198, 202, 202)])
     rebounds = rebound.detect(_ctx([rebounder, quick]), [_shot_ev(made=False)])
     assert len(rebounds) == 1 and rebounds[0].confidence >= 0.8
+
+
+def test_rebound_window_starts_when_shot_reaches_rim():
+    player = _track(4, "player", [(t, *_box(200)) for t in (5.1, 5.2, 5.8, 5.9)], team=20)
+    flight = _track(
+        3,
+        "ball",
+        [
+            (5.1, 196, 198, 204, 202),
+            (5.2, 198, 198, 202, 202),
+            (5.8, 198, 198, 202, 202),
+            (5.9, 199, 198, 201, 202),
+        ],
+    )
+    assert rebound.detect(_ctx([player, flight]), [_shot_ev(made=False, end_s=5.5)]) != []
+    got = rebound.detect(_ctx([player, flight]), [_shot_ev(made=False, end_s=5.5)])
+    assert got[0].start_s == pytest.approx(5.8)
+    only_flight = _track(3, "ball", [(5.1, 196, 198, 204, 202), (5.2, 198, 198, 202, 202)])
+    assert rebound.detect(_ctx([player, only_flight]), [_shot_ev(made=False, end_s=5.5)]) == []

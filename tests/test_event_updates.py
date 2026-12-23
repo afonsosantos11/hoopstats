@@ -245,3 +245,38 @@ def test_delete_manual_event_only(conn):
     auto = events.review_queue(conn, g["id"])[0]
     with pytest.raises(Invalid):
         events.delete_manual_event(conn, auto["id"])
+
+
+def test_resending_current_status_does_not_touch_reopened_at(conn):
+    g, p1, p2 = _setup(conn)
+    track = tracks.create_track(conn, g["id"], "player", 0, 100, team_id=p1["team_id"])
+    events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [
+            make_candidate(track_id=track["id"], confidence=0.9, start_s=10),
+            events.CandidateEvent(
+                type="assist",
+                start_s=10,
+                confidence=0.5,
+                detector="test",
+                detector_version="1",
+                payload={},
+                track_id=track["id"],
+                team_id=p1["team_id"],
+                related_index=0,
+            ),
+        ],
+        {"shot": 0.85, "assist": 0.8},
+    )
+    shot, assist = events.list_events(conn, g["id"])
+    assert shot["status"] == "confirmed" and assist["status"] == "pending"
+    same = events.update_event(conn, shot["id"], {"status": "confirmed"})
+    assert same["status"] == "confirmed" and same["reopened_at"] is None
+    reopened = events.update_event(conn, shot["id"], {"status": "pending"})
+    assert reopened["reopened_at"] is not None
+    with conn:
+        conn.execute("UPDATE events SET reopened_at = '2000-01-01 00:00:00' WHERE id = ?", (shot["id"],))
+    again = events.update_event(conn, shot["id"], {"status": "pending"})
+    assert again["reopened_at"] == "2000-01-01 00:00:00"
+    assert events.get_event(conn, assist["id"])["status"] == "pending"

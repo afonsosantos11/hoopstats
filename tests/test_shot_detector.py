@@ -235,3 +235,79 @@ def test_box_at_picks_nearest_box_within_tolerance():
     assert geometry.box_at(times, boxes, 0.05) == (20, 20, 30, 30)
     assert geometry.box_at(times, boxes, 0.09) == (20, 20, 30, 30)
     assert geometry.box_at(times, boxes, 0.2) is None
+
+
+def test_corner_shot_inside_straight_line_is_two_pointer():
+    shooter = _player(2.5, 14.5)
+    sx = OX + 2.5 * SCALE  # (90, 330); box x 75..105, y 270..330
+    pts = [
+        (0.0, sx, 320),
+        (0.2, sx, 320),
+        (0.4, sx, 320),
+        (0.5, sx, 320),
+        (0.6, sx + 10, 250),
+        (0.7, sx, 180),
+        (0.8, sx - 12, 185),
+        (0.9, LEFT_HOOP[0], LEFT_HOOP[1]),
+        (1.0, LEFT_HOOP[0], LEFT_HOOP[1] + 20),
+    ]
+    got = shot.detect(_ctx([shooter, _ball(pts)]))
+    assert len(got) == 1
+    assert got[0].payload["made"] is True and got[0].payload["points"] == 2
+    # The same spot is a 3 in the NBA only if beyond the longer straight segment; 0.925 m is inside it.
+    assert geometry.is_three_point("FIBA", 1.575, 7.5, 2.5, 14.5) is False
+    assert geometry.is_three_point("FIBA", 1.575, 7.5, 3.5, 14.5) is True
+    assert geometry.is_three_point("NBA", 1.6, 7.62, 2.5, 14.8) is False
+    assert geometry.is_three_point("NBA", 1.6, 7.62, 4.5, 14.8) is True
+
+
+def test_projected_rims_use_rim_height_for_angled_cameras():
+    import numpy as np
+
+    width, height = 1280, 720
+    focal, cx, cy = 800.0, width / 2, height / 2
+    position = np.array([14.0, -8.0, 7.0])
+    target = np.array([14.0, 7.5, 0.0])
+    forward = target - position
+    forward /= np.linalg.norm(forward)
+    right = np.cross(forward, np.array([0.0, 0.0, 1.0]))
+    right /= np.linalg.norm(right)
+    up = np.cross(right, forward)
+    R = np.vstack([right, -up, forward])
+    t = -R @ position
+    K = np.array([[focal, 0.0, cx], [0.0, focal, cy], [0.0, 0.0, 1.0]])
+    H = K @ np.column_stack([R[:, 0], R[:, 1], t])
+    H = H / H[2, 2]
+
+    def project_point(x, y, z):
+        cam = R @ np.array([x, y, z]) + t
+        return focal * cam[0] / cam[2] + cx, focal * cam[1] / cam[2] + cy
+
+    hoops = geometry.project_hoops(H.tolist(), "FIBA", width, height)
+    assert [h.side for h in hoops] == ["left", "right"]
+    for hoop in hoops:
+        expected = project_point(hoop.court_x, hoop.court_y, geometry.RIM_HEIGHT_M)
+        floor = project_point(hoop.court_x, hoop.court_y, 0.0)
+        assert (hoop.u, hoop.v) == pytest.approx(expected, abs=1e-6)
+        assert abs(hoop.v - floor[1]) > 1.0
+
+
+def test_made_shot_interpolates_ball_x_at_rim_plane():
+    shooter = _player(18.0, 7.5)
+    sx = OX + 18.0 * SCALE
+    base = [
+        (0.0, sx, 160),
+        (0.2, sx, 160),
+        (0.4, sx, 160),
+        (0.5, sx, 160),
+        (0.6, 430, 130),
+        (0.7, 470, 115),
+        (0.8, 530, 150),
+    ]
+    inside = _ball([*base, (0.9, RIGHT_HOOP[0] + 8, 180), (1.0, RIGHT_HOOP[0] - 2, 200)])
+    got = shot.detect(_ctx([shooter, inside]))
+    assert len(got) == 1 and got[0].payload["made"] is True
+
+    outside = _ball([*base, (0.9, RIGHT_HOOP[0], 180), (1.0, RIGHT_HOOP[0] + 20, 200)])
+    got = shot.detect(_ctx([shooter, outside]))
+    assert len(got) == 1 and got[0].payload["made"] is False

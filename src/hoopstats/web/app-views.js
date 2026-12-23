@@ -137,8 +137,6 @@ var HSApp;
         if (conf != null) {
             note = 'Proposed by ' + (cur.detector ? 'the <b>' + HSApp.esc(cur.detector) + '</b> detector' : 'the pipeline') + ' at <b>' + conf.toFixed(2) + '</b> confidence' +
                 (below ? ', below the ' + threshold.toFixed(2) + ' auto line for ' + HSApp.esc(cur.type.replace('_', ' ')) + ' calls.' : '. It is still open' + (cur.player_id == null ? ' because no player is resolved yet.' : '.'));
-            if (!below && cur.player_id == null)
-                note += ' It has no player resolved yet.';
         }
         else {
             note = 'Waiting in the review queue.';
@@ -330,11 +328,11 @@ var HSApp;
     }
     HSApp.statsView = statsView;
     // ---------- setup view ----------
+    HSApp.ANALYSIS_LABELS = { idle: 'Not started', queued: 'Queued', running: 'Running', done: 'Complete', failed: 'Failed' };
     function analysisCard() {
         const g = HSApp.currentGame();
         const a = HSApp.state.analysis || { status: 'idle' };
         const active = a.status === 'queued' || a.status === 'running';
-        const labels = { idle: 'Not started', queued: 'Queued', running: 'Running', done: 'Complete', failed: 'Failed' };
         const cls = a.status === 'done' ? 'ok' : a.status === 'failed' ? 'bad' : active ? 'warn' : '';
         const prog = active || a.status === 'done' ? Math.max(0, Math.min(1, a.status === 'done' ? 1 : (a.progress || 0))) : 0;
         const caps = g.capabilities && Object.keys(g.capabilities).length ? g.capabilities : null;
@@ -386,9 +384,9 @@ var HSApp;
             action = '<button type="button" class="dd-btn ink small" data-act="analysis-start">' + HSApp.icon('play') + (a.status === 'failed' ? 'Retry analysis' : 'Start analysis') + '</button>';
         return '<section class="dd-card" aria-label="Video analysis">' +
             '<div class="dd-cardhead"><h2>Analysis</h2><span>' + HSApp.esc(a.kind === 'redetect' ? 'Re-derive from tracking' : 'Tracking, identity, detection') + '</span></div>' +
-            '<div class="dd-cardbody"><div class="dd-runstate"><span class="dd-pill ' + cls + '">' + HSApp.esc(labels[a.status] || a.status) + '</span>' +
-            (active ? '<span class="dd-formnote">' + HSApp.esc(a.stage || 'queued') + ' · ' + Math.round((a.progress || 0) * 100) + '%</span>' : '') + '</div>' +
-            (prog ? '<div class="dd-prog" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.round(prog * 100) + '"><i style="transform:scaleX(' + prog.toFixed(3) + ')"></i></div>' : '') +
+            '<div class="dd-cardbody"><div class="dd-runstate"><span class="dd-pill ' + cls + '" data-analysis-pill>' + HSApp.esc(HSApp.ANALYSIS_LABELS[a.status] || a.status) + '</span>' +
+            (active ? '<span class="dd-formnote" data-analysis-stage>' + HSApp.esc(a.stage || 'queued') + ' · ' + Math.round((a.progress || 0) * 100) + '%</span>' : '') + '</div>' +
+            (prog ? '<div class="dd-prog" data-analysis-progress role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.round(prog * 100) + '"><i style="transform:scaleX(' + prog.toFixed(3) + ')"></i></div>' : '') +
             (a.error ? '<p class="dd-anaerr">' + HSApp.esc(a.error) + '</p>' : '') +
             '</div>' + capsHtml + lastRun +
             '<div class="dd-cardfoot">' + action + '<span class="dd-formnote">Runs the detectors on the uploaded video and fills the review queue.</span></div>' +
@@ -461,7 +459,7 @@ var HSApp;
             '<input type="number" name="tracking_batch_size" step="1" min="1" placeholder="Batch default" aria-label="Tracking batch size" value="' + HSApp.esc(trackBatch) + '">' +
             '<select name="tracking_device" class="dd-select" aria-label="Tracking device">' + devOptions + '</select>' +
             '<input type="text" name="tracking_model" placeholder="Model default" aria-label="YOLO model" value="' + HSApp.esc(trackModel) + '">' +
-            '<input type="number" name="tracking_imgsz" step="32" min="32" max="4096" placeholder="Image size" aria-label="YOLO image size" value="' + HSApp.esc(trackImgsz) + '">' +
+            '<input type="number" name="tracking_imgsz" step="1" min="32" max="4096" placeholder="Image size" aria-label="YOLO image size" value="' + HSApp.esc(trackImgsz) + '">' +
             '<input type="number" name="tracking_ball_conf" step="0.01" min="0.01" max="1" placeholder="Ball conf" aria-label="Ball confidence threshold" value="' + HSApp.esc(trackBallConf) + '">' +
             '<button class="dd-btn line small" type="submit">Save tracking</button>' +
             '</form>' +

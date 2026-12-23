@@ -3,11 +3,9 @@ import os
 import re
 import shutil
 import subprocess
-import tempfile
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Protocol
 
 import cv2
@@ -72,6 +70,8 @@ class TesseractJerseyReader:
 
     def __init__(self, binary: str = "tesseract"):
         self._binary = binary
+        # Parallel workers each spawn Tesseract; keep each subprocess single-threaded.
+        self._env = {**os.environ, "OMP_THREAD_LIMIT": "1"}
 
     def read(self, crop_bgr: np.ndarray) -> JerseyReading | None:
         crop = cv2.resize(crop_bgr, None, fx=3.0, fy=3.0, interpolation=cv2.INTER_CUBIC)
@@ -79,34 +79,31 @@ class TesseractJerseyReader:
         _, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
         if binary.mean() < 127:
             binary = cv2.bitwise_not(binary)
-        tmp = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
-        tmp.close()
+        ok, encoded = cv2.imencode(".png", binary)
+        if not ok:
+            return None
         try:
-            if not cv2.imwrite(tmp.name, binary):
-                return None
-            try:
-                proc = subprocess.run(
-                    [
-                        self._binary,
-                        tmp.name,
-                        "stdout",
-                        "--psm",
-                        "7",
-                        "-c",
-                        "tessedit_char_whitelist=0123456789",
-                        "tsv",
-                    ],
-                    capture_output=True,
-                    text=True,
-                    timeout=15,
-                )
-            except (OSError, subprocess.TimeoutExpired):
-                return None
-            if proc.returncode != 0:
-                return None
-            return _parse_tsv(proc.stdout)
-        finally:
-            Path(tmp.name).unlink(missing_ok=True)
+            proc = subprocess.run(
+                [
+                    self._binary,
+                    "stdin",
+                    "stdout",
+                    "--psm",
+                    "7",
+                    "-c",
+                    "tessedit_char_whitelist=0123456789",
+                    "tsv",
+                ],
+                input=encoded.tobytes(),
+                capture_output=True,
+                env=self._env,
+                timeout=15,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if proc.returncode != 0:
+            return None
+        return _parse_tsv(proc.stdout.decode("utf-8", errors="replace"))
 
 
 def default_jersey_reader() -> JerseyReader:

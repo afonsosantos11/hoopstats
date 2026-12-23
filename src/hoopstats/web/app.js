@@ -10,11 +10,11 @@ var HSApp;
         const act = el.dataset.act;
         if (act === 'select-call') {
             HSApp.state.selectedId = Number(el.dataset.id);
-            await HSApp.render();
+            HSApp.paint();
         }
         else if (act === 'clear-filters') {
             HSApp.state.filters = { period: '', group: 'all', team: '' };
-            await HSApp.render();
+            HSApp.paint();
         }
         else if (act === 'decide') {
             await HSApp.decide(el.dataset.decision);
@@ -27,20 +27,20 @@ var HSApp;
         }
         else if (act === 'toggle-decided') {
             HSApp.state.showAllDecided = !HSApp.state.showAllDecided;
-            await HSApp.render();
+            HSApp.paint();
         }
         else if (act === 'toggle-manual') {
             HSApp.state.manualShow = !HSApp.state.manualShow;
-            await HSApp.render();
+            HSApp.paint();
         }
         else if (act === 'edit-event') {
             HSApp.state.editId = Number(el.dataset.id);
             HSApp.state.manualOpen = false;
-            await HSApp.render();
+            HSApp.paint();
         }
         else if (act === 'edit-close') {
             HSApp.state.editId = null;
-            await HSApp.render();
+            HSApp.paint();
         }
         else if (act === 'manual') {
             await HSApp.addManual(el.dataset.kind);
@@ -48,7 +48,7 @@ var HSApp;
         else if (act === 'manual-toggle') {
             HSApp.state.manualOpen = !HSApp.state.manualOpen;
             HSApp.state.editId = null;
-            await HSApp.render();
+            HSApp.paint();
         }
         else if (act === 'delete-game') {
             await HSApp.deleteGame(Number(el.dataset.id));
@@ -61,26 +61,26 @@ var HSApp;
         }
         else if (act === 'edit-player') {
             HSApp.state.rosterEditId = Number(el.dataset.id);
-            await HSApp.render();
+            HSApp.paint();
         }
         else if (act === 'edit-player-cancel') {
             HSApp.state.rosterEditId = null;
-            await HSApp.render();
+            HSApp.paint();
         }
         else if (act === 'delete-preset') {
             await HSApp.deletePreset(Number(el.dataset.id));
         }
         else if (act === 'cal-open') {
             HSApp.state.cal = { open: true, dataUrl: null, width: 0, height: 0, clicks: [] };
-            await HSApp.render();
+            HSApp.paint();
         }
         else if (act === 'cal-close') {
             HSApp.closeCal();
-            await HSApp.render();
+            HSApp.paint();
         }
         else if (act === 'cal-retake') {
             HSApp.state.cal = { open: true, dataUrl: null, width: 0, height: 0, clicks: [] };
-            await HSApp.render();
+            HSApp.paint();
         }
         else if (act === 'cal-capture') {
             const v = HSApp.$('.dd-calvid');
@@ -102,7 +102,7 @@ var HSApp;
             HSApp.state.cal.width = v.videoWidth;
             HSApp.state.cal.height = v.videoHeight;
             HSApp.state.cal.clicks = [];
-            await HSApp.render();
+            HSApp.paint();
         }
         else if (act === 'cal-click') {
             const c = HSApp.state.cal;
@@ -115,12 +115,12 @@ var HSApp;
             if (u < 0 || v < 0 || u > c.width || v > c.height)
                 return;
             c.clicks.push({ u, v });
-            await HSApp.render();
+            HSApp.paint();
         }
         else if (act === 'cal-undo') {
             if (HSApp.state.cal.clicks.length)
                 HSApp.state.cal.clicks.pop();
-            await HSApp.render();
+            HSApp.paint();
         }
         else if (act === 'cal-save') {
             await HSApp.saveManualCalibration();
@@ -140,7 +140,7 @@ var HSApp;
         }
         else if (act === 'new-game-toggle') {
             HSApp.state.gamesFormOpen = !HSApp.state.gamesFormOpen;
-            await HSApp.render();
+            HSApp.paint();
         }
         else if (act === 'analysis-start') {
             await HSApp.startAnalysis(false);
@@ -184,19 +184,19 @@ var HSApp;
             await HSApp.assignSegment(el.dataset.segment, el.value);
         else if (kind === 'filter-period') {
             HSApp.state.filters.period = el.value;
-            await HSApp.render();
+            HSApp.paint();
         }
         else if (kind === 'filter-group') {
             HSApp.state.filters.group = el.value;
-            await HSApp.render();
+            HSApp.paint();
         }
         else if (kind === 'filter-team') {
             HSApp.state.filters.team = el.value;
-            await HSApp.render();
+            HSApp.paint();
         }
         else if (kind === 'jump-call') {
             HSApp.state.selectedId = Number(el.value);
-            await HSApp.render();
+            HSApp.paint();
         }
         else if (kind === 'track-team')
             await HSApp.setTrackTeam(Number(el.dataset.track), el.value === '' ? null : Number(el.value));
@@ -205,6 +205,39 @@ var HSApp;
         if (e.metaKey || e.ctrlKey || e.altKey)
             return;
         const target = e.target;
+        const calStage = target && target.closest ? target.closest('[data-act="cal-click"]') : null;
+        if (calStage) {
+            const c = HSApp.state.cal;
+            if (!c.open || !c.width || !c.height)
+                return;
+            const step = e.shiftKey ? 0.05 : 0.01;
+            const cursor = c.cursor || { u: 0.5, v: 0.5 };
+            const key = e.key;
+            if (key === 'ArrowLeft' || key === 'ArrowRight' || key === 'ArrowUp' || key === 'ArrowDown') {
+                e.preventDefault();
+                if (key === 'ArrowLeft')
+                    cursor.u = Math.max(0, cursor.u - step);
+                else if (key === 'ArrowRight')
+                    cursor.u = Math.min(1, cursor.u + step);
+                else if (key === 'ArrowUp')
+                    cursor.v = Math.max(0, cursor.v - step);
+                else
+                    cursor.v = Math.min(1, cursor.v + step);
+                c.cursor = cursor;
+                HSApp.paint();
+                return;
+            }
+            if (key === 'Enter' || key === ' ') {
+                e.preventDefault();
+                if (c.clicks.length >= 4)
+                    return;
+                c.cursor = cursor;
+                c.clicks.push({ u: cursor.u * c.width, v: cursor.v * c.height });
+                HSApp.paint();
+                return;
+            }
+            return;
+        }
         const tag = (target && target.tagName) || '';
         const onCallControl = !!(target && target.matches &&
             target.matches('select[data-change="filter-period"], select[data-change="filter-group"], select[data-change="filter-team"], select[data-change="jump-call"]'));
@@ -239,7 +272,7 @@ var HSApp;
             const i = q.findIndex((x) => x.id === cur.id);
             const next = key.toLowerCase() === 'n' ? (i + 1) % q.length : (i - 1 + q.length) % q.length;
             HSApp.state.selectedId = q[next].id;
-            void HSApp.render();
+            HSApp.paint();
         }
     });
     window.addEventListener('hashchange', () => { void HSApp.render(); });

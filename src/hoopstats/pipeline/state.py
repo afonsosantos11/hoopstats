@@ -78,85 +78,114 @@ def get_processing(conn: sqlite3.Connection, game_id: int) -> dict:
     }
 
 
+def _begin_immediate(conn: sqlite3.Connection) -> None:
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+
+
+def _queue_full_analysis(conn: sqlite3.Connection, game_id: int) -> None:
+    conn.execute(
+        """
+        INSERT INTO processing (game_id, kind, stage, status, progress, error, updated_at)
+        VALUES (?, 'full', NULL, 'queued', 0, NULL, datetime('now'))
+        ON CONFLICT(game_id) DO UPDATE SET
+            kind = 'full', stage = NULL, status = 'queued', progress = 0,
+            error = NULL, updated_at = datetime('now')
+        """,
+        (game_id,),
+    )
+    conn.execute("UPDATE games SET status = 'processing' WHERE id = ?", (game_id,))
+
+
+def _reset_analysis_rows(conn: sqlite3.Connection, game: dict, game_id: int) -> None:
+    calibration = game["calibration"]
+    status = "uploaded" if game["video_path"] is not None else "created"
+    conn.execute("DELETE FROM events WHERE game_id = ? AND source = 'auto'", (game_id,))
+    conn.execute(
+        "DELETE FROM jersey_reads WHERE track_id IN (SELECT id FROM tracks WHERE game_id = ?)",
+        (game_id,),
+    )
+    conn.execute("DELETE FROM tracks WHERE game_id = ?", (game_id,))
+    conn.execute("DELETE FROM processing WHERE game_id = ?", (game_id,))
+    clear_auto = calibration is not None and calibration.get("source") == "auto"
+    conn.execute(
+        """
+        UPDATE games
+        SET capabilities_json = '{}', calibration_json = ?, camera_preset_id = ?,
+            duration_s = NULL, fps = NULL, status = ?
+        WHERE id = ?
+        """,
+        (
+            None if clear_auto else (json.dumps(calibration) if calibration is not None else None),
+            None if clear_auto else game["camera_preset_id"],
+            status,
+            game_id,
+        ),
+    )
+
+
+def _remove_tracking_artifacts(settings: Settings | None, game_id: int, *, keep_checkpoint: bool) -> None:
+    if settings is None:
+        return
+    tracking_artifact_path(settings, game_id).unlink(missing_ok=True)
+    if not keep_checkpoint:
+        delete_tracking_checkpoint(settings, game_id)
+
+
 def start_analysis(conn: sqlite3.Connection, game_id: int, settings: Settings | None = None) -> dict:
-    game = get_game(conn, game_id)
-    _require_video(game)
-    row = _processing_row(conn, game_id)
-    if row is not None and row["status"] in ACTIVE_STATUSES:
-        raise Conflict("analysis already in progress")
-    if row is not None and row["status"] == "done":
-        raise Conflict("analysis already complete; restart it to run again")
-    if row is not None and row["status"] == "failed":
-        reset_analysis(conn, game_id, settings, keep_checkpoint=True)
+    reset = False
     with conn:
-        conn.execute(
-            """
-            INSERT INTO processing (game_id, kind, stage, status, progress, error, updated_at)
-            VALUES (?, 'full', NULL, 'queued', 0, NULL, datetime('now'))
-            ON CONFLICT(game_id) DO UPDATE SET
-                kind = 'full', stage = NULL, status = 'queued', progress = 0,
-                error = NULL, updated_at = datetime('now')
-            """,
-            (game_id,),
-        )
-        conn.execute("UPDATE games SET status = 'processing' WHERE id = ?", (game_id,))
+        _begin_immediate(conn)
+        game = get_game(conn, game_id)
+        _require_video(game)
+        row = _processing_row(conn, game_id)
+        if row is not None and row["status"] in ACTIVE_STATUSES:
+            raise Conflict("analysis already in progress")
+        if row is not None and row["status"] == "done":
+            raise Conflict("analysis already complete; restart it to run again")
+        if row is not None and row["status"] == "failed":
+            _reset_analysis_rows(conn, game, game_id)
+            reset = True
+        _queue_full_analysis(conn, game_id)
+    if reset:
+        _remove_tracking_artifacts(settings, game_id, keep_checkpoint=True)
     return get_processing(conn, game_id)
 
 
 def reset_analysis(
     conn: sqlite3.Connection, game_id: int, settings: Settings | None = None, *, keep_checkpoint: bool = False
 ) -> dict:
-    game = get_game(conn, game_id)
-    calibration = game["calibration"]
-    status = "uploaded" if game["video_path"] is not None else "created"
     with conn:
-        conn.execute("DELETE FROM events WHERE game_id = ? AND source = 'auto'", (game_id,))
-        conn.execute(
-            "DELETE FROM jersey_reads WHERE track_id IN (SELECT id FROM tracks WHERE game_id = ?)",
-            (game_id,),
-        )
-        conn.execute("DELETE FROM tracks WHERE game_id = ?", (game_id,))
-        conn.execute("DELETE FROM processing WHERE game_id = ?", (game_id,))
-        clear_auto = calibration is not None and calibration.get("source") == "auto"
-        conn.execute(
-            """
-            UPDATE games
-            SET capabilities_json = '{}', calibration_json = ?, camera_preset_id = ?,
-                duration_s = NULL, fps = NULL, status = ?
-            WHERE id = ?
-            """,
-            (
-                None if clear_auto else (json.dumps(calibration) if calibration is not None else None),
-                None if clear_auto else game["camera_preset_id"],
-                status,
-                game_id,
-            ),
-        )
-    if settings is not None:
-        tracking_artifact_path(settings, game_id).unlink(missing_ok=True)
-        if not keep_checkpoint:
-            delete_tracking_checkpoint(settings, game_id)
+        _begin_immediate(conn)
+        game = get_game(conn, game_id)
+        _reset_analysis_rows(conn, game, game_id)
+    _remove_tracking_artifacts(settings, game_id, keep_checkpoint=keep_checkpoint)
     return get_game(conn, game_id)
 
 
 def restart_analysis(conn: sqlite3.Connection, game_id: int, settings: Settings | None = None) -> dict:
-    game = get_game(conn, game_id)
-    _require_video(game)
-    row = _processing_row(conn, game_id)
-    if row is not None and row["status"] in ACTIVE_STATUSES:
-        raise Conflict("analysis already in progress")
-    reset_analysis(conn, game_id, settings)
-    return start_analysis(conn, game_id, settings)
+    with conn:
+        _begin_immediate(conn)
+        game = get_game(conn, game_id)
+        _require_video(game)
+        row = _processing_row(conn, game_id)
+        if row is not None and row["status"] in ACTIVE_STATUSES:
+            raise Conflict("analysis already in progress")
+        _reset_analysis_rows(conn, game, game_id)
+        _queue_full_analysis(conn, game_id)
+    _remove_tracking_artifacts(settings, game_id, keep_checkpoint=False)
+    return get_processing(conn, game_id)
 
 
 def schedule_redetect(conn: sqlite3.Connection, settings: Settings, game_id: int) -> bool:
     game = get_game(conn, game_id)
     if game["video_path"] is None or not tracking_artifact_path(settings, game_id).is_file():
         return False
-    row = _processing_row(conn, game_id)
-    if row is not None and row["status"] in ACTIVE_STATUSES:
-        return False
     with conn:
+        _begin_immediate(conn)
+        row = _processing_row(conn, game_id)
+        if row is not None and row["status"] in ACTIVE_STATUSES:
+            return False
         conn.execute(
             """
             INSERT INTO processing (game_id, kind, stage, status, progress, error, updated_at)
@@ -173,6 +202,7 @@ def schedule_redetect(conn: sqlite3.Connection, settings: Settings, game_id: int
 
 def claim_next_job(conn: sqlite3.Connection) -> tuple[int, str] | None:
     with conn:
+        _begin_immediate(conn)
         row = conn.execute(
             "SELECT game_id, kind FROM processing WHERE status = 'queued' ORDER BY updated_at, game_id LIMIT 1"
         ).fetchone()

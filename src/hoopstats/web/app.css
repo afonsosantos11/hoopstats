@@ -633,6 +633,8 @@ body { font-family: 'Inter', system-ui, -apple-system, sans-serif; -webkit-font-
 .dd-calstage { position: relative; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); cursor: crosshair; background: #101214; line-height: 0; user-select: none; }
 .dd-calstage img { display: block; width: 100%; height: auto; pointer-events: none; }
 .dd-calpt { position: absolute; width: 24px; height: 24px; margin: -12px 0 0 -12px; border-radius: 50%; background: var(--accent); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 11.5px; font-weight: 700; box-shadow: 0 0 0 2px #fff, 0 2px 6px rgba(0, 0, 0, .35); pointer-events: none; line-height: 1; }
+.dd-calcur { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; border: 2px solid var(--accent); box-shadow: 0 0 0 2px #fff; pointer-events: none; line-height: 0; }
+.dd-calstage:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .dd-calcornerlist { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; font-size: 11.5px; color: var(--muted); }
 .dd-calcornerlist li { display: flex; align-items: center; gap: 6px; }
 .dd-calcornerlist b { width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--line2); display: inline-flex; align-items: center; justify-content: center; font-size: 10px; color: var(--muted); flex: none; }

@@ -292,3 +292,20 @@ def test_tesseract_reader_times_out(monkeypatch):
     monkeypatch.setattr(identity.subprocess, "run", fake_run)
     reader = identity.TesseractJerseyReader("tesseract")
     assert reader.read(np.zeros((30, 30, 3), np.uint8)) is None
+
+
+def test_tesseract_reader_pipes_png_on_stdin_with_limited_threads(monkeypatch):
+    calls = {}
+
+    def fake_run(cmd, **kwargs):
+        calls["cmd"] = cmd
+        calls["kwargs"] = kwargs
+        return subprocess.CompletedProcess(cmd, 0, stdout=TSV.encode(), stderr=b"")
+
+    monkeypatch.setattr(identity.subprocess, "run", fake_run)
+    reader = identity.TesseractJerseyReader("tesseract")
+    got = reader.read(np.zeros((30, 30, 3), np.uint8))
+    assert got is not None and got.number == "23"
+    assert calls["cmd"][:3] == ["tesseract", "stdin", "stdout"]
+    assert calls["kwargs"]["input"].startswith(b"\x89PNG")
+    assert calls["kwargs"]["env"]["OMP_THREAD_LIMIT"] == "1"
