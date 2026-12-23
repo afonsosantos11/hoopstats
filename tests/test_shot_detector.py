@@ -229,6 +229,14 @@ def test_non_invertible_homography_returns_no_candidates():
     assert shot.detect(ctx) == []
 
 
+def test_box_at_picks_nearest_box_within_tolerance():
+    boxes = [(0.0, 0, 0, 10, 10), (0.06, 20, 20, 30, 30), (0.3, 40, 40, 50, 50)]
+    times = [b[0] for b in boxes]
+    assert geometry.box_at(times, boxes, 0.05) == (20, 20, 30, 30)
+    assert geometry.box_at(times, boxes, 0.09) == (20, 20, 30, 30)
+    assert geometry.box_at(times, boxes, 0.2) is None
+
+
 def test_corner_shot_inside_straight_line_is_two_pointer():
     shooter = _player(2.5, 14.5)
     sx = OX + 2.5 * SCALE  # (90, 330); box x 75..105, y 270..330

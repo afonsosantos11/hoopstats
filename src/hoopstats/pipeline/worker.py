@@ -1,9 +1,12 @@
+import logging
 import sqlite3
 import threading
 
 from hoopstats.config import Settings
 from hoopstats.db import open_db
 from hoopstats.pipeline import detect, identity, runner, state
+
+logger = logging.getLogger(__name__)
 
 
 class PipelineWorker:
@@ -43,23 +46,26 @@ class PipelineWorker:
             else:
                 runner.run_redetect(conn, self.settings, game_id)
         except Exception as exc:
+            logger.exception("pipeline job failed for game %s", game_id)
             message = str(exc).strip() or exc.__class__.__name__
             try:
                 state.fail_job(conn, game_id, message)
             except Exception:
-                pass  # the worker loop must survive a failed failure-record
+                logger.exception("could not record failure for game %s", game_id)
+                # the worker loop must survive a failed failure-record
         return True
 
     def _loop(self) -> None:
         while not self._stop.is_set():
+            self._wake.clear()
             try:
                 idle = not self.run_once()
             except Exception:
+                logger.exception("pipeline worker iteration failed")
                 self._stop.wait(0.2)
                 continue
             if idle:
                 self._wake.wait(0.2)
-                self._wake.clear()
 
     def start(self) -> None:
         with self._lock:

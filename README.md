@@ -65,7 +65,7 @@ Environment knobs (read at startup):
 | `HOOPSTATS_TRACK_MODEL` | `yolo11n.pt` | YOLO weights filename (e.g. `yolo11s.pt`, `yolo11m.pt`; larger models see small players better but run slower) |
 | `HOOPSTATS_TRACK_IMGSZ` | `640` | YOLO inference image size, integer 32–4096; `1280` or `1920` helps tiny/far players and the ball on 1080p footage |
 | `HOOPSTATS_TRACK_BALL_CONF` | `0.10` | confidence threshold for ball detections in `(0, 1]`; person detections stay at 0.25 |
-| `HOOPSTATS_BALL_MAX_DIST` | `60.0` | max ball center jump in pixels between sampled frames before starting a new ball track |
+| `HOOPSTATS_BALL_MAX_DIST` | auto (`60 px` at `640 px` width) | max ball center jump in pixels between sampled frames before starting a new ball track; the default scales with video width |
 | `HOOPSTATS_BALL_MAX_MISSES` | `3` | missed sampled frames tolerated before a ball track is closed |
 
 The worker log prints the chosen device and detector options
@@ -119,7 +119,7 @@ Game exports: `GET /api/games/{id}/export.csv` downloads the player box score pl
 
 The web UI is served by the same FastAPI process from `src/hoopstats/web/`
 (plain HTML/CSS/TypeScript; the browser loads the committed compiled `lib.js`
-and `app.js`, so there is no build step at runtime; Inter is embedded so it works
+and `app*.js` modules, so there is no build step at runtime; Inter is embedded so it works
 offline). Edit the TypeScript sources in `src/hoopstats/web/ts/` and run
 `npm ci --ignore-scripts && npm run build` to regenerate the served files. It
 starts empty: add two teams and their rosters on **Games**, create a game,
@@ -195,8 +195,8 @@ thresholds.
 - `POST /api/games/{id}/analysis` queues a background analysis job (`202`;
   `422` without a video, `409` while a job is active or when analysis is already
   complete — use restart to run it again). Tracking checkpoints periodically
-  (every ~5 s) to `tracking.partial.pkl` in the game directory (a pickle of local,
-  trusted data including frame crops). Retrying a `failed` job clears the partial
+  (every ~5 s) to `tracking.partial.json` plus `tracking.partial.npz` crops in the
+  game directory (no pickle files are loaded). Retrying a `failed` job clears the partial
   automatic results but keeps a valid checkpoint, so tracking skips the frames
   already processed and resumes progress from there; a corrupt or mismatched
   checkpoint (different video, fps or dimensions) is ignored and tracking starts
@@ -248,7 +248,7 @@ uv run pre-commit install        # format/lint/sanity checks on every commit
 uv run pre-commit run --all-files
 uv run mypy src/hoopstats        # Python type check (config in pyproject.toml)
 uv run pytest -q
-npm ci --ignore-scripts && npm run build  # compile src/hoopstats/web/ts/*.ts -> served lib.js/app.js
+npm ci --ignore-scripts && npm run build  # compile src/hoopstats/web/ts/*.ts -> served lib.js/app*.js
 node --test tests/js/*.test.mjs  # frontend unit tests for src/hoopstats/web/lib.js
 bash tests/e2e/run.sh            # browser e2e suite (needs Node, CHROME_BIN and ffmpeg; no npm/build)
 ```
@@ -261,7 +261,7 @@ needs no npm install or build step: the served UI files are committed.
 
 The web UI is written in TypeScript (`src/hoopstats/web/ts/`) with no framework
 or bundler; `npm run build` (`tsc`) emits `src/hoopstats/web/lib.js` and
-`src/hoopstats/web/app.js`, which are committed so FastAPI serving needs no
+`src/hoopstats/web/app*.js`, which are committed so FastAPI serving needs no
 Node and e2e needs no build step. Commit the rebuilt outputs with any TypeScript
 change. Source maps are build artifacts used only for coverage mapping and are
 gitignored.
@@ -269,7 +269,7 @@ gitignored.
 ### CI, SonarQube and branch protection
 
 `.github/workflows/ci.yml` runs four jobs: `check` (pre-commit + mypy + pytest),
-`frontend` (TypeScript build + verifies the committed `lib.js`/`app.js` are up
+`frontend` (TypeScript build + verifies the committed `lib.js`/`app*.js` are up
 to date + JS syntax checks + Node unit tests), `e2e` (Chrome for Testing via
 `browser-actions/setup-chrome`, cached in the runner tool cache by version, +
 the browser suite) and `sonar`. Static `ffmpeg`/`ffprobe` come from the local
@@ -334,7 +334,7 @@ src/hoopstats/
 │   ├── runner.py                   # analysis and redetect orchestration, capabilities
 │   └── detectors/                  # shot, assist and rebound rules over tracking data
 ├── api/                            # FastAPI app, shared deps, one router per domain
-└── web/                            # Daylight Desk UI: index.html, app.css, fonts.css, compiled lib.js/app.js, ts/ sources
+└── web/                            # Daylight Desk UI: index.html, app.css, fonts.css, compiled lib.js/app*.js, ts/ sources
 tests/                              # pytest integration tests against SQLite + TestClient
 ```
 

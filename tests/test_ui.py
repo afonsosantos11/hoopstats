@@ -20,8 +20,17 @@ def test_index_serves_ui(client):
     assert r.status_code == 200
     assert "text/html" in r.headers["content-type"]
     assert "HoopStats" in r.text
-    assert r.text.index("/ui/lib.js") < r.text.index("/ui/app.js")
-    for path in ("/ui/lib.js", "/ui/app.js", "/ui/app.css", "/ui/fonts.css"):
+    assert r.text.index("/ui/lib.js") < r.text.index("/ui/app-state.js") < r.text.index("/ui/app.js")
+    for path in (
+        "/ui/lib.js",
+        "/ui/app-state.js",
+        "/ui/app-views.js",
+        "/ui/app-core.js",
+        "/ui/app-actions.js",
+        "/ui/app.js",
+        "/ui/app.css",
+        "/ui/fonts.css",
+    ):
         assert client.get(path).status_code == 200
 
 

@@ -1,0 +1,311 @@
+/* HoopStats web UI — data loading, painting, polling and routing. */
+'use strict';
+var HSApp;
+(function (HSApp) {
+    // ---------- data loading ----------
+    async function loadShell() {
+        const [teams, games, config] = await Promise.all([HSApp.api('/teams'), HSApp.api('/games'), HSApp.api('/config')]);
+        HSApp.state.teams = teams || [];
+        HSApp.state.games = games || [];
+        HSApp.state.thresholds = (config && config.thresholds) || {};
+    }
+    HSApp.loadShell = loadShell;
+    async function loadGame(id) {
+        const game = await HSApp.api('/games/' + id);
+        const [stats, queue, events, analysis, tracks, reads, presets] = await Promise.all([
+            HSApp.api('/games/' + id + '/stats'), HSApp.api('/games/' + id + '/review'), HSApp.api('/games/' + id + '/events'),
+            HSApp.api('/games/' + id + '/analysis'), HSApp.api('/games/' + id + '/tracks'), HSApp.api('/games/' + id + '/jersey-reads'),
+            HSApp.api('/presets'),
+        ]);
+        if (HSApp.state.gameId !== id) {
+            HSApp.state.selectedId = null;
+            HSApp.state.lastDecidedId = null;
+            HSApp.state.identityPage = 0;
+            HSApp.state.filters = { period: '', group: 'all', team: '' };
+        }
+        HSApp.state.gameId = id;
+        HSApp.state.game = game;
+        HSApp.state.stats = stats;
+        HSApp.state.queue = queue || [];
+        HSApp.state.events = events || [];
+        HSApp.state.analysis = analysis;
+        HSApp.state.tracks = tracks || [];
+        HSApp.state.reads = reads || [];
+        HSApp.state.presets = presets || [];
+    }
+    HSApp.loadGame = loadGame;
+    async function refreshGame() {
+        const id = HSApp.state.gameId;
+        if (!id)
+            return;
+        const [game, stats, queue, events, tracks, reads, analysis, presets] = await Promise.all([
+            HSApp.api('/games/' + id), HSApp.api('/games/' + id + '/stats'), HSApp.api('/games/' + id + '/review'), HSApp.api('/games/' + id + '/events'),
+            HSApp.api('/games/' + id + '/tracks'), HSApp.api('/games/' + id + '/jersey-reads'), HSApp.api('/games/' + id + '/analysis'), HSApp.api('/presets'),
+        ]);
+        HSApp.state.game = game;
+        HSApp.state.stats = stats;
+        HSApp.state.queue = queue || [];
+        HSApp.state.events = events || [];
+        HSApp.state.tracks = tracks || [];
+        HSApp.state.reads = reads || [];
+        HSApp.state.analysis = analysis;
+        HSApp.state.presets = presets || [];
+    }
+    HSApp.refreshGame = refreshGame;
+    // ---------- paint ----------
+    function paint() {
+        const root = document.getElementById('app');
+        if (!root)
+            return;
+        const active = document.activeElement;
+        const focusKey = active && root.contains(active) && active.dataset ? active.dataset.focusKey || null : null;
+        const oldVideo = root.querySelector('video.dd-video');
+        if (oldVideo)
+            HSApp.state.videoEl = oldVideo;
+        const gidKey = HSApp.state.gameId == null ? null : String(HSApp.state.gameId);
+        if (HSApp.state.videoEl && HSApp.state.videoKey !== gidKey) {
+            try {
+                HSApp.state.videoEl.pause();
+            }
+            catch (err) { /* ignore */ }
+            HSApp.state.videoEl = null;
+            HSApp.state.videoKey = null;
+            HSApp.state.videoSeekKey = null;
+        }
+        if (HSApp.state.videoEl && HSApp.state.view !== 'review') {
+            try {
+                HSApp.state.videoEl.pause();
+            }
+            catch (err) { /* ignore */ }
+        }
+        let content;
+        if (HSApp.state.view === 'games')
+            content = HSApp.gamesView();
+        else if (HSApp.state.view === 'stats')
+            content = HSApp.statsView();
+        else if (HSApp.state.view === 'setup')
+            content = HSApp.setupView();
+        else
+            content = HSApp.reviewView();
+        root.innerHTML = HSApp.shell(HSApp.state.view, content);
+        afterPaint();
+        if (focusKey) {
+            const target = Array.from(root.querySelectorAll('[data-focus-key]')).find((el) => el.dataset.focusKey === focusKey);
+            if (target && !target.disabled) {
+                try {
+                    target.focus({ preventScroll: true });
+                }
+                catch (err) {
+                    target.focus();
+                }
+            }
+        }
+    }
+    HSApp.paint = paint;
+    function afterPaint() {
+        if (HSApp.state.view === 'games') {
+            const running = HSApp.state.games.some((g) => { const sm = HSApp.state.summaries[g.id]; return sm && (sm.status === 'queued' || sm.status === 'running'); });
+            if (running)
+                HSApp.runtime.pollTimer = setTimeout(async () => { if (HSApp.state.view !== 'games')
+                    return; await loadSummaries(); if (HSApp.state.view === 'games')
+                    paint(); }, 2000);
+            return;
+        }
+        if (HSApp.state.view === 'setup') {
+            schedulePoll();
+            return;
+        }
+        if (HSApp.state.view !== 'review')
+            return;
+        const g = HSApp.currentGame();
+        const host = HSApp.$('.dd-frame[data-video-host]');
+        if (host && g && g.video_path) {
+            const gidKey = String(g.id);
+            let v = HSApp.state.videoEl;
+            if (!v || HSApp.state.videoKey !== gidKey) {
+                v = document.createElement('video');
+                v.className = 'dd-video';
+                v.controls = true;
+                v.preload = 'metadata';
+                v.playsInline = true;
+                v.setAttribute('aria-label', 'Game footage');
+                v.src = '/api/games/' + g.id + '/video';
+                HSApp.state.videoEl = v;
+                HSApp.state.videoKey = gidKey;
+                HSApp.state.videoSeekKey = null;
+            }
+            if (v.parentNode !== host)
+                host.insertBefore(v, host.firstChild);
+            const cur = HSApp.currentPending();
+            if (cur) {
+                const key = gidKey + ':' + cur.id;
+                if (HSApp.state.videoSeekKey !== key) {
+                    HSApp.state.videoSeekKey = key;
+                    const t = Number(cur.start_s) || 0;
+                    const seek = () => {
+                        try {
+                            v.currentTime = Math.min(t + 0.01, Math.max(0, (Number.isFinite(v.duration) ? v.duration : t + 1) - 0.05));
+                        }
+                        catch (err) { /* ignore */ }
+                    };
+                    if (v.readyState >= 1)
+                        seek();
+                    else
+                        v.addEventListener('loadedmetadata', seek, { once: true });
+                }
+            }
+        }
+        schedulePoll();
+    }
+    HSApp.afterPaint = afterPaint;
+    function schedulePoll() {
+        clearTimeout(HSApp.runtime.pollTimer);
+        const a = HSApp.state.analysis;
+        const view = HSApp.state.view;
+        if ((view !== 'setup' && view !== 'review') || !a || (a.status !== 'queued' && a.status !== 'running'))
+            return;
+        HSApp.runtime.pollTimer = setTimeout(async () => {
+            const gid = HSApp.state.gameId;
+            try {
+                const [analysis, game, stats, queue, events] = await Promise.all([
+                    HSApp.api('/games/' + gid + '/analysis'), HSApp.api('/games/' + gid), HSApp.api('/games/' + gid + '/stats'),
+                    HSApp.api('/games/' + gid + '/review'), HSApp.api('/games/' + gid + '/events'),
+                ]);
+                if (HSApp.state.gameId !== gid || HSApp.state.view !== view)
+                    return;
+                const prevStatus = HSApp.state.analysis ? HSApp.state.analysis.status : null;
+                const prevPending = HSApp.state.stats ? HSApp.state.stats.pending_count : null;
+                HSApp.state.analysis = analysis;
+                HSApp.state.game = game;
+                HSApp.state.stats = stats;
+                HSApp.state.queue = queue || [];
+                HSApp.state.events = events || [];
+                const active = analysis.status === 'queued' || analysis.status === 'running';
+                if (active) {
+                    if (view === 'setup')
+                        updateAnalysisProgress(analysis);
+                    else if (prevStatus !== analysis.status || prevPending !== HSApp.state.stats.pending_count)
+                        paint();
+                    else
+                        updateProgressPill(analysis);
+                    schedulePoll();
+                    return;
+                }
+                if (analysis.status === 'done')
+                    HSApp.toast('Analysis complete', 'ok');
+                else
+                    HSApp.toast('Analysis failed' + (analysis.error ? ': ' + analysis.error : ''), 'bad');
+                await refreshGame();
+                paint();
+            }
+            catch (err) {
+                schedulePoll();
+            }
+        }, 1400);
+    }
+    HSApp.schedulePoll = schedulePoll;
+    function updateProgressPill(analysis) {
+        const text = 'Analyzing' + (analysis.stage ? ' · ' + analysis.stage : '') + ' · ' + Math.round((analysis.progress || 0) * 100) + '%';
+        document.querySelectorAll('.dd-meta .dd-pill.warn, .dd-empty-note .dd-pill.warn').forEach((el) => { el.textContent = text; });
+    }
+    HSApp.updateProgressPill = updateProgressPill;
+    function updateAnalysisProgress(analysis) {
+        const card = document.querySelector('.dd-card[aria-label="Video analysis"]');
+        if (!card)
+            return;
+        const pill = card.querySelector('[data-analysis-pill]');
+        if (pill)
+            pill.textContent = HSApp.ANALYSIS_LABELS[analysis.status] || analysis.status;
+        const stage = card.querySelector('[data-analysis-stage]');
+        if (stage)
+            stage.textContent = (analysis.stage || 'queued') + ' · ' + Math.round((analysis.progress || 0) * 100) + '%';
+        const bar = card.querySelector('[data-analysis-progress]');
+        if (bar) {
+            const prog = Math.max(0, Math.min(1, analysis.progress || 0));
+            bar.setAttribute('aria-valuenow', String(Math.round(prog * 100)));
+            const fill = bar.querySelector('i');
+            if (fill)
+                fill.style.transform = 'scaleX(' + prog.toFixed(3) + ')';
+        }
+    }
+    HSApp.updateAnalysisProgress = updateAnalysisProgress;
+    async function loadSummaries() {
+        const out = {};
+        await Promise.all((HSApp.state.games || []).map(async (g) => {
+            try {
+                const [st, an] = await Promise.all([HSApp.api('/games/' + g.id + '/stats'), HSApp.api('/games/' + g.id + '/analysis')]);
+                out[g.id] = { pending: st.pending_count, status: an.status, stage: an.stage, progress: an.progress };
+            }
+            catch (err) {
+                out[g.id] = null;
+            }
+        }));
+        HSApp.state.summaries = out;
+    }
+    HSApp.loadSummaries = loadSummaries;
+    async function render() {
+        const seq = ++HSApp.runtime.renderSeq;
+        clearTimeout(HSApp.runtime.pollTimer);
+        const route = HSApp.parseHash() || { view: HSApp.state.view || 'games', gameId: HSApp.state.gameId };
+        let view = route.view || 'games';
+        let gid = view === 'games' ? null : route.gameId;
+        const previousGameId = HSApp.state.gameId;
+        try {
+            await loadShell();
+            if (seq !== HSApp.runtime.renderSeq)
+                return;
+            if (view !== 'games') {
+                if (!gid || !HSApp.state.games.some((g) => g.id === gid)) {
+                    view = 'games';
+                    gid = null;
+                }
+                else {
+                    await loadGame(gid);
+                }
+            }
+            if (view === 'games')
+                await loadSummaries();
+            if (seq !== HSApp.runtime.renderSeq)
+                return;
+            HSApp.state.view = view;
+            HSApp.state.gameId = gid;
+            const gameChanged = view !== 'games' && gid !== previousGameId;
+            if (gameChanged || view !== 'review') {
+                HSApp.state.editId = null;
+                HSApp.state.manualOpen = false;
+                HSApp.state.filters = { period: '', group: 'all', team: '' };
+            }
+            if (view !== 'games')
+                HSApp.state.rosterEditId = null;
+            if (gameChanged || view !== 'setup')
+                HSApp.state.cal = { open: false, dataUrl: null, width: 0, height: 0, clicks: [] };
+            if (view === 'games') {
+                HSApp.state.game = null;
+                HSApp.state.stats = null;
+                HSApp.state.queue = [];
+                HSApp.state.events = [];
+                HSApp.state.analysis = null;
+                HSApp.state.tracks = [];
+                HSApp.state.reads = [];
+                HSApp.state.selectedId = null;
+            }
+            const want = view === 'games' ? '#/games' : '#/g/' + gid + '/' + view;
+            if (location.hash !== want) {
+                try {
+                    history.replaceState(null, '', want);
+                }
+                catch (err) { /* ignore */ }
+            }
+            paint();
+        }
+        catch (err) {
+            if (seq !== HSApp.runtime.renderSeq)
+                return;
+            const root = document.getElementById('app');
+            if (root)
+                root.innerHTML = HSApp.shell(view, '<div class="dd-page"><div class="dd-empty"><h1>Could not load HoopStats.</h1><p>' + HSApp.esc(err.message || String(err)) + '</p><div class="dd-emptybtns"><button type="button" class="dd-btn ink" data-act="reload">Try again</button></div></div></div>');
+            HSApp.toast(err.message || 'Could not load', 'bad');
+        }
+    }
+    HSApp.render = render;
+})(HSApp || (HSApp = {}));

@@ -33,8 +33,12 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run build
       - name: Check committed web bundles are up to date
-        run: git diff --exit-code -- src/hoopstats/web/lib.js src/hoopstats/web/app.js
+        run: git diff --exit-code -- src/hoopstats/web/lib.js src/hoopstats/web/app-*.js src/hoopstats/web/app.js
       - run: node --check src/hoopstats/web/lib.js
+      - run: node --check src/hoopstats/web/app-state.js
+      - run: node --check src/hoopstats/web/app-views.js
+      - run: node --check src/hoopstats/web/app-core.js
+      - run: node --check src/hoopstats/web/app-actions.js
       - run: node --check src/hoopstats/web/app.js
       - run: node --test tests/js/*.test.mjs
 

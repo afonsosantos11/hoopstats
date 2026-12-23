@@ -1,5 +1,3 @@
-import bisect
-
 from hoopstats.pipeline import geometry
 from hoopstats.pipeline.detectors.base import DetectedEvent, DetectorContext
 from hoopstats.pipeline.geometry import point_in_box
@@ -10,20 +8,6 @@ DETECTOR_VERSION = "1"
 WINDOW_S = 4.0
 MIN_SAMPLES = 2
 EXPANDED_BOX_MARGIN = 0.2
-BOX_TIME_TOLERANCE_S = 0.05
-
-
-def _box_at(times: list[float], boxes: list[tuple], t: float) -> tuple | None:
-    idx = bisect.bisect_left(times, t)
-    best = None
-    best_dt = None
-    for j in (idx - 1, idx):
-        if 0 <= j < len(boxes):
-            dt = abs(times[j] - t)
-            if dt <= BOX_TIME_TOLERANCE_S and (best_dt is None or dt < best_dt):
-                best = boxes[j][1:]
-                best_dt = dt
-    return best
 
 
 def detect(ctx: DetectorContext, shots: list[DetectedEvent]) -> list[DetectedEvent]:
@@ -53,7 +37,7 @@ def detect(ctx: DetectorContext, shots: list[DetectedEvent]) -> list[DetectedEve
             for t, cx, cy in ball_samples:
                 if not (window_start < t <= window_end):
                     continue
-                box = _box_at(times, boxes, t)
+                box = geometry.box_at(times, boxes, t)
                 inside = box is not None and point_in_box((cx, cy), box, EXPANDED_BOX_MARGIN)
                 if inside:
                     if run_length == 0:
@@ -70,12 +54,14 @@ def detect(ctx: DetectorContext, shots: list[DetectedEvent]) -> list[DetectedEve
         if best is None:
             continue
         gain_t, player = best
+        delay = max(0.0, gain_t - window_start)
+        confidence = round(0.5 + 0.34 * max(0.0, 1.0 - delay / WINDOW_S), 2)
         events.append(
             DetectedEvent(
                 type="rebound",
                 start_s=float(gain_t),
                 payload={},
-                confidence=0.6,
+                confidence=confidence,
                 detector=DETECTOR_NAME,
                 detector_version=DETECTOR_VERSION,
                 track_id=player.db_track_id,

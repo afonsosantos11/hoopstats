@@ -1,5 +1,5 @@
+import json
 import math
-import pickle
 import time
 
 import cv2
@@ -210,7 +210,7 @@ def test_interrupted_tracking_resumes_from_checkpoint(conn, settings):
     proc = state.get_processing(conn, g["id"])
     assert proc["status"] == "failed" and "interrupted" in proc["error"]
     assert checkpoint.is_file()
-    saved = pickle.loads(checkpoint.read_bytes())
+    saved = json.loads(checkpoint.read_text())
     frames_done = saved["frames_done"]
     assert 0 < frames_done < baseline_frames
 
@@ -902,3 +902,34 @@ def test_build_capabilities_handles_non_invertible_homography(settings):
     )
     assert caps["hoop_visible"] is False
     assert caps["detectors"] == {"shot": False, "assist": False, "rebound": False}
+
+
+def test_worker_logs_job_failure_and_clears_wake_before_run_once(settings, caplog):
+    worker = PipelineWorker(settings)
+    worker._wake.set()
+    seen = []
+
+    def run_once():
+        seen.append(worker._wake.is_set())
+        worker._stop.set()
+        return False
+
+    worker.run_once = run_once
+    worker.start()
+    try:
+        deadline = time.time() + 5
+        while not seen and time.time() < deadline:
+            time.sleep(0.02)
+    finally:
+        worker.stop()
+    assert seen == [False]
+
+    def broken():
+        worker._stop.set()
+        raise RuntimeError("boom")
+
+    worker.run_once = broken
+    worker._stop.clear()
+    with caplog.at_level("ERROR"):
+        worker._loop()
+    assert any(record.exc_info for record in caplog.records)

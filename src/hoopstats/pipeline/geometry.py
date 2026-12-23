@@ -1,3 +1,4 @@
+import bisect
 import math
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -13,6 +14,7 @@ HOOP_DISTANCE_FROM_BASELINE = {"FIBA": 1.575, "NBA": 1.600}
 THREE_POINT_DISTANCE = {"FIBA": 6.75, "NBA": 7.24}
 THREE_POINT_CORNER_DISTANCE = {"FIBA": 0.90, "NBA": 0.91}
 RIM_RADIUS_M = 0.225
+BOX_TIME_TOLERANCE_S = 0.05
 RIM_HEIGHT_M = 3.05
 STATIC_BALL_MIN_BOXES = 8
 STATIC_BALL_MAX_RANGE_PX = 25.0
@@ -148,6 +150,19 @@ def point_in_box(
     x, y = point
     x0, y0, x1, y1 = expanded_box(box, margin_fraction)
     return x0 <= x <= x1 and y0 <= y <= y1
+
+
+def box_at(times: list[float], boxes: list[tuple], t: float) -> tuple[float, float, float, float] | None:
+    idx = bisect.bisect_left(times, t)
+    best = None
+    best_dt = math.inf
+    for j in (idx - 1, idx):
+        if 0 <= j < len(boxes):
+            dt = abs(times[j] - t)
+            if dt <= BOX_TIME_TOLERANCE_S and dt < best_dt:
+                best = boxes[j][1:]
+                best_dt = dt
+    return best
 
 
 def _is_stationary_ball_track(track: ArtifactTrack) -> bool:

@@ -26,7 +26,7 @@ def test_settings_defaults(monkeypatch):
     assert s.track_model == "yolo11n.pt"
     assert s.track_imgsz == 640
     assert s.track_ball_conf == 0.1
-    assert s.ball_max_center_dist == 60.0
+    assert s.ball_max_center_dist is None
     assert s.ball_max_misses == 3
 
 

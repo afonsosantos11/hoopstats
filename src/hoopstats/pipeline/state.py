@@ -11,7 +11,9 @@ PIPELINE_STAGES = ("probe", "calibrating", "tracking", "identity", "detecting")
 JOB_KINDS = ("full", "redetect")
 ACTIVE_STATUSES = ("queued", "running")
 TRACKING_ARTIFACT_FILENAME = "tracking.json"
-TRACKING_CHECKPOINT_FILENAME = "tracking.partial.pkl"
+TRACKING_CHECKPOINT_FILENAME = "tracking.partial.json"
+TRACKING_CHECKPOINT_ARRAYS_FILENAME = "tracking.partial.npz"
+LEGACY_TRACKING_CHECKPOINT_FILENAME = "tracking.partial.pkl"
 
 
 def tracking_artifact_path(settings: Settings, game_id: int) -> Path:
@@ -23,7 +25,13 @@ def tracking_checkpoint_path(settings: Settings, game_id: int) -> Path:
 
 
 def delete_tracking_checkpoint(settings: Settings, game_id: int) -> None:
-    tracking_checkpoint_path(settings, game_id).unlink(missing_ok=True)
+    folder = game_dir(settings, game_id)
+    for name in (
+        TRACKING_CHECKPOINT_FILENAME,
+        TRACKING_CHECKPOINT_ARRAYS_FILENAME,
+        LEGACY_TRACKING_CHECKPOINT_FILENAME,
+    ):
+        (folder / name).unlink(missing_ok=True)
 
 
 def _row_dict(row: sqlite3.Row) -> dict:

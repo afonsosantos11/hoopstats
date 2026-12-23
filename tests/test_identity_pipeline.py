@@ -117,6 +117,7 @@ def test_auto_assign_unique_and_ambiguous(conn):
     )
     counts = identity.auto_assign_identities(conn, g["id"])
     assert counts == {"assigned": 4, "unresolved": 3}
+    assert identity.auto_assign_identities(conn, g["id"]) == {"assigned": 0, "unresolved": 3}
     tracks_by_id = {t["id"]: t for t in tracks.list_tracks(conn, g["id"])}
     eve = [p for p in rosters.get_team(conn, a["id"])["players"] if p["number"] == "7"][0]
     assert tracks_by_id[t_home["id"]]["segments"][0]["player_id"] == p1["id"]
