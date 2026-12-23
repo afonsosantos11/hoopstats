@@ -18,6 +18,13 @@ BOX_TIME_TOLERANCE_S = 0.05
 RIM_HEIGHT_M = 3.05
 STATIC_BALL_MIN_BOXES = 8
 STATIC_BALL_MAX_RANGE_PX = 25.0
+CENTER_CIRCLE_RADIUS = 1.80
+FREE_THROW_CIRCLE_RADIUS = 1.80
+KEY_LENGTH = {"FIBA": 5.8, "NBA": 5.79}
+KEY_WIDTH = {"FIBA": 4.9, "NBA": 4.88}
+COURT_GUIDE_MARGIN = 0.25
+CIRCLE_SAMPLES = 64
+ARC_SAMPLES = 48
 
 
 @dataclass(frozen=True)
@@ -128,6 +135,100 @@ def project_hoops(homography: list[list[float]], court_standard: str, width: int
         radius_px = float(np.hypot(rim_u - u, rim_v - v))
         hoops.append(HoopROI(side, court_x, court_y, float(u), float(v), radius_px))
     return hoops
+
+
+def _circle_points(cx: float, cy: float, radius: float) -> list[tuple[float, float]]:
+    return [
+        (
+            cx + radius * math.cos(2 * math.pi * i / CIRCLE_SAMPLES),
+            cy + radius * math.sin(2 * math.pi * i / CIRCLE_SAMPLES),
+        )
+        for i in range(CIRCLE_SAMPLES + 1)
+    ]
+
+
+def _rectangle_points(x0: float, y0: float, x1: float, y1: float) -> list[tuple[float, float]]:
+    return [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]
+
+
+def _three_point_points(court_standard: str, side: str) -> list[tuple[float, float]]:
+    length, width = COURT_STANDARDS[court_standard]
+    offset = HOOP_DISTANCE_FROM_BASELINE[court_standard]
+    radius = THREE_POINT_DISTANCE[court_standard]
+    center_y = width / 2
+    corner_half_width = center_y - THREE_POINT_CORNER_DISTANCE[court_standard]
+    straight_x = math.sqrt(radius**2 - corner_half_width**2)
+    theta = math.atan2(corner_half_width, straight_x)
+    if side == "left":
+        hoop_x = offset
+        baseline_x = 0.0
+        arc_angles = [theta - 2 * theta * i / ARC_SAMPLES for i in range(ARC_SAMPLES + 1)]
+    else:
+        hoop_x = length - offset
+        baseline_x = length
+        arc_angles = [math.pi - theta + 2 * theta * i / ARC_SAMPLES for i in range(ARC_SAMPLES + 1)]
+    direction = 1.0 if side == "left" else -1.0
+    points = [(baseline_x, center_y + corner_half_width)]
+    points.append((hoop_x + direction * straight_x, center_y + corner_half_width))
+    points.extend((hoop_x + radius * math.cos(angle), center_y + radius * math.sin(angle)) for angle in arc_angles)
+    points.append((baseline_x, center_y - corner_half_width))
+    return points
+
+
+def court_markings(court_standard: str) -> list[tuple[str, list[tuple[float, float]]]]:
+    if court_standard not in COURT_STANDARDS or court_standard not in THREE_POINT_DISTANCE:
+        raise Invalid(f"unknown court standard {court_standard!r}")
+    length, width = COURT_STANDARDS[court_standard]
+    center_x, center_y = length / 2, width / 2
+    key_length = KEY_LENGTH[court_standard]
+    key_width = KEY_WIDTH[court_standard]
+    key_y0, key_y1 = center_y - key_width / 2, center_y + key_width / 2
+    return [
+        ("boundary", _rectangle_points(0.0, 0.0, length, width)),
+        ("center_line", [(center_x, 0.0), (center_x, width)]),
+        ("center_circle", _circle_points(center_x, center_y, CENTER_CIRCLE_RADIUS)),
+        ("left_key", _rectangle_points(0.0, key_y0, key_length, key_y1)),
+        ("right_key", _rectangle_points(length - key_length, key_y0, length, key_y1)),
+        (
+            "left_free_throw_circle",
+            _circle_points(key_length, center_y, FREE_THROW_CIRCLE_RADIUS),
+        ),
+        (
+            "right_free_throw_circle",
+            _circle_points(length - key_length, center_y, FREE_THROW_CIRCLE_RADIUS),
+        ),
+        ("left_three_point", _three_point_points(court_standard, "left")),
+        ("right_three_point", _three_point_points(court_standard, "right")),
+    ]
+
+
+def project_guides(
+    homography: list[list[float]], court_standard: str, width: int, height: int
+) -> list[dict[str, object]]:
+    markings = court_markings(court_standard)
+    try:
+        inverse = np.linalg.inv(np.asarray(homography, dtype=float)).tolist()
+    except (np.linalg.LinAlgError, ValueError, TypeError) as exc:
+        raise Invalid("homography is not invertible") from exc
+    margin_x = COURT_GUIDE_MARGIN * width
+    margin_y = COURT_GUIDE_MARGIN * height
+    min_u, max_u = -margin_x, width + margin_x
+    min_v, max_v = -margin_y, height + margin_y
+    guides: list[dict[str, object]] = []
+    for name, court_points in markings:
+        projected: list[list[float]] = []
+        try:
+            for x, y in court_points:
+                u, v = calibration.project(inverse, x, y)
+                if not (math.isfinite(u) and math.isfinite(v)):
+                    raise Invalid("point projects to infinity")
+                projected.append([u, v])
+        except Invalid:
+            continue
+        clipped = [point for point in projected if min_u <= point[0] <= max_u and min_v <= point[1] <= max_v]
+        if len(clipped) >= 2:
+            guides.append({"name": name, "points": clipped})
+    return guides
 
 
 def box_center(box: tuple[float, float, float, float]) -> tuple[float, float]:
