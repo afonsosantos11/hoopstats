@@ -275,15 +275,20 @@ def test_projected_rims_use_rim_height_for_angled_cameras():
     up = np.cross(right, forward)
     R = np.vstack([right, -up, forward])
     t = -R @ position
-    K = np.array([[focal, 0.0, cx], [0.0, focal, cy], [0.0, 0.0, 1.0]])
-    H = K @ np.column_stack([R[:, 0], R[:, 1], t])
-    H = H / H[2, 2]
 
     def project_point(x, y, z):
         cam = R @ np.array([x, y, z]) + t
         return focal * cam[0] / cam[2] + cx, focal * cam[1] / cam[2] + cy
 
-    hoops = geometry.project_hoops(H.tolist(), "FIBA", width, height)
+    H = calibration.compute_homography(
+        [
+            {"u": u, "v": v, "x": x, "y": y}
+            for (x, y) in ((0, 0), (28, 0), (28, 15), (0, 15))
+            for u, v in (project_point(x, y, 0.0),)
+        ]
+    )
+
+    hoops = geometry.project_hoops(H, "FIBA", width, height)
     assert [h.side for h in hoops] == ["left", "right"]
     for hoop in hoops:
         expected = project_point(hoop.court_x, hoop.court_y, geometry.RIM_HEIGHT_M)
