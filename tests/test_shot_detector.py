@@ -45,6 +45,17 @@ def _ball(points, tid=99, kind="ball"):
     )
 
 
+def _moving_player(x_court, y_court, move_t, tid=1, team_id=10):
+    times = [round(-0.4 + i * 0.1, 2) for i in range(24)]
+    boxes = []
+    for t in times:
+        x = x_court if t < move_t else 10.0
+        cx = OX + x * SCALE
+        y1 = OY + y_court * SCALE
+        boxes.append((t, cx - 15, y1 - 60, cx + 15, y1))
+    return ArtifactTrack(db_track_id=tid, kind="player", team_id=team_id, boxes=boxes)
+
+
 LEFT_HOOP = (OX + 1.575 * SCALE, OY + 7.5 * SCALE)  # (71.5, 190)
 RIGHT_HOOP = (OX + 26.425 * SCALE, OY + 7.5 * SCALE)  # (568.5, 190)
 
@@ -441,6 +452,19 @@ def test_shot_from_free_throw_line_is_classified_as_free_throw():
     assert ev.type == "free_throw"
     assert ev.payload == {"made": True}
     assert ev.track_id == 4
+
+
+def test_free_throw_detected_when_lane_players_break_at_release():
+    shooter = _player(5.8, 7.5, tid=4, team_id=10, times=tuple(i * 0.1 for i in range(20)))
+    lane_a = _moving_player(2.5, 5.0, move_t=0.8, tid=5, team_id=20)
+    lane_b = _moving_player(3.5, 10.0, move_t=0.8, tid=6, team_id=10)
+    ball = _ball([(0.8, 150, 100), (0.9, 125, 115), (1.0, 80, 180)])
+    got = shot.detect(_ctx([shooter, lane_a, lane_b, ball]))
+    assert len(got) == 1
+    ev = got[0]
+    assert ev.type == "free_throw" and ev.track_id == 4 and ev.team_id == 10
+    assert ev.payload == {"made": False}
+    assert ev.confidence <= shot.WEAK_ATTRIBUTION_CONFIDENCE_CAP
 
 
 def test_partial_ball_track_short_of_rim_recovers_pending_free_throw():
