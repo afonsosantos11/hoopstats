@@ -332,3 +332,18 @@ def test_rejecting_shot_rejects_linked_auto_calls(conn):
     assert events.get_event(conn, by_type["assist"]["id"])["status"] == "rejected"
     events.update_event(conn, by_type["shot"]["id"], {"status": "pending"})
     assert events.get_event(conn, by_type["assist"]["id"])["status"] == "pending"
+
+
+def test_editing_shot_to_missed_rejects_linked_auto_assist(conn):
+    g, p1, p2, tid = _ready(conn)
+    events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [_shot(tid), _assist(tid, 0)],
+        {"shot": 0.85, "assist": 0.8},
+    )
+    shot = [e for e in events.list_events(conn, g["id"]) if e["type"] == "shot"][0]
+    assist = [e for e in events.list_events(conn, g["id"]) if e["type"] == "assist"][0]
+    assert shot["status"] == assist["status"] == "confirmed"
+    events.update_event(conn, shot["id"], {"payload": {"made": False, "points": 2}})
+    assert events.get_event(conn, assist["id"])["status"] == "rejected"
