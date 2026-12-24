@@ -134,6 +134,34 @@ def split_segment(conn: sqlite3.Connection, segment_id: int, at_s: float) -> lis
     return [get_segment(conn, segment_id), get_segment(conn, cur.lastrowid)]
 
 
+def assign_track_player(conn: sqlite3.Connection, track_id: int, player_id: int) -> dict:
+    track = conn.execute("SELECT * FROM tracks WHERE id = ?", (track_id,)).fetchone()
+    if track is None:
+        raise NotFound(f"track {track_id} not found")
+    if track["kind"] != "player":
+        raise Invalid("only player tracks can be assigned a player")
+    player = conn.execute("SELECT team_id FROM players WHERE id = ?", (player_id,)).fetchone()
+    if player is None:
+        raise NotFound(f"player {player_id} not found")
+    game = get_game(conn, track["game_id"])
+    if player["team_id"] not in game_team_ids(game):
+        raise Invalid(f"player {player_id} does not belong to either team in game {track['game_id']}")
+    with conn:
+        conn.execute("UPDATE track_segments SET player_id = ? WHERE track_id = ?", (player_id, track_id))
+        conn.execute("UPDATE tracks SET team_id = ? WHERE id = ?", (player["team_id"], track_id))
+    updated = conn.execute("SELECT * FROM tracks WHERE id = ?", (track_id,)).fetchone()
+    segments = conn.execute(
+        "SELECT * FROM track_segments WHERE track_id = ? ORDER BY start_s, id", (track_id,)
+    ).fetchall()
+    return {
+        "id": updated["id"],
+        "game_id": updated["game_id"],
+        "kind": updated["kind"],
+        "team_id": updated["team_id"],
+        "segments": [_segment_dict(segment) for segment in segments],
+    }
+
+
 def resolve_segment_player(conn: sqlite3.Connection, track_id: int, t: float) -> int | None:
     row = conn.execute(
         "SELECT player_id FROM track_segments WHERE track_id = ? AND start_s <= ? AND ? < end_s LIMIT 1",

@@ -568,8 +568,10 @@ var HSApp;
             body = pageTracks.map((t) => {
                 const reads = (readsBy[t.id] || []).slice(0, 3);
                 const readText = reads.length ? ' · jersey reads ' + reads.map((r) => '#' + HSApp.esc(r.number) + ' (' + r.confidence.toFixed(2) + ')').join(', ') : '';
+                const sharedPlayer = t.segments.length > 0 && t.segments.every((s) => s.player_id === t.segments[0].player_id) ? t.segments[0].player_id : null;
                 const head = '<div class="dd-trackhead"><b>Track #' + t.id + '</b>' +
-                    '<select class="dd-select" data-change="track-team" data-track="' + t.id + '"' + (HSApp.state.inflight['track:' + t.id] ? ' disabled' : '') + ' aria-label="Team for track ' + t.id + '">' + teamOptions(t.team_id) + '</select></div>';
+                    '<select class="dd-select" data-change="track-team" data-track="' + t.id + '"' + (HSApp.state.inflight['track:' + t.id] ? ' disabled' : '') + ' aria-label="Team for track ' + t.id + '">' + teamOptions(t.team_id) + '</select>' +
+                    '<select class="dd-select" data-change="track-player" data-track="' + t.id + '" aria-label="Assign whole track ' + t.id + ' to player"><option value="">Whole track player</option>' + HSApp.rosterOptions(sharedPlayer) + '</select></div>';
                 const segs = t.segments.map((s) => {
                     const mid = (Number(s.start_s) + Number(s.end_s)) / 2;
                     const midText = HSApp.fmtTimeExact(mid);

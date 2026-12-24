@@ -312,3 +312,25 @@ def test_tesseract_reader_pipes_png_on_stdin_with_limited_threads(monkeypatch):
     assert calls["cmd"][:3] == ["tesseract", "stdin", "stdout"]
     assert calls["kwargs"]["input"].startswith(b"\x89PNG")
     assert calls["kwargs"]["env"]["OMP_THREAD_LIMIT"] == "1"
+
+
+def test_assign_track_player_api_updates_every_segment(client, conn, settings):
+    g, h, a, p1, p2 = _setup(conn)
+    track = tracks.create_track(conn, g["id"], "player", 0, 600, team_id=h["id"])
+    seg = track["segments"][0]["id"]
+    tracks.split_segment(conn, seg, 300)
+    resp = client.put(f"/api/tracks/{track['id']}/player", json={"player_id": p2["id"]})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["team_id"] == a["id"]
+    assert [s["player_id"] for s in body["segments"]] == [p2["id"], p2["id"]]
+    saved = [t for t in tracks.list_tracks(conn, g["id"]) if t["id"] == track["id"]][0]
+    assert saved["team_id"] == a["id"]
+    assert all(s["player_id"] == p2["id"] for s in saved["segments"])
+    with pytest.raises(NotFound):
+        tracks.assign_track_player(conn, 999, p2["id"])
+    with pytest.raises(NotFound):
+        tracks.assign_track_player(conn, track["id"], 999)
+    ball = tracks.create_track(conn, g["id"], "ball", 0, 600)
+    with pytest.raises(Invalid):
+        tracks.assign_track_player(conn, ball["id"], p2["id"])
