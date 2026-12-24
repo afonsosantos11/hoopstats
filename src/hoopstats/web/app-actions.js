@@ -112,6 +112,24 @@ var HSApp;
         HSApp.paint();
     }
     HSApp.setTrackTeam = setTrackTeam;
+    async function swapTeams() {
+        const g = HSApp.currentGame();
+        if (!g || HSApp.state.inflight.swapTeams)
+            return;
+        HSApp.state.inflight.swapTeams = true;
+        HSApp.paint();
+        try {
+            await HSApp.api('/games/' + g.id + '/swap-teams', { method: 'POST' });
+            HSApp.toast('Home and away team labels swapped', 'ok');
+            await HSApp.refreshGame();
+        }
+        catch (err) {
+            HSApp.toast(err.message || 'Could not swap team labels', 'bad');
+        }
+        delete HSApp.state.inflight.swapTeams;
+        HSApp.paint();
+    }
+    HSApp.swapTeams = swapTeams;
     async function addManual(kind) {
         const cur = HSApp.currentPending();
         if (!cur || HSApp.state.busy)

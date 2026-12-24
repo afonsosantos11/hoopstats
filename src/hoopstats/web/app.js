@@ -167,6 +167,9 @@ var HSApp;
             HSApp.state.gamesFormOpen = !HSApp.state.gamesFormOpen;
             HSApp.paint();
         }
+        else if (act === 'swap-teams') {
+            await HSApp.swapTeams();
+        }
         else if (act === 'analysis-start') {
             await HSApp.startAnalysis(false);
         }

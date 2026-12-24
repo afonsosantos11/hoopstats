@@ -129,6 +129,7 @@ def _game_dict(row: sqlite3.Row) -> dict:
         "tracking_model": data.get("tracking_model"),
         "tracking_imgsz": data.get("tracking_imgsz"),
         "tracking_ball_conf": data.get("tracking_ball_conf"),
+        "swap_teams": bool(data.get("swap_teams")),
         "status": row["status"],
         "capabilities": json.loads(row["capabilities_json"]),
         "periods": json.loads(row["periods_json"]),
@@ -190,6 +191,7 @@ def update_game(
     tracking_model: str | None = None,
     tracking_imgsz: int | str | None = None,
     tracking_ball_conf: float | str | None = None,
+    swap_teams: bool | None = None,
 ) -> dict:
     game = get_game(conn, game_id)
     if title is not None:
@@ -205,6 +207,7 @@ def update_game(
         tracking_model,
         tracking_imgsz,
         tracking_ball_conf,
+        swap_teams,
     )
     if all(v is None for v in fields):
         return game
@@ -227,7 +230,8 @@ def update_game(
                 calibration_json = CASE WHEN ? THEN NULL ELSE calibration_json END,
                 camera_preset_id = CASE WHEN ? THEN NULL ELSE camera_preset_id END,
                 tracking_fps = ?, tracking_batch_size = ?, tracking_device = ?,
-                tracking_model = ?, tracking_imgsz = ?, tracking_ball_conf = ?
+                tracking_model = ?, tracking_imgsz = ?, tracking_ball_conf = ?,
+                swap_teams = ?
             WHERE id = ?
             """,
             (
@@ -241,8 +245,35 @@ def update_game(
                 model,
                 imgsz,
                 ball_conf,
+                game["swap_teams"] if swap_teams is None else bool(swap_teams),
                 game_id,
             ),
+        )
+    return get_game(conn, game_id)
+
+
+def swap_team_labels(conn: sqlite3.Connection, game_id: int, swapped: bool) -> dict:
+    game = get_game(conn, game_id)
+    if game["swap_teams"] == bool(swapped):
+        return game
+    home, away = game["home_team_id"], game["away_team_id"]
+    with conn:
+        conn.execute("UPDATE games SET swap_teams = ? WHERE id = ?", (int(bool(swapped)), game_id))
+        conn.execute(
+            """
+            UPDATE tracks
+            SET team_id = CASE team_id WHEN ? THEN ? WHEN ? THEN ? ELSE team_id END
+            WHERE game_id = ?
+            """,
+            (home, away, away, home, game_id),
+        )
+        conn.execute(
+            """
+            UPDATE events
+            SET team_id = CASE team_id WHEN ? THEN ? WHEN ? THEN ? ELSE team_id END
+            WHERE game_id = ?
+            """,
+            (home, away, away, home, game_id),
         )
     return get_game(conn, game_id)
 

@@ -409,3 +409,27 @@ def test_save_video_clears_stale_metadata_and_tracking_artifacts(conn, settings)
     assert updated["calibration"] is None and updated["camera_preset_id"] is None
     assert updated["capabilities"] == {}
     assert not artifact.exists() and not checkpoint.exists()
+
+
+def test_swap_team_labels_toggles_tracks_events_and_flag(client, settings):
+    h = client.post("/api/teams", json={"name": "H"}).json()
+    a = client.post("/api/teams", json={"name": "A"}).json()
+    g = client.post("/api/games", json={"title": "G", "home_team_id": h["id"], "away_team_id": a["id"]}).json()
+    assert g["swap_teams"] is False
+    conn = open_db(settings.data_dir)
+    with conn:
+        conn.execute("INSERT INTO tracks (id, game_id, kind, team_id) VALUES (50, ?, 'player', ?)", (g["id"], h["id"]))
+        conn.execute("INSERT INTO tracks (id, game_id, kind, team_id) VALUES (51, ?, 'player', ?)", (g["id"], a["id"]))
+        conn.execute(
+            "INSERT INTO events (game_id, type, status, source, confidence, team_id, start_s, payload_json) "
+            "VALUES (?, 'shot', 'pending', 'auto', 0.9, ?, 1.0, '{\"made\": true}')",
+            (g["id"], h["id"]),
+        )
+    r = client.post(f"/api/games/{g['id']}/swap-teams")
+    assert r.status_code == 200 and r.json()["swap_teams"] is True
+    assert conn.execute("SELECT team_id FROM tracks WHERE id = 50").fetchone()[0] == a["id"]
+    assert conn.execute("SELECT team_id FROM tracks WHERE id = 51").fetchone()[0] == h["id"]
+    assert conn.execute("SELECT team_id FROM events WHERE game_id = ?", (g["id"],)).fetchone()[0] == a["id"]
+    r2 = client.post(f"/api/games/{g['id']}/swap-teams")
+    assert r2.status_code == 200 and r2.json()["swap_teams"] is False
+    assert conn.execute("SELECT team_id FROM tracks WHERE id = 50").fetchone()[0] == h["id"]
