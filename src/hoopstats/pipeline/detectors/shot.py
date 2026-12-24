@@ -319,8 +319,10 @@ def _recover_free_throw_tail(
         return None
     h = 0.5 * (gap_a + gap_b)
     ay = (y2 - 2 * y1 + y0) / (h * h)
-    if not math.isfinite(ay) or ay < 0:
+    if not math.isfinite(ay):
         return None
+    # Late tracking samples can decelerate slightly; fall back to linear extrapolation.
+    ay = max(0.0, ay)
     enter_t = None
     step = FREE_THROW_TAIL_PREDICTION_STEP_S
     steps = int(FREE_THROW_TAIL_MAX_PREDICTION_S / step)

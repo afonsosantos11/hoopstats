@@ -443,6 +443,17 @@ def test_partial_ball_track_short_of_rim_recovers_pending_free_throw():
     assert ev.confidence < 0.85
 
 
+def test_decelerating_ball_tail_uses_linear_recovery_for_free_throw():
+    shooter = _player(5.8, 7.5, tid=4, team_id=10, times=tuple(i * 0.1 for i in range(20)))
+    lane_a = _player(2.5, 5.0, tid=5, team_id=20, times=tuple(i * 0.1 for i in range(20)))
+    lane_b = _player(3.5, 10.0, tid=6, team_id=10, times=tuple(i * 0.1 for i in range(20)))
+    ball = _ball([(0.8, 150, 100), (0.9, 130, 127), (1.0, 110, 148)])
+    got = shot.detect(_ctx([shooter, lane_a, lane_b, ball]))
+    assert len(got) == 1
+    assert got[0].type == "free_throw" and got[0].track_id == 4
+    assert got[0].confidence == pytest.approx(shot.WEAK_ATTRIBUTION_CONFIDENCE_CAP)
+
+
 def test_calibration_segments_restrict_shot_times():
     shooter, ball = _three_pt_made()
     ctx = base.DetectorContext(
