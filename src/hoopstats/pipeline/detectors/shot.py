@@ -284,16 +284,13 @@ def _lane_lineup_count(
     return count
 
 
-def _recover_free_throw_tail(
-    ctx: DetectorContext,
-    hoop: geometry.HoopROI,
-    homography: list[list[float]],
-    players: list[Player],
+def _extrapolate_tail(
     trajectory: list[tuple[float, float, float]],
+    hoop: geometry.HoopROI,
     view_start: float,
     view_end: float | None,
-) -> DetectedEvent | None:
-    """Recover a free throw whose ball track ends just short of the rim."""
+) -> tuple[list[tuple[float, float, float]], int, int, float] | None:
+    """Extrapolate a smooth ball tail that ends just short of the rim."""
     if len(trajectory) < 3:
         return None
     (t0, x0, y0), (t1, x1, y1), (t2, x2, y2) = trajectory[-3:]
@@ -325,20 +322,48 @@ def _recover_free_throw_tail(
         return None
     # Late tracking samples can decelerate slightly; fall back to linear extrapolation.
     ay = max(0.0, ay)
-    enter_t = None
     step = FREE_THROW_TAIL_PREDICTION_STEP_S
     steps = int(FREE_THROW_TAIL_MAX_PREDICTION_S / step)
+    extension: list[tuple[float, float, float]] = []
+    first_ext = None
+    last_ext = None
+    enter_t = None
     for k in range(1, steps + 1):
         dt = k * step
         px = x2 + vx * dt
         py = y2 + vy * dt + 0.5 * ay * dt * dt
+        extension.append((t2 + dt, px, py))
+        inside = math.hypot(px - hoop.u, py - hoop.v) <= VISIT_RADIUS_FACTOR * hoop.radius_px
+        if inside:
+            if first_ext is None:
+                first_ext = len(extension) - 1
+                enter_t = t2 + dt
+            last_ext = len(extension) - 1
+        elif first_ext is not None:
+            break
         if py > hoop.v + 2 * hoop.radius_px:
             break
-        if math.hypot(px - hoop.u, py - hoop.v) <= VISIT_RADIUS_FACTOR * hoop.radius_px:
-            enter_t = t2 + dt
-            break
-    if enter_t is None or enter_t < view_start or (view_end is not None and enter_t >= view_end):
+    if first_ext is None or last_ext is None or enter_t is None:
         return None
+    if enter_t < view_start or (view_end is not None and enter_t >= view_end):
+        return None
+    return extension, first_ext, last_ext, enter_t
+
+
+def _recover_free_throw_tail(
+    ctx: DetectorContext,
+    hoop: geometry.HoopROI,
+    homography: list[list[float]],
+    players: list[Player],
+    trajectory: list[tuple[float, float, float]],
+    view_start: float,
+    view_end: float | None,
+) -> DetectedEvent | None:
+    """Recover a free throw whose ball track ends just short of the rim."""
+    tail = _extrapolate_tail(trajectory, hoop, view_start, view_end)
+    if tail is None:
+        return None
+    _extension, _first_ext, _last_ext, enter_t = tail
     ft = _free_throw_shooter(ctx, homography, players, enter_t)
     if ft is None:
         return None
@@ -369,6 +394,8 @@ def _process_visit(
     first: int,
     last: int,
     sample_sizes: dict[tuple[float, float, float], float],
+    *,
+    extrapolated: bool = False,
 ) -> DetectedEvent | None:
     visit_start_t = trajectory[first][0]
     visit_last_t = trajectory[last][0]
@@ -519,7 +546,7 @@ def _process_visit(
         or (stage == "nearest" and gap_ratio > NEAREST_GAP_RATIO_LIMIT)
         or (not shooter_clear and math.hypot(x - hoop.court_x, y - hoop.court_y) > MAX_PLAUSIBLE_SHOT_DISTANCE_M)
     )
-    ceiling = WEAK_ATTRIBUTION_CONFIDENCE_CAP if weak_attribution else 0.98
+    ceiling = WEAK_ATTRIBUTION_CONFIDENCE_CAP if weak_attribution or extrapolated else 0.98
     confidence = round(min(ceiling, confidence), 2)
     end_t = cross_t if cross_t is not None else visit_last_t
     if not all(math.isfinite(val) for val in (x, y, release_t, end_t, confidence)):
@@ -609,6 +636,31 @@ def detect(ctx: DetectorContext) -> list[DetectedEvent]:
                     )
                     if recovered is not None:
                         candidates.append((hoop.side, recovered.start_s, recovered))
+                        continue
+                    tail = _extrapolate_tail(trajectory, hoop, view_start, view_end)
+                    if tail is None:
+                        continue
+                    extension, first_ext, last_ext, _enter_t = tail
+                    extended = [*trajectory, *extension]
+                    extended_sizes = dict(sample_sizes)
+                    for sample in extension:
+                        extended_sizes[sample] = max(median_size, hoop.ball_diameter_px)
+                    first_idx = len(trajectory) + first_ext
+                    last_idx = len(trajectory) + last_ext
+                    event = _process_visit(
+                        ctx,
+                        hoop,
+                        homography,
+                        players,
+                        extended,
+                        all_samples,
+                        first_idx,
+                        last_idx,
+                        extended_sizes,
+                        extrapolated=True,
+                    )
+                    if event is not None:
+                        candidates.append((hoop.side, event.start_s, event))
 
     kept: list[tuple[str, float, DetectedEvent]] = []
     for side, visit_start, event in sorted(candidates, key=lambda item: item[1]):
