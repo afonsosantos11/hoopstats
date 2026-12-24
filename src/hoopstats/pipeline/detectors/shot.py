@@ -29,6 +29,8 @@ FREE_THROW_LANE_MIN_PLAYERS = 2
 FREE_THROW_LANE_WINDOW_S = 1.2
 FREE_THROW_LANE_MAX_SPREAD_M = 0.6
 FREE_THROW_LANE_MIN_BOXES = 6
+# Lane players step off when the shot is released, before the ball reaches the rim.
+FREE_THROW_LANE_CHECK_BACKOFFS_S = (0.0, 0.4, 0.8)
 FREE_THROW_TAIL_MAX_SAMPLE_GAP_S = 0.3
 FREE_THROW_TAIL_GAP_TOLERANCE = 0.35
 FREE_THROW_TAIL_APPROACH_RADIUS_FACTOR = 14.0
@@ -284,6 +286,19 @@ def _lane_lineup_count(
     return count
 
 
+def _lane_lineup_ready(
+    ctx: DetectorContext,
+    homography: list[list[float]],
+    players: list[Player],
+    visit_start_t: float,
+    side: str,
+) -> bool:
+    return any(
+        _lane_lineup_count(ctx, homography, players, visit_start_t - backoff, side) >= FREE_THROW_LANE_MIN_PLAYERS
+        for backoff in FREE_THROW_LANE_CHECK_BACKOFFS_S
+    )
+
+
 def _extrapolate_tail(
     trajectory: list[tuple[float, float, float]],
     hoop: geometry.HoopROI,
@@ -368,7 +383,7 @@ def _recover_free_throw_tail(
     if ft is None:
         return None
     ft_track, _times, _boxes, last_near, ft_side = ft
-    if _lane_lineup_count(ctx, homography, players, enter_t, ft_side) < FREE_THROW_LANE_MIN_PLAYERS:
+    if not _lane_lineup_ready(ctx, homography, players, enter_t, ft_side):
         return None
     start_t = min(enter_t, last_near)
     return DetectedEvent(
@@ -448,7 +463,7 @@ def _process_visit(
     ft_shooter = _free_throw_shooter(ctx, homography, players, visit_start_t)
     if ft_shooter is not None:
         ft_track, _ft_times, _ft_boxes, last_near, ft_side = ft_shooter
-        if _lane_lineup_count(ctx, homography, players, visit_start_t, ft_side) < FREE_THROW_LANE_MIN_PLAYERS:
+        if not _lane_lineup_ready(ctx, homography, players, visit_start_t, ft_side):
             ft_shooter = None
     if ft_shooter is not None:
         ft_track, _ft_times, _ft_boxes, last_near, _ft_side = ft_shooter
