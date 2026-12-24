@@ -510,6 +510,24 @@ def test_oob_tail_recovery_keeps_clamped_pending_shot():
     assert ev.confidence < 0.85
 
 
+def test_tail_attribution_ignores_synthetic_samples_inside_bystander():
+    shooter = _player(10.0, 7.5, tid=4, team_id=10, times=tuple(i * 0.1 for i in range(13)))
+    bystander = _player(1.5, 7.5, tid=7, team_id=20, times=tuple(i * 0.1 for i in range(13)))
+    ball = _ball(
+        [
+            (0.0, 240, 160),
+            (0.2, 240, 160),
+            (0.4, 240, 160),
+            (0.7, 160, 120),
+            (0.8, 130, 140),
+            (0.9, 100, 170),
+        ]
+    )
+    got = shot.detect(_ctx([shooter, bystander, ball]))
+    ev = next(e for e in got if e.track_id in (4, 7))
+    assert ev.track_id == 4 and ev.team_id == 10
+
+
 def test_calibration_segments_restrict_shot_times():
     shooter, ball = _three_pt_made()
     ctx = base.DetectorContext(
