@@ -36,6 +36,8 @@ MIN_BALL_SIZE_HOOP_FRACTION = 0.4
 DUPLICATE_MERGE_WINDOW_S = 2.5
 # Projected hoop coordinates carry sub-pixel float noise; keep an exact-center crossing a crossing.
 CROSSING_EPS_PX = 1e-6
+# A ball that rebounds clearly above the rim right after a downward crossing has bounced out, not scored.
+MADE_BOUNCE_CLEARANCE_FACTOR = 0.5
 
 Box = tuple[float, float, float, float, float]
 Player = tuple[ArtifactTrack, list[float], list[Box]]
@@ -287,6 +289,7 @@ def _process_visit(
     visit_last_t = trajectory[last][0]
 
     made = False
+    bounced_out = False
     cross_cx = None
     cross_t = None
     range_end = min(last, len(trajectory) - 2)
@@ -297,6 +300,11 @@ def _process_visit(
             frac = (hoop.v - cy_k) / (cy_next - cy_k) if cy_next != cy_k else 0.0
             crossing_cx = cx_k + frac * (cx_next - cx_k)
             if abs(crossing_cx - hoop.u) <= hoop.radius_px:
+                if k + 2 < len(trajectory) and trajectory[k + 2][2] < (
+                    hoop.v - MADE_BOUNCE_CLEARANCE_FACTOR * hoop.radius_px
+                ):
+                    bounced_out = True
+                    continue
                 made = True
                 cross_cx = crossing_cx
                 cross_t = t_k
@@ -304,7 +312,7 @@ def _process_visit(
 
     if first > 0:
         prev_t, _prev_cx, prev_cy = trajectory[first - 1]
-        if visit_start_t - prev_t > 1.0 or (not made and prev_cy >= hoop.v):
+        if visit_start_t - prev_t > 1.0 or (not made and not bounced_out and prev_cy >= hoop.v):
             return None
 
     if made:
