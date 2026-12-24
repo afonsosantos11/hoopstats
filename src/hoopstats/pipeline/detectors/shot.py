@@ -32,7 +32,7 @@ FREE_THROW_LANE_MIN_BOXES = 6
 GROUNDED_FOOT_WINDOW_S = 1.0
 MIN_BALL_MEDIAN_SIZE_PX = 4.0
 BALL_SIZE_REFERENCE_WIDTH = 1920.0
-MIN_BALL_SIZE_HOOP_FRACTION = 0.5
+MIN_BALL_SIZE_HOOP_FRACTION = 0.4
 DUPLICATE_MERGE_WINDOW_S = 2.5
 # Projected hoop coordinates carry sub-pixel float noise; keep an exact-center crossing a crossing.
 CROSSING_EPS_PX = 1e-6
