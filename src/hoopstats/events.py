@@ -315,15 +315,15 @@ def update_event(
                 event_id,
             ),
         )
-        if status_changed and status == "pending" and row["type"] == "shot":
-            # Re-opening a shot also re-opens the auto-confirmed calls that depend on it.
+        if status_changed and status == "pending" and row["type"] == "shot" and row["status"] != "pending":
+            # Re-opening a shot also re-opens the automatic calls that were decided with it.
             conn.execute(
                 """
                 UPDATE events
                 SET status = 'pending', decided_at = NULL, reopened_at = datetime('now')
-                WHERE related_event_id = ? AND source = 'auto' AND status IN ('confirmed', 'rejected')
+                WHERE related_event_id = ? AND source = 'auto' AND status = ?
                 """,
-                (event_id,),
+                (event_id, row["status"]),
             )
         if status_changed and status == "rejected" and row["type"] == "shot":
             # Scratched shots take their automatic assist/rebound calls with them.
