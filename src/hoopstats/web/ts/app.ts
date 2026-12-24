@@ -106,6 +106,8 @@ namespace HSApp {
     } else if (act === 'new-game-toggle') {
       state.gamesFormOpen = !state.gamesFormOpen;
       paint();
+    } else if (act === 'swap-teams') {
+      await swapTeams();
     } else if (act === 'analysis-start') {
       await startAnalysis(false);
     } else if (act === 'analysis-restart') {

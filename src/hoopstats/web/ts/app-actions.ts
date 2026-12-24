@@ -83,6 +83,22 @@ namespace HSApp {
     paint();
   }
 
+  export async function swapTeams(): Promise<void> {
+    const g = currentGame();
+    if (!g || state.inflight.swapTeams) return;
+    state.inflight.swapTeams = true;
+    paint();
+    try {
+      await api('/games/' + g.id + '/swap-teams', { method: 'POST' });
+      toast('Home and away team labels swapped', 'ok');
+      await refreshGame();
+    } catch (err) {
+      toast(err.message || 'Could not swap team labels', 'bad');
+    }
+    delete state.inflight.swapTeams;
+    paint();
+  }
+
   export async function addManual(kind: string | undefined): Promise<void> {
     const cur = currentPending();
     if (!cur || state.busy) return;

@@ -534,9 +534,13 @@ namespace HSApp {
         return head + segs;
       }).join('');
     }
+    const swapped = !!g.swap_teams;
+    const swap = '<div class="dd-checkrow"><span class="dd-pill ' + (swapped ? 'warn' : '') + '">' + (swapped ? 'Home/away swapped' : 'Automatic jersey colours') + '</span>' +
+      '<button type="button" class="dd-btn line small" data-act="swap-teams"' + (state.inflight.swapTeams ? ' disabled' : '') + '>' + icon('refresh') + 'Swap home/away teams</button></div>' +
+      '<p class="dd-formnote" style="margin-bottom:8px">' + (swapped ? 'Home team is currently assigned to the opposite colour cluster. ' : '') + 'Use this if automatic jersey-colour clustering put players on the wrong team.</p>';
     return '<section class="dd-card" aria-label="Player identity">' +
       '<div class="dd-cardhead"><h2>Identity</h2><span>' + n + ' player track' + (n === 1 ? '' : 's') + (pages > 1 ? ' · page ' + (page + 1) + ' of ' + pages : '') + '</span></div>' +
-      '<div class="dd-cardbody">' + pager + body + '</div>' +
+      '<div class="dd-cardbody">' + swap + pager + body + '</div>' +
       '<div class="dd-cardfoot"><span class="dd-formnote">Assigning a segment links every automatic call on that stretch of video to the player; confirmed events move with it.</span></div>' +
     '</section>';
   }
