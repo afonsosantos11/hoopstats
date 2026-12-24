@@ -933,3 +933,19 @@ def test_worker_logs_job_failure_and_clears_wake_before_run_once(settings, caplo
     with caplog.at_level("ERROR"):
         worker._loop()
     assert any(record.exc_info for record in caplog.records)
+
+
+def test_exclude_decided_matches_orphaned_decided_call_by_time_and_type(conn):
+    from hoopstats.pipeline.runner import exclude_decided
+    from tests.helpers import make_candidate, setup_game
+
+    g, p1, p2 = setup_game(conn)
+    e = events.create_manual_event(conn, g["id"], "shot", 10, {"made": True, "points": 2}, player_id=p1["id"])
+    with conn:
+        conn.execute(
+            "UPDATE events SET source = 'auto', track_id = NULL WHERE id = ?",
+            (e["id"],),
+        )
+    candidates = [make_candidate(track_id=999, confidence=0.9, start_s=10.2)]
+    kept = exclude_decided(conn, g["id"], candidates)
+    assert kept == []
