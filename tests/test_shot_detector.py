@@ -333,6 +333,20 @@ def test_made_shot_interpolates_ball_x_at_rim_plane():
     assert len(got) == 1 and got[0].payload["made"] is False
 
 
+def test_shot_that_bounces_back_clearly_above_rim_is_a_miss():
+    shooter, ball = _three_pt_made()
+    pts = [(box[0], (box[1] + box[3]) / 2, (box[2] + box[4]) / 2) for box in ball.boxes[:-2]]
+    pts.extend(
+        [
+            (1.0, RIGHT_HOOP[0] + 4, RIGHT_HOOP[1] + 10),
+            (1.1, RIGHT_HOOP[0] + 25, RIGHT_HOOP[1] - 30),
+        ]
+    )
+    got = shot.detect(_ctx([shooter, _ball(pts)]))
+    assert len(got) == 1
+    assert got[0].payload["made"] is False
+
+
 def test_made_shot_entering_visit_below_rim_then_crossing_down():
     shooter = _player(10.0, 7.5)
     sx = OX + 10.0 * SCALE  # (240, 190); box x 225..255, y 130..190
