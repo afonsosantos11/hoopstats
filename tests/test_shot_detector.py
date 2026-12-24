@@ -532,3 +532,32 @@ def test_dwelling_bystander_at_free_throw_line_does_not_reclassify_live_shot():
     ev = got[0]
     assert ev.type == "shot" and ev.payload["points"] == 3
     assert ev.track_id == 1 and ev.team_id == 10
+
+
+def test_free_throw_fallback_requires_stationary_lane_lineup():
+    shooter = _player(5.8, 7.5, tid=5, team_id=10, times=tuple(i * 0.1 for i in range(13)))
+    lane_a = _player(2.5, 5.0, tid=6, team_id=20, times=tuple(i * 0.1 for i in range(13)))
+    lane_b = _player(3.5, 10.0, tid=7, team_id=10, times=tuple(i * 0.1 for i in range(13)))
+    pts = [
+        (0.0, 70, 160),
+        (0.2, 62, 140),
+        (0.4, 72, 130),
+        (0.6, 85, 160),
+        (0.8, 73, 185),
+        (1.0, LEFT_HOOP[0], LEFT_HOOP[1] - 6),
+        (1.1, LEFT_HOOP[0], LEFT_HOOP[1] + 20),
+    ]
+    got = shot.detect(_ctx([shooter, lane_a, lane_b, _ball(pts)]))
+    free_throws = [e for e in got if e.type == "free_throw"]
+    assert len(free_throws) == 1
+    assert free_throws[0].confidence == pytest.approx(shot.WEAK_ATTRIBUTION_CONFIDENCE_CAP)
+
+
+def test_no_free_throw_fallback_without_lane_lineup():
+    shooter, ball = _three_pt_made()
+    bystander = _player(5.8, 7.5, tid=7, team_id=20, times=tuple(i * 0.1 for i in range(13)))
+    got = shot.detect(_ctx([shooter, bystander, ball]))
+    assert len(got) == 1
+    ev = got[0]
+    assert ev.type == "shot" and ev.payload["points"] == 3
+    assert ev.track_id == 1 and ev.team_id == 10
