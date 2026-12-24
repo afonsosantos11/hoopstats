@@ -519,3 +519,30 @@ def test_implausibly_distant_shooter_is_not_auto_confirmed():
     assert len(got) == 1
     assert got[0].payload["made"] is True and got[0].payload["points"] == 3
     assert got[0].confidence == pytest.approx(shot.WEAK_ATTRIBUTION_CONFIDENCE_CAP)
+
+
+def test_free_throw_fallback_for_shooter_dwelling_at_line():
+    # Shooter stands near the left free-throw line for >1 s while the ball arc is only tracked near the rim.
+    shooter = _player(5.8, 7.5, tid=5, team_id=10, times=tuple(i * 0.1 for i in range(13)))
+    pts = [
+        (0.0, 70, 160),
+        (0.2, 62, 140),
+        (0.4, 72, 130),
+        (0.6, 85, 160),
+        (0.8, 73, 185),
+        (1.0, LEFT_HOOP[0], LEFT_HOOP[1] - 6),
+        (1.1, LEFT_HOOP[0], LEFT_HOOP[1] + 20),
+    ]
+    got = shot.detect(_ctx([shooter, _ball(pts)]))
+    assert len(got) == 1
+    ev = got[0]
+    assert ev.type == "free_throw" and ev.payload == {"made": True}
+    assert ev.track_id == 5 and ev.team_id == 10
+    assert ev.confidence == pytest.approx(shot.WEAK_ATTRIBUTION_CONFIDENCE_CAP)
+    assert ev.confidence < 0.85
+
+
+def test_moving_player_through_free_throw_line_is_not_a_free_throw():
+    mover = _player(5.8, 7.5, tid=6, team_id=10, times=(0.0, 0.1, 0.2, 0.3, 0.4, 0.5))
+    players = [(mover, [b[0] for b in mover.boxes], mover.boxes)]
+    assert shot._free_throw_shooter(_ctx([]), _homography(), players, 1.0) is None
