@@ -140,7 +140,7 @@ def exclude_decided(conn, game_id: int, candidates: list[CandidateEvent]) -> lis
             (abs(candidate.start_s - start_s), event_id)
             for event_id, event_type, track_id, start_s in decided
             if candidate.type == event_type
-            and candidate.track_id == track_id
+            and (track_id is None or candidate.track_id == track_id)
             and abs(candidate.start_s - start_s) <= 0.5
         ]
         if matches:
