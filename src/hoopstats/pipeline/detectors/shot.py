@@ -397,8 +397,13 @@ def _process_visit(
     length, width = COURT_STANDARDS[ctx.court_standard]
     if not (math.isfinite(x) and math.isfinite(y)):
         return None
-    if not (0.0 <= x <= length and 0.0 <= y <= width):
+    if not (-0.8 <= x <= length + 0.8 and -0.8 <= y <= width + 0.8):
         return None
+    if not (0.0 <= x <= length and 0.0 <= y <= width):
+        x = min(max(x, 0.0), length)
+        y = min(max(y, 0.0), width)
+        if geometry.is_three_point(ctx.court_standard, hoop.court_x, hoop.court_y, x, y):
+            return None
 
     confidence = 0.80
     if made:
