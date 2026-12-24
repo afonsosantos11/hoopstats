@@ -489,6 +489,27 @@ def test_ball_tail_short_of_rim_recovers_pending_shot():
     assert ev.confidence < 0.85
 
 
+def test_oob_tail_recovery_keeps_clamped_pending_shot():
+    shooter = _player(5.0, 16.6, tid=4, team_id=10, times=tuple(i * 0.1 for i in range(13)))
+    ball = _ball(
+        [
+            (0.0, 140, 352),
+            (0.2, 140, 352),
+            (0.4, 140, 352),
+            (0.7, 183.3, 146.7),
+            (0.8, 155.4, 157.5),
+            (0.9, 127.4, 168.3),
+        ]
+    )
+    got = shot.detect(_ctx([shooter, ball]))
+    recovered = [e for e in got if e.track_id == 4]
+    assert len(recovered) == 1
+    ev = recovered[0]
+    assert ev.type == "shot" and ev.payload["points"] == 3
+    assert ev.confidence == pytest.approx(shot.WEAK_ATTRIBUTION_CONFIDENCE_CAP)
+    assert ev.confidence < 0.85
+
+
 def test_calibration_segments_restrict_shot_times():
     shooter, ball = _three_pt_made()
     ctx = base.DetectorContext(
