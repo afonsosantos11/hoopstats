@@ -1,4 +1,5 @@
 import math
+from typing import cast
 
 from hoopstats import calibration
 from hoopstats.errors import Invalid
@@ -18,9 +19,11 @@ COOLDOWN_S = 1.0
 POSSESSION_WINDOW_S = 3.0
 EXPANDED_BOX_MARGIN = 0.2
 NEAREST_RELEASE_WINDOW_S = 0.3
+GROUNDED_FOOT_WINDOW_S = 1.0
 MIN_BALL_MEDIAN_SIZE_PX = 4.0
 BALL_SIZE_REFERENCE_WIDTH = 1920.0
-OUT_OF_COURT_MARGIN_M = 3.0
+MIN_BALL_SIZE_HOOP_FRACTION = 0.5
+DUPLICATE_MERGE_WINDOW_S = 2.5
 # Projected hoop coordinates carry sub-pixel float noise; keep an exact-center crossing a crossing.
 CROSSING_EPS_PX = 1e-6
 
@@ -154,6 +157,17 @@ def _release_time(
     return latest
 
 
+def _grounded_foot_box(
+    times: list[float], boxes: list[Box], anchor_t: float
+) -> tuple[float, float, float, float] | None:
+    near = [box for box in boxes if anchor_t - GROUNDED_FOOT_WINDOW_S <= box[0] <= anchor_t + GROUNDED_FOOT_WINDOW_S]
+    if near:
+        # The lowest box bottom in the image is the closest contact with the floor.
+        chosen = max(near, key=lambda box: box[4])
+        return (chosen[1], chosen[2], chosen[3], chosen[4])
+    return geometry.box_at(times, boxes, anchor_t)
+
+
 def _process_visit(
     ctx: DetectorContext,
     hoop: geometry.HoopROI,
@@ -239,8 +253,11 @@ def _process_visit(
         shooter_clear = True
         release_t = release
 
-    foot_u = box_center(box)[0]
-    foot_v = box[3]
+    grounded = _grounded_foot_box(times, boxes, release_t)
+    if grounded is None:
+        return None
+    foot_u = box_center(grounded)[0]
+    foot_v = grounded[3]
     try:
         x, y = calibration.project(homography, foot_u, foot_v)
     except Invalid:
@@ -248,13 +265,8 @@ def _process_visit(
     length, width = COURT_STANDARDS[ctx.court_standard]
     if not (math.isfinite(x) and math.isfinite(y)):
         return None
-    # Airborne shooter boxes can project slightly beyond the baseline; clamp only small overshoots.
-    if not (-OUT_OF_COURT_MARGIN_M <= x <= length + OUT_OF_COURT_MARGIN_M):
+    if not (0.0 <= x <= length and 0.0 <= y <= width):
         return None
-    if not (-OUT_OF_COURT_MARGIN_M <= y <= width + OUT_OF_COURT_MARGIN_M):
-        return None
-    x = min(max(x, 0.0), length)
-    y = min(max(y, 0.0), width)
 
     confidence = 0.80
     if made:
@@ -302,7 +314,7 @@ def detect(ctx: DetectorContext) -> list[DetectedEvent]:
     if not views:
         return []
     min_size = MIN_BALL_MEDIAN_SIZE_PX * ctx.width / BALL_SIZE_REFERENCE_WIDTH
-    trajectories = geometry.ball_tracks(ctx.tracks, min_median_size=min_size)
+    trajectories = geometry.ball_trajectories(ctx.tracks, min_median_size=min_size)
     if not trajectories:
         return []
     all_samples = geometry.ball_positions(ctx.tracks)
@@ -317,7 +329,10 @@ def detect(ctx: DetectorContext) -> list[DetectedEvent]:
     candidates: list[tuple[str, float, DetectedEvent]] = []
     for homography, hoops, view_start, view_end in views:
         for hoop in hoops:
-            for trajectory in trajectories:
+            min_hoop_size = max(min_size, hoop.ball_diameter_px * MIN_BALL_SIZE_HOOP_FRACTION)
+            for trajectory, median_size in trajectories:
+                if median_size < min_hoop_size:
+                    continue
                 i = 0
                 n = len(trajectory)
                 while i < n:
@@ -352,4 +367,29 @@ def detect(ctx: DetectorContext) -> list[DetectedEvent]:
         _kept_side, _kept_start, kept_event = kept[duplicate]
         if (event.payload["made"], event.confidence) > (kept_event.payload["made"], kept_event.confidence):
             kept[duplicate] = (side, visit_start, event)
-    return [event for _side, _visit_start, event in kept]
+    merged: list[tuple[str, float, DetectedEvent]] = []
+    for side, visit_start, event in kept:
+        duplicate = None
+        for index, (prev_side, prev_start, prev_event) in enumerate(merged):
+            if prev_side != side or visit_start - prev_start > DUPLICATE_MERGE_WINDOW_S:
+                continue
+            same_track = event.track_id is not None and event.track_id == prev_event.track_id
+            same_spot = False
+            if event.type == prev_event.type == "shot":
+                ex, ey = event.payload.get("x"), event.payload.get("y")
+                px, py = prev_event.payload.get("x"), prev_event.payload.get("y")
+                if all(isinstance(val, (int, float)) for val in (ex, ey, px, py)):
+                    same_spot = math.hypot(cast(float, ex) - cast(float, px), cast(float, ey) - cast(float, py)) <= 0.5
+            if same_track or same_spot:
+                duplicate = index
+                break
+        if duplicate is None:
+            merged.append((side, visit_start, event))
+            continue
+        prev_event = merged[duplicate][2]
+        if (event.payload.get("made", False), event.confidence) > (
+            prev_event.payload.get("made", False),
+            prev_event.confidence,
+        ):
+            merged[duplicate] = (side, visit_start, event)
+    return [event for _side, _visit_start, event in merged]

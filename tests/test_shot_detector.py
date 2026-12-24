@@ -443,3 +443,13 @@ def test_calibration_segments_restrict_shot_times():
     )
     got = shot.detect(ok)
     assert len(got) == 1 and got[0].payload["points"] == 3
+
+
+def test_ball_track_too_small_for_hoop_scale_is_rejected():
+    shooter, ball = _three_pt_made()
+    tiny_points = []
+    for t, x0, y0, x1, y1 in ball.boxes:
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        tiny_points.append((t, cx - 0.5, cy - 0.5, cx + 0.5, cy + 0.5))
+    tiny = ArtifactTrack(db_track_id=98, kind="ball", team_id=None, boxes=tiny_points)
+    assert shot.detect(_ctx([shooter, tiny])) == []
