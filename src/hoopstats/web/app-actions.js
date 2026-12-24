@@ -165,10 +165,7 @@ var HSApp;
         const id = teamId === '' ? null : Number(teamId);
         HSApp.state.busy = true;
         try {
-            if (ev.track_id != null)
-                await HSApp.api('/tracks/' + ev.track_id, { method: 'PUT', body: JSON.stringify({ team_id: id }) });
-            else
-                await HSApp.api('/events/' + eventId, { method: 'PATCH', body: JSON.stringify({ team_id: id }) });
+            await HSApp.api('/events/' + eventId, { method: 'PATCH', body: JSON.stringify({ team_id: id }) });
             HSApp.toast('Call team set to ' + (id == null ? 'unknown' : HSApp.teamName(id)), 'ok');
             await HSApp.refreshGame();
             HSApp.paint();

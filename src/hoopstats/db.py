@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS events (
   end_s REAL,
   payload_json TEXT NOT NULL,
   related_event_id INTEGER REFERENCES events(id) ON DELETE SET NULL,
+  team_override INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   decided_at TEXT,
   reopened_at TEXT
@@ -107,6 +108,8 @@ def _initialize(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE events ADD COLUMN related_event_id INTEGER REFERENCES events(id) ON DELETE SET NULL")
     if "reopened_at" not in cols:
         conn.execute("ALTER TABLE events ADD COLUMN reopened_at TEXT")
+    if "team_override" not in cols:
+        conn.execute("ALTER TABLE events ADD COLUMN team_override INTEGER NOT NULL DEFAULT 0")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_events_related ON events(related_event_id)")
     game_cols = {row["name"] for row in conn.execute("PRAGMA table_info(games)")}
     for column, decl in (

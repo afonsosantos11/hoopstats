@@ -283,3 +283,45 @@ def test_auto_event_team_falls_back_to_stored_when_track_team_cleared(conn):
     assert events.get_event(conn, e["id"])["team_id"] == p2["team_id"]
     tracks.set_track_team(conn, t["id"], None)
     assert events.get_event(conn, e["id"])["team_id"] == p1["team_id"]
+
+
+def test_event_team_override_survives_track_team_changes(conn):
+    g, p1, p2 = _setup(conn)
+    t = tracks.create_track(conn, g["id"], "player", 0, 600, team_id=p1["team_id"])
+    events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [
+            CandidateEvent(
+                type="shot",
+                start_s=10,
+                confidence=0.9,
+                detector="d",
+                detector_version="1",
+                payload={"made": True, "points": 3},
+                track_id=t["id"],
+                team_id=p1["team_id"],
+            ),
+            CandidateEvent(
+                type="shot",
+                start_s=20,
+                confidence=0.9,
+                detector="d",
+                detector_version="1",
+                payload={"made": True, "points": 2},
+                track_id=t["id"],
+                team_id=p1["team_id"],
+            ),
+        ],
+        {"shot": 0.85},
+    )
+    first, second = events.list_events(conn, g["id"])
+    fixed = events.update_event(conn, first["id"], {"team_id": p2["team_id"]})
+    assert fixed["team_id"] == p2["team_id"]
+    assert events.get_event(conn, second["id"])["team_id"] == p1["team_id"]
+    tracks.set_track_team(conn, t["id"], p2["team_id"])
+    assert events.get_event(conn, first["id"])["team_id"] == p2["team_id"]
+    assert events.get_event(conn, second["id"])["team_id"] == p2["team_id"]
+    tracks.set_track_team(conn, t["id"], p1["team_id"])
+    assert events.get_event(conn, first["id"])["team_id"] == p2["team_id"]
+    assert events.get_event(conn, second["id"])["team_id"] == p1["team_id"]

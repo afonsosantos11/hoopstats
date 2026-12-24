@@ -124,7 +124,7 @@ def effective_event(conn: sqlite3.Connection, row: sqlite3.Row, context: dict | 
         team_id = context["players"][player_id] if player_id in context["players"] else data["team_id"]
     else:
         team_id = data["team_id"]
-        if data["source"] == "auto" and data["track_id"] is not None:
+        if not data["team_override"] and data["source"] == "auto" and data["track_id"] is not None:
             track_team = context["tracks"].get(data["track_id"])
             if track_team is not None:
                 team_id = track_team
@@ -270,6 +270,7 @@ def update_event(conn: sqlite3.Connection, event_id: int, changes: dict) -> dict
             if track is not None and track["team_id"] is not None:
                 effective_team_id = track["team_id"]
 
+    team_changed = "team_id" in changes
     status = row["status"]
     status_changed = "status" in changes and changes["status"] != row["status"]
     if "status" in changes:
@@ -285,7 +286,9 @@ def update_event(conn: sqlite3.Connection, event_id: int, changes: dict) -> dict
         conn.execute(
             """
             UPDATE events
-            SET status = ?, player_id = ?, team_id = ?, start_s = ?, end_s = ?,
+            SET status = ?, player_id = ?, team_id = ?,
+                team_override = CASE WHEN ? THEN 1 ELSE team_override END,
+                start_s = ?, end_s = ?,
                 payload_json = ?,
                 decided_at = CASE WHEN ? THEN CASE WHEN ? = 'pending' THEN NULL ELSE datetime('now') END ELSE decided_at END,
                 reopened_at = CASE WHEN ? THEN CASE WHEN ? = 'pending' THEN datetime('now') ELSE NULL END ELSE reopened_at END
@@ -295,6 +298,7 @@ def update_event(conn: sqlite3.Connection, event_id: int, changes: dict) -> dict
                 status,
                 player_id,
                 team_id,
+                team_changed,
                 start_s,
                 end_s,
                 json.dumps(payload),

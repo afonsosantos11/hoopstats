@@ -123,8 +123,7 @@ namespace HSApp {
     const id = teamId === '' ? null : Number(teamId);
     state.busy = true;
     try {
-      if (ev.track_id != null) await api('/tracks/' + ev.track_id, { method: 'PUT', body: JSON.stringify({ team_id: id }) });
-      else await api('/events/' + eventId, { method: 'PATCH', body: JSON.stringify({ team_id: id }) });
+      await api('/events/' + eventId, { method: 'PATCH', body: JSON.stringify({ team_id: id }) });
       toast('Call team set to ' + (id == null ? 'unknown' : teamName(id)), 'ok');
       await refreshGame();
       paint();
