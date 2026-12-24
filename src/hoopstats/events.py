@@ -6,7 +6,7 @@ from typing import Literal, cast
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from hoopstats.config import DEFAULT_THRESHOLD
+from hoopstats.config import DEFAULT_THRESHOLD, DEFAULT_THRESHOLDS
 from hoopstats.errors import Invalid, NotFound
 from hoopstats.games import game_team_ids, get_game, period_at
 from hoopstats.tracks import resolve_segment_player
@@ -217,7 +217,13 @@ def create_manual_event(
     return get_event(conn, cur.lastrowid)
 
 
-def update_event(conn: sqlite3.Connection, event_id: int, changes: dict) -> dict:
+def update_event(
+    conn: sqlite3.Connection,
+    event_id: int,
+    changes: dict,
+    *,
+    thresholds: dict[str, float] | None = None,
+) -> dict:
     allowed = {"status", "payload", "start_s", "end_s", "player_id", "team_id"}
     unknown = set(changes) - allowed
     if unknown:
@@ -315,10 +321,41 @@ def update_event(conn: sqlite3.Connection, event_id: int, changes: dict) -> dict
                 """
                 UPDATE events
                 SET status = 'pending', decided_at = NULL, reopened_at = datetime('now')
-                WHERE related_event_id = ? AND source = 'auto' AND status = 'confirmed'
+                WHERE related_event_id = ? AND source = 'auto' AND status IN ('confirmed', 'rejected')
                 """,
                 (event_id,),
             )
+        if status_changed and status == "rejected" and row["type"] == "shot":
+            # Scratched shots take their automatic assist/rebound calls with them.
+            conn.execute(
+                """
+                UPDATE events
+                SET status = 'rejected', decided_at = datetime('now')
+                WHERE related_event_id = ? AND source = 'auto' AND status IN ('pending', 'confirmed')
+                """,
+                (event_id,),
+            )
+        if status_changed and status == "confirmed" and row["type"] == "shot":
+            # Confirming a shot confirms linked automatic calls that clear their own threshold.
+            limits = thresholds if thresholds is not None else DEFAULT_THRESHOLDS
+            linked = conn.execute(
+                """
+                SELECT id, type, confidence FROM events
+                WHERE related_event_id = ? AND source = 'auto' AND status = 'pending'
+                """,
+                (event_id,),
+            ).fetchall()
+            for child in linked:
+                threshold = limits.get(child["type"], DEFAULT_THRESHOLD)
+                if child["confidence"] is not None and child["confidence"] >= threshold:
+                    conn.execute(
+                        """
+                        UPDATE events
+                        SET status = 'confirmed', decided_at = datetime('now'), reopened_at = NULL
+                        WHERE id = ?
+                        """,
+                        (child["id"],),
+                    )
     return get_event(conn, event_id)
 
 

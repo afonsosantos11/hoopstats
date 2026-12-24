@@ -280,3 +280,81 @@ def test_replace_pending_repairs_confirmed_relation_to_regenerated_shot(conn):
     # When no regenerated row matches, the decided event keeps a null link.
     events.replace_pending_auto_events(conn, g["id"], [_shot(tid, confidence=0.1, start_s=50.0)], {"shot": 0.85})
     assert events.get_event(conn, confirmed_assist["id"])["related_event_id"] is None
+
+
+def test_confirming_shot_promotes_linked_auto_calls_over_threshold(conn):
+    g, p1, p2 = setup_game(conn)
+    track = tracks.create_track(conn, g["id"], "player", 0, 600, team_id=p1["team_id"])
+    tracks.assign_segment_player(conn, track["segments"][0]["id"], p1["id"])
+    tid = track["id"]
+    events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [
+            make_candidate(track_id=tid, confidence=0.5, start_s=10, payload={"made": True, "points": 3}),
+            events.CandidateEvent(
+                type="assist",
+                start_s=10,
+                confidence=0.9,
+                detector="test",
+                detector_version="1",
+                payload={},
+                track_id=tid,
+                related_index=0,
+            ),
+            events.CandidateEvent(
+                type="rebound",
+                start_s=10,
+                confidence=0.5,
+                detector="test",
+                detector_version="1",
+                payload={},
+                track_id=tid,
+                related_index=0,
+            ),
+        ],
+        {"shot": 0.85, "assist": 0.8, "rebound": 0.8},
+    )
+    shot = [e for e in events.list_events(conn, g["id"]) if e["type"] == "shot"][0]
+    assist = [e for e in events.list_events(conn, g["id"]) if e["type"] == "assist"][0]
+    rebound = [e for e in events.list_events(conn, g["id"]) if e["type"] == "rebound"][0]
+    assert shot["status"] == assist["status"] == rebound["status"] == "pending"
+    events.update_event(conn, shot["id"], {"status": "confirmed"})
+    assert events.get_event(conn, assist["id"])["status"] == "confirmed"
+    assert events.get_event(conn, rebound["id"])["status"] == "pending"
+    # A custom threshold is honored.
+    events.update_event(conn, shot["id"], {"status": "pending"})
+    events.update_event(conn, shot["id"], {"status": "confirmed"}, thresholds={"shot": 0.85, "assist": 0.95})
+    assert events.get_event(conn, assist["id"])["status"] == "pending"
+
+
+def test_rejecting_shot_rejects_linked_auto_calls(conn):
+    g, p1, p2 = setup_game(conn)
+    track = tracks.create_track(conn, g["id"], "player", 0, 600, team_id=p1["team_id"])
+    tracks.assign_segment_player(conn, track["segments"][0]["id"], p1["id"])
+    tid = track["id"]
+    events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [
+            make_candidate(track_id=tid, confidence=0.9, start_s=10, payload={"made": True, "points": 2}),
+            events.CandidateEvent(
+                type="assist",
+                start_s=10,
+                confidence=0.9,
+                detector="test",
+                detector_version="1",
+                payload={},
+                track_id=tid,
+                related_index=0,
+            ),
+        ],
+        {"shot": 0.85, "assist": 0.8},
+    )
+    shot = [e for e in events.list_events(conn, g["id"]) if e["type"] == "shot"][0]
+    assist = [e for e in events.list_events(conn, g["id"]) if e["type"] == "assist"][0]
+    assert shot["status"] == assist["status"] == "confirmed"
+    events.update_event(conn, shot["id"], {"status": "rejected"})
+    assert events.get_event(conn, assist["id"])["status"] == "rejected"
+    events.update_event(conn, shot["id"], {"status": "pending"})
+    assert events.get_event(conn, assist["id"])["status"] == "pending"
