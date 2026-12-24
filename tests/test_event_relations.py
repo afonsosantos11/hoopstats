@@ -280,3 +280,55 @@ def test_replace_pending_repairs_confirmed_relation_to_regenerated_shot(conn):
     # When no regenerated row matches, the decided event keeps a null link.
     events.replace_pending_auto_events(conn, g["id"], [_shot(tid, confidence=0.1, start_s=50.0)], {"shot": 0.85})
     assert events.get_event(conn, confirmed_assist["id"])["related_event_id"] is None
+
+
+def _linked_call(tid, type_, related_index, confidence=0.9):
+    return events.CandidateEvent(
+        type=type_,
+        start_s=10.0,
+        confidence=confidence,
+        detector="d",
+        detector_version="1",
+        payload={},
+        track_id=tid,
+        related_index=related_index,
+    )
+
+
+def test_confirming_shot_promotes_linked_auto_calls_over_threshold(conn):
+    g, p1, p2, tid = _ready(conn)
+    events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [
+            _shot(tid, confidence=0.5),
+            _linked_call(tid, "assist", 0),
+            _linked_call(tid, "rebound", 0, confidence=0.5),
+        ],
+        {"shot": 0.85, "assist": 0.8, "rebound": 0.8},
+    )
+    by_type = {e["type"]: e for e in events.list_events(conn, g["id"])}
+    assert all(e["status"] == "pending" for e in by_type.values())
+    events.update_event(conn, by_type["shot"]["id"], {"status": "confirmed"})
+    assert events.get_event(conn, by_type["assist"]["id"])["status"] == "confirmed"
+    assert events.get_event(conn, by_type["rebound"]["id"])["status"] == "pending"
+    # A custom threshold is honored.
+    events.update_event(conn, by_type["shot"]["id"], {"status": "pending"})
+    events.update_event(conn, by_type["shot"]["id"], {"status": "confirmed"}, thresholds={"shot": 0.85, "assist": 0.95})
+    assert events.get_event(conn, by_type["assist"]["id"])["status"] == "pending"
+
+
+def test_rejecting_shot_rejects_linked_auto_calls(conn):
+    g, p1, p2, tid = _ready(conn)
+    events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [_shot(tid), _linked_call(tid, "assist", 0)],
+        {"shot": 0.85, "assist": 0.8},
+    )
+    by_type = {e["type"]: e for e in events.list_events(conn, g["id"])}
+    assert by_type["shot"]["status"] == by_type["assist"]["status"] == "confirmed"
+    events.update_event(conn, by_type["shot"]["id"], {"status": "rejected"})
+    assert events.get_event(conn, by_type["assist"]["id"])["status"] == "rejected"
+    events.update_event(conn, by_type["shot"]["id"], {"status": "pending"})
+    assert events.get_event(conn, by_type["assist"]["id"])["status"] == "pending"

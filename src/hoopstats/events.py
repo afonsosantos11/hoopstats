@@ -6,7 +6,7 @@ from typing import Literal, cast
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from hoopstats.config import DEFAULT_THRESHOLD
+from hoopstats.config import DEFAULT_THRESHOLD, DEFAULT_THRESHOLDS
 from hoopstats.errors import Invalid, NotFound
 from hoopstats.games import game_team_ids, get_game, period_at
 from hoopstats.tracks import resolve_segment_player
@@ -217,7 +217,37 @@ def create_manual_event(
     return get_event(conn, cur.lastrowid)
 
 
-def update_event(conn: sqlite3.Connection, event_id: int, changes: dict) -> dict:
+def _linked_auto_events(
+    conn: sqlite3.Connection, event_id: int, condition: str, params: tuple = ()
+) -> list[sqlite3.Row]:
+    return conn.execute(
+        "SELECT id, type, confidence FROM events WHERE related_event_id = ? AND source = 'auto' AND " + condition,
+        (event_id, *params),
+    ).fetchall()
+
+
+def _set_linked_status(conn: sqlite3.Connection, event_ids: list[int], status: str) -> None:
+    for child_id in event_ids:
+        conn.execute(
+            """
+            UPDATE events
+            SET status = ?,
+                decided_at = CASE WHEN ? = 'pending' THEN NULL ELSE datetime('now') END,
+                reopened_at = CASE WHEN ? = 'pending' THEN datetime('now')
+                    WHEN ? = 'confirmed' THEN NULL ELSE reopened_at END
+            WHERE id = ?
+            """,
+            (status, status, status, status, child_id),
+        )
+
+
+def update_event(
+    conn: sqlite3.Connection,
+    event_id: int,
+    changes: dict,
+    *,
+    thresholds: dict[str, float] | None = None,
+) -> dict:
     allowed = {"status", "payload", "start_s", "end_s", "player_id", "team_id"}
     unknown = set(changes) - allowed
     if unknown:
@@ -309,16 +339,22 @@ def update_event(conn: sqlite3.Connection, event_id: int, changes: dict) -> dict
                 event_id,
             ),
         )
-        if status_changed and status == "pending" and row["type"] == "shot":
-            # Re-opening a shot also re-opens the auto-confirmed calls that depend on it.
-            conn.execute(
-                """
-                UPDATE events
-                SET status = 'pending', decided_at = NULL, reopened_at = datetime('now')
-                WHERE related_event_id = ? AND source = 'auto' AND status = 'confirmed'
-                """,
-                (event_id,),
-            )
+        if status_changed and row["type"] == "shot":
+            if status == "pending" and row["status"] != "pending":
+                rows = _linked_auto_events(conn, event_id, "status = ?", (row["status"],))
+                _set_linked_status(conn, [r["id"] for r in rows], "pending")
+            elif status == "rejected":
+                rows = _linked_auto_events(conn, event_id, "status IN ('pending', 'confirmed')")
+                _set_linked_status(conn, [r["id"] for r in rows], "rejected")
+            elif status == "confirmed":
+                limits = thresholds if thresholds is not None else DEFAULT_THRESHOLDS
+                rows = _linked_auto_events(conn, event_id, "status = 'pending'")
+                cleared = [
+                    r["id"]
+                    for r in rows
+                    if r["confidence"] is not None and r["confidence"] >= limits.get(r["type"], DEFAULT_THRESHOLD)
+                ]
+                _set_linked_status(conn, cleared, "confirmed")
     return get_event(conn, event_id)
 
 

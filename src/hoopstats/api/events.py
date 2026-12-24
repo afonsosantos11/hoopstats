@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from hoopstats import events
-from hoopstats.api.deps import get_conn
+from hoopstats.api.deps import get_conn, get_settings
 
 router = APIRouter(prefix="/api")
 
@@ -55,9 +55,9 @@ def review_queue(game_id: int, conn=Depends(get_conn)):
 
 
 @router.patch("/events/{event_id}")
-def update_event(event_id: int, body: EventPatch, conn=Depends(get_conn)):
+def update_event(event_id: int, body: EventPatch, conn=Depends(get_conn), settings=Depends(get_settings)):
     changes = {k: getattr(body, k) for k in body.model_fields_set}
-    return events.update_event(conn, event_id, changes)
+    return events.update_event(conn, event_id, changes, thresholds=settings.thresholds)
 
 
 @router.delete("/events/{event_id}", status_code=204)
