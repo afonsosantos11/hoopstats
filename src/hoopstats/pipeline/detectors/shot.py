@@ -19,6 +19,9 @@ COOLDOWN_S = 1.0
 POSSESSION_WINDOW_S = 3.0
 EXPANDED_BOX_MARGIN = 0.2
 NEAREST_RELEASE_WINDOW_S = 0.3
+NEAREST_GAP_RATIO_LIMIT = 1.5
+MAX_PLAUSIBLE_SHOT_DISTANCE_M = 12.0
+WEAK_ATTRIBUTION_CONFIDENCE_CAP = 0.84
 GROUNDED_FOOT_WINDOW_S = 1.0
 MIN_BALL_MEDIAN_SIZE_PX = 4.0
 BALL_SIZE_REFERENCE_WIDTH = 1920.0
@@ -102,7 +105,7 @@ def _find_shooter(
             box = geometry.box_at(times, boxes, t)
             if box is None:
                 continue
-            if point_in_box((cx, cy), box, EXPANDED_BOX_MARGIN) and (best is None or t < best[0]):
+            if point_in_box((cx, cy), box, EXPANDED_BOX_MARGIN) and (best is None or t > best[0]):
                 best = (t, track, times, boxes, box)
     if best is None:
         return None
@@ -277,11 +280,17 @@ def _process_visit(
         confidence += 0.08
     elif stage == "trajectory":
         confidence += 0.06
-    elif stage == "nearest" and gap_ratio <= 1.5:
+    elif stage == "nearest" and gap_ratio <= NEAREST_GAP_RATIO_LIMIT:
         confidence += 0.06
     if len(trajectory) >= 4:
         confidence += 0.04
-    confidence = round(min(0.98, confidence), 2)
+    weak_attribution = (
+        stage == "global"
+        or (stage == "nearest" and gap_ratio > NEAREST_GAP_RATIO_LIMIT)
+        or (not shooter_clear and math.hypot(x - hoop.court_x, y - hoop.court_y) > MAX_PLAUSIBLE_SHOT_DISTANCE_M)
+    )
+    ceiling = WEAK_ATTRIBUTION_CONFIDENCE_CAP if weak_attribution else 0.98
+    confidence = round(min(ceiling, confidence), 2)
     end_t = cross_t if cross_t is not None else visit_last_t
     if not all(math.isfinite(val) for val in (x, y, release_t, end_t, confidence)):
         return None

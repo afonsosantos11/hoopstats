@@ -453,3 +453,69 @@ def test_ball_track_too_small_for_hoop_scale_is_rejected():
         tiny_points.append((t, cx - 0.5, cy - 0.5, cx + 0.5, cy + 0.5))
     tiny = ArtifactTrack(db_track_id=98, kind="ball", team_id=None, boxes=tiny_points)
     assert shot.detect(_ctx([shooter, tiny])) == []
+
+
+def test_late_ball_handler_is_credited_over_earlier_passer():
+    passer = _player(5.0, 7.5, tid=1, team_id=10, times=(0.0, 0.2, 0.4))
+    shooter = _player(18.0, 7.5, tid=2, team_id=20, times=(0.0, 0.2, 0.4, 0.5, 0.6))
+    sx = OX + 18.0 * SCALE
+    pts = [
+        (0.0, 140, 160),
+        (0.2, 140, 160),
+        (0.4, sx, 160),
+        (0.5, sx, 160),
+        (0.6, 430, 130),
+        (0.7, 470, 115),
+        (0.8, 510, 130),
+        (0.9, 550, 170),
+        (1.0, RIGHT_HOOP[0], RIGHT_HOOP[1]),
+        (1.1, RIGHT_HOOP[0], RIGHT_HOOP[1] + 20),
+    ]
+    got = shot.detect(_ctx([passer, shooter, _ball(pts)]))
+    assert len(got) == 1
+    ev = got[0]
+    assert ev.track_id == 2 and ev.team_id == 20
+    assert ev.payload["made"] is True and ev.payload["points"] == 3
+    assert ev.payload["x"] == pytest.approx(18.0, abs=0.5)
+    assert ev.start_s == pytest.approx(0.5)
+
+
+def test_far_fallback_shooter_made_shot_stays_pending():
+    # Ball track only appears near the right hoop; the nearest player is across the court.
+    distant = _player(5.0, 7.5, tid=3, team_id=10, times=tuple(i * 0.1 for i in range(0, 12)))
+    pts = [
+        (0.0, 470, 115),
+        (0.1, 490, 110),
+        (0.2, 510, 125),
+        (0.3, 530, 145),
+        (0.4, 550, 170),
+        (0.5, RIGHT_HOOP[0], RIGHT_HOOP[1]),
+        (0.6, RIGHT_HOOP[0], RIGHT_HOOP[1] + 20),
+    ]
+    got = shot.detect(_ctx([distant, _ball(pts)]))
+    assert len(got) == 1
+    assert got[0].payload["made"] is True
+    assert got[0].confidence == pytest.approx(shot.WEAK_ATTRIBUTION_CONFIDENCE_CAP)
+    assert got[0].confidence < 0.85
+
+
+def test_implausibly_distant_shooter_is_not_auto_confirmed():
+    shooter = _player(5.0, 7.5, tid=4, team_id=10, times=(0.0, 0.2, 0.4, 0.5))
+    sx = OX + 5.0 * SCALE
+    # Ball is only inside the expanded box margin, never inside the box itself.
+    pts = [
+        (0.0, sx + 20, 160),
+        (0.2, sx + 20, 160),
+        (0.4, sx + 20, 160),
+        (0.5, sx + 20, 160),
+        (0.6, 300, 130),
+        (0.7, 420, 110),
+        (0.8, 500, 120),
+        (0.9, 550, 165),
+        (1.0, RIGHT_HOOP[0], RIGHT_HOOP[1]),
+        (1.1, RIGHT_HOOP[0], RIGHT_HOOP[1] + 20),
+    ]
+    got = shot.detect(_ctx([shooter, _ball(pts)]))
+    assert len(got) == 1
+    assert got[0].payload["made"] is True and got[0].payload["points"] == 3
+    assert got[0].confidence == pytest.approx(shot.WEAK_ATTRIBUTION_CONFIDENCE_CAP)
