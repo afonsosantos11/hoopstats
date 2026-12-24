@@ -107,7 +107,14 @@ def _project_at_height(camera, x: float, y: float, z: float) -> tuple[float, flo
     return (focal * point[0] / point[2] + cx, focal * point[1] / point[2] + cy)
 
 
-def project_hoops(homography: list[list[float]], court_standard: str, width: int, height: int) -> list[HoopROI]:
+def project_hoops(
+    homography: list[list[float]],
+    court_standard: str,
+    width: int,
+    height: int,
+    *,
+    hoop_offsets: dict[str, tuple[float, float]] | None = None,
+) -> list[HoopROI]:
     """Project rim-height hoop centers from a pixel-to-court calibration homography."""
     points = hoop_court_points(court_standard)
     try:
@@ -147,6 +154,10 @@ def project_hoops(homography: list[list[float]], court_standard: str, width: int
                     ball_diameter_px = float(focal * 0.24 / distance)
             except np.linalg.LinAlgError:
                 ball_diameter_px = 0.0
+        offset = hoop_offsets.get(side) if hoop_offsets else None
+        if offset is not None:
+            u += float(offset[0])
+            v += float(offset[1])
         hoops.append(HoopROI(side, court_x, court_y, float(u), float(v), radius_px, ball_diameter_px))
     return hoops
 

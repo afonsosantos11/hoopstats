@@ -71,8 +71,22 @@ def _calibration_views(
             end_s = float(end_val) if end_val is not None else None
             if end_s is not None and end_s <= start_s:
                 continue
+            hoop_offsets = None
+            raw_offsets = raw.get("hoop_offsets_px")
+            if isinstance(raw_offsets, dict):
+                hoop_offsets = {}
+                for side in ("left", "right"):
+                    value = raw_offsets.get(side)
+                    if (
+                        isinstance(value, (list, tuple))
+                        and len(value) == 2
+                        and all(
+                            isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in value
+                        )
+                    ):
+                        hoop_offsets[side] = (float(value[0]), float(value[1]))
             try:
-                hoops = geometry.project_hoops(homography, court_standard, width, height)
+                hoops = geometry.project_hoops(homography, court_standard, width, height, hoop_offsets=hoop_offsets)
             except Invalid:
                 continue
             if hoops:

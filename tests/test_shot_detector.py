@@ -163,6 +163,9 @@ def test_hoop_projection_and_boundaries():
     hoops = geometry.project_hoops(_homography(), "FIBA", W, H)
     assert [(h.side, round(h.u, 1), round(h.v, 1)) for h in hoops] == [("left", 71.5, 190.0), ("right", 568.5, 190.0)]
     assert all(4.0 <= h.radius_px <= 5.0 for h in hoops)
+    shifted = geometry.project_hoops(_homography(), "FIBA", W, H, hoop_offsets={"left": (-12.0, 3.0)})
+    assert (shifted[0].u, shifted[0].v) == pytest.approx((hoops[0].u - 12.0, hoops[0].v + 3.0))
+    assert shifted[1] == hoops[1]
     zoom = calibration.compute_homography(
         [
             {"u": 0, "v": 0, "x": 0, "y": 5},
@@ -546,3 +549,38 @@ def test_moving_player_through_free_throw_line_is_not_a_free_throw():
     mover = _player(5.8, 7.5, tid=6, team_id=10, times=(0.0, 0.1, 0.2, 0.3, 0.4, 0.5))
     players = [(mover, [b[0] for b in mover.boxes], mover.boxes)]
     assert shot._free_throw_shooter(_ctx([]), _homography(), players, 1.0) is None
+
+
+def test_hoop_offset_recovers_shot_crossing_outside_unshifted_rim():
+    shooter = _player(18.0, 7.5)
+    sx = OX + 18.0 * SCALE
+    arc = [
+        (0.0, sx, 160),
+        (0.2, sx, 160),
+        (0.4, sx, 160),
+        (0.5, sx, 160),
+        (0.6, 430, 130),
+        (0.7, 470, 115),
+        (0.8, 530, 150),
+    ]
+    ball = _ball([*arc, (0.9, RIGHT_HOOP[0] + 6, 180), (1.0, RIGHT_HOOP[0] + 6, 200)])
+    got = shot.detect(_ctx([shooter, ball]))
+    assert len(got) == 1 and got[0].payload["made"] is False
+    cal = {
+        "source": "manual",
+        "homography": _homography(),
+        "segments": [
+            {"start_s": 0.0, "end_s": 10.0, "homography": _homography(), "hoop_offsets_px": {"right": [6.0, 0.0]}}
+        ],
+    }
+    ctx = base.DetectorContext(
+        game_id=1,
+        duration_s=10.0,
+        court_standard="FIBA",
+        calibration=cal,
+        width=W,
+        height=H,
+        tracks=[shooter, _ball([*arc, (0.9, RIGHT_HOOP[0] + 6, 180), (1.0, RIGHT_HOOP[0] + 6, 200)])],
+    )
+    shifted = shot.detect(ctx)
+    assert len(shifted) == 1 and shifted[0].payload["made"] is True
