@@ -468,6 +468,27 @@ def test_decelerating_ball_tail_uses_linear_recovery_for_free_throw():
     assert got[0].confidence == pytest.approx(shot.WEAK_ATTRIBUTION_CONFIDENCE_CAP)
 
 
+def test_ball_tail_short_of_rim_recovers_pending_shot():
+    shooter = _player(10.0, 7.5, tid=4, team_id=10, times=tuple(i * 0.1 for i in range(13)))
+    ball = _ball(
+        [
+            (0.0, 240, 160),
+            (0.2, 240, 160),
+            (0.4, 240, 160),
+            (0.7, 160, 120),
+            (0.8, 130, 140),
+            (0.9, 100, 170),
+        ]
+    )
+    got = shot.detect(_ctx([shooter, ball]))
+    recovered = [e for e in got if e.track_id == 4]
+    assert len(recovered) == 1
+    ev = recovered[0]
+    assert ev.type == "shot"
+    assert ev.confidence == pytest.approx(shot.WEAK_ATTRIBUTION_CONFIDENCE_CAP)
+    assert ev.confidence < 0.85
+
+
 def test_calibration_segments_restrict_shot_times():
     shooter, ball = _three_pt_made()
     ctx = base.DetectorContext(
