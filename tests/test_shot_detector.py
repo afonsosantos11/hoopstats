@@ -561,3 +561,43 @@ def test_no_free_throw_fallback_without_lane_lineup():
     ev = got[0]
     assert ev.type == "shot" and ev.payload["points"] == 3
     assert ev.track_id == 1 and ev.team_id == 10
+
+
+def test_small_boundary_overshoot_recovers_two_pointer():
+    shooter = _player(2.5, 15.4, tid=3, team_id=10)
+    sx = OX + 2.5 * SCALE
+    sy = OY + 15.4 * SCALE
+    pts = [
+        (0.0, sx, sy - 8),
+        (0.2, sx, sy - 8),
+        (0.4, sx, sy - 8),
+        (0.5, sx, sy - 8),
+        (0.6, 95, 300),
+        (0.7, 88, 250),
+        (0.8, 76, 210),
+        (0.9, LEFT_HOOP[0], LEFT_HOOP[1] - 6),
+        (1.0, LEFT_HOOP[0], LEFT_HOOP[1] + 20),
+    ]
+    got = shot.detect(_ctx([shooter, _ball(pts)]))
+    assert len(got) == 1
+    assert got[0].type == "shot" and got[0].payload["points"] == 2
+    assert got[0].payload["x"] == pytest.approx(2.5, abs=0.5)
+    assert got[0].payload["y"] == pytest.approx(15.0, abs=0.01)
+
+
+def test_boundary_overshoot_mapping_to_three_pointer_is_rejected():
+    shooter = _player(5.0, 15.4, tid=3, team_id=10)
+    sx = OX + 5.0 * SCALE
+    sy = OY + 15.4 * SCALE
+    pts = [
+        (0.0, sx, sy - 8),
+        (0.2, sx, sy - 8),
+        (0.4, sx, sy - 8),
+        (0.5, sx, sy - 8),
+        (0.6, 130, 300),
+        (0.7, 110, 250),
+        (0.8, 85, 210),
+        (0.9, LEFT_HOOP[0], LEFT_HOOP[1] - 6),
+        (1.0, LEFT_HOOP[0], LEFT_HOOP[1] + 20),
+    ]
+    assert shot.detect(_ctx([shooter, _ball(pts)])) == []
