@@ -45,6 +45,8 @@ DUPLICATE_MERGE_WINDOW_S = 2.5
 CROSSING_EPS_PX = 1e-6
 # A ball that rebounds clearly above the rim right after a downward crossing has bounced out, not scored.
 MADE_BOUNCE_CLEARANCE_FACTOR = 0.5
+# A rim crossing supported only by a tiny trailing blob is ball-track noise, not a made basket.
+MADE_MIN_CROSSING_SIZE_HOOP_FRACTION = 0.45
 
 Box = tuple[float, float, float, float, float]
 Player = tuple[ArtifactTrack, list[float], list[Box]]
@@ -366,6 +368,7 @@ def _process_visit(
     all_samples: list[tuple[float, float, float]],
     first: int,
     last: int,
+    sample_sizes: dict[tuple[float, float, float], float],
 ) -> DetectedEvent | None:
     visit_start_t = trajectory[first][0]
     visit_last_t = trajectory[last][0]
@@ -382,6 +385,9 @@ def _process_visit(
             frac = (hoop.v - cy_k) / (cy_next - cy_k) if cy_next != cy_k else 0.0
             crossing_cx = cx_k + frac * (cx_next - cx_k)
             if abs(crossing_cx - hoop.u) <= hoop.radius_px:
+                crossing_size = (hoop.ball_diameter_px or hoop.radius_px) * MADE_MIN_CROSSING_SIZE_HOOP_FRACTION
+                if sample_sizes.get(trajectory[k + 1], 0.0) < crossing_size:
+                    continue
                 if k + 2 < len(trajectory) and trajectory[k + 2][2] < (
                     hoop.v - MADE_BOUNCE_CLEARANCE_FACTOR * hoop.radius_px
                 ):
@@ -551,6 +557,13 @@ def detect(ctx: DetectorContext) -> list[DetectedEvent]:
     if not trajectories:
         return []
     all_samples = geometry.ball_positions(ctx.tracks)
+    sample_sizes: dict[tuple[float, float, float], float] = {}
+    for track in ctx.tracks:
+        if track.kind != "ball" or not track.boxes:
+            continue
+        for box in track.boxes:
+            cx, cy = box_center((box[1], box[2], box[3], box[4]))
+            sample_sizes[(float(box[0]), cx, cy)] = max(box[3] - box[1], box[4] - box[2])
 
     players = []
     for track in ctx.tracks:
@@ -585,7 +598,9 @@ def detect(ctx: DetectorContext) -> list[DetectedEvent]:
                     visit_start = trajectory[first][0]
                     if visit_start < view_start or (view_end is not None and visit_start >= view_end):
                         continue
-                    event = _process_visit(ctx, hoop, homography, players, trajectory, all_samples, first, last)
+                    event = _process_visit(
+                        ctx, hoop, homography, players, trajectory, all_samples, first, last, sample_sizes
+                    )
                     if event is not None:
                         candidates.append((hoop.side, visit_start, event))
                 if not saw_visit:

@@ -333,6 +333,20 @@ def test_made_shot_interpolates_ball_x_at_rim_plane():
     assert len(got) == 1 and got[0].payload["made"] is False
 
 
+def test_tiny_trailing_blob_cannot_create_a_made_shot():
+    shooter, ball = _three_pt_made()
+    boxes = []
+    for t, x0, y0, x1, y1 in ball.boxes:
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        r = 3.0
+        if t == ball.boxes[-1][0]:
+            r = 0.25
+        boxes.append((t, cx - r, cy - r, cx + r, cy + r))
+    tiny_tail = ArtifactTrack(db_track_id=99, kind="ball", team_id=None, boxes=boxes)
+    got = shot.detect(_ctx([shooter, tiny_tail]))
+    assert all(not (e.type == "shot" and e.payload["made"]) for e in got)
+
+
 def test_shot_that_bounces_back_clearly_above_rim_is_a_miss():
     shooter, ball = _three_pt_made()
     pts = [(box[0], (box[1] + box[3]) / 2, (box[2] + box[4]) / 2) for box in ball.boxes[:-2]]
