@@ -22,6 +22,8 @@ MIN_BALL_HITS = 3
 MAX_PLAYER_MISSES = 10
 MAX_BALL_MISSES = 3
 PLAYER_MIN_IOU = 0.3
+PLAYER_COLOR_WEIGHT = 0.5
+PLAYER_COLOR_SCALE = 25.0
 BALL_MAX_CENTER_DIST = 60.0
 BALL_MAX_CENTER_DIST_REFERENCE_WIDTH = 640.0
 COLOR_SAMPLE_INTERVAL_S = 0.5
@@ -29,7 +31,7 @@ JERSEY_SAMPLE_INTERVAL_S = 2.0
 JERSEY_MAX_CROPS = 5
 FAR_PLAYER_MIN_MEDIAN_PX = 40.0
 REFEREE_MIN_DISTANCE = 35.0
-CHECKPOINT_VERSION = 2
+CHECKPOINT_VERSION = 3
 CHECKPOINT_INTERVAL_S = 5.0
 
 _MIN_HITS = {"player": MIN_PLAYER_HITS, "ball": MIN_BALL_HITS}
@@ -309,7 +311,7 @@ def _center_dist(a: tuple[float, ...], b: tuple[float, ...]) -> float:
     return math.hypot((a[0] + a[2] - b[0] - b[2]) / 2, (a[1] + a[3] - b[1] - b[3]) / 2)
 
 
-def _sample_player(state_dict: dict, frame: np.ndarray, bbox: tuple[float, float, float, float], t: float) -> None:
+def _torso_crop(frame: np.ndarray, bbox: tuple[float, float, float, float]) -> np.ndarray | None:
     x0, y0, x1, y1 = bbox
     w, h = x1 - x0, y1 - y0
     fh, fw = frame.shape[:2]
@@ -318,11 +320,49 @@ def _sample_player(state_dict: dict, frame: np.ndarray, bbox: tuple[float, float
     cy0 = max(0, math.floor(y0 + 0.15 * h))
     cy1 = min(fh, math.ceil(y0 + 0.5 * h))
     if cx1 - cx0 < 4 or cy1 - cy0 < 4:
+        return None
+    return frame[cy0:cy1, cx0:cx1]
+
+
+def _lab_mean(crop: np.ndarray) -> np.ndarray:
+    return cv2.cvtColor(crop, cv2.COLOR_BGR2LAB).reshape(-1, 3).mean(axis=0)
+
+
+def _predicted_center(boxes: list[tuple[float, float, float, float, float]], t: float) -> tuple[float, float]:
+    last = boxes[-1]
+    lx, ly = (last[1] + last[3]) / 2, (last[2] + last[4]) / 2
+    if len(boxes) < 2:
+        return lx, ly
+    prev = boxes[-2]
+    dt = last[0] - prev[0]
+    if dt <= 0:
+        return lx, ly
+    px, py = (prev[1] + prev[3]) / 2, (prev[2] + prev[4]) / 2
+    gap = t - last[0]
+    return lx + (lx - px) / dt * gap, ly + (ly - py) / dt * gap
+
+
+def _player_score(
+    state_dict: dict,
+    last_box: tuple[float, float, float, float],
+    bbox: tuple[float, float, float, float],
+    feature: np.ndarray | None,
+) -> float | None:
+    iou = _iou(last_box, bbox)
+    if iou < PLAYER_MIN_IOU:
+        return None
+    if feature is not None and state_dict["color_samples"]:
+        distance = float(np.linalg.norm(feature - state_dict["color_samples"][-1]))
+        iou += PLAYER_COLOR_WEIGHT / (1.0 + distance / PLAYER_COLOR_SCALE)
+    return iou
+
+
+def _sample_player(state_dict: dict, frame: np.ndarray, bbox: tuple[float, float, float, float], t: float) -> None:
+    crop = _torso_crop(frame, bbox)
+    if crop is None:
         return
-    crop = frame[cy0:cy1, cx0:cx1]
     if state_dict["last_color_t"] is None or t - state_dict["last_color_t"] >= COLOR_SAMPLE_INTERVAL_S:
-        lab = cv2.cvtColor(crop, cv2.COLOR_BGR2LAB).reshape(-1, 3).mean(axis=0)
-        state_dict["color_samples"].append(lab)
+        state_dict["color_samples"].append(_lab_mean(crop))
         state_dict["last_color_t"] = t
     if (state_dict["last_crop_t"] is None or t - state_dict["last_crop_t"] >= JERSEY_SAMPLE_INTERVAL_S) and len(
         state_dict["crops"]
@@ -413,6 +453,10 @@ def track_video(
                 bbox = _valid_bbox(det.bbox)
                 if bbox is not None:
                     detections[det.label].append(bbox)
+            player_features = []
+            for bbox in detections["player"]:
+                crop = _torso_crop(frame, bbox)
+                player_features.append(_lab_mean(crop) if crop is not None else None)
             for kind in ("player", "ball"):
                 kind_states = open_states[kind]
                 pairs = []
@@ -420,11 +464,16 @@ def track_video(
                     for si, st in enumerate(kind_states):
                         last = st["boxes"][-1][1:]
                         if kind == "player":
-                            score = _iou(last, bbox)
-                            if score < PLAYER_MIN_IOU:
+                            score = _player_score(st, last, bbox, player_features[di])
+                            if score is None:
                                 continue
                         else:
-                            dist = _center_dist(last, bbox)
+                            predicted_x, predicted_y = _predicted_center(st["boxes"], t)
+                            cx, cy = (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2
+                            dist = min(
+                                math.hypot(cx - predicted_x, cy - predicted_y),
+                                _center_dist(last, bbox),
+                            )
                             if dist > ball_max_center_dist:
                                 continue
                             score = 1.0 / (1.0 + dist)

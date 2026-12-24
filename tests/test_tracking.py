@@ -609,3 +609,55 @@ def test_store_tracks_is_atomic(conn):
         tracking.store_tracks(conn, g["id"], result)
     assert tracks.list_tracks(conn, g["id"]) == []
     assert result.tracks[0].db_track_id is None
+
+
+def _ball_det(cx, cy=100):
+    return detect.Detection("ball", (cx - 5, cy - 5, cx + 5, cy + 5), 0.8)
+
+
+def test_ball_tracking_uses_velocity_to_reject_nearby_distractor():
+    script = [
+        [_ball_det(100)],
+        [_ball_det(120)],
+        [_ball_det(140)],
+        [_ball_det(160), _ball_det(143)],
+        [_ball_det(180)],
+    ]
+    result = tracking.track_video(_frames(5), FakeDetector(script), fps=10.0, width=320, height=240)
+    balls = [t for t in result.tracks if t.kind == "ball"]
+    assert len(balls) == 1
+    assert [round((b[1] + b[3]) / 2) for b in balls[0].boxes] == [100, 120, 140, 160, 180]
+
+
+def test_ball_tracking_bridges_short_occlusion_with_velocity_prediction():
+    script = [
+        [_ball_det(100)],
+        [_ball_det(120)],
+        [_ball_det(140)],
+        [],
+        [_ball_det(180)],
+        [_ball_det(200)],
+    ]
+    result = tracking.track_video(
+        _frames(6), FakeDetector(script), fps=10.0, width=320, height=240, ball_max_center_dist=25.0
+    )
+    balls = [t for t in result.tracks if t.kind == "ball"]
+    assert len(balls) == 1
+    assert [round((b[1] + b[3]) / 2) for b in balls[0].boxes] == [100, 120, 140, 180, 200]
+
+
+def test_player_match_prefers_same_jersey_color_over_slightly_higher_iou():
+    state = {
+        "boxes": [(0.0, 100.0, 100.0, 160.0, 180.0)],
+        "color_samples": [np.array([80.0, 200.0, 180.0])],
+    }
+    last = state["boxes"][-1][1:]
+    same_color_box = (110.0, 100.0, 170.0, 180.0)
+    wrong_color_box = (95.0, 100.0, 155.0, 180.0)
+    assert tracking._iou(last, same_color_box) < tracking._iou(last, wrong_color_box)
+    same = tracking._player_score(state, last, same_color_box, np.array([82.0, 198.0, 182.0]))
+    wrong = tracking._player_score(state, last, wrong_color_box, np.array([150.0, 150.0, 220.0]))
+    assert same is not None and wrong is not None and same > wrong
+    assert tracking._player_score(state, last, wrong_color_box, None) == pytest.approx(
+        tracking._iou(last, wrong_color_box)
+    )
