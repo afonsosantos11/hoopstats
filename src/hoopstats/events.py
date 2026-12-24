@@ -217,6 +217,30 @@ def create_manual_event(
     return get_event(conn, cur.lastrowid)
 
 
+def _linked_auto_events(
+    conn: sqlite3.Connection, event_id: int, condition: str, params: tuple = ()
+) -> list[sqlite3.Row]:
+    return conn.execute(
+        "SELECT id, type, confidence FROM events WHERE related_event_id = ? AND source = 'auto' AND " + condition,
+        (event_id, *params),
+    ).fetchall()
+
+
+def _set_linked_status(conn: sqlite3.Connection, event_ids: list[int], status: str) -> None:
+    for child_id in event_ids:
+        conn.execute(
+            """
+            UPDATE events
+            SET status = ?,
+                decided_at = CASE WHEN ? = 'pending' THEN NULL ELSE datetime('now') END,
+                reopened_at = CASE WHEN ? = 'pending' THEN datetime('now')
+                    WHEN ? = 'confirmed' THEN NULL ELSE reopened_at END
+            WHERE id = ?
+            """,
+            (status, status, status, status, child_id),
+        )
+
+
 def update_event(
     conn: sqlite3.Connection,
     event_id: int,
@@ -315,47 +339,22 @@ def update_event(
                 event_id,
             ),
         )
-        if status_changed and status == "pending" and row["type"] == "shot" and row["status"] != "pending":
-            # Re-opening a shot also re-opens the automatic calls that were decided with it.
-            conn.execute(
-                """
-                UPDATE events
-                SET status = 'pending', decided_at = NULL, reopened_at = datetime('now')
-                WHERE related_event_id = ? AND source = 'auto' AND status = ?
-                """,
-                (event_id, row["status"]),
-            )
-        if status_changed and status == "rejected" and row["type"] == "shot":
-            # Scratched shots take their automatic assist/rebound calls with them.
-            conn.execute(
-                """
-                UPDATE events
-                SET status = 'rejected', decided_at = datetime('now')
-                WHERE related_event_id = ? AND source = 'auto' AND status IN ('pending', 'confirmed')
-                """,
-                (event_id,),
-            )
-        if status_changed and status == "confirmed" and row["type"] == "shot":
-            # Confirming a shot confirms linked automatic calls that clear their own threshold.
-            limits = thresholds if thresholds is not None else DEFAULT_THRESHOLDS
-            linked = conn.execute(
-                """
-                SELECT id, type, confidence FROM events
-                WHERE related_event_id = ? AND source = 'auto' AND status = 'pending'
-                """,
-                (event_id,),
-            ).fetchall()
-            for child in linked:
-                threshold = limits.get(child["type"], DEFAULT_THRESHOLD)
-                if child["confidence"] is not None and child["confidence"] >= threshold:
-                    conn.execute(
-                        """
-                        UPDATE events
-                        SET status = 'confirmed', decided_at = datetime('now'), reopened_at = NULL
-                        WHERE id = ?
-                        """,
-                        (child["id"],),
-                    )
+        if status_changed and row["type"] == "shot":
+            if status == "pending" and row["status"] != "pending":
+                rows = _linked_auto_events(conn, event_id, "status = ?", (row["status"],))
+                _set_linked_status(conn, [r["id"] for r in rows], "pending")
+            elif status == "rejected":
+                rows = _linked_auto_events(conn, event_id, "status IN ('pending', 'confirmed')")
+                _set_linked_status(conn, [r["id"] for r in rows], "rejected")
+            elif status == "confirmed":
+                limits = thresholds if thresholds is not None else DEFAULT_THRESHOLDS
+                rows = _linked_auto_events(conn, event_id, "status = 'pending'")
+                cleared = [
+                    r["id"]
+                    for r in rows
+                    if r["confidence"] is not None and r["confidence"] >= limits.get(r["type"], DEFAULT_THRESHOLD)
+                ]
+                _set_linked_status(conn, cleared, "confirmed")
     return get_event(conn, event_id)
 
 
