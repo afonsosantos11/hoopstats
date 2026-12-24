@@ -153,8 +153,13 @@ analysis on **Setup**.
   **Undo**, and a **Recently decided** list keeps the last calls reversible and
   editable: undoing returns an automatic candidate to `pending` (it leaves the
   stats and goes back to the queue). Re-opening a shot also re-opens the
-  auto-confirmed assist/rebound calls linked to it, and a re-opened call is
-  kept as-is across a redetect (no duplicate, no silent loss). **Edit** on a
+  auto-confirmed assist/rebound calls linked to it; confirming a shot confirms
+  its linked automatic assist/rebound calls that clear their own confidence
+  threshold, scratching it scratches them, and an undo restores them to
+  pending. A re-opened call is kept as-is across a redetect (no duplicate, no
+  silent loss). Quick-editing a call's team overrides just that call, so tracks
+  that switch players can be corrected without relabelling every event on the
+  track. **Edit** on a
   decided call opens a panel for player, time, made/missed, points and court
   spot. Recently decided lists four calls with a **Show all** toggle for the
   full history; a **Manual calls** panel lists every manual event with Edit and
