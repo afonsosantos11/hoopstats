@@ -36,8 +36,6 @@ FREE_THROW_TAIL_MAX_PERP_FACTOR = 4.0
 FREE_THROW_TAIL_MIN_DIRECTION_COS = 0.8
 FREE_THROW_TAIL_MAX_PREDICTION_S = 0.6
 FREE_THROW_TAIL_PREDICTION_STEP_S = 0.02
-# Tail-recovered shots stay pending; allow slightly wider court-bound projection noise than live calls.
-EXTRAPOLATED_COURT_MARGIN_M = 2.0
 GROUNDED_FOOT_WINDOW_S = 1.0
 MIN_BALL_MEDIAN_SIZE_PX = 4.0
 BALL_SIZE_REFERENCE_WIDTH = 1920.0
@@ -524,14 +522,15 @@ def _process_visit(
     length, width = COURT_STANDARDS[ctx.court_standard]
     if not (math.isfinite(x) and math.isfinite(y)):
         return None
-    court_margin = EXTRAPOLATED_COURT_MARGIN_M if extrapolated else 0.8
-    if not (-court_margin <= x <= length + court_margin and -court_margin <= y <= width + court_margin):
-        return None
     if not (0.0 <= x <= length and 0.0 <= y <= width):
+        # Tail-recovered attribution must be an on-court player; sideline spectators are not shooters.
+        if extrapolated:
+            return None
+        if not (-0.8 <= x <= length + 0.8 and -0.8 <= y <= width + 0.8):
+            return None
         x = min(max(x, 0.0), length)
         y = min(max(y, 0.0), width)
-        # A tail-recovered call is kept pending for review even when clamping lands beyond the arc.
-        if geometry.is_three_point(ctx.court_standard, hoop.court_x, hoop.court_y, x, y) and not extrapolated:
+        if geometry.is_three_point(ctx.court_standard, hoop.court_x, hoop.court_y, x, y):
             return None
 
     confidence = 0.80
