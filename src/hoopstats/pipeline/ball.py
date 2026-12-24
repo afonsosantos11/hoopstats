@@ -11,6 +11,7 @@ import numpy as np
 
 from hoopstats.pipeline.detect import Detection
 
+MOTION_DETECTOR_VERSION = "2"
 _REFERENCE_AREA = 1920.0 * 1080.0
 # Orange/brown basketball in OpenCV HSV (hue 0..179). Wood, skin and clothing
 # may also match; the temporal filter rejects them unless they move.

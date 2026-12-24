@@ -10,7 +10,7 @@ DEFAULT_THRESHOLDS = {"shot": 0.85, "assist": 0.8, "rebound": 0.8}
 DEFAULT_THRESHOLD = 0.85
 DEFAULT_TRACK_FPS = 10.0
 DEFAULT_TRACK_BATCH_SIZE = 8
-DEFAULT_TRACK_CHECKPOINT_INTERVAL_S = 5.0
+DEFAULT_TRACK_CHECKPOINT_INTERVAL_S = 30.0
 DEFAULT_TRACK_MODEL = "yolo11n.pt"
 DEFAULT_TRACK_IMGSZ = 640
 DEFAULT_TRACK_BALL_CONF = 0.10
@@ -116,6 +116,9 @@ class Settings:
             data_dir=Path(os.environ.get("HOOPSTATS_DATA_DIR", "data")),
             track_fps=_env_float("HOOPSTATS_TRACK_FPS", DEFAULT_TRACK_FPS),
             track_batch_size=_env_positive_int("HOOPSTATS_TRACK_BATCH_SIZE", DEFAULT_TRACK_BATCH_SIZE),
+            track_checkpoint_interval_s=_env_float(
+                "HOOPSTATS_TRACK_CHECKPOINT_INTERVAL_S", DEFAULT_TRACK_CHECKPOINT_INTERVAL_S
+            ),
             track_model=_env_model("HOOPSTATS_TRACK_MODEL", DEFAULT_TRACK_MODEL),
             track_imgsz=_env_imgsz("HOOPSTATS_TRACK_IMGSZ", DEFAULT_TRACK_IMGSZ),
             track_ball_conf=_env_ball_conf("HOOPSTATS_TRACK_BALL_CONF", DEFAULT_TRACK_BALL_CONF),

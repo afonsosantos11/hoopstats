@@ -99,6 +99,39 @@ namespace HSApp {
     paint();
   }
 
+  export async function updateCallResult(eventId: number, field: 'made' | 'points', value: string): Promise<void> {
+    if (!eventId || state.busy) return;
+    const ev = (state.events || []).find((e) => e.id === eventId);
+    if (!ev) return;
+    const payload: HS.EventPayload = Object.assign({}, ev.payload || {});
+    if (field === 'made') payload.made = value === 'true';
+    else if (payload.points != null || ev.type === 'shot') payload.points = Number(value);
+    state.busy = true;
+    try {
+      await api('/events/' + eventId, { method: 'PATCH', body: JSON.stringify({ payload }) });
+      toast('Updated ' + eventLabel(Object.assign({}, ev, { payload })), 'ok');
+      await refreshGame();
+      paint();
+    } catch (err) { toast(err.message || 'Could not update the call', 'bad'); }
+    finally { state.busy = false; }
+  }
+
+  export async function updateCallTeam(eventId: number, teamId: string): Promise<void> {
+    if (!eventId || state.busy) return;
+    const ev = (state.events || []).find((e) => e.id === eventId);
+    if (!ev) return;
+    const id = teamId === '' ? null : Number(teamId);
+    state.busy = true;
+    try {
+      if (ev.track_id != null) await api('/tracks/' + ev.track_id, { method: 'PUT', body: JSON.stringify({ team_id: id }) });
+      else await api('/events/' + eventId, { method: 'PATCH', body: JSON.stringify({ team_id: id }) });
+      toast('Call team set to ' + (id == null ? 'unknown' : teamName(id)), 'ok');
+      await refreshGame();
+      paint();
+    } catch (err) { toast(err.message || 'Could not set the call team', 'bad'); }
+    finally { state.busy = false; }
+  }
+
   export async function addManual(kind: string | undefined): Promise<void> {
     const cur = currentPending();
     if (!cur || state.busy) return;

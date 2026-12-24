@@ -258,6 +258,8 @@ def run_analysis(
             ball_conf=track_ball_conf,
             ball_max_center_dist=settings.ball_max_center_dist,
             ball_max_misses=settings.ball_max_misses,
+            motion_ball=settings.motion_ball,
+            ball_motion_version=ball.MOTION_DETECTOR_VERSION if settings.motion_ball else None,
         ),
         checkpoint_interval_s=settings.track_checkpoint_interval_s,
         ball_max_center_dist=settings.ball_max_center_dist,

@@ -107,8 +107,14 @@ class TesseractJerseyReader:
 
 
 def default_jersey_reader() -> JerseyReader:
-    if shutil.which("tesseract"):
-        return TesseractJerseyReader()
+    configured = os.environ.get("HOOPSTATS_TESSERACT_BIN", "").strip()
+    binary = configured or "tesseract"
+    if os.path.sep in binary:
+        found = binary if os.access(binary, os.X_OK) else None
+    else:
+        found = shutil.which(binary)
+    if found:
+        return TesseractJerseyReader(found)
     return NullJerseyReader()
 
 

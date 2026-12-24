@@ -91,6 +91,8 @@ def checkpoint_signature(
     ball_conf: float | None = None,
     ball_max_center_dist: float | None = None,
     ball_max_misses: int | None = None,
+    motion_ball: bool | None = None,
+    ball_motion_version: str | None = None,
 ) -> dict:
     stat = path.stat()
     signature = {
@@ -107,6 +109,8 @@ def checkpoint_signature(
         "ball_conf": ball_conf,
         "ball_max_center_dist": ball_max_center_dist,
         "ball_max_misses": ball_max_misses,
+        "motion_ball": motion_ball,
+        "ball_motion_version": ball_motion_version,
     }
     for key, value in optional.items():
         if value is not None:

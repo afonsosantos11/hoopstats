@@ -130,6 +130,57 @@ var HSApp;
         HSApp.paint();
     }
     HSApp.swapTeams = swapTeams;
+    async function updateCallResult(eventId, field, value) {
+        if (!eventId || HSApp.state.busy)
+            return;
+        const ev = (HSApp.state.events || []).find((e) => e.id === eventId);
+        if (!ev)
+            return;
+        const payload = Object.assign({}, ev.payload || {});
+        if (field === 'made')
+            payload.made = value === 'true';
+        else if (payload.points != null || ev.type === 'shot')
+            payload.points = Number(value);
+        HSApp.state.busy = true;
+        try {
+            await HSApp.api('/events/' + eventId, { method: 'PATCH', body: JSON.stringify({ payload }) });
+            HSApp.toast('Updated ' + HSApp.eventLabel(Object.assign({}, ev, { payload })), 'ok');
+            await HSApp.refreshGame();
+            HSApp.paint();
+        }
+        catch (err) {
+            HSApp.toast(err.message || 'Could not update the call', 'bad');
+        }
+        finally {
+            HSApp.state.busy = false;
+        }
+    }
+    HSApp.updateCallResult = updateCallResult;
+    async function updateCallTeam(eventId, teamId) {
+        if (!eventId || HSApp.state.busy)
+            return;
+        const ev = (HSApp.state.events || []).find((e) => e.id === eventId);
+        if (!ev)
+            return;
+        const id = teamId === '' ? null : Number(teamId);
+        HSApp.state.busy = true;
+        try {
+            if (ev.track_id != null)
+                await HSApp.api('/tracks/' + ev.track_id, { method: 'PUT', body: JSON.stringify({ team_id: id }) });
+            else
+                await HSApp.api('/events/' + eventId, { method: 'PATCH', body: JSON.stringify({ team_id: id }) });
+            HSApp.toast('Call team set to ' + (id == null ? 'unknown' : HSApp.teamName(id)), 'ok');
+            await HSApp.refreshGame();
+            HSApp.paint();
+        }
+        catch (err) {
+            HSApp.toast(err.message || 'Could not set the call team', 'bad');
+        }
+        finally {
+            HSApp.state.busy = false;
+        }
+    }
+    HSApp.updateCallTeam = updateCallTeam;
     async function addManual(kind) {
         const cur = HSApp.currentPending();
         if (!cur || HSApp.state.busy)

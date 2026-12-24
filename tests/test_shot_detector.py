@@ -104,8 +104,8 @@ def test_weak_miss_with_distant_shooter_and_short_track_stays_pending():
     shooter = _player(18.0, 7.5)
     pts = [
         (0.0, 480, 100),
-        (0.1, 555, 170),
-        (0.2, 585, 200),
+        (0.1, 560, 170),
+        (0.2, 580, 200),
     ]
     got = shot.detect(_ctx([shooter, _ball(pts)]))
     assert len(got) == 1
@@ -410,3 +410,36 @@ def test_shot_from_free_throw_line_is_classified_as_free_throw():
     assert ev.type == "free_throw"
     assert ev.payload == {"made": True}
     assert ev.track_id == 4
+
+
+def test_calibration_segments_restrict_shot_times():
+    shooter, ball = _three_pt_made()
+    ctx = base.DetectorContext(
+        game_id=1,
+        duration_s=10.0,
+        court_standard="FIBA",
+        calibration={
+            "source": "manual",
+            "homography": _homography(),
+            "segments": [{"start_s": 2.0, "end_s": 5.0, "homography": _homography()}],
+        },
+        width=W,
+        height=H,
+        tracks=[shooter, ball],
+    )
+    assert shot.detect(ctx) == []
+    ok = base.DetectorContext(
+        game_id=1,
+        duration_s=10.0,
+        court_standard="FIBA",
+        calibration={
+            "source": "manual",
+            "homography": _homography(),
+            "segments": [{"start_s": 0.0, "end_s": 2.0, "homography": _homography()}],
+        },
+        width=W,
+        height=H,
+        tracks=[shooter, ball],
+    )
+    got = shot.detect(ok)
+    assert len(got) == 1 and got[0].payload["points"] == 3

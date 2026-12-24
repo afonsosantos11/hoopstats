@@ -7,7 +7,7 @@ DETECTOR_VERSION = "1"
 
 LOOKBACK_S = 5.0
 SHOT_POSSESSION_WINDOW_S = 2.0
-EXPANDED_BOX_MARGIN = 0.2
+EXPANDED_BOX_MARGIN = 0.6
 
 TrackedBox = tuple[float, float, float, float, float]
 

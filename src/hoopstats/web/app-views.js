@@ -158,6 +158,27 @@ var HSApp;
                 '<span class="dd-gaugemark" style="left:' + th + '%">auto ' + threshold.toFixed(2) + '</span>' +
                 '</div></div>';
         }
+        let adjust = '';
+        if (cur.status === 'pending') {
+            const payload = cur.payload || {};
+            const homeT = HSApp.gameSideTeam(g, 'home'), awayT = HSApp.gameSideTeam(g, 'away');
+            const currentTeam = HSApp.eventTeamId(cur);
+            const teamSel = '<label class="dd-field"><span>Team</span><select class="dd-select" data-change="event-team" data-event="' + cur.id + '" aria-label="Team for this call">' +
+                [homeT, awayT].filter(Boolean).map((t) => '<option value="' + t.id + '"' + (currentTeam === t.id ? ' selected' : '') + '>' + HSApp.esc(t.name) + '</option>').join('') + '</select></label>';
+            let resultFields = '';
+            if (cur.type === 'shot') {
+                resultFields = '<label class="dd-field"><span>Result</span><select class="dd-select" data-change="event-made" data-event="' + cur.id + '" aria-label="Shot result">' +
+                    '<option value="true"' + (payload.made ? ' selected' : '') + '>Made</option><option value="false"' + (!payload.made ? ' selected' : '') + '>Missed</option></select></label>' +
+                    '<label class="dd-field"><span>Points</span><select class="dd-select" data-change="event-points" data-event="' + cur.id + '" aria-label="Shot points">' +
+                    '<option value="2"' + (payload.points === 2 ? ' selected' : '') + '>2</option><option value="3"' + (payload.points === 3 ? ' selected' : '') + '>3</option></select></label>';
+            }
+            else if (cur.type === 'free_throw') {
+                resultFields = '<label class="dd-field"><span>Result</span><select class="dd-select" data-change="event-made" data-event="' + cur.id + '" aria-label="Free throw result">' +
+                    '<option value="true"' + (payload.made ? ' selected' : '') + '>Made</option><option value="false"' + (!payload.made ? ' selected' : '') + '>Missed</option></select></label>';
+            }
+            adjust = '<div class="dd-sidesec"><div class="dd-sechead"><h3>Fix before posting</h3><span>Quick correction</span></div>' +
+                '<div class="dd-formrow">' + teamSel + resultFields + '</div></div>';
+        }
         const identity = cur.player_id == null
             ? '<div class="dd-sidesec"><div class="dd-sechead"><h3>Who is this?</h3><span>Auto call without a player</span></div>' +
                 '<div class="dd-identity"><select class="dd-select" data-change="assign-player" aria-label="Assign a player to this call"><option value="">Assign player…</option>' + HSApp.rosterOptions(null) + '</select>' +
@@ -177,7 +198,7 @@ var HSApp;
             '<div class="dd-sidesec"><div class="dd-sechead"><h3>Shot location</h3><span>' + (focus ? 'Outlined spot is this release' : 'No release point') + '</span></div>' +
             '<div class="dd-court">' + HSApp.courtSVG({ shots: HSApp.state.stats ? HSApp.state.stats.shots : [], focus: focus, standard: g.court_standard, homeTeamId: g.home_team_id, label: focus ? 'Shot chart with this release outlined' : 'Shot chart of confirmed shots' }) + '</div>' +
             '<p class="dd-courtcap">' + (focus ? 'Filled dots are makes, rings are misses. The outlined spot is where this call was projected.' : 'Confirmed shots so far. This call has no court spot.') + '</p></div>' +
-            identity +
+            adjust + identity +
             '<div class="dd-sidesec"><div class="dd-sechead"><h3>Add by hand' + (p ? ' <span>for ' + HSApp.esc(p.name) + '</span>' : '') + '</h3></div>' +
             (canManual ? '' : '<p class="dd-note">Assign a player or team first.</p>') + logged +
             '<div class="dd-tags">' + tags + '</div></div>' +

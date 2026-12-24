@@ -11,7 +11,7 @@ from hoopstats.pipeline.tracking import ArtifactTrack
 DETECTOR_NAME = "trajectory-shot"
 DETECTOR_VERSION = "1"
 
-VISIT_RADIUS_FACTOR = 4.5
+VISIT_RADIUS_FACTOR = 3.5
 CLEAN_RADIUS_FACTOR = 0.6
 CLEAN_MISS_RADIUS_FACTOR = 1.5
 COOLDOWN_S = 1.0
@@ -36,6 +36,50 @@ def _window_samples(
 
 def _active_players(players: list[Player], start_s: float, end_s: float) -> list[Player]:
     return [player for player in players if player[1] and player[1][0] <= end_s and player[1][-1] >= start_s]
+
+
+def _calibration_views(
+    calibration: dict,
+    court_standard: str,
+    width: int,
+    height: int,
+) -> list[tuple[list[list[float]], list[geometry.HoopROI], float, float | None]]:
+    def valid_time(value) -> bool:
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+    segments = calibration.get("segments")
+    if isinstance(segments, list) and segments:
+        views = []
+        for raw in segments:
+            if not isinstance(raw, dict):
+                continue
+            homography = raw.get("homography")
+            start_val = raw.get("start_s", 0.0)
+            end_val = raw.get("end_s")
+            if not homography or not valid_time(start_val) or (end_val is not None and not valid_time(end_val)):
+                continue
+            start_s = float(start_val)
+            end_s = float(end_val) if end_val is not None else None
+            if end_s is not None and end_s <= start_s:
+                continue
+            try:
+                hoops = geometry.project_hoops(homography, court_standard, width, height)
+            except Invalid:
+                continue
+            if hoops:
+                views.append((homography, hoops, start_s, end_s))
+        if views:
+            return views
+    valid_from = calibration.get("valid_from_s")
+    start_s = float(valid_from) if valid_time(valid_from) and valid_from is not None else 0.0
+    homography = calibration.get("homography")
+    if not homography:
+        return []
+    try:
+        hoops = geometry.project_hoops(homography, court_standard, width, height)
+    except Invalid:
+        return []
+    return [(homography, hoops, start_s, None)] if hoops else []
 
 
 def _find_shooter(
@@ -254,18 +298,9 @@ def _process_visit(
 def detect(ctx: DetectorContext) -> list[DetectedEvent]:
     if not isinstance(ctx.calibration, dict):
         return []
-    homography = ctx.calibration.get("homography")
-    if not homography:
+    views = _calibration_views(ctx.calibration, ctx.court_standard, ctx.width, ctx.height)
+    if not views:
         return []
-    try:
-        hoops = geometry.project_hoops(homography, ctx.court_standard, ctx.width, ctx.height)
-    except Invalid:
-        return []
-    if not hoops:
-        return []
-    valid_from = ctx.calibration.get("valid_from_s")
-    if isinstance(valid_from, bool) or not isinstance(valid_from, (int, float)) or not math.isfinite(valid_from):
-        valid_from = None
     min_size = MIN_BALL_MEDIAN_SIZE_PX * ctx.width / BALL_SIZE_REFERENCE_WIDTH
     trajectories = geometry.ball_tracks(ctx.tracks, min_median_size=min_size)
     if not trajectories:
@@ -280,28 +315,29 @@ def detect(ctx: DetectorContext) -> list[DetectedEvent]:
         players.append((track, [b[0] for b in boxes], boxes))
 
     candidates: list[tuple[str, float, DetectedEvent]] = []
-    for hoop in hoops:
-        for trajectory in trajectories:
-            i = 0
-            n = len(trajectory)
-            while i < n:
-                _t, cx, cy = trajectory[i]
-                if math.hypot(cx - hoop.u, cy - hoop.v) > VISIT_RADIUS_FACTOR * hoop.radius_px:
-                    i += 1
-                    continue
-                first = i
+    for homography, hoops, view_start, view_end in views:
+        for hoop in hoops:
+            for trajectory in trajectories:
+                i = 0
+                n = len(trajectory)
                 while i < n:
-                    _ti, cxi, cyi = trajectory[i]
-                    if math.hypot(cxi - hoop.u, cyi - hoop.v) > VISIT_RADIUS_FACTOR * hoop.radius_px:
-                        break
-                    i += 1
-                last = i - 1
-                visit_start = trajectory[first][0]
-                if valid_from is not None and visit_start < valid_from:
-                    continue
-                event = _process_visit(ctx, hoop, homography, players, trajectory, all_samples, first, last)
-                if event is not None:
-                    candidates.append((hoop.side, visit_start, event))
+                    _t, cx, cy = trajectory[i]
+                    if math.hypot(cx - hoop.u, cy - hoop.v) > VISIT_RADIUS_FACTOR * hoop.radius_px:
+                        i += 1
+                        continue
+                    first = i
+                    while i < n:
+                        _ti, cxi, cyi = trajectory[i]
+                        if math.hypot(cxi - hoop.u, cyi - hoop.v) > VISIT_RADIUS_FACTOR * hoop.radius_px:
+                            break
+                        i += 1
+                    last = i - 1
+                    visit_start = trajectory[first][0]
+                    if visit_start < view_start or (view_end is not None and visit_start >= view_end):
+                        continue
+                    event = _process_visit(ctx, hoop, homography, players, trajectory, all_samples, first, last)
+                    if event is not None:
+                        candidates.append((hoop.side, visit_start, event))
 
     kept: list[tuple[str, float, DetectedEvent]] = []
     for side, visit_start, event in sorted(candidates, key=lambda item: item[1]):

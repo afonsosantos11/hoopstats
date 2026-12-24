@@ -10,6 +10,7 @@ DETECTOR_VERSION = "1"
 WINDOW_S = 4.0
 MIN_SAMPLES = 2
 EXPANDED_BOX_MARGIN = 0.2
+NEAREST_MAX_GAP_RATIO = 0.2
 
 
 def _nearest_gain(players, window):
@@ -24,7 +25,7 @@ def _nearest_gain(players, window):
             x0, y0, x1, y1 = box
             gap = math.hypot(max(x0 - cx, 0.0, cx - x1), max(y0 - cy, 0.0, cy - y1))
             size = min(x1 - x0, y1 - y0)
-            if gap <= 0.0 or gap > 0.5 * size:
+            if gap <= 0.0 or gap > NEAREST_MAX_GAP_RATIO * size:
                 continue
             gap_ratio = gap / max(1.0, size)
             if best is None or (t, gap) < (best[0], best[1]):
