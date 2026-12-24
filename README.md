@@ -103,7 +103,11 @@ For small or far players and a fast-moving ball on wide footage, try
 confidence such as `0.08`; when the ball jumps between samples or is occluded
 for a few frames, raise `HOOPSTATS_BALL_MAX_DIST` or
 `HOOPSTATS_BALL_MAX_MISSES`. Larger models and image sizes take more GPU time
-and the weights download the first time they are used. Long stationary ball
+and the weights download the first time they are used. Ball association uses
+constant-velocity prediction, so a short occlusion can be bridged without
+letting a nearby false blob steal the track. Player association scores box
+overlap together with jersey-colour similarity, which keeps crossing or
+overlapping players from swapping tracks between teams. Long stationary ball
 tracks (8+ samples moving less than 25 px total) are ignored by the trajectory
 detectors as false positives.
 
