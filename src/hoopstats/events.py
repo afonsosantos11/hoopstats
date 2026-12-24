@@ -339,6 +339,16 @@ def update_event(
                 event_id,
             ),
         )
+        if "payload" in changes and row["type"] == "shot" and payload.get("made") is False:
+            conn.execute(
+                """
+                UPDATE events
+                SET status = 'rejected', decided_at = datetime('now')
+                WHERE related_event_id = ? AND source = 'auto' AND type = 'assist'
+                    AND status IN ('pending', 'confirmed')
+                """,
+                (event_id,),
+            )
         if status_changed and row["type"] == "shot":
             if status == "pending" and row["status"] != "pending":
                 rows = _linked_auto_events(conn, event_id, "status = ?", (row["status"],))
