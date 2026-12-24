@@ -398,9 +398,11 @@ def _process_visit(
     sample_sizes: dict[tuple[float, float, float], float],
     *,
     extrapolated: bool = False,
+    attribution_length: int | None = None,
 ) -> DetectedEvent | None:
     visit_start_t = trajectory[first][0]
     visit_last_t = trajectory[last][0]
+    attribution_trajectory = trajectory if attribution_length is None else trajectory[:attribution_length]
 
     made = False
     bounced_out = False
@@ -442,7 +444,7 @@ def _process_visit(
         )
 
     window_start = visit_start_t - POSSESSION_WINDOW_S
-    traj_window = _window_samples(trajectory, window_start, visit_start_t)
+    traj_window = _window_samples(attribution_trajectory, window_start, visit_start_t)
     if not traj_window:
         return None
     ft_shooter = _free_throw_shooter(ctx, homography, players, visit_start_t)
@@ -474,13 +476,13 @@ def _process_visit(
         )
     stage = "trajectory"
     gap_ratio = 0.0
-    found = _find_shooter(players, trajectory, window_start, visit_start_t)
+    found = _find_shooter(players, attribution_trajectory, window_start, visit_start_t)
     match_t = found[4] if found is not None else None
     shooter = found[:4] if found is not None else None
     if shooter is None:
         stage = "nearest"
         first_t = traj_window[0][0]
-        nearest = _nearest_shooter(players, trajectory, first_t, first_t + NEAREST_RELEASE_WINDOW_S)
+        nearest = _nearest_shooter(players, attribution_trajectory, first_t, first_t + NEAREST_RELEASE_WINDOW_S)
         if nearest is not None:
             track_n, times_n, boxes_n, box_n, match_t, gap, box_size = nearest
             shooter = (track_n, times_n, boxes_n, box_n)
@@ -496,9 +498,9 @@ def _process_visit(
     if stage == "global":
         release = _release_time(times, boxes, all_samples, window_start, visit_start_t)
         if release is None:
-            release = _release_time(times, boxes, trajectory, window_start, visit_start_t)
+            release = _release_time(times, boxes, attribution_trajectory, window_start, visit_start_t)
     else:
-        release = _release_time(times, boxes, trajectory, window_start, visit_start_t)
+        release = _release_time(times, boxes, attribution_trajectory, window_start, visit_start_t)
         if release is None:
             anchor = match_t if match_t is not None else traj_window[0][0]
             end = min(visit_start_t, anchor + NEAREST_RELEASE_WINDOW_S)
@@ -662,6 +664,7 @@ def detect(ctx: DetectorContext) -> list[DetectedEvent]:
                         last_idx,
                         extended_sizes,
                         extrapolated=True,
+                        attribution_length=len(trajectory),
                     )
                     if event is not None:
                         candidates.append((hoop.side, event.start_s, event))
