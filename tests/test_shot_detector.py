@@ -429,6 +429,20 @@ def test_shot_from_free_throw_line_is_classified_as_free_throw():
     assert ev.track_id == 4
 
 
+def test_partial_ball_track_short_of_rim_recovers_pending_free_throw():
+    shooter = _player(5.8, 7.5, tid=4, team_id=10, times=tuple(i * 0.1 for i in range(20)))
+    lane_a = _player(2.5, 5.0, tid=5, team_id=20, times=tuple(i * 0.1 for i in range(20)))
+    lane_b = _player(3.5, 10.0, tid=6, team_id=10, times=tuple(i * 0.1 for i in range(20)))
+    ball = _ball([(0.8, 150, 100), (0.9, 125, 115), (1.0, 100, 140)])
+    got = shot.detect(_ctx([shooter, lane_a, lane_b, ball]))
+    assert len(got) == 1
+    ev = got[0]
+    assert ev.type == "free_throw" and ev.track_id == 4 and ev.team_id == 10
+    assert ev.payload == {"made": False}
+    assert ev.confidence == pytest.approx(shot.WEAK_ATTRIBUTION_CONFIDENCE_CAP)
+    assert ev.confidence < 0.85
+
+
 def test_calibration_segments_restrict_shot_times():
     shooter, ball = _three_pt_made()
     ctx = base.DetectorContext(

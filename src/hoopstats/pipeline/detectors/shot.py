@@ -29,6 +29,13 @@ FREE_THROW_LANE_MIN_PLAYERS = 2
 FREE_THROW_LANE_WINDOW_S = 1.2
 FREE_THROW_LANE_MAX_SPREAD_M = 0.6
 FREE_THROW_LANE_MIN_BOXES = 6
+FREE_THROW_TAIL_MAX_SAMPLE_GAP_S = 0.3
+FREE_THROW_TAIL_GAP_TOLERANCE = 0.35
+FREE_THROW_TAIL_APPROACH_RADIUS_FACTOR = 14.0
+FREE_THROW_TAIL_MAX_PERP_FACTOR = 4.0
+FREE_THROW_TAIL_MIN_DIRECTION_COS = 0.8
+FREE_THROW_TAIL_MAX_PREDICTION_S = 0.6
+FREE_THROW_TAIL_PREDICTION_STEP_S = 0.02
 GROUNDED_FOOT_WINDOW_S = 1.0
 MIN_BALL_MEDIAN_SIZE_PX = 4.0
 BALL_SIZE_REFERENCE_WIDTH = 1920.0
@@ -275,6 +282,79 @@ def _lane_lineup_count(
     return count
 
 
+def _recover_free_throw_tail(
+    ctx: DetectorContext,
+    hoop: geometry.HoopROI,
+    homography: list[list[float]],
+    players: list[Player],
+    trajectory: list[tuple[float, float, float]],
+    view_start: float,
+    view_end: float | None,
+) -> DetectedEvent | None:
+    """Recover a free throw whose ball track ends just short of the rim."""
+    if len(trajectory) < 3:
+        return None
+    (t0, x0, y0), (t1, x1, y1), (t2, x2, y2) = trajectory[-3:]
+    gap_a = t1 - t0
+    gap_b = t2 - t1
+    if not (
+        0.02 <= gap_a <= FREE_THROW_TAIL_MAX_SAMPLE_GAP_S
+        and 0.02 <= gap_b <= FREE_THROW_TAIL_MAX_SAMPLE_GAP_S
+        and abs(gap_a - gap_b) <= FREE_THROW_TAIL_GAP_TOLERANCE * max(gap_a, gap_b)
+    ):
+        return None
+    vx = (x2 - x1) / gap_b
+    vy = (y2 - y1) / gap_b
+    speed = math.hypot(vx, vy)
+    if speed <= 0:
+        return None
+    dx = hoop.u - x2
+    dy = hoop.v - y2
+    distance = math.hypot(dx, dy)
+    if not (VISIT_RADIUS_FACTOR * hoop.radius_px < distance <= FREE_THROW_TAIL_APPROACH_RADIUS_FACTOR * hoop.radius_px):
+        return None
+    if (dx * vx + dy * vy) / (distance * speed) < FREE_THROW_TAIL_MIN_DIRECTION_COS:
+        return None
+    if abs(vx * dy - vy * dx) / speed > FREE_THROW_TAIL_MAX_PERP_FACTOR * hoop.radius_px:
+        return None
+    h = 0.5 * (gap_a + gap_b)
+    ay = (y2 - 2 * y1 + y0) / (h * h)
+    if not math.isfinite(ay) or ay < 0:
+        return None
+    enter_t = None
+    step = FREE_THROW_TAIL_PREDICTION_STEP_S
+    steps = int(FREE_THROW_TAIL_MAX_PREDICTION_S / step)
+    for k in range(1, steps + 1):
+        dt = k * step
+        px = x2 + vx * dt
+        py = y2 + vy * dt + 0.5 * ay * dt * dt
+        if py > hoop.v + 2 * hoop.radius_px:
+            break
+        if math.hypot(px - hoop.u, py - hoop.v) <= VISIT_RADIUS_FACTOR * hoop.radius_px:
+            enter_t = t2 + dt
+            break
+    if enter_t is None or enter_t < view_start or (view_end is not None and enter_t >= view_end):
+        return None
+    ft = _free_throw_shooter(ctx, homography, players, enter_t)
+    if ft is None:
+        return None
+    ft_track, _times, _boxes, last_near, ft_side = ft
+    if _lane_lineup_count(ctx, homography, players, enter_t, ft_side) < FREE_THROW_LANE_MIN_PLAYERS:
+        return None
+    start_t = min(enter_t, last_near)
+    return DetectedEvent(
+        type="free_throw",
+        start_s=start_t,
+        end_s=enter_t if enter_t > start_t else None,
+        payload={"made": False},
+        confidence=WEAK_ATTRIBUTION_CONFIDENCE_CAP,
+        detector=DETECTOR_NAME,
+        detector_version=DETECTOR_VERSION,
+        track_id=ft_track.db_track_id,
+        team_id=ft_track.team_id,
+    )
+
+
 def _process_visit(
     ctx: DetectorContext,
     hoop: geometry.HoopROI,
@@ -486,11 +566,13 @@ def detect(ctx: DetectorContext) -> list[DetectedEvent]:
                     continue
                 i = 0
                 n = len(trajectory)
+                saw_visit = False
                 while i < n:
                     _t, cx, cy = trajectory[i]
                     if math.hypot(cx - hoop.u, cy - hoop.v) > VISIT_RADIUS_FACTOR * hoop.radius_px:
                         i += 1
                         continue
+                    saw_visit = True
                     first = i
                     while i < n:
                         _ti, cxi, cyi = trajectory[i]
@@ -504,6 +586,12 @@ def detect(ctx: DetectorContext) -> list[DetectedEvent]:
                     event = _process_visit(ctx, hoop, homography, players, trajectory, all_samples, first, last)
                     if event is not None:
                         candidates.append((hoop.side, visit_start, event))
+                if not saw_visit:
+                    recovered = _recover_free_throw_tail(
+                        ctx, hoop, homography, players, trajectory, view_start, view_end
+                    )
+                    if recovered is not None:
+                        candidates.append((hoop.side, recovered.start_s, recovered))
 
     kept: list[tuple[str, float, DetectedEvent]] = []
     for side, visit_start, event in sorted(candidates, key=lambda item: item[1]):
