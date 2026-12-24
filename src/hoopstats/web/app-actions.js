@@ -76,6 +76,21 @@ var HSApp;
         }
     }
     HSApp.assignPlayer = assignPlayer;
+    async function assignTrackPlayer(trackId, playerId) {
+        if (!playerId)
+            return;
+        try {
+            await HSApp.api('/tracks/' + trackId + '/player', { method: 'PUT', body: JSON.stringify({ player_id: Number(playerId) }) });
+            const p = HSApp.playerInfo(Number(playerId));
+            HSApp.toast('Track assigned to ' + (p ? p.name : 'player'), 'ok');
+            await HSApp.refreshGame();
+            HSApp.paint();
+        }
+        catch (err) {
+            HSApp.toast(err.message || 'Could not assign the track', 'bad');
+        }
+    }
+    HSApp.assignTrackPlayer = assignTrackPlayer;
     async function assignSegment(segmentId, playerId) {
         if (!playerId) {
             return;

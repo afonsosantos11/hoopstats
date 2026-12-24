@@ -20,6 +20,10 @@ class TrackPut(BaseModel):
     team_id: int | None
 
 
+class TrackPlayerPut(BaseModel):
+    player_id: int
+
+
 @router.get("/games/{game_id}/tracks")
 def list_tracks(game_id: int, conn=Depends(get_conn)):
     return tracks.list_tracks(conn, game_id)
@@ -42,6 +46,11 @@ def put_track(track_id: int, body: TrackPut, conn=Depends(get_conn), settings=De
     if artifact is not None:
         tracking.update_artifact_teams(settings, conn, updated["game_id"], artifact)
     return updated
+
+
+@router.put("/tracks/{track_id}/player")
+def put_track_player(track_id: int, body: TrackPlayerPut, conn=Depends(get_conn)):
+    return tracks.assign_track_player(conn, track_id, body.player_id)
 
 
 @router.get("/games/{game_id}/jersey-reads")

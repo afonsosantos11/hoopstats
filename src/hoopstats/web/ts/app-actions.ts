@@ -55,6 +55,17 @@ namespace HSApp {
     } catch (err) { toast(err.message || 'Could not assign the player', 'bad'); }
   }
 
+  export async function assignTrackPlayer(trackId: number, playerId: string): Promise<void> {
+    if (!playerId) return;
+    try {
+      await api('/tracks/' + trackId + '/player', { method: 'PUT', body: JSON.stringify({ player_id: Number(playerId) }) });
+      const p = playerInfo(Number(playerId));
+      toast('Track assigned to ' + (p ? p.name : 'player'), 'ok');
+      await refreshGame();
+      paint();
+    } catch (err) { toast(err.message || 'Could not assign the track', 'bad'); }
+  }
+
   export async function assignSegment(segmentId: string | undefined, playerId: string): Promise<void> {
     if (!playerId) { return; }
     try {

@@ -208,6 +208,8 @@ var HSApp;
         const kind = el.dataset.change;
         if (kind === 'assign-player')
             await HSApp.assignPlayer(el.value);
+        else if (kind === 'track-player')
+            await HSApp.assignTrackPlayer(Number(el.dataset.track), el.value);
         else if (kind === 'segment-player')
             await HSApp.assignSegment(el.dataset.segment, el.value);
         else if (kind === 'filter-period') {

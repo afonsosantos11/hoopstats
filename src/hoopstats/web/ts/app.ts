@@ -139,6 +139,7 @@ namespace HSApp {
     if (!el) return;
     const kind = el.dataset.change;
     if (kind === 'assign-player') await assignPlayer(el.value);
+    else if (kind === 'track-player') await assignTrackPlayer(Number(el.dataset.track), el.value);
     else if (kind === 'segment-player') await assignSegment(el.dataset.segment, el.value);
     else if (kind === 'filter-period') { state.filters.period = el.value; paint(); }
     else if (kind === 'filter-group') { state.filters.group = el.value; paint(); }
