@@ -22,9 +22,6 @@ NEAREST_RELEASE_WINDOW_S = 0.3
 NEAREST_GAP_RATIO_LIMIT = 1.5
 MAX_PLAUSIBLE_SHOT_DISTANCE_M = 12.0
 WEAK_ATTRIBUTION_CONFIDENCE_CAP = 0.84
-FREE_THROW_DWELL_RADIUS_M = 0.80
-FREE_THROW_MIN_DWELL_S = 1.0
-FREE_THROW_RECENT_S = 1.2
 GROUNDED_FOOT_WINDOW_S = 1.0
 MIN_BALL_MEDIAN_SIZE_PX = 4.0
 BALL_SIZE_REFERENCE_WIDTH = 1920.0
@@ -188,48 +185,6 @@ def _grounded_foot_box(
     return geometry.box_at(times, boxes, anchor_t)
 
 
-def _free_throw_shooter(
-    ctx: DetectorContext,
-    homography: list[list[float]],
-    players: list[Player],
-    visit_start_t: float,
-) -> tuple[ArtifactTrack, list[float], list[Box], float] | None:
-    length, width = COURT_STANDARDS[ctx.court_standard]
-    ft_y = width / 2.0
-    window_start = visit_start_t - POSSESSION_WINDOW_S
-    best: tuple[tuple[float, float], ArtifactTrack, list[float], list[Box], float] | None = None
-    for track, times, boxes in players:
-        if not times or times[0] > visit_start_t + 0.2 or times[-1] < window_start:
-            continue
-        near: list[tuple[float, float]] = []
-        for box in boxes:
-            t = box[0]
-            if not (window_start <= t <= visit_start_t + 0.2):
-                continue
-            try:
-                x, y = calibration.project(homography, (box[1] + box[3]) / 2.0, box[4])
-            except Invalid:
-                continue
-            distance = min(abs(x - 5.8), abs(x - (length - 5.8)))
-            feet_y = abs(y - ft_y)
-            if math.hypot(distance, feet_y) <= FREE_THROW_DWELL_RADIUS_M:
-                near.append((t, math.hypot(distance, feet_y)))
-        if not near:
-            continue
-        if visit_start_t - near[-1][0] > FREE_THROW_RECENT_S:
-            continue
-        dwell = near[-1][0] - near[0][0]
-        if dwell < FREE_THROW_MIN_DWELL_S:
-            continue
-        score = (dwell, -min(d for _t, d in near))
-        if best is None or score > best[0]:
-            best = (score, track, times, boxes, near[-1][0])
-    if best is None:
-        return None
-    _score, track, times, boxes, last_near = best
-    return track, times, boxes, last_near
-
-
 def _process_visit(
     ctx: DetectorContext,
     hoop: geometry.HoopROI,
@@ -277,31 +232,6 @@ def _process_visit(
     traj_window = _window_samples(trajectory, window_start, visit_start_t)
     if not traj_window:
         return None
-    ft_shooter = _free_throw_shooter(ctx, homography, players, visit_start_t)
-    if ft_shooter is not None:
-        ft_track, ft_times, ft_boxes, last_near = ft_shooter
-        release = _release_time(ft_times, ft_boxes, trajectory, window_start, visit_start_t)
-        release_t = release if release is not None else min(visit_start_t, last_near)
-        end_t = cross_t if cross_t is not None else visit_last_t
-        confidence = 0.80
-        if made:
-            confidence += 0.12
-        elif clean:
-            confidence += 0.08
-        if len(trajectory) >= 4:
-            confidence += 0.04
-        confidence = round(min(WEAK_ATTRIBUTION_CONFIDENCE_CAP, confidence), 2)
-        return DetectedEvent(
-            type="free_throw",
-            start_s=release_t,
-            end_s=end_t if end_t > release_t else None,
-            payload={"made": made},
-            confidence=confidence,
-            detector=DETECTOR_NAME,
-            detector_version=DETECTOR_VERSION,
-            track_id=ft_track.db_track_id,
-            team_id=ft_track.team_id,
-        )
     stage = "trajectory"
     gap_ratio = 0.0
     found = _find_shooter(players, trajectory, window_start, visit_start_t)
