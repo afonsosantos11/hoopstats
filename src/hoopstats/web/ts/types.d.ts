@@ -86,6 +86,7 @@ declare namespace HS {
     tracking_model: string | null;
     tracking_imgsz: number | null;
     tracking_ball_conf: number | null;
+    swap_teams: boolean;
     created_at: string;
   }
 

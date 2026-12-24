@@ -7,7 +7,7 @@ from pydantic import BaseModel, field_validator
 from hoopstats import games
 from hoopstats.api.deps import get_conn, get_settings, get_worker
 from hoopstats.errors import Invalid, NotFound
-from hoopstats.pipeline import state
+from hoopstats.pipeline import state, tracking
 
 router = APIRouter(prefix="/api")
 
@@ -83,6 +83,16 @@ def update_game(
     if standard_changed and state.schedule_redetect(conn, settings, game_id):
         get_worker(request).notify()
     return result
+
+
+@router.post("/games/{game_id}/swap-teams")
+def swap_teams(game_id: int, conn=Depends(get_conn), settings=Depends(get_settings)):
+    game = games.get_game(conn, game_id)
+    updated = games.swap_team_labels(conn, game_id, not game["swap_teams"])
+    artifact = tracking.load_artifact(settings, game_id)
+    if artifact is not None:
+        tracking.update_artifact_teams(settings, conn, game_id, artifact)
+    return updated
 
 
 @router.post("/games/{game_id}/video")

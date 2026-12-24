@@ -9,6 +9,7 @@ ENV_NAMES = (
     "HOOPSTATS_DATA_DIR",
     "HOOPSTATS_TRACK_FPS",
     "HOOPSTATS_TRACK_BATCH_SIZE",
+    "HOOPSTATS_TRACK_CHECKPOINT_INTERVAL_S",
     "HOOPSTATS_TRACK_MODEL",
     "HOOPSTATS_TRACK_IMGSZ",
     "HOOPSTATS_TRACK_BALL_CONF",
@@ -23,7 +24,7 @@ def test_settings_defaults(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     s = Settings.from_env()
     assert s.data_dir == Path("data")
-    assert s.track_fps == 10.0 and s.track_batch_size == 8
+    assert s.track_fps == 10.0 and s.track_batch_size == 8 and s.track_checkpoint_interval_s == 30.0
     assert s.track_model == "yolo11n.pt"
     assert s.track_imgsz == 640
     assert s.track_ball_conf == 0.1
@@ -36,6 +37,7 @@ def test_settings_env_overrides(monkeypatch):
     monkeypatch.setenv("HOOPSTATS_DATA_DIR", "/tmp/hs")
     monkeypatch.setenv("HOOPSTATS_TRACK_FPS", "5")
     monkeypatch.setenv("HOOPSTATS_TRACK_BATCH_SIZE", "16")
+    monkeypatch.setenv("HOOPSTATS_TRACK_CHECKPOINT_INTERVAL_S", "60")
     monkeypatch.setenv("HOOPSTATS_TRACK_MODEL", "yolo11s.pt")
     monkeypatch.setenv("HOOPSTATS_TRACK_IMGSZ", "1280")
     monkeypatch.setenv("HOOPSTATS_TRACK_BALL_CONF", "0.08")
@@ -44,6 +46,7 @@ def test_settings_env_overrides(monkeypatch):
     monkeypatch.setenv("HOOPSTATS_MOTION_BALL", "off")
     s = Settings.from_env()
     assert s.data_dir == Path("/tmp/hs") and s.track_fps == 5.0 and s.track_batch_size == 16
+    assert s.track_checkpoint_interval_s == 60.0
     assert s.track_model == "yolo11s.pt"
     assert s.track_imgsz == 1280
     assert s.track_ball_conf == 0.08

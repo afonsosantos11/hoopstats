@@ -167,6 +167,9 @@ var HSApp;
             HSApp.state.gamesFormOpen = !HSApp.state.gamesFormOpen;
             HSApp.paint();
         }
+        else if (act === 'swap-teams') {
+            await HSApp.swapTeams();
+        }
         else if (act === 'analysis-start') {
             await HSApp.startAnalysis(false);
         }
@@ -229,6 +232,12 @@ var HSApp;
         }
         else if (kind === 'track-team')
             await HSApp.setTrackTeam(Number(el.dataset.track), el.value === '' ? null : Number(el.value));
+        else if (kind === 'event-made')
+            await HSApp.updateCallResult(Number(el.dataset.event), 'made', el.value);
+        else if (kind === 'event-points')
+            await HSApp.updateCallResult(Number(el.dataset.event), 'points', el.value);
+        else if (kind === 'event-team')
+            await HSApp.updateCallTeam(Number(el.dataset.event), el.value);
     });
     document.addEventListener('keydown', (e) => {
         if (e.metaKey || e.ctrlKey || e.altKey)

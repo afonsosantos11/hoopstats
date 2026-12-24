@@ -61,6 +61,9 @@ def test_default_reader_choice(monkeypatch):
     assert isinstance(identity.default_jersey_reader(), identity.NullJerseyReader)
     monkeypatch.setattr(identity.shutil, "which", lambda name: "/usr/bin/tesseract")
     assert isinstance(identity.default_jersey_reader(), identity.TesseractJerseyReader)
+    monkeypatch.setenv("HOOPSTATS_TESSERACT_BIN", "/nonexistent/tesseract")
+    assert isinstance(identity.default_jersey_reader(), identity.NullJerseyReader)
+    monkeypatch.delenv("HOOPSTATS_TESSERACT_BIN")
     assert identity.NullJerseyReader().read(np.zeros((5, 5, 3), np.uint8)) is None
 
 

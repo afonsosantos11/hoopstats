@@ -417,6 +417,10 @@ def test_checkpoint_signature_includes_detector_and_ball_tuning(tmp_path):
     )
     assert tuned["model"] == "yolo11s.pt" and tuned["imgsz"] == 1280 and tuned["ball_conf"] == 0.08
     assert tuned["ball_max_center_dist"] == 80.0 and tuned["ball_max_misses"] == 5
+    motion = tracking.checkpoint_signature(
+        video, fps=10.0, width=320, height=240, motion_ball=True, ball_motion_version="2"
+    )
+    assert motion["motion_ball"] is True and motion["ball_motion_version"] == "2"
 
 
 def test_yolo_adapter_missing_extra(monkeypatch):

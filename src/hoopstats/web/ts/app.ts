@@ -106,6 +106,8 @@ namespace HSApp {
     } else if (act === 'new-game-toggle') {
       state.gamesFormOpen = !state.gamesFormOpen;
       paint();
+    } else if (act === 'swap-teams') {
+      await swapTeams();
     } else if (act === 'analysis-start') {
       await startAnalysis(false);
     } else if (act === 'analysis-restart') {
@@ -144,6 +146,9 @@ namespace HSApp {
     else if (kind === 'jump-call') { state.selectedId = Number(el.value); paint(); }
     else if (kind === 'cal-landmark') { state.cal.landmarkId = el.value; paint(); }
     else if (kind === 'track-team') await setTrackTeam(Number(el.dataset.track), el.value === '' ? null : Number(el.value));
+    else if (kind === 'event-made') await updateCallResult(Number(el.dataset.event), 'made', el.value);
+    else if (kind === 'event-points') await updateCallResult(Number(el.dataset.event), 'points', el.value);
+    else if (kind === 'event-team') await updateCallTeam(Number(el.dataset.event), el.value);
   });
 
   document.addEventListener('keydown', (e) => {

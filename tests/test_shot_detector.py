@@ -80,7 +80,7 @@ def test_made_three_pointer_with_clear_shooter():
     assert (ev.detector, ev.detector_version) == (shot.DETECTOR_NAME, shot.DETECTOR_VERSION)
 
 
-def test_pending_low_confidence_when_shooter_not_clearly_possessing():
+def test_clean_make_confirms_even_when_ball_is_only_in_expanded_box():
     shooter = _player(18.0, 7.5)
     # Ball only inside expanded box (x=419 is between the box edge 415 and the expanded edge 421), not inside the box itself
     pts = [
@@ -97,7 +97,19 @@ def test_pending_low_confidence_when_shooter_not_clearly_possessing():
     ]
     got = shot.detect(_ctx([shooter, _ball(pts)]))
     assert len(got) == 1
-    assert got[0].confidence == pytest.approx(0.8)
+    assert got[0].confidence >= 0.85
+
+
+def test_weak_miss_with_distant_shooter_and_short_track_stays_pending():
+    shooter = _player(18.0, 7.5)
+    pts = [
+        (0.0, 480, 100),
+        (0.1, 560, 170),
+        (0.2, 580, 200),
+    ]
+    got = shot.detect(_ctx([shooter, _ball(pts)]))
+    assert len(got) == 1
+    assert got[0].payload["made"] is False
     assert got[0].confidence < 0.85
 
 
@@ -316,3 +328,194 @@ def test_made_shot_interpolates_ball_x_at_rim_plane():
     outside = _ball([*base, (0.9, RIGHT_HOOP[0], 180), (1.0, RIGHT_HOOP[0] + 20, 200)])
     got = shot.detect(_ctx([shooter, outside]))
     assert len(got) == 1 and got[0].payload["made"] is False
+
+
+def test_made_shot_entering_visit_below_rim_then_crossing_down():
+    shooter = _player(10.0, 7.5)
+    sx = OX + 10.0 * SCALE  # (240, 190); box x 225..255, y 130..190
+    pts = [
+        (0.0, sx, 160),
+        (0.2, sx, 160),
+        (0.4, sx, 160),
+        (0.5, sx, 160),
+        (0.6, 545, 210),
+        (0.7, 560, 196),
+        (0.8, 568, 180),
+        (0.9, 568, 170),
+        (1.0, 570, 200),
+    ]
+    got = shot.detect(_ctx([shooter, _ball(pts)]))
+    assert len(got) == 1
+    assert got[0].payload["made"] is True
+
+
+def test_noise_ball_track_at_same_times_does_not_hide_shot():
+    shooter, ball = _three_pt_made()
+    noise = _ball([(box[0], 100 + 10 * i, 100) for i, box in enumerate(ball.boxes[:4])], tid=100)
+    got = shot.detect(_ctx([shooter, noise, ball]))
+    assert len(got) == 1
+    assert got[0].payload["made"] is True
+
+
+def test_shooter_attributed_to_nearest_player_when_ball_stays_above_box():
+    shooter = _player(18.0, 7.5, tid=7)  # box x 385..415, y 130..190
+    pts = [
+        (0.0, 425, 110),
+        (0.1, 450, 105),
+        (0.2, 490, 110),
+        (0.3, 530, 140),
+        (0.4, 555, 170),
+        (0.5, RIGHT_HOOP[0], RIGHT_HOOP[1]),
+        (0.6, RIGHT_HOOP[0], RIGHT_HOOP[1] + 25),
+    ]
+    got = shot.detect(_ctx([shooter, _ball(pts)]))
+    assert len(got) == 1
+    ev = got[0]
+    assert ev.track_id == 7 and ev.team_id == 10
+    assert ev.payload["made"] is True
+    assert ev.confidence >= 0.85
+    assert ev.start_s == pytest.approx(0.0)
+
+
+def test_calibration_valid_from_ignores_earlier_visits():
+    shooter, ball = _three_pt_made()
+    ctx = _ctx([shooter, ball])
+    ctx = base.DetectorContext(
+        game_id=1,
+        duration_s=10.0,
+        court_standard="FIBA",
+        calibration={"source": "manual", "homography": _homography(), "valid_from_s": 2.0},
+        width=W,
+        height=H,
+        tracks=[shooter, ball],
+    )
+    assert shot.detect(ctx) == []
+
+
+def test_shot_from_free_throw_line_is_classified_as_free_throw():
+    shooter = _player(5.8, 7.5, tid=4)
+    sx = OX + 5.8 * SCALE
+    pts = [
+        (0.0, sx, 160),
+        (0.2, sx, 160),
+        (0.4, sx, 160),
+        (0.6, 130, 140),
+        (0.8, 100, 160),
+        (0.9, LEFT_HOOP[0], LEFT_HOOP[1]),
+        (1.0, LEFT_HOOP[0], LEFT_HOOP[1] + 25),
+    ]
+    got = shot.detect(_ctx([shooter, _ball(pts)]))
+    assert len(got) == 1
+    ev = got[0]
+    assert ev.type == "free_throw"
+    assert ev.payload == {"made": True}
+    assert ev.track_id == 4
+
+
+def test_calibration_segments_restrict_shot_times():
+    shooter, ball = _three_pt_made()
+    ctx = base.DetectorContext(
+        game_id=1,
+        duration_s=10.0,
+        court_standard="FIBA",
+        calibration={
+            "source": "manual",
+            "homography": _homography(),
+            "segments": [{"start_s": 2.0, "end_s": 5.0, "homography": _homography()}],
+        },
+        width=W,
+        height=H,
+        tracks=[shooter, ball],
+    )
+    assert shot.detect(ctx) == []
+    ok = base.DetectorContext(
+        game_id=1,
+        duration_s=10.0,
+        court_standard="FIBA",
+        calibration={
+            "source": "manual",
+            "homography": _homography(),
+            "segments": [{"start_s": 0.0, "end_s": 2.0, "homography": _homography()}],
+        },
+        width=W,
+        height=H,
+        tracks=[shooter, ball],
+    )
+    got = shot.detect(ok)
+    assert len(got) == 1 and got[0].payload["points"] == 3
+
+
+def test_ball_track_too_small_for_hoop_scale_is_rejected():
+    shooter, ball = _three_pt_made()
+    tiny_points = []
+    for t, x0, y0, x1, y1 in ball.boxes:
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        tiny_points.append((t, cx - 0.5, cy - 0.5, cx + 0.5, cy + 0.5))
+    tiny = ArtifactTrack(db_track_id=98, kind="ball", team_id=None, boxes=tiny_points)
+    assert shot.detect(_ctx([shooter, tiny])) == []
+
+
+def test_late_ball_handler_is_credited_over_earlier_passer():
+    passer = _player(5.0, 7.5, tid=1, team_id=10, times=(0.0, 0.2, 0.4))
+    shooter = _player(18.0, 7.5, tid=2, team_id=20, times=(0.0, 0.2, 0.4, 0.5, 0.6))
+    sx = OX + 18.0 * SCALE
+    pts = [
+        (0.0, 140, 160),
+        (0.2, 140, 160),
+        (0.4, sx, 160),
+        (0.5, sx, 160),
+        (0.6, 430, 130),
+        (0.7, 470, 115),
+        (0.8, 510, 130),
+        (0.9, 550, 170),
+        (1.0, RIGHT_HOOP[0], RIGHT_HOOP[1]),
+        (1.1, RIGHT_HOOP[0], RIGHT_HOOP[1] + 20),
+    ]
+    got = shot.detect(_ctx([passer, shooter, _ball(pts)]))
+    assert len(got) == 1
+    ev = got[0]
+    assert ev.track_id == 2 and ev.team_id == 20
+    assert ev.payload["made"] is True and ev.payload["points"] == 3
+    assert ev.payload["x"] == pytest.approx(18.0, abs=0.5)
+    assert ev.start_s == pytest.approx(0.5)
+
+
+def test_far_fallback_shooter_made_shot_stays_pending():
+    # Ball track only appears near the right hoop; the nearest player is across the court.
+    distant = _player(5.0, 7.5, tid=3, team_id=10, times=tuple(i * 0.1 for i in range(0, 12)))
+    pts = [
+        (0.0, 470, 115),
+        (0.1, 490, 110),
+        (0.2, 510, 125),
+        (0.3, 530, 145),
+        (0.4, 550, 170),
+        (0.5, RIGHT_HOOP[0], RIGHT_HOOP[1]),
+        (0.6, RIGHT_HOOP[0], RIGHT_HOOP[1] + 20),
+    ]
+    got = shot.detect(_ctx([distant, _ball(pts)]))
+    assert len(got) == 1
+    assert got[0].payload["made"] is True
+    assert got[0].confidence == pytest.approx(shot.WEAK_ATTRIBUTION_CONFIDENCE_CAP)
+    assert got[0].confidence < 0.85
+
+
+def test_implausibly_distant_shooter_is_not_auto_confirmed():
+    shooter = _player(5.0, 7.5, tid=4, team_id=10, times=(0.0, 0.2, 0.4, 0.5))
+    sx = OX + 5.0 * SCALE
+    # Ball is only inside the expanded box margin, never inside the box itself.
+    pts = [
+        (0.0, sx + 20, 160),
+        (0.2, sx + 20, 160),
+        (0.4, sx + 20, 160),
+        (0.5, sx + 20, 160),
+        (0.6, 300, 130),
+        (0.7, 420, 110),
+        (0.8, 500, 120),
+        (0.9, 550, 165),
+        (1.0, RIGHT_HOOP[0], RIGHT_HOOP[1]),
+        (1.1, RIGHT_HOOP[0], RIGHT_HOOP[1] + 20),
+    ]
+    got = shot.detect(_ctx([shooter, _ball(pts)]))
+    assert len(got) == 1
+    assert got[0].payload["made"] is True and got[0].payload["points"] == 3
+    assert got[0].confidence == pytest.approx(shot.WEAK_ATTRIBUTION_CONFIDENCE_CAP)

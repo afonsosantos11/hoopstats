@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS games (
   tracking_model TEXT,
   tracking_imgsz INTEGER,
   tracking_ball_conf REAL,
+  swap_teams INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'created',
   capabilities_json TEXT NOT NULL DEFAULT '{}',
   periods_json TEXT NOT NULL DEFAULT '[]',
@@ -115,6 +116,7 @@ def _initialize(conn: sqlite3.Connection) -> None:
         ("tracking_model", "TEXT"),
         ("tracking_imgsz", "INTEGER"),
         ("tracking_ball_conf", "REAL"),
+        ("swap_teams", "INTEGER NOT NULL DEFAULT 0"),
     ):
         if column not in game_cols:
             conn.execute(f"ALTER TABLE games ADD COLUMN {column} {decl}")

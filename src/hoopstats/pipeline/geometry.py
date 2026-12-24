@@ -35,6 +35,7 @@ class HoopROI:
     u: float
     v: float
     radius_px: float
+    ball_diameter_px: float = 0.0
 
 
 def hoop_court_points(court_standard: str) -> list[tuple[float, float]]:
@@ -134,7 +135,19 @@ def project_hoops(homography: list[list[float]], court_standard: str, width: int
         if not (0 <= u <= width and 0 <= v <= height):
             continue
         radius_px = float(np.hypot(rim_u - u, rim_v - v))
-        hoops.append(HoopROI(side, court_x, court_y, float(u), float(v), radius_px))
+        ball_diameter_px = 0.0
+        if camera is not None:
+            focal, _cx, _cy, r1, r2, r3, t = camera
+            matrix = np.column_stack([r1, r2, r3])
+            try:
+                center = -np.linalg.solve(matrix, t)
+                rim_point = np.array([court_x, court_y, RIM_HEIGHT_M])
+                distance = float(np.linalg.norm(rim_point - center))
+                if distance > 1e-6:
+                    ball_diameter_px = float(focal * 0.24 / distance)
+            except np.linalg.LinAlgError:
+                ball_diameter_px = 0.0
+        hoops.append(HoopROI(side, court_x, court_y, float(u), float(v), radius_px, ball_diameter_px))
     return hoops
 
 
@@ -274,6 +287,39 @@ def _is_stationary_ball_track(track: ArtifactTrack) -> bool:
     xs = [center[0] for center in centers]
     ys = [center[1] for center in centers]
     return max(xs) - min(xs) < STATIC_BALL_MAX_RANGE_PX and max(ys) - min(ys) < STATIC_BALL_MAX_RANGE_PX
+
+
+def ball_trajectories(
+    tracks: Iterable[ArtifactTrack], *, min_median_size: float = 0.0
+) -> list[tuple[list[tuple[float, float, float]], float]]:
+    """Return each plausible ball track with its median box size in pixels."""
+    trajectories: list[tuple[list[tuple[float, float, float]], float]] = []
+    for track in tracks:
+        if track.kind != "ball" or not track.boxes or _is_stationary_ball_track(track):
+            continue
+        sizes = [max(box[3] - box[1], box[4] - box[2]) for box in track.boxes]
+        median_size = float(np.median(sizes))
+        if median_size < min_median_size:
+            continue
+        samples: list[tuple[float, float, float]] = []
+        last_t: float | None = None
+        for box in sorted(track.boxes, key=lambda item: item[0]):
+            t = float(box[0])
+            if last_t is not None and t == last_t:
+                continue
+            cx, cy = box_center((box[1], box[2], box[3], box[4]))
+            samples.append((t, cx, cy))
+            last_t = t
+        if samples:
+            trajectories.append((samples, median_size))
+    return trajectories
+
+
+def ball_tracks(
+    tracks: Iterable[ArtifactTrack], *, min_median_size: float = 0.0
+) -> list[list[tuple[float, float, float]]]:
+    """Return each plausible ball track as its own time-ordered sample list."""
+    return [samples for samples, _size in ball_trajectories(tracks, min_median_size=min_median_size)]
 
 
 def ball_positions(tracks: Iterable[ArtifactTrack]) -> list[tuple[float, float, float]]:

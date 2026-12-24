@@ -100,7 +100,7 @@ def test_rebound_after_miss():
     assert len(got) == 1
     ev = got[0]
     assert ev.type == "rebound" and ev.track_id == 4 and ev.team_id == 20
-    assert ev.start_s == pytest.approx(5.6) and ev.payload == {} and ev.confidence < 0.8
+    assert ev.start_s == pytest.approx(5.6) and ev.payload == {} and ev.confidence >= 0.8
     assert ev.related is not None and ev.related.type == "shot"
 
 
