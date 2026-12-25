@@ -19,6 +19,7 @@ from hoopstats.errors import Invalid
 logger = logging.getLogger(__name__)
 
 _YOLO_LABELS = {"person": "player", "sports ball": "ball"}
+DEFAULT_CLASSES = [0, 32]  # COCO person and sports ball
 DEFAULT_DEVICE = "auto"
 DEFAULT_PERSON_CONF = 0.25
 
@@ -66,6 +67,22 @@ def resolve_device(preference: str | None = None) -> str:
     return "cpu"
 
 
+def _target_classes(names) -> list[int]:
+    pairs = names.items() if isinstance(names, dict) else enumerate(names) if isinstance(names, (list, tuple)) else []
+    found = sorted(int(index) for index, name in pairs if name in _YOLO_LABELS)
+    return found if len(found) == len(_YOLO_LABELS) else list(DEFAULT_CLASSES)
+
+
+def _as_numpy(value) -> np.ndarray:
+    if hasattr(value, "detach"):
+        value = value.detach()
+    if hasattr(value, "cpu"):
+        value = value.cpu()
+    if hasattr(value, "numpy"):
+        return value.numpy()
+    return np.asarray(value)
+
+
 class YoloDetector:
     def __init__(
         self,
@@ -96,6 +113,7 @@ class YoloDetector:
         self.ball_conf = float(ball_conf)
         self._model = YOLO(model_name)
         self.device = resolve_device(device)
+        self._classes = _target_classes(getattr(self._model, "names", None))
         logger.info(
             "YOLO detector %s on %s (imgsz=%s, ball_conf=%.2f)",
             model_name,
@@ -104,19 +122,49 @@ class YoloDetector:
             self.ball_conf,
         )
 
+    @staticmethod
+    def _label_for(names, cls: int) -> str | None:
+        name = names.get(cls) if isinstance(names, dict) else names[cls]
+        return _YOLO_LABELS.get(name) if isinstance(name, str) else None
+
+    def _wanted(self, label: str, confidence: float) -> bool:
+        if label == "player":
+            return confidence >= self.person_conf
+        return confidence >= self.ball_conf
+
+    def _boxes_arrays(self, boxes):
+        try:
+            xyxy = _as_numpy(boxes.xyxy)
+            conf = _as_numpy(boxes.conf)
+            cls = _as_numpy(boxes.cls)
+        except AttributeError:
+            return None
+        if xyxy.ndim != 2 or xyxy.shape[1] != 4 or conf.ndim != 1 or cls.ndim != 1:
+            return None
+        if len(xyxy) != len(conf) or len(conf) != len(cls):
+            return None
+        return xyxy, conf, cls
+
     def _to_detections(self, result) -> list[Detection]:
         names = result.names
         out = []
+        arrays = self._boxes_arrays(result.boxes)
+        if arrays is not None:
+            xyxy, conf, classes = arrays
+            for box, confidence, cls in zip(xyxy, conf, classes, strict=True):
+                label = self._label_for(names, int(cls))
+                confidence = float(confidence)
+                if label is None or not self._wanted(label, confidence):
+                    continue
+                x0, y0, x1, y1 = (float(v) for v in box)
+                out.append(Detection(label=label, bbox=(x0, y0, x1, y1), confidence=confidence))
+            return out
         for box in result.boxes:
-            cls = int(box.cls[0])
-            name = names.get(cls) if isinstance(names, dict) else names[cls]
-            label = _YOLO_LABELS.get(name) if isinstance(name, str) else None
+            label = self._label_for(names, int(box.cls[0]))
             if label is None:
                 continue
             confidence = float(box.conf[0])
-            if label == "player" and confidence < self.person_conf:
-                continue
-            if label == "ball" and confidence < self.ball_conf:
+            if not self._wanted(label, confidence):
                 continue
             x0, y0, x1, y1 = (float(v) for v in box.xyxy[0])
             out.append(Detection(label=label, bbox=(x0, y0, x1, y1), confidence=confidence))
@@ -129,6 +177,7 @@ class YoloDetector:
             "conf": min(self.person_conf, self.ball_conf),
             "imgsz": self.imgsz,
             "device": self.device,
+            "classes": self._classes,
         }
         return self._model.predict(frames, **kwargs)
 
