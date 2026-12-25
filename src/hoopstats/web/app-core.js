@@ -52,6 +52,18 @@ var HSApp;
         HSApp.state.presets = presets || [];
     }
     HSApp.refreshGame = refreshGame;
+    async function refreshEventState() {
+        const id = HSApp.state.gameId;
+        if (!id)
+            return;
+        const [stats, queue, events] = await Promise.all([
+            HSApp.api('/games/' + id + '/stats'), HSApp.api('/games/' + id + '/review'), HSApp.api('/games/' + id + '/events'),
+        ]);
+        HSApp.state.stats = stats;
+        HSApp.state.queue = queue || [];
+        HSApp.state.events = events || [];
+    }
+    HSApp.refreshEventState = refreshEventState;
     // ---------- paint ----------
     function paint() {
         const root = document.getElementById('app');
@@ -107,7 +119,7 @@ var HSApp;
             const running = HSApp.state.games.some((g) => { const sm = HSApp.state.summaries[g.id]; return sm && (sm.status === 'queued' || sm.status === 'running'); });
             if (running)
                 HSApp.runtime.pollTimer = setTimeout(async () => { if (HSApp.state.view !== 'games')
-                    return; await loadSummaries(); if (HSApp.state.view === 'games')
+                    return; await refreshActiveSummaries(); if (HSApp.state.view === 'games')
                     paint(); }, 2000);
             return;
         }
@@ -167,24 +179,16 @@ var HSApp;
         HSApp.runtime.pollTimer = setTimeout(async () => {
             const gid = HSApp.state.gameId;
             try {
-                const [analysis, game, stats, queue, events] = await Promise.all([
-                    HSApp.api('/games/' + gid + '/analysis'), HSApp.api('/games/' + gid), HSApp.api('/games/' + gid + '/stats'),
-                    HSApp.api('/games/' + gid + '/review'), HSApp.api('/games/' + gid + '/events'),
-                ]);
+                const analysis = await HSApp.api('/games/' + gid + '/analysis');
                 if (HSApp.state.gameId !== gid || HSApp.state.view !== view)
                     return;
                 const prevStatus = HSApp.state.analysis ? HSApp.state.analysis.status : null;
-                const prevPending = HSApp.state.stats ? HSApp.state.stats.pending_count : null;
                 HSApp.state.analysis = analysis;
-                HSApp.state.game = game;
-                HSApp.state.stats = stats;
-                HSApp.state.queue = queue || [];
-                HSApp.state.events = events || [];
                 const active = analysis.status === 'queued' || analysis.status === 'running';
                 if (active) {
                     if (view === 'setup')
                         updateAnalysisProgress(analysis);
-                    else if (prevStatus !== analysis.status || prevPending !== HSApp.state.stats.pending_count)
+                    else if (prevStatus !== analysis.status)
                         paint();
                     else
                         updateProgressPill(analysis);
@@ -243,6 +247,28 @@ var HSApp;
         HSApp.state.summaries = out;
     }
     HSApp.loadSummaries = loadSummaries;
+    async function refreshActiveSummaries() {
+        const ids = (HSApp.state.games || []).filter((g) => {
+            const sm = HSApp.state.summaries[g.id];
+            return !sm || sm.status === 'queued' || sm.status === 'running';
+        }).map((g) => g.id);
+        await Promise.all(ids.map(async (id) => {
+            try {
+                const an = await HSApp.api('/games/' + id + '/analysis');
+                const prev = HSApp.state.summaries[id];
+                const active = an.status === 'queued' || an.status === 'running';
+                if (active && prev) {
+                    HSApp.state.summaries[id] = { pending: prev.pending, status: an.status, stage: an.stage, progress: an.progress };
+                }
+                else {
+                    const st = await HSApp.api('/games/' + id + '/stats');
+                    HSApp.state.summaries[id] = { pending: st.pending_count, status: an.status, stage: an.stage, progress: an.progress };
+                }
+            }
+            catch (err) { /* keep the previous summary */ }
+        }));
+    }
+    HSApp.refreshActiveSummaries = refreshActiveSummaries;
     async function render() {
         const seq = ++HSApp.runtime.renderSeq;
         clearTimeout(HSApp.runtime.pollTimer);

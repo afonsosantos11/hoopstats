@@ -16,7 +16,7 @@ var HSApp;
             HSApp.state.lastDecidedId = cur.id;
             HSApp.toast((decision === 'confirm' ? 'Posted ' : 'Scratched ') + HSApp.eventLabel(cur) + (who ? ' — ' + who.name : ''), decision === 'confirm' ? 'ok' : 'bad', { label: 'Undo', act: 'undo-event', id: cur.id });
             HSApp.state.selectedId = null;
-            await HSApp.refreshGame();
+            await HSApp.refreshEventState();
             const nextList = HSApp.filteredQueue();
             const next = nextList[Math.min(idx, nextList.length - 1)];
             HSApp.state.selectedId = next ? next.id : null;
@@ -45,7 +45,7 @@ var HSApp;
                 HSApp.state.lastDecidedId = null;
             HSApp.state.selectedId = ev.id;
             HSApp.toast('Restored ' + HSApp.eventLabel(ev) + ' to the queue');
-            await HSApp.refreshGame();
+            await HSApp.refreshEventState();
             HSApp.paint();
         }
         catch (err) {
@@ -160,7 +160,7 @@ var HSApp;
         try {
             await HSApp.api('/events/' + eventId, { method: 'PATCH', body: JSON.stringify({ payload }) });
             HSApp.toast('Updated ' + HSApp.eventLabel(Object.assign({}, ev, { payload })), 'ok');
-            await HSApp.refreshGame();
+            await HSApp.refreshEventState();
             HSApp.paint();
         }
         catch (err) {
@@ -182,7 +182,7 @@ var HSApp;
         try {
             await HSApp.api('/events/' + eventId, { method: 'PATCH', body: JSON.stringify({ team_id: id }) });
             HSApp.toast('Call team set to ' + (id == null ? 'unknown' : HSApp.teamName(id)), 'ok');
-            await HSApp.refreshGame();
+            await HSApp.refreshEventState();
             HSApp.paint();
         }
         catch (err) {
@@ -217,7 +217,7 @@ var HSApp;
             const created = await HSApp.api('/games/' + HSApp.state.gameId + '/events', { method: 'POST', body: JSON.stringify(body) });
             const p = HSApp.playerInfo(playerId);
             HSApp.toast('Logged ' + HSApp.eventLabel({ type: def.type, payload }) + ' for ' + (p ? p.name : HSApp.teamName(teamId)) + ' (manual)', 'ok', { label: 'Undo', act: 'delete-event', id: created.id });
-            await HSApp.refreshGame();
+            await HSApp.refreshEventState();
             HSApp.paint();
         }
         catch (err) {
@@ -256,7 +256,7 @@ var HSApp;
         try {
             await HSApp.api('/events/' + id, { method: 'DELETE' });
             HSApp.toast('Manual event removed', 'ok');
-            await HSApp.refreshGame();
+            await HSApp.refreshEventState();
             HSApp.paint();
         }
         catch (err) {
@@ -725,7 +725,7 @@ var HSApp;
                 await HSApp.api('/events/' + id, { method: 'PATCH', body: JSON.stringify(body) });
                 HSApp.state.editId = null;
                 HSApp.toast('Call updated', 'ok');
-                await HSApp.refreshGame();
+                await HSApp.refreshEventState();
                 HSApp.paint();
             }
             else if (kind === 'add-call') {
@@ -742,7 +742,7 @@ var HSApp;
                 const created = await HSApp.api('/games/' + HSApp.state.gameId + '/events', { method: 'POST', body: JSON.stringify({ type: def.type, start_s: start, player_id: playerId, payload: def.payload }) });
                 HSApp.state.manualOpen = false;
                 HSApp.toast('Added ' + HSApp.eventLabel(created) + ' by hand', 'ok', { label: 'Undo', act: 'delete-event', id: created.id });
-                await HSApp.refreshGame();
+                await HSApp.refreshEventState();
                 HSApp.paint();
             }
             else if (kind === 'split-segment') {

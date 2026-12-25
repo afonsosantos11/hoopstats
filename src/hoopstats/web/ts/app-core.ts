@@ -35,6 +35,14 @@ namespace HSApp {
     state.game = game; state.stats = stats; state.queue = queue || []; state.events = events || [];
     state.tracks = tracks || []; state.reads = reads || []; state.analysis = analysis; state.presets = presets || [];
   }
+  export async function refreshEventState(): Promise<void> {
+    const id = state.gameId;
+    if (!id) return;
+    const [stats, queue, events] = await Promise.all([
+      api('/games/' + id + '/stats'), api('/games/' + id + '/review'), api('/games/' + id + '/events'),
+    ]);
+    state.stats = stats; state.queue = queue || []; state.events = events || [];
+  }
 
   // ---------- paint ----------
   export function paint() {
@@ -68,7 +76,7 @@ namespace HSApp {
   export function afterPaint() {
     if (state.view === 'games') {
       const running = state.games.some((g) => { const sm = state.summaries[g.id]; return sm && (sm.status === 'queued' || sm.status === 'running'); });
-      if (running) runtime.pollTimer = setTimeout(async () => { if (state.view !== 'games') return; await loadSummaries(); if (state.view === 'games') paint(); }, 2000);
+      if (running) runtime.pollTimer = setTimeout(async () => { if (state.view !== 'games') return; await refreshActiveSummaries(); if (state.view === 'games') paint(); }, 2000);
       return;
     }
     if (state.view === 'setup') { schedulePoll(); return; }
@@ -111,18 +119,14 @@ namespace HSApp {
     runtime.pollTimer = setTimeout(async () => {
       const gid = state.gameId;
       try {
-        const [analysis, game, stats, queue, events] = await Promise.all([
-          api('/games/' + gid + '/analysis'), api('/games/' + gid), api('/games/' + gid + '/stats'),
-          api('/games/' + gid + '/review'), api('/games/' + gid + '/events'),
-        ]);
+        const analysis = await api('/games/' + gid + '/analysis');
         if (state.gameId !== gid || state.view !== view) return;
         const prevStatus = state.analysis ? state.analysis.status : null;
-        const prevPending = state.stats ? state.stats.pending_count : null;
-        state.analysis = analysis; state.game = game; state.stats = stats; state.queue = queue || []; state.events = events || [];
+        state.analysis = analysis;
         const active = analysis.status === 'queued' || analysis.status === 'running';
         if (active) {
           if (view === 'setup') updateAnalysisProgress(analysis);
-          else if (prevStatus !== analysis.status || prevPending !== state.stats!.pending_count) paint();
+          else if (prevStatus !== analysis.status) paint();
           else updateProgressPill(analysis);
           schedulePoll();
           return;
@@ -165,6 +169,26 @@ namespace HSApp {
       } catch (err) { out[g.id] = null; }
     }));
     state.summaries = out;
+  }
+
+  export async function refreshActiveSummaries(): Promise<void> {
+    const ids = (state.games || []).filter((g) => {
+      const sm = state.summaries[g.id];
+      return !sm || sm.status === 'queued' || sm.status === 'running';
+    }).map((g) => g.id);
+    await Promise.all(ids.map(async (id) => {
+      try {
+        const an = await api('/games/' + id + '/analysis');
+        const prev = state.summaries[id];
+        const active = an.status === 'queued' || an.status === 'running';
+        if (active && prev) {
+          state.summaries[id] = { pending: prev.pending, status: an.status, stage: an.stage, progress: an.progress };
+        } else {
+          const st = await api('/games/' + id + '/stats');
+          state.summaries[id] = { pending: st.pending_count, status: an.status, stage: an.stage, progress: an.progress };
+        }
+      } catch (err) { /* keep the previous summary */ }
+    }));
   }
 
   export async function render(): Promise<void> {
