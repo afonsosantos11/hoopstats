@@ -60,10 +60,9 @@ def detect(
         window = geometry.window_samples(ball_samples, window_start, window_end, include_start=False)
         if len(window) < MIN_SAMPLES:
             continue
+        active_players = [p for p in players if p[1] and p[1][0] <= window_end and p[1][-1] >= window_start]
         best = None
-        for track, times, boxes in players:
-            if not times or times[0] > window_end or times[-1] < window_start:
-                continue
+        for track, times, boxes in active_players:
             run_start = None
             run_length = 0
             gain_t = None
@@ -83,7 +82,7 @@ def detect(
             if gain_t is not None and (best is None or gain_t < best[0]):
                 best = (gain_t, track)
         if best is None:
-            fallback = _nearest_gain(players, window)
+            fallback = _nearest_gain(active_players, window)
             if fallback is None:
                 continue
             gain_t, player, gap_ratio = fallback
