@@ -381,10 +381,7 @@ def test_build_detector_passes_device_only_when_overridden_and_handles_signature
 
     from hoopstats.pipeline import runner
 
-    calls = []
-
     def keyword_default(device="cpu"):
-        calls.append(("keyword_default", device))
         return device
 
     assert runner._build_detector(keyword_default, None) == "cpu"
@@ -392,7 +389,6 @@ def test_build_detector_passes_device_only_when_overridden_and_handles_signature
     assert runner._build_detector(keyword_default, "mps") == "mps"
 
     def takes_kwargs(**kwargs):
-        calls.append(("kwargs", kwargs))
         return kwargs.get("device", "default")
 
     assert runner._build_detector(takes_kwargs, None) == "default"

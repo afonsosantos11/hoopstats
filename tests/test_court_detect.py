@@ -4,6 +4,7 @@ import pytest
 from hoopstats import calibration, games, rosters
 from hoopstats.errors import Invalid, NotFound
 from hoopstats.pipeline import court
+from tests.helpers import SQUARE
 
 QUAD = np.array([[100, 90], [560, 120], [610, 430], [30, 400]], np.int32)
 
@@ -83,21 +84,15 @@ def test_store_auto_calibration(conn):
     h = rosters.create_team(conn, "H")
     a = rosters.create_team(conn, "A")
     g = games.create_game(conn, "G", h["id"], a["id"])
-    square = [
-        {"u": 100, "v": 500, "x": 0, "y": 0},
-        {"u": 900, "v": 500, "x": 28, "y": 0},
-        {"u": 900, "v": 100, "x": 28, "y": 15},
-        {"u": 100, "v": 100, "x": 0, "y": 15},
-    ]
-    H = calibration.compute_homography(square)
-    game = calibration.store_auto_calibration(conn, g["id"], square, H, quality=0.87)
+    H = calibration.compute_homography(SQUARE)
+    game = calibration.store_auto_calibration(conn, g["id"], SQUARE, H, quality=0.87)
     assert game["calibration"]["source"] == "auto" and game["calibration"]["quality"] == 0.87
     assert game["camera_preset_id"] is None
     with pytest.raises(Invalid):
-        calibration.store_auto_calibration(conn, g["id"], square, H, quality=float("nan"))
+        calibration.store_auto_calibration(conn, g["id"], SQUARE, H, quality=float("nan"))
     with pytest.raises(Invalid):
-        calibration.store_auto_calibration(conn, g["id"], square, H, quality=1.5)
+        calibration.store_auto_calibration(conn, g["id"], SQUARE, H, quality=1.5)
     with pytest.raises(Invalid):
-        calibration.store_auto_calibration(conn, g["id"], square[:2], H, quality=0.5)
+        calibration.store_auto_calibration(conn, g["id"], SQUARE[:2], H, quality=0.5)
     with pytest.raises(NotFound):
-        calibration.store_auto_calibration(conn, 999, square, H, quality=0.5)
+        calibration.store_auto_calibration(conn, 999, SQUARE, H, quality=0.5)

@@ -1,6 +1,13 @@
 from hoopstats import games, rosters
 from hoopstats.events import CandidateEvent
 
+SQUARE = [
+    {"u": 100, "v": 500, "x": 0, "y": 0},
+    {"u": 900, "v": 500, "x": 28, "y": 0},
+    {"u": 900, "v": 100, "x": 28, "y": 15},
+    {"u": 100, "v": 100, "x": 0, "y": 15},
+]
+
 
 def setup_game(conn):
     h = rosters.create_team(conn, "H")

@@ -1,18 +1,10 @@
 import pytest
 
-from hoopstats import events, games, rosters, tracks
+from hoopstats import events, rosters, tracks
 from hoopstats.errors import Invalid
 from hoopstats.events import CandidateEvent
 from hoopstats.stats import STAT_FIELDS, game_stats
-
-
-def _setup(conn):
-    h = rosters.create_team(conn, "Home")
-    a = rosters.create_team(conn, "Away")
-    g = games.create_game(conn, "G", h["id"], a["id"])
-    p1 = rosters.add_player(conn, h["id"], "Ana", "23")
-    p2 = rosters.add_player(conn, a["id"], "Bea", "11")
-    return g, p1, p2
+from tests.helpers import setup_game as _setup
 
 
 def test_box_score_team_totals_and_shots(conn):

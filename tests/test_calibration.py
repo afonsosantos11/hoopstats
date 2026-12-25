@@ -2,13 +2,7 @@ import pytest
 
 from hoopstats import calibration, games, rosters
 from hoopstats.errors import Conflict, Invalid, NotFound
-
-SQUARE = [
-    {"u": 100, "v": 500, "x": 0, "y": 0},
-    {"u": 900, "v": 500, "x": 28, "y": 0},
-    {"u": 900, "v": 100, "x": 28, "y": 15},
-    {"u": 100, "v": 100, "x": 0, "y": 15},
-]
+from tests.helpers import SQUARE
 
 
 def test_homography_roundtrip():

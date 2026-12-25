@@ -5,13 +5,7 @@ import pytest
 
 from hoopstats import calibration
 from hoopstats.pipeline import geometry
-
-SQUARE = [
-    {"u": 100, "v": 500, "x": 0, "y": 0},
-    {"u": 900, "v": 500, "x": 28, "y": 0},
-    {"u": 900, "v": 100, "x": 28, "y": 15},
-    {"u": 100, "v": 100, "x": 0, "y": 15},
-]
+from tests.helpers import SQUARE
 
 SIX_POINTS = SQUARE + [
     {"u": 500, "v": 300, "x": 14, "y": 7.5},

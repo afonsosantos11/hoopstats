@@ -117,18 +117,14 @@ def test_restart_resets_auto_results_and_keeps_manual(conn, settings):
 
 
 def test_reset_keeps_manual_calibration_and_preset(conn, settings):
+    from tests.helpers import SQUARE
+
     g, h, a, p = _game_with_video(conn, settings)
-    square = [
-        {"u": 100, "v": 500, "x": 0, "y": 0},
-        {"u": 900, "v": 500, "x": 28, "y": 0},
-        {"u": 900, "v": 100, "x": 28, "y": 15},
-        {"u": 100, "v": 100, "x": 0, "y": 15},
-    ]
-    calibration.set_game_calibration(conn, g["id"], points=square)
+    calibration.set_game_calibration(conn, g["id"], points=SQUARE)
     state.reset_analysis(conn, g["id"])
     game = games.get_game(conn, g["id"])
     assert game["calibration"] is not None and game["calibration"]["source"] == "manual"
-    preset = calibration.create_preset(conn, "Cam", "FIBA", square)
+    preset = calibration.create_preset(conn, "Cam", "FIBA", SQUARE)
     calibration.set_game_calibration(conn, g["id"], preset_id=preset["id"])
     state.reset_analysis(conn, g["id"])
     assert games.get_game(conn, g["id"])["calibration"]["source"] == "preset"

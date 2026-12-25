@@ -77,13 +77,9 @@ def test_calibration_and_court_standard_edits_schedule_redetect(settings):
         art.parent.mkdir(parents=True, exist_ok=True)
         art.write_text("{}")
         conn.close()
-        pts = [
-            {"u": 100, "v": 500, "x": 0, "y": 0},
-            {"u": 900, "v": 500, "x": 28, "y": 0},
-            {"u": 900, "v": 100, "x": 28, "y": 15},
-            {"u": 100, "v": 100, "x": 0, "y": 15},
-        ]
-        r = client.put(f"/api/games/{g['id']}/calibration", json={"points": pts})
+        from tests.helpers import SQUARE
+
+        r = client.put(f"/api/games/{g['id']}/calibration", json={"points": SQUARE})
         assert r.status_code == 200
         assert client.app.state.worker.notified == 1
         assert client.get(f"/api/games/{g['id']}/analysis").json()["kind"] == "redetect"
