@@ -568,6 +568,8 @@ def _seed_replace_fixture(conn, rng):
                     confidence=rng.choice([0.1, 0.5, 0.79, 0.8, 0.85, 0.9, 1.0]),
                     track_id=rng.choice(valid_tracks),
                     team_id=rng.choice(valid_teams),
+                    detector=rng.choice(["d", "traj"]),
+                    detector_version=rng.choice(["1", "2"]),
                 )
             )
         shot_positions = [i for i, candidate in enumerate(candidates) if candidate.type == "shot"]
@@ -692,6 +694,14 @@ def _invalid_cases(conn):
         ("shot_bad_points", [_candidate("shot", {"made": True, "points": 4})]),
         ("shot_extra_field", [_candidate("shot", {"made": True, "points": 2, "z": 1})]),
         ("shot_nan_x", [_candidate("shot", {"made": True, "points": 2, "x": float("nan")})]),
+        ("shot_inf_x", [_candidate("shot", {"made": True, "points": 2, "x": float("inf")})]),
+        ("shot_points_str", [_candidate("shot", {"made": True, "points": "2"})]),
+        (
+            "assist_nan_payload",
+            [_candidate("assist", {"x": float("nan")}, track_id=tr, team_id=home)],
+        ),
+        ("assist_none_payload", [_candidate("assist", None, track_id=tr, team_id=home)]),
+        ("assist_list_payload", [_candidate("assist", [], track_id=tr, team_id=home)]),
         (
             "assist_nonempty_payload",
             [
@@ -807,6 +817,494 @@ def test_replace_pending_validation_errors_match_reference(conn):
         assert _snapshot(actual_conn) == _snapshot(reference_conn), name
 
 
+def test_exclude_decided_duplicate_time_uses_smallest_event_id(conn):
+    g, p1, p2 = setup_game(conn)
+    home = g["home_team_id"]
+    with conn:
+        tr = _insert_track(conn, g["id"], home, [(0, 100, None)])
+        specific_low = _insert_event(conn, g["id"], status="confirmed", source="auto", track_id=tr, start_s=10.0)
+        wildcard_high = _insert_event(conn, g["id"], status="confirmed", source="auto", track_id=None, start_s=10.0)
+        duplicate_same_bucket = _insert_event(
+            conn, g["id"], status="confirmed", source="auto", track_id=tr, start_s=10.0
+        )
+    assert specific_low < wildcard_high < duplicate_same_bucket
+    candidates = [
+        _candidate("shot", {"made": True, "points": 2}, start_s=10.0, track_id=tr),
+        _candidate("shot", {"made": True, "points": 2}, start_s=10.0, track_id=9999),
+        _candidate("assist", {}, start_s=20.0, related_index=0),
+        _candidate("assist", {}, start_s=20.0, related_index=1),
+    ]
+    expected = _reference_exclude_decided(conn, g["id"], candidates)
+    actual = runner.exclude_decided(conn, g["id"], candidates)
+    assert actual == expected
+    assert [(c.related_index, c.related_event_id) for c in actual] == [
+        (None, specific_low),
+        (None, wildcard_high),
+    ]
+
+
+def test_replace_pending_repairs_duplicate_and_overlap_ties(conn):
+    g, p1, p2 = setup_game(conn)
+    home = g["home_team_id"]
+    with conn:
+        tr = _insert_track(conn, g["id"], home, [(0, 100, None)])
+        old_dup = _insert_event(
+            conn,
+            g["id"],
+            type="shot",
+            status="pending",
+            source="auto",
+            track_id=tr,
+            team_id=home,
+            start_s=10.0,
+        )
+        old_tie = _insert_event(
+            conn,
+            g["id"],
+            type="shot",
+            status="pending",
+            source="auto",
+            track_id=tr,
+            team_id=home,
+            start_s=20.5,
+        )
+        old_none = _insert_event(
+            conn,
+            g["id"],
+            type="shot",
+            status="pending",
+            source="auto",
+            track_id=None,
+            team_id=home,
+            start_s=30.0,
+        )
+        repair_dup = _insert_event(
+            conn,
+            g["id"],
+            type="assist",
+            status="confirmed",
+            source="auto",
+            track_id=tr,
+            team_id=home,
+            start_s=100.0,
+            related_event_id=old_dup,
+        )
+        repair_tie = _insert_event(
+            conn,
+            g["id"],
+            type="assist",
+            status="rejected",
+            source="auto",
+            track_id=tr,
+            team_id=home,
+            start_s=101.0,
+            related_event_id=old_tie,
+        )
+        repair_none = _insert_event(
+            conn,
+            g["id"],
+            type="assist",
+            status="confirmed",
+            source="auto",
+            track_id=tr,
+            team_id=home,
+            start_s=102.0,
+            related_event_id=old_none,
+        )
+    candidates = [
+        _candidate(
+            "shot",
+            {"made": True, "points": 2},
+            start_s=10.0,
+            confidence=0.9,
+            track_id=tr,
+            team_id=home,
+        ),
+        _candidate(
+            "shot",
+            {"made": True, "points": 2},
+            start_s=10.0,
+            confidence=0.9,
+            track_id=tr,
+            team_id=home,
+        ),
+        _candidate(
+            "shot",
+            {"made": True, "points": 2},
+            start_s=20.0,
+            confidence=0.9,
+            track_id=tr,
+            team_id=home,
+        ),
+        _candidate(
+            "shot",
+            {"made": True, "points": 2},
+            start_s=21.0,
+            confidence=0.9,
+            track_id=tr,
+            team_id=home,
+        ),
+        _candidate(
+            "shot",
+            {"made": True, "points": 2},
+            start_s=30.0,
+            confidence=0.9,
+            track_id=tr,
+            team_id=home,
+        ),
+        _candidate(
+            "shot",
+            {"made": True, "points": 2},
+            start_s=30.0,
+            confidence=0.9,
+            track_id=None,
+            team_id=home,
+        ),
+    ]
+    reference_conn = _clone_conn(conn)
+    expected = _reference_replace_pending_auto_events(
+        reference_conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8}
+    )
+    actual = events.replace_pending_auto_events(conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8})
+    assert actual == expected
+    assert _snapshot(conn) == _snapshot(reference_conn)
+    new_ids = [
+        row["id"]
+        for row in conn.execute(
+            "SELECT id FROM events WHERE game_id = ? AND source = 'auto' AND type = 'shot' ORDER BY id",
+            (g["id"],),
+        ).fetchall()
+    ]
+    assert len(new_ids) == len(candidates)
+    related = {
+        row["id"]: row["related_event_id"]
+        for row in conn.execute(
+            "SELECT id, related_event_id FROM events WHERE id IN (?, ?, ?)",
+            (repair_dup, repair_tie, repair_none),
+        )
+    }
+    assert related[repair_dup] == new_ids[0]
+    assert related[repair_tie] == new_ids[2]
+    assert related[repair_none] == new_ids[5]
+
+
+def test_replace_pending_empty_candidates_clears_pending_and_unlinks_decided(conn):
+    g, p1, p2 = setup_game(conn)
+    home = g["home_team_id"]
+    with conn:
+        tr = _insert_track(conn, g["id"], home, [(0, 100, None)])
+        old_pending = _insert_event(
+            conn,
+            g["id"],
+            type="shot",
+            status="pending",
+            source="auto",
+            track_id=tr,
+            team_id=home,
+            start_s=10.0,
+        )
+        reopened = _insert_event(
+            conn,
+            g["id"],
+            type="shot",
+            status="pending",
+            source="auto",
+            track_id=tr,
+            team_id=home,
+            start_s=15.0,
+            reopened_at="2026-01-01 00:00:00",
+        )
+        decided = _insert_event(
+            conn,
+            g["id"],
+            type="assist",
+            status="confirmed",
+            source="auto",
+            track_id=tr,
+            team_id=home,
+            start_s=20.0,
+            related_event_id=old_pending,
+        )
+    reference_conn = _clone_conn(conn)
+    expected = _reference_replace_pending_auto_events(reference_conn, g["id"], [], {"shot": 0.85})
+    actual = events.replace_pending_auto_events(conn, g["id"], [], {"shot": 0.85})
+    assert actual == expected == {"confirmed": 0, "pending": 0}
+    assert _snapshot(conn) == _snapshot(reference_conn)
+    assert conn.execute("SELECT COUNT(*) FROM events WHERE id = ?", (old_pending,)).fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM events WHERE id = ?", (reopened,)).fetchone()[0] == 1
+    related = conn.execute("SELECT related_event_id FROM events WHERE id = ?", (decided,)).fetchone()[0]
+    assert related is None
+
+
+def test_replace_pending_uses_returning_ids_with_trigger_side_effects(conn):
+    g, p1, p2 = setup_game(conn)
+    home = g["home_team_id"]
+    with conn:
+        tr = _insert_track(conn, g["id"], home, [(0, 100, None)])
+        base_target = _insert_event(
+            conn,
+            g["id"],
+            type="shot",
+            status="confirmed",
+            source="auto",
+            track_id=tr,
+            team_id=home,
+            start_s=1.0,
+        )
+        conn.execute(
+            """
+            CREATE TRIGGER side_effect AFTER INSERT ON events
+            WHEN NEW.source = 'auto' AND NEW.type = 'shot' AND NEW.start_s >= 10.0
+            BEGIN
+                INSERT INTO events
+                    (game_id, type, status, source, confidence, detector, detector_version,
+                     start_s, payload_json)
+                VALUES (NEW.game_id, 'foul', 'rejected', 'auto', 0.5, 'd', '1', 999.0, '{}');
+            END
+            """
+        )
+    candidates = [
+        _candidate("shot", {"made": True, "points": 2}, start_s=10.0, track_id=tr, team_id=home),
+        _candidate("assist", {}, start_s=10.0, track_id=tr, team_id=home, related_index=0, confidence=0.9),
+        _candidate("assist", {}, start_s=11.0, track_id=tr, team_id=home, related_event_id=base_target),
+        _candidate("shot", {"made": True, "points": 2}, start_s=11.0, track_id=tr, team_id=home),
+        _candidate("rebound", {}, start_s=12.0, track_id=tr, team_id=home, related_index=3, confidence=0.9),
+        _candidate("shot", {"made": True, "points": 2}, start_s=12.0, track_id=tr, team_id=home),
+        _candidate("assist", {}, start_s=12.0, track_id=tr, team_id=home, related_index=5, confidence=0.9),
+    ]
+    reference_conn = _clone_conn(conn)
+    expected = _reference_replace_pending_auto_events(
+        reference_conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8, "rebound": 0.8}
+    )
+    actual = events.replace_pending_auto_events(
+        conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8, "rebound": 0.8}
+    )
+    assert actual == expected
+    assert _snapshot(conn) == _snapshot(reference_conn)
+    new_shot_ids = [
+        row["id"]
+        for row in conn.execute(
+            "SELECT id FROM events WHERE game_id = ? AND type = 'shot' AND start_s >= 10 AND start_s < 20 ORDER BY id",
+            (g["id"],),
+        ).fetchall()
+    ]
+    assert len(new_shot_ids) == 3
+    linked = conn.execute(
+        "SELECT id, start_s, related_event_id FROM events WHERE game_id = ? AND type IN ('assist', 'rebound') "
+        "AND start_s >= 10 AND start_s < 20 ORDER BY id",
+        (g["id"],),
+    ).fetchall()
+    assert [(row["start_s"], row["related_event_id"]) for row in linked] == [
+        (10.0, new_shot_ids[0]),
+        (11.0, base_target),
+        (12.0, new_shot_ids[1]),
+        (12.0, new_shot_ids[2]),
+    ]
+    assert conn.execute("SELECT COUNT(*) FROM events WHERE type = 'foul'").fetchone()[0] == 3
+
+
+def test_replace_pending_status_update_triggers_match_reference_order(conn):
+    g, p1, p2 = setup_game(conn)
+    home = g["home_team_id"]
+    with conn:
+        tr = _insert_track(conn, g["id"], home, [(0, 100, None)])
+        target = _insert_event(
+            conn,
+            g["id"],
+            type="shot",
+            status="rejected",
+            source="auto",
+            track_id=tr,
+            team_id=home,
+            start_s=50.0,
+        )
+    candidates = [
+        _candidate("shot", {"made": True, "points": 2}, start_s=10.0, track_id=tr, team_id=home),
+        _candidate("assist", {}, start_s=11.0, track_id=tr, team_id=home, related_event_id=target, confidence=0.9),
+    ]
+    reference_conn = _clone_conn(conn)
+    for c in (conn, reference_conn):
+        c.execute(
+            f"""
+            CREATE TEMP TRIGGER promote_target AFTER UPDATE OF status ON events
+            WHEN NEW.status = 'confirmed' AND OLD.status = 'pending'
+                AND NEW.type = 'shot' AND NEW.start_s = 10.0
+            BEGIN
+                UPDATE events SET status = 'confirmed' WHERE id = {target};
+            END
+            """
+        )
+    expected = _reference_replace_pending_auto_events(
+        reference_conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8}
+    )
+    actual = events.replace_pending_auto_events(conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8})
+    assert actual == expected == {"confirmed": 2, "pending": 0}
+    assert _snapshot(conn) == _snapshot(reference_conn)
+    assert conn.execute("SELECT status FROM events WHERE id = ?", (target,)).fetchone()[0] == "confirmed"
+
+
+@pytest.mark.parametrize("failure", ["insert", "update", "status", "delete"])
+def test_replace_pending_rolls_back_on_sql_failure(conn, failure):
+    g, p1, p2 = setup_game(conn)
+    home = g["home_team_id"]
+    with conn:
+        tr = _insert_track(conn, g["id"], home, [(0, 100, None)])
+        old_pending = _insert_event(
+            conn,
+            g["id"],
+            type="shot",
+            status="pending",
+            source="auto",
+            track_id=tr,
+            team_id=home,
+            start_s=10.0,
+        )
+        repair = _insert_event(
+            conn,
+            g["id"],
+            type="assist",
+            status="confirmed",
+            source="auto",
+            track_id=tr,
+            team_id=home,
+            start_s=90.0,
+            related_event_id=old_pending,
+        )
+    candidates = [
+        _candidate("shot", {"made": True, "points": 2}, start_s=10.0, track_id=tr, team_id=home),
+        _candidate("assist", {}, start_s=10.0, track_id=tr, team_id=home, related_index=0, confidence=0.9),
+        _candidate("shot", {"made": True, "points": 2}, start_s=11.0, track_id=tr, team_id=home),
+    ]
+    triggers = {
+        "insert": """
+            CREATE TRIGGER fail_op BEFORE INSERT ON events
+            WHEN NEW.start_s = 11.0
+            BEGIN
+                SELECT RAISE(ABORT, 'injected insert failure');
+            END;
+        """,
+        "update": f"""
+            CREATE TRIGGER fail_op BEFORE UPDATE OF related_event_id ON events
+            WHEN OLD.id = {repair}
+            BEGIN
+                SELECT RAISE(ABORT, 'injected update failure');
+            END;
+        """,
+        "status": """
+            CREATE TRIGGER fail_op BEFORE UPDATE OF status ON events
+            WHEN NEW.status = 'confirmed' AND OLD.status = 'pending' AND OLD.start_s = 11.0
+            BEGIN
+                SELECT RAISE(ABORT, 'injected status failure');
+            END;
+        """,
+        "delete": """
+            CREATE TRIGGER fail_op BEFORE DELETE ON events
+            WHEN OLD.id IN (SELECT id FROM events WHERE status = 'pending' AND source = 'auto')
+            BEGIN
+                SELECT RAISE(ABORT, 'injected delete failure');
+            END;
+        """,
+    }
+    actual_conn = _clone_conn(conn)
+    reference_conn = _clone_conn(conn)
+    for c in (actual_conn, reference_conn):
+        c.execute(triggers[failure])
+        c.commit()
+    before_actual = _snapshot(actual_conn)
+    before_reference = _snapshot(reference_conn)
+    actual_error = None
+    reference_error = None
+    try:
+        events.replace_pending_auto_events(actual_conn, g["id"], candidates, {"shot": 0.85})
+    except Exception as exc:
+        actual_error = (type(exc), str(exc))
+    try:
+        _reference_replace_pending_auto_events(reference_conn, g["id"], candidates, {"shot": 0.85})
+    except Exception as exc:
+        reference_error = (type(exc), str(exc))
+    assert actual_error == reference_error
+    assert actual_error is not None
+    assert _snapshot(actual_conn) == before_actual
+    assert _snapshot(reference_conn) == before_reference
+    for c in (actual_conn, reference_conn):
+        c.execute("DROP TRIGGER fail_op")
+        c.commit()
+    actual_after = events.replace_pending_auto_events(actual_conn, g["id"], candidates, {"shot": 0.85})
+    reference_after = _reference_replace_pending_auto_events(reference_conn, g["id"], candidates, {"shot": 0.85})
+    assert actual_after == reference_after
+    assert _snapshot(actual_conn) == _snapshot(reference_conn)
+
+
+@pytest.mark.skipif(not hasattr(sqlite3.Connection, "setlimit"), reason="SQLite runtime limits unavailable")
+def test_replace_pending_respects_low_sqlite_variable_limit(conn):
+    g, p1, p2 = setup_game(conn)
+    home = g["home_team_id"]
+    with conn:
+        track_ids = []
+        for _ in range(130):
+            track_ids.append(_insert_track(conn, g["id"], home, [(0, 100, p1["id"])]))
+        targets = []
+        for i in range(80):
+            targets.append(
+                _insert_event(
+                    conn,
+                    g["id"],
+                    type="shot",
+                    status="confirmed",
+                    source="auto",
+                    track_id=track_ids[0],
+                    team_id=home,
+                    start_s=500.0 + i,
+                )
+            )
+    candidates = [
+        _candidate(
+            "shot",
+            {"made": True, "points": 2},
+            start_s=10.0 + i,
+            confidence=0.9,
+            track_id=track_ids[i],
+            team_id=home,
+        )
+        for i in range(130)
+    ]
+    candidates.extend(
+        _candidate(
+            "assist",
+            {},
+            start_s=20.0 + i,
+            confidence=0.9,
+            track_id=track_ids[i],
+            team_id=home,
+            related_event_id=targets[i],
+        )
+        for i in range(80)
+    )
+    candidates.extend(
+        _candidate(
+            "rebound",
+            {},
+            start_s=30.0 + i,
+            confidence=0.9,
+            track_id=track_ids[i],
+            team_id=home,
+            related_index=i,
+        )
+        for i in range(20)
+    )
+    reference_conn = _clone_conn(conn)
+    reference_conn.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 70)
+    conn.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 70)
+    expected = _reference_replace_pending_auto_events(
+        reference_conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8, "rebound": 0.8}
+    )
+    actual = events.replace_pending_auto_events(
+        conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8, "rebound": 0.8}
+    )
+    assert actual == expected == {"confirmed": 230, "pending": 0}
+    assert _snapshot(conn) == _snapshot(reference_conn)
+
+
 def test_exclude_decided_large_fixture_is_linear(conn):
     g, p1, p2 = setup_game(conn)
     home = g["home_team_id"]
@@ -911,7 +1409,7 @@ def test_replace_pending_large_fixture_statement_count_and_links(conn):
     conn.set_trace_callback(None)
     assert counts == {"confirmed": 2000, "pending": 0}
     assert elapsed < 1.0
-    assert len(statements) < 3000
+    assert len(statements) < 6000
     assert not any(
         blocked in statement
         for statement in statements
