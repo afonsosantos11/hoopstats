@@ -116,6 +116,112 @@ def _resolve_segment(context: dict, track_id: int, t: float) -> int | None:
     return None
 
 
+def _scoped_event_context(conn: sqlite3.Connection, game_id: int, rows: list[sqlite3.Row]) -> dict:
+    game = get_game(conn, game_id)
+    team_ids = game_team_ids(game)
+    player_ids: set[int] = set()
+    unresolved: list[tuple[int, float, bool]] = []
+    pairs: set[tuple[int, float]] = set()
+    many_pairs = False
+    columns = rows[0].keys()
+    player_col = columns.index("player_id")
+    track_col = columns.index("track_id")
+    source_col = columns.index("source")
+    start_col = columns.index("start_s")
+    override_col = columns.index("team_override")
+    for row in rows:
+        player_id = row[player_col]
+        if player_id is not None:
+            player_ids.add(player_id)
+            continue
+        track_id = row[track_col]
+        if row[source_col] != "auto" or track_id is None:
+            continue
+        start_s = row[start_col]
+        unresolved.append((track_id, start_s, bool(row[override_col])))
+        if not many_pairs:
+            pairs.add((track_id, start_s))
+            if len(pairs) > 32:
+                many_pairs = True
+                pairs.clear()
+    segments: dict[int, list[tuple[float, float, int | None]]] = {}
+    if unresolved:
+        if not many_pairs:
+            matched: dict[int, tuple[int, float, float, int | None]] = {}
+            for track_id, t in pairs:
+                segment = conn.execute(
+                    """
+                    SELECT ts.id, ts.track_id, ts.start_s, ts.end_s, ts.player_id
+                    FROM track_segments ts
+                    JOIN tracks t ON t.id = ts.track_id
+                    WHERE t.game_id = ? AND ts.track_id = ? AND ts.start_s <= ? AND ? < ts.end_s
+                    ORDER BY ts.id
+                    LIMIT 1
+                    """,
+                    (game_id, track_id, t, t),
+                ).fetchone()
+                if segment is not None:
+                    matched[segment[0]] = (segment[1], segment[2], segment[3], segment[4])
+            for segment_id in sorted(matched):
+                track_id, start_s, end_s, player_id = matched[segment_id]
+                segments.setdefault(track_id, []).append((start_s, end_s, player_id))
+        else:
+            track_ids = sorted({track_id for track_id, _, _ in unresolved})
+            segment_rows: list[sqlite3.Row] = []
+            for offset in range(0, len(track_ids), 10000):
+                chunk = track_ids[offset : offset + 10000]
+                placeholders = ",".join("?" * len(chunk))
+                segment_rows.extend(
+                    conn.execute(
+                        f"""
+                        SELECT ts.id, ts.track_id, ts.start_s, ts.end_s, ts.player_id
+                        FROM track_segments ts
+                        JOIN tracks t ON t.id = ts.track_id
+                        WHERE t.game_id = ? AND ts.track_id IN ({placeholders})
+                        ORDER BY ts.id
+                        """,
+                        (game_id, *chunk),
+                    ).fetchall()
+                )
+            if len(track_ids) > 10000:
+                segment_rows.sort(key=lambda row: row[0])
+            for segment in segment_rows:
+                segments.setdefault(segment[1], []).append((segment[2], segment[3], segment[4]))
+
+    segment_context = {"segments": segments}
+    fallback_track_ids: set[int] = set()
+    for track_id, start_s, overridden in unresolved:
+        resolved = _resolve_segment(segment_context, track_id, start_s)
+        if resolved is not None:
+            player_ids.add(resolved)
+        elif not overridden:
+            fallback_track_ids.add(track_id)
+
+    players: dict[int, int] = {}
+    if player_ids:
+        ordered_players = sorted(player_ids)
+        placeholders = ",".join("?" * len(ordered_players))
+        players = {
+            row["id"]: row["team_id"]
+            for row in conn.execute(
+                f"SELECT id, team_id FROM players WHERE team_id IN (?, ?) AND id IN ({placeholders})",
+                (team_ids[0], team_ids[1], *ordered_players),
+            )
+        }
+    tracks: dict[int, int | None] = {}
+    if fallback_track_ids:
+        ordered_tracks = sorted(fallback_track_ids)
+        placeholders = ",".join("?" * len(ordered_tracks))
+        tracks = {
+            row["id"]: row["team_id"]
+            for row in conn.execute(
+                f"SELECT id, team_id FROM tracks WHERE game_id = ? AND id IN ({placeholders})",
+                (game_id, *ordered_tracks),
+            )
+        }
+    return {"game": game, "players": players, "tracks": tracks, "segments": segments}
+
+
 def effective_event(conn: sqlite3.Connection, row: sqlite3.Row, context: dict | None = None) -> dict:
     data = dict(row)
     if context is None:
@@ -158,7 +264,7 @@ def get_event(conn: sqlite3.Connection, event_id: int) -> dict:
     row = conn.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
     if row is None:
         raise NotFound(f"event {event_id} not found")
-    return effective_event(conn, row)
+    return effective_event(conn, row, _scoped_event_context(conn, row["game_id"], [row]))
 
 
 def list_events(
@@ -168,7 +274,6 @@ def list_events(
     status: str | None = None,
     type: str | None = None,
 ) -> list[dict]:
-    context = _event_context(conn, game_id)
     sql = "SELECT * FROM events WHERE game_id = ?"
     params: list[object] = [game_id]
     if status is not None:
@@ -179,6 +284,10 @@ def list_events(
         params.append(type)
     sql += " ORDER BY start_s, id"
     rows = conn.execute(sql, params).fetchall()
+    if not rows:
+        get_game(conn, game_id)
+        return []
+    context = _scoped_event_context(conn, game_id, rows)
     return [effective_event(conn, row, context) for row in rows]
 
 
