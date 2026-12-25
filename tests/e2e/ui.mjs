@@ -11,8 +11,13 @@ const PYTHON = process.env.PYTHON || 'python3';
 const DB_STATE = fileURLToPath(new URL('./db_state.py', import.meta.url));
 const dbState = (mode) => execSync(`${PYTHON} ${DB_STATE} ${DB_PATH} ${mode}`);
 mkdirSync(OUT, { recursive: true });
-const PORT = Number(process.env.CDP_PORT || 9411);
+const PORT = Number(process.env.CDP_PORT || 20000 + Math.floor(Math.random() * 20000));
 const chrome = spawn(CHROME, ['--headless=new', '--no-sandbox', '--disable-gpu', '--autoplay-policy=no-user-gesture-required', `--remote-debugging-port=${PORT}`, '--window-size=1440,987', '--hide-scrollbars', 'about:blank'], { stdio: 'ignore' });
+const cleanup = () => { try { chrome.kill(); } catch {} };
+process.on('exit', cleanup);
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { cleanup(); process.exit(130); });
+process.on('uncaughtException', (err) => { cleanup(); console.error(err); process.exit(1); });
+process.on('unhandledRejection', (err) => { cleanup(); console.error(err); process.exit(1); });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function targets() { for (let i = 0; i < 60; i++) { try { return await (await fetch(`http://127.0.0.1:${PORT}/json`)).json(); } catch { await sleep(150); } } throw new Error('chrome did not start'); }
 const list = await targets();

@@ -18,7 +18,11 @@ if [ -z "$CHROME_BIN" ] || [ ! -x "$CHROME_BIN" ]; then
   exit 2
 fi
 
-PORT="${E2E_PORT:-8137}"
+free_port() {
+  node -e "const net=require('node:net');const s=net.createServer();s.listen(0,'127.0.0.1',()=>{console.log(s.address().port);s.close();});"
+}
+PORT="${E2E_PORT:-$(free_port)}"
+export CDP_PORT="${CDP_PORT:-$(free_port)}"
 TMP="$(mktemp -d)"
 SERVER_PID=""
 cleanup() {
