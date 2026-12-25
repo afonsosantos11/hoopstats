@@ -157,7 +157,8 @@ class MotionBallDetector:
             self._tracks.clear()
             self._prev_gray = None
         self._frame_shape = shape
-        gray = cv2.cvtColor(frame_bgr[:, :, :3], cv2.COLOR_BGR2GRAY)
+        scan_y = max(1, int(shape[0] * _SCAN_FRACTION))
+        gray = cv2.cvtColor(frame_bgr[:scan_y, :, :3], cv2.COLOR_BGR2GRAY)
         scale = math.sqrt((shape[0] * shape[1]) / _REFERENCE_AREA)
         persons = tuple(d.bbox for d in base_detections if d.label == "player")
         if self._prev_gray is None:
@@ -203,6 +204,8 @@ class MotionBallDetector:
             min_circularity: float,
             motion_fraction: float,
             mean_diff: float,
+            x_offset: int = 0,
+            y_offset: int = 0,
         ) -> None:
             count, labels, stats, centroids = cv2.connectedComponentsWithStats(mask, connectivity=8)
             for index in range(1, count):
@@ -231,19 +234,25 @@ class MotionBallDetector:
                 if circularity < min_circularity:
                     continue
                 if diff is not None:
-                    diff_crop = diff[y : y + h, x : x + w]
+                    diff_crop = diff[y + y_offset : y + y_offset + h, x + x_offset : x + x_offset + w]
                     moving = np.count_nonzero(sub & (diff_crop >= _MOTION_DIFF))
                     if moving / area < motion_fraction:
                         continue
                     if float(diff_crop[sub].mean()) < mean_diff:
                         continue
-                cx, cy = float(centroids[index][0]), float(centroids[index][1])
+                cx = float(centroids[index][0] + x_offset)
+                cy = float(centroids[index][1] + y_offset)
                 if MotionBallDetector._inside_person((cx, cy), person_boxes):
                     continue
                 out.append(
                     _Candidate(
                         center=(cx, cy),
-                        bbox=(float(x), float(y), float(x + w), float(y + h)),
+                        bbox=(
+                            float(x + x_offset),
+                            float(y + y_offset),
+                            float(x + x_offset + w),
+                            float(y + y_offset + h),
+                        ),
                         source=source,
                     )
                 )
@@ -266,14 +275,13 @@ class MotionBallDetector:
 
         dark_y = max(1, int(height * _DARK_ROI_Y1))
         dark_x = max(0, int(width * _DARK_ROI_X0))
-        dark_hsv = hsv[:dark_y, :, :]
+        dark_hsv = hsv[:dark_y, dark_x:, :]
         value = dark_hsv[:, :, 2]
         saturation = dark_hsv[:, :, 1]
         hue = dark_hsv[:, :, 0]
         excluded = (saturation >= _DARK_ORANGE_SAT) & (hue <= _DARK_ORANGE_MAX_HUE)
         dark_mask: np.ndarray = np.zeros_like(value, dtype=np.uint8)
         dark_mask[(value >= _DARK_MIN_V) & (value <= _DARK_MAX_V) & ~excluded] = 255
-        dark_mask[:, :dark_x] = 0
         dark_mask = cv2.morphologyEx(dark_mask, cv2.MORPH_OPEN, kernel)
         before_dark = len(out)
         dark_min = max(4.0, _DARK_MIN_AREA * scale * scale)
@@ -287,6 +295,7 @@ class MotionBallDetector:
             min_circularity=_DARK_MIN_CIRCULARITY,
             motion_fraction=_DARK_MIN_MOTION_FRACTION,
             mean_diff=_DARK_MIN_MEAN_DIFF,
+            x_offset=dark_x,
         )
         orange_boxes = [candidate.bbox for candidate in out[:before_dark]]
         if orange_boxes:

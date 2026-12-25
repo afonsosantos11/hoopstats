@@ -1,5 +1,6 @@
 import numpy as np
 
+from hoopstats.pipeline import ball
 from hoopstats.pipeline.ball import MotionBallDetector
 from hoopstats.pipeline.detect import Detection
 
@@ -159,6 +160,23 @@ def test_batch_base_is_used_and_preserves_other_detections():
     assert results[0] == [person]
     assert all(person in res for res in results)
     assert all(any(d.label == "ball" for d in res) for res in results[1:])
+
+
+def test_motion_scan_buffer_covers_only_upper_scan_region():
+    detector = MotionBallDetector(FakeBase())
+    width, height = 640, 360
+    detector.detect(court_frame(width, height))
+    assert detector._prev_gray is not None
+    assert detector._prev_gray.shape == (max(1, int(height * ball._SCAN_FRACTION)), width)
+    # Moving pixels below the scan line cannot affect the diff or detections.
+    static = [with_ball(court_frame(width, height), 100, 100, 6) for _ in range(2)]
+    assert detector.detect_batch(static) == [[], []]
+    for i in range(3):
+        frame = court_frame(width, height)
+        import cv2
+
+        cv2.circle(frame, (100 + 20 * i, int(height * 0.8)), 8, ORANGE, -1)
+        assert detector.detect(frame) == []
 
 
 def test_scene_change_resets_tracks():
