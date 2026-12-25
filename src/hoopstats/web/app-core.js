@@ -207,12 +207,19 @@ var HSApp;
     }
     HSApp.paintSelection = paintSelection;
     function afterPaint() {
+        clearTimeout(HSApp.runtime.pollTimer);
+        HSApp.runtime.pollTimer = null;
         if (HSApp.state.view === 'games') {
             const running = HSApp.state.games.some((g) => { const sm = HSApp.state.summaries[g.id]; return sm && (sm.status === 'queued' || sm.status === 'running'); });
             if (running)
-                HSApp.runtime.pollTimer = setTimeout(async () => { if (HSApp.state.view !== 'games')
-                    return; await refreshActiveSummaries(); if (HSApp.state.view === 'games')
-                    paint(); }, 2000);
+                HSApp.runtime.pollTimer = setTimeout(async () => {
+                    HSApp.runtime.pollTimer = null;
+                    if (HSApp.state.view !== 'games')
+                        return;
+                    await refreshActiveSummaries();
+                    if (HSApp.state.view === 'games')
+                        paint();
+                }, 2000);
             return;
         }
         if (HSApp.state.view === 'setup') {
@@ -264,11 +271,13 @@ var HSApp;
     HSApp.afterPaint = afterPaint;
     function schedulePoll() {
         clearTimeout(HSApp.runtime.pollTimer);
+        HSApp.runtime.pollTimer = null;
         const a = HSApp.state.analysis;
         const view = HSApp.state.view;
         if ((view !== 'setup' && view !== 'review') || !a || (a.status !== 'queued' && a.status !== 'running'))
             return;
         HSApp.runtime.pollTimer = setTimeout(async () => {
+            HSApp.runtime.pollTimer = null;
             const gid = HSApp.state.gameId;
             try {
                 const analysis = await HSApp.api('/games/' + gid + '/analysis');
@@ -350,6 +359,7 @@ var HSApp;
     async function render() {
         const seq = ++HSApp.runtime.renderSeq;
         clearTimeout(HSApp.runtime.pollTimer);
+        HSApp.runtime.pollTimer = null;
         let view = HSApp.state.view || 'games';
         let gid = null;
         try {

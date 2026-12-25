@@ -143,9 +143,16 @@ namespace HSApp {
   }
 
   export function afterPaint() {
+    clearTimeout(runtime.pollTimer!);
+    runtime.pollTimer = null;
     if (state.view === 'games') {
       const running = state.games.some((g) => { const sm = state.summaries[g.id]; return sm && (sm.status === 'queued' || sm.status === 'running'); });
-      if (running) runtime.pollTimer = setTimeout(async () => { if (state.view !== 'games') return; await refreshActiveSummaries(); if (state.view === 'games') paint(); }, 2000);
+      if (running) runtime.pollTimer = setTimeout(async () => {
+        runtime.pollTimer = null;
+        if (state.view !== 'games') return;
+        await refreshActiveSummaries();
+        if (state.view === 'games') paint();
+      }, 2000);
       return;
     }
     if (state.view === 'setup') { schedulePoll(); return; }
@@ -182,10 +189,12 @@ namespace HSApp {
 
   export function schedulePoll() {
     clearTimeout(runtime.pollTimer!);
+    runtime.pollTimer = null;
     const a = state.analysis;
     const view = state.view;
     if ((view !== 'setup' && view !== 'review') || !a || (a.status !== 'queued' && a.status !== 'running')) return;
     runtime.pollTimer = setTimeout(async () => {
+      runtime.pollTimer = null;
       const gid = state.gameId;
       try {
         const analysis = await api('/games/' + gid + '/analysis');
@@ -252,6 +261,7 @@ namespace HSApp {
   export async function render(): Promise<void> {
     const seq = ++runtime.renderSeq;
     clearTimeout(runtime.pollTimer!);
+    runtime.pollTimer = null;
     let view: View = state.view || 'games';
     let gid: number | null = null;
     try {
