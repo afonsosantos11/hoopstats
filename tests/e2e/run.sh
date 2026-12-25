@@ -6,9 +6,9 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$here"
 
-if [ -x .venv/bin/python ] && .venv/bin/python -c "import hoopstats" >/dev/null 2>&1; then
+if [[ -x .venv/bin/python ]] && .venv/bin/python -c "import hoopstats" >/dev/null 2>&1; then
   PY=(.venv/bin/python)
-elif [ -n "${PYTHON:-}" ]; then
+elif [[ -n "${PYTHON:-}" ]]; then
   read -r -a PY <<< "$PYTHON"
 else
   PY=(uv run python)

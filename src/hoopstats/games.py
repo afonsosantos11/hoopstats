@@ -116,6 +116,7 @@ def _clean_title(title: str) -> str:
 
 
 def _game_dict(row: sqlite3.Row) -> dict:
+    data = dict(row)
     return {
         "id": row["id"],
         "title": row["title"],
@@ -125,13 +126,13 @@ def _game_dict(row: sqlite3.Row) -> dict:
         "video_path": row["video_path"],
         "duration_s": row["duration_s"],
         "fps": row["fps"],
-        "tracking_fps": row["tracking_fps"],
-        "tracking_batch_size": row["tracking_batch_size"],
-        "tracking_device": row["tracking_device"],
-        "tracking_model": row["tracking_model"],
-        "tracking_imgsz": row["tracking_imgsz"],
-        "tracking_ball_conf": row["tracking_ball_conf"],
-        "swap_teams": bool(row["swap_teams"]),
+        "tracking_fps": data.get("tracking_fps"),
+        "tracking_batch_size": data.get("tracking_batch_size"),
+        "tracking_device": data.get("tracking_device"),
+        "tracking_model": data.get("tracking_model"),
+        "tracking_imgsz": data.get("tracking_imgsz"),
+        "tracking_ball_conf": data.get("tracking_ball_conf"),
+        "swap_teams": bool(data.get("swap_teams")),
         "status": row["status"],
         "capabilities": json.loads(row["capabilities_json"]),
         "periods": json.loads(row["periods_json"]),
