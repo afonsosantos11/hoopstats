@@ -31,7 +31,7 @@ JERSEY_SAMPLE_INTERVAL_S = 2.0
 JERSEY_MAX_CROPS = 5
 FAR_PLAYER_MIN_MEDIAN_PX = 40.0
 REFEREE_MIN_DISTANCE = 35.0
-CHECKPOINT_VERSION = 3
+CHECKPOINT_VERSION = 4
 CHECKPOINT_INTERVAL_S = 5.0
 
 _MIN_HITS = {"player": MIN_PLAYER_HITS, "ball": MIN_BALL_HITS}
@@ -122,6 +122,54 @@ def checkpoint_signature(
 
 def _checkpoint_arrays_path(path: Path) -> Path:
     return path.with_suffix(".npz")
+
+
+def _checkpoint_shard_path(path: Path, index: int) -> Path:
+    return path.with_name(f"{path.stem}.closed.{index:06d}.npz")
+
+
+def _checkpoint_shard_paths(path: Path) -> list[Path]:
+    return sorted(path.parent.glob(f"{path.stem}.closed.*.npz"))
+
+
+def _remove_checkpoint(path: Path) -> None:
+    path.unlink(missing_ok=True)
+    _checkpoint_arrays_path(path).unlink(missing_ok=True)
+    for shard in _checkpoint_shard_paths(path):
+        shard.unlink(missing_ok=True)
+
+
+def _write_closed_shard(path: Path, index: int, states: list[dict]) -> dict:
+    arrays: dict[str, np.ndarray] = {}
+    closed_meta = [_checkpoint_state_meta(state, local_index, arrays) for local_index, state in enumerate(states)]
+    arrays["meta"] = np.array(json.dumps({"closed": closed_meta}, allow_nan=False))
+    shard_path = _checkpoint_shard_path(path, index)
+    tmp = shard_path.with_name(f".{shard_path.name}.tmp")
+    try:
+        with tmp.open("wb") as fh:
+            np.savez_compressed(fh, **arrays)  # type: ignore[arg-type]
+        tmp.replace(shard_path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return {"index": index, "count": len(states)}
+
+
+def _load_closed_shard(path: Path, shard: object) -> list[dict]:
+    if not isinstance(shard, dict):
+        raise ValueError
+    index = shard["index"]
+    count = shard["count"]
+    if any(isinstance(v, bool) or not isinstance(v, int) or v < 0 for v in (index, count)):
+        raise ValueError
+    with np.load(_checkpoint_shard_path(path, index), allow_pickle=False) as npz:
+        raw = npz["meta"]
+        if raw.ndim != 0:
+            raise ValueError
+        closed_meta = json.loads(str(raw.item()))["closed"]
+        if not isinstance(closed_meta, list) or len(closed_meta) != count:
+            raise ValueError
+        return [_load_checkpoint_state(meta, local_index, npz) for local_index, meta in enumerate(closed_meta)]
 
 
 def _checkpoint_state_meta(st: dict, index: int, arrays: dict) -> dict:
@@ -218,12 +266,15 @@ def _load_checkpoint(path: Path, *, signature: dict, fps: float, width: int, hei
         if any(isinstance(v, bool) or not isinstance(v, int) or v < 0 for v in (frames_done, frames_count)):
             return None
         open_meta = payload["open_states"]
-        closed_meta = payload["closed"]
+        closed_shards = payload["closed_shards"]
+        closed_count = payload["closed_count"]
         if not isinstance(open_meta, dict) or set(open_meta) != {"player", "ball"}:
             return None
         if any(not isinstance(open_meta[kind], list) for kind in ("player", "ball")):
             return None
-        if not isinstance(closed_meta, list):
+        if not isinstance(closed_shards, list):
+            return None
+        if isinstance(closed_count, bool) or not isinstance(closed_count, int) or closed_count < 0:
             return None
         with np.load(arrays_path, allow_pickle=False) as npz:
             open_states: dict[str, list[dict]] = {"player": [], "ball": []}
@@ -232,10 +283,15 @@ def _load_checkpoint(path: Path, *, signature: dict, fps: float, width: int, hei
                 for meta in open_meta[kind]:
                     open_states[kind].append(_load_checkpoint_state(meta, index, npz))
                     index += 1
-            closed = []
-            for meta in closed_meta:
-                closed.append(_load_checkpoint_state(meta, index, npz))
-                index += 1
+        closed = []
+        shard_indexes = set()
+        for shard in closed_shards:
+            if not isinstance(shard, dict) or shard.get("index") in shard_indexes:
+                raise ValueError
+            shard_indexes.add(shard["index"])
+            closed.extend(_load_closed_shard(path, shard))
+        if len(closed) != closed_count:
+            return None
     except Exception:
         return None
     payload["open_states"] = open_states
@@ -243,7 +299,20 @@ def _load_checkpoint(path: Path, *, signature: dict, fps: float, width: int, hei
     return payload
 
 
-def _save_checkpoint(path: Path, payload: dict) -> None:
+def _save_checkpoint(
+    path: Path,
+    payload: dict,
+    *,
+    closed_shards: list[dict],
+    persisted_closed: int,
+) -> tuple[list[dict], int]:
+    closed = payload["closed"]
+    new_closed = closed[persisted_closed:]
+    shards = list(closed_shards)
+    if new_closed:
+        next_index = max((shard["index"] for shard in shards), default=-1) + 1
+        shards.append(_write_closed_shard(path, next_index, new_closed))
+        persisted_closed += len(new_closed)
     arrays: dict[str, np.ndarray] = {}
     open_meta: dict[str, list[dict]] = {"player": [], "ball": []}
     index = 0
@@ -251,10 +320,6 @@ def _save_checkpoint(path: Path, payload: dict) -> None:
         for st in payload["open_states"][kind]:
             open_meta[kind].append(_checkpoint_state_meta(st, index, arrays))
             index += 1
-    closed_meta = []
-    for st in payload["closed"]:
-        closed_meta.append(_checkpoint_state_meta(st, index, arrays))
-        index += 1
     meta = {
         "version": CHECKPOINT_VERSION,
         "signature": payload["signature"],
@@ -265,7 +330,8 @@ def _save_checkpoint(path: Path, payload: dict) -> None:
         "frames_done": payload["frames_done"],
         "frames_count": payload["frames_count"],
         "open_states": open_meta,
-        "closed": closed_meta,
+        "closed_shards": shards,
+        "closed_count": persisted_closed,
     }
     arrays_path = _checkpoint_arrays_path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -281,6 +347,7 @@ def _save_checkpoint(path: Path, payload: dict) -> None:
         tmp_json.unlink(missing_ok=True)
         tmp_npz.unlink(missing_ok=True)
         raise
+    return shards, persisted_closed
 
 
 def _valid_bbox(bbox) -> tuple[float, float, float, float] | None:
@@ -429,6 +496,8 @@ def track_video(
         raise Invalid("ball_max_misses must be a positive integer")
     open_states: dict[str, list[dict]] = {"player": [], "ball": []}
     closed: list[dict] = []
+    closed_shards: list[dict] = []
+    persisted_closed = 0
     frames_count = 0
     signature = checkpoint_signature if checkpoint_signature is not None else {}
     if checkpoint_path is not None:
@@ -437,6 +506,8 @@ def track_video(
             frames_count = loaded["frames_count"]
             open_states = loaded["open_states"]
             closed = loaded["closed"]
+            closed_shards = loaded["closed_shards"]
+            persisted_closed = len(closed)
             frames = islice(frames, loaded["frames_done"], None)
             if progress is not None and frames_count > 0:
                 progress(frames_count)
@@ -517,10 +588,9 @@ def track_video(
         if checkpoint_path is not None:
             now = time.monotonic()
             if checkpoint_interval_s == 0 or now - last_checkpoint >= checkpoint_interval_s:
-                _save_checkpoint(
+                closed_shards, persisted_closed = _save_checkpoint(
                     checkpoint_path,
                     {
-                        "version": CHECKPOINT_VERSION,
                         "signature": signature,
                         "fps": float(fps),
                         "width": int(width),
@@ -531,6 +601,8 @@ def track_video(
                         "open_states": open_states,
                         "closed": closed,
                     },
+                    closed_shards=closed_shards,
+                    persisted_closed=persisted_closed,
                 )
                 last_checkpoint = now
     for kind in ("player", "ball"):
@@ -538,8 +610,7 @@ def track_video(
             if len(st["boxes"]) >= _MIN_HITS[kind]:
                 closed.append(st)
     if checkpoint_path is not None:
-        checkpoint_path.unlink(missing_ok=True)
-        _checkpoint_arrays_path(checkpoint_path).unlink(missing_ok=True)
+        _remove_checkpoint(checkpoint_path)
     result_tracks = [
         TrackedTrack(
             kind=st["kind"],

@@ -32,6 +32,8 @@ def delete_tracking_checkpoint(settings: Settings, game_id: int) -> None:
         LEGACY_TRACKING_CHECKPOINT_FILENAME,
     ):
         (folder / name).unlink(missing_ok=True)
+    for shard in folder.glob("tracking.partial.closed.*.npz"):
+        shard.unlink(missing_ok=True)
 
 
 def _row_dict(row: sqlite3.Row) -> dict:

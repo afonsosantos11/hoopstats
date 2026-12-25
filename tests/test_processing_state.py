@@ -240,13 +240,16 @@ def test_reset_and_restart_remove_tracking_checkpoint(conn, settings):
     checkpoint = state.tracking_checkpoint_path(settings, g["id"])
     checkpoint.parent.mkdir(parents=True, exist_ok=True)
     checkpoint.write_bytes(b"partial")
+    shard = checkpoint.parent / "tracking.partial.closed.000000.npz"
+    shard.write_bytes(b"closed")
     state.reset_analysis(conn, g["id"])
-    assert checkpoint.exists()
+    assert checkpoint.exists() and shard.exists()
     state.reset_analysis(conn, g["id"], settings)
-    assert not checkpoint.exists()
+    assert not checkpoint.exists() and not shard.exists()
     checkpoint.write_bytes(b"partial")
+    shard.write_bytes(b"closed")
     started = state.restart_analysis(conn, g["id"], settings)
-    assert started["status"] == "queued" and not checkpoint.exists()
+    assert started["status"] == "queued" and not checkpoint.exists() and not shard.exists()
 
 
 def test_start_analysis_retry_failed_keeps_tracking_checkpoint(conn, settings):
