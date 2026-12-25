@@ -140,14 +140,15 @@ def extract_frames(path: Path, times: list[float], width: int, height: int) -> l
     ]
 
 
-def _read_exact(stream, size: int) -> bytearray:
-    buf = bytearray()
-    while len(buf) < size:
-        chunk = stream.read(size - len(buf))
-        if not chunk:
-            break
-        buf.extend(chunk)
-    return buf
+def _read_frame(stream, buf: bytearray) -> bool:
+    view = memoryview(buf)
+    pos = 0
+    while pos < len(buf):
+        read = stream.readinto(view[pos:])
+        if not read:
+            return False
+        pos += read
+    return True
 
 
 def iter_frames(
@@ -187,10 +188,10 @@ def iter_frames(
     reached_limit = False
     try:
         while max_frames is None or idx < max_frames:
-            buf = _read_exact(proc.stdout, frame_size)
-            if len(buf) < frame_size:
+            buf = bytearray(frame_size)
+            if not _read_frame(proc.stdout, buf):
                 break
-            frame = np.frombuffer(buf, np.uint8).reshape(height, width, 3).copy()
+            frame = np.frombuffer(buf, np.uint8).reshape(height, width, 3)
             yield idx, idx / fps, frame
             idx += 1
         else:
@@ -202,9 +203,11 @@ def iter_frames(
                 raise Invalid(f"video command failed: {stderr}")
     finally:
         if proc.poll() is None:
+            # Unblock ffmpeg if it is still writing frames into the pipe, then stop it promptly.
+            proc.stdout.close()
             proc.terminate()
             try:
-                proc.wait(timeout=5)
+                proc.wait(timeout=1)
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait()
