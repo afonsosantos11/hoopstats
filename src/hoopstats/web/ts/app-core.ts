@@ -10,39 +10,64 @@ namespace HSApp {
     state.summaries = (overview && overview.summaries) || {};
     state.thresholds = (config && config.thresholds) || {};
   }
-  export async function loadIdentityPage(): Promise<void> {
-    const id = state.gameId;
-    if (!id) return;
-    const fetchPage = (page: number) => api('/games/' + id + '/identity?offset=' + (page * IDENTITY_PAGE_SIZE) + '&limit=' + IDENTITY_PAGE_SIZE);
-    let page = Math.max(0, state.identityPage);
-    let data = await fetchPage(page);
-    if (state.gameId !== id) return;
-    const total = Number(data && data.total) || 0;
+  interface IdentityPageData {
+    page: number;
+    total: number;
+    tracks: HS.Track[];
+    reads: HS.JerseyRead[];
+  }
+  async function fetchIdentityPage(id: number, page: number): Promise<IdentityPageData> {
+    const fetchPage = (p: number) => api('/games/' + id + '/identity?offset=' + (p * IDENTITY_PAGE_SIZE) + '&limit=' + IDENTITY_PAGE_SIZE);
+    let wanted = Math.max(0, page);
+    let data = await fetchPage(wanted);
+    let total = Number(data && data.total) || 0;
     const pages = Math.max(1, Math.ceil(total / IDENTITY_PAGE_SIZE));
-    if (page > pages - 1) {
-      page = pages - 1;
-      state.identityPage = page;
-      data = await fetchPage(page);
-      if (state.gameId !== id) return;
+    if (wanted > pages - 1) {
+      wanted = pages - 1;
+      data = await fetchPage(wanted);
+      total = Number(data && data.total) || 0;
     }
-    state.identityTotal = total;
-    state.tracks = (data && data.tracks) || [];
-    state.reads = (data && data.reads) || [];
+    return { page: wanted, total, tracks: (data && data.tracks) || [], reads: (data && data.reads) || [] };
+  }
+  function applyIdentityPage(data: IdentityPageData): void {
+    state.identityPage = data.page;
+    state.identityTotal = data.total;
+    state.tracks = data.tracks;
+    state.reads = data.reads;
     state.identityError = null;
   }
+  function applyIdentityError(message?: string): void {
+    state.identityError = message || 'Could not load player tracks.';
+    state.tracks = []; state.reads = []; state.identityTotal = 0;
+  }
   export async function refreshIdentity(): Promise<void> {
-    try { await loadIdentityPage(); }
-    catch (err) {
-      state.identityError = err.message || 'Could not load player tracks.';
-      state.tracks = []; state.reads = []; state.identityTotal = 0;
+    const id = state.gameId;
+    if (!id) return;
+    const seq = ++runtime.identitySeq;
+    try {
+      const data = await fetchIdentityPage(id, state.identityPage);
+      if (state.gameId !== id || seq !== runtime.identitySeq) return;
+      applyIdentityPage(data);
+    } catch (err) {
+      if (state.gameId !== id || seq !== runtime.identitySeq) return;
+      applyIdentityError(err && err.message);
     }
   }
-  export async function loadGame(id: number, includeIdentity = false): Promise<void> {
-    const game = await api('/games/' + id);
-    const [stats, queue, events, analysis, presets] = await Promise.all([
-      api('/games/' + id + '/stats'), api('/games/' + id + '/review'), api('/games/' + id + '/events'),
-      api('/games/' + id + '/analysis'), api('/presets'),
+  export async function loadGame(id: number, includeIdentity = false, seq?: number): Promise<void> {
+    runtime.identitySeq += 1;
+    const changed = state.gameId !== id;
+    const identityPage = changed ? 0 : Math.max(0, state.identityPage);
+    const identityPromise = includeIdentity
+      ? fetchIdentityPage(id, identityPage).then(
+          (data) => ({ ok: true as const, data }),
+          (err) => ({ ok: false as const, error: (err && err.message) || 'Could not load player tracks.' }),
+        )
+      : Promise.resolve(null);
+    const [game, stats, queue, events, analysis, presets, identity] = await Promise.all([
+      api('/games/' + id), api('/games/' + id + '/stats'), api('/games/' + id + '/review'),
+      api('/games/' + id + '/events'), api('/games/' + id + '/analysis'), api('/presets'), identityPromise,
     ]);
+    if (seq !== undefined && seq !== runtime.renderSeq) return;
     if (state.gameId !== id) {
       state.selectedId = null; state.lastDecidedId = null;
       state.identityPage = 0;
@@ -52,19 +77,24 @@ namespace HSApp {
     state.game = game; state.stats = stats; state.queue = queue || []; state.events = events || [];
     state.analysis = analysis; state.presets = presets || [];
     state.tracks = []; state.reads = []; state.identityTotal = 0; state.identityError = null;
-    if (includeIdentity) await refreshIdentity();
+    if (identity) {
+      if (identity.ok) applyIdentityPage(identity.data);
+      else applyIdentityError(identity.error);
+    }
   }
   export async function refreshGame(): Promise<void> {
     const id = state.gameId;
     if (!id) return;
-    const identity = state.view === 'setup' ? refreshIdentity() : Promise.resolve();
+    const includeIdentity = state.view === 'setup';
+    const identity = includeIdentity ? refreshIdentity() : Promise.resolve();
     const [game, stats, queue, events, analysis, presets] = await Promise.all([
       api('/games/' + id), api('/games/' + id + '/stats'), api('/games/' + id + '/review'), api('/games/' + id + '/events'),
       api('/games/' + id + '/analysis'), api('/presets'),
     ]);
+    if (state.gameId !== id) return;
     state.game = game; state.stats = stats; state.queue = queue || []; state.events = events || [];
     state.analysis = analysis; state.presets = presets || [];
-    if (state.view === 'setup') await identity;
+    if (includeIdentity && state.view === 'setup') await identity;
     else { state.tracks = []; state.reads = []; state.identityTotal = 0; state.identityError = null; }
   }
   export async function refreshEventState(): Promise<void> {
@@ -251,6 +281,7 @@ namespace HSApp {
 
   export async function render(): Promise<void> {
     const seq = ++runtime.renderSeq;
+    runtime.identitySeq += 1;
     clearTimeout(runtime.pollTimer!);
     let view: View = state.view || 'games';
     let gid: number | null = null;
@@ -269,7 +300,7 @@ namespace HSApp {
         if (!gid || !state.games.some((g) => g.id === gid)) {
           view = 'games'; gid = null;
         } else {
-          await loadGame(gid, view === 'setup');
+          await loadGame(gid, view === 'setup', seq);
         }
       }
       state.view = view; state.gameId = gid;

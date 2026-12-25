@@ -196,3 +196,33 @@ def test_identity_page_api_and_single_track(client, settings):
     single = client.get(f"/api/tracks/{t1['id']}")
     assert single.status_code == 200 and single.json()["segments"][0]["id"] == t1["segments"][0]["id"]
     assert client.get("/api/tracks/999").status_code == 404
+
+
+def test_legacy_tracks_and_jersey_reads_contracts_unchanged(client, settings):
+    h = client.post("/api/teams", json={"name": "H"}).json()
+    a = client.post("/api/teams", json={"name": "A"}).json()
+    g = client.post("/api/games", json={"title": "G", "home_team_id": h["id"], "away_team_id": a["id"]}).json()
+    conn = open_db(settings.data_dir)
+    player = tracks.create_track(conn, g["id"], "player", 0, 60)
+    ball = tracks.create_track(conn, g["id"], "ball", 0, 30)
+    with conn:
+        conn.execute(
+            "INSERT INTO jersey_reads (track_id, number, confidence, at_s) VALUES (?, ?, ?, ?)",
+            (player["id"], "23", 0.9, 5),
+        )
+        conn.execute(
+            "INSERT INTO jersey_reads (track_id, number, confidence, at_s) VALUES (?, ?, ?, ?)",
+            (ball["id"], "99", 0.2, 1),
+        )
+    conn.close()
+    legacy_tracks = client.get(f"/api/games/{g['id']}/tracks")
+    assert legacy_tracks.status_code == 200
+    assert [t["id"] for t in legacy_tracks.json()] == [player["id"], ball["id"]]
+    assert all(set(t) == {"id", "game_id", "kind", "team_id", "segments"} for t in legacy_tracks.json())
+    legacy_reads = client.get(f"/api/games/{g['id']}/jersey-reads")
+    assert legacy_reads.status_code == 200
+    assert [r["track_id"] for r in legacy_reads.json()] == [player["id"], ball["id"]]
+    assert all(set(r) == {"id", "track_id", "number", "confidence", "at_s"} for r in legacy_reads.json())
+    page = client.get(f"/api/games/{g['id']}/identity").json()
+    assert page["total"] == 1 and [t["id"] for t in page["tracks"]] == [player["id"]]
+    assert [r["number"] for r in page["reads"]] == ["23"]

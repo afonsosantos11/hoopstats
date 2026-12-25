@@ -54,6 +54,7 @@ var HSApp;
     };
     HSApp.runtime = {
         renderSeq: 0,
+        identitySeq: 0,
         pollTimer: null,
     };
     async function api(path, opts) {

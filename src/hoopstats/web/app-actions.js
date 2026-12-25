@@ -68,7 +68,9 @@ var HSApp;
                 seg = segs.find((s) => s.start_s <= cur.start_s && cur.start_s < s.end_s) || segs[segs.length - 1] || null;
             }
             catch (err) {
-                seg = null;
+                HSApp.toast('Could not load track #' + cur.track_id + '. Nothing was assigned — try again.', 'bad');
+                HSApp.paint();
+                return;
             }
         }
         try {
@@ -83,6 +85,7 @@ var HSApp;
         }
         catch (err) {
             HSApp.toast(err.message || 'Could not assign the player', 'bad');
+            HSApp.paint();
         }
     }
     HSApp.assignPlayer = assignPlayer;
