@@ -35,17 +35,20 @@ def _nearest_gain(players, window):
     return best[0], best[2], best[3]
 
 
-def detect(ctx: DetectorContext, shots: list[DetectedEvent]) -> list[DetectedEvent]:
-    ball_samples = geometry.ball_positions(ctx.tracks)
+def detect(
+    ctx: DetectorContext,
+    shots: list[DetectedEvent],
+    *,
+    ball_samples: list[tuple[float, float, float]] | None = None,
+    players: list[tuple] | None = None,
+) -> list[DetectedEvent]:
+    if ball_samples is None:
+        ball_samples = geometry.ball_positions(ctx.tracks)
     if not ball_samples:
         return []
 
-    players = []
-    for track in ctx.tracks:
-        if track.kind != "player" or not track.boxes:
-            continue
-        boxes = sorted(track.boxes, key=lambda b: b[0])
-        players.append((track, [b[0] for b in boxes], boxes))
+    if players is None:
+        players = geometry.player_timelines(ctx.tracks)
 
     events: list[DetectedEvent] = []
     for shot in shots:
@@ -54,7 +57,7 @@ def detect(ctx: DetectorContext, shots: list[DetectedEvent]) -> list[DetectedEve
         # The ball is not available for a rebound until it reaches the rim.
         window_start = shot.end_s if shot.end_s is not None else shot.start_s
         window_end = window_start + WINDOW_S
-        window = [sample for sample in ball_samples if window_start < sample[0] <= window_end]
+        window = geometry.window_samples(ball_samples, window_start, window_end, include_start=False)
         if len(window) < MIN_SAMPLES:
             continue
         best = None

@@ -333,6 +333,27 @@ def ball_tracks(
     return [samples for samples, _size in ball_trajectories(tracks, min_median_size=min_median_size)]
 
 
+def window_samples(samples: list[tuple], start_s: float, end_s: float, *, include_start: bool = True) -> list[tuple]:
+    """Return the time-ordered slice of samples inside an inclusive time window."""
+    if not samples or end_s < start_s:
+        return []
+    lo = (bisect.bisect_left if include_start else bisect.bisect_right)(samples, start_s, key=lambda sample: sample[0])
+    hi = bisect.bisect_right(samples, end_s, key=lambda sample: sample[0])
+    return samples[lo:hi]
+
+
+def player_timelines(
+    tracks: Iterable[ArtifactTrack],
+) -> list[tuple[ArtifactTrack, list[float], list[tuple]]]:
+    players = []
+    for track in tracks:
+        if track.kind != "player" or not track.boxes:
+            continue
+        boxes = sorted(track.boxes, key=lambda box: box[0])
+        players.append((track, [box[0] for box in boxes], boxes))
+    return players
+
+
 def ball_positions(tracks: Iterable[ArtifactTrack]) -> list[tuple[float, float, float]]:
     samples: list[tuple[float, float, float]] = []
     for track in tracks:

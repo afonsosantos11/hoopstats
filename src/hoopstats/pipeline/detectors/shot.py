@@ -57,7 +57,7 @@ Player = tuple[ArtifactTrack, list[float], list[Box]]
 def _window_samples(
     ball_samples: list[tuple[float, float, float]], start_s: float, end_s: float
 ) -> list[tuple[float, float, float]]:
-    return [sample for sample in ball_samples if start_s <= sample[0] <= end_s]
+    return geometry.window_samples(ball_samples, start_s, end_s)
 
 
 def _active_players(players: list[Player], start_s: float, end_s: float) -> list[Player]:
@@ -593,7 +593,12 @@ def _process_visit(
     )
 
 
-def detect(ctx: DetectorContext) -> list[DetectedEvent]:
+def detect(
+    ctx: DetectorContext,
+    *,
+    ball_samples: list[tuple[float, float, float]] | None = None,
+    players: list[Player] | None = None,
+) -> list[DetectedEvent]:
     if not isinstance(ctx.calibration, dict):
         return []
     views = _calibration_views(ctx.calibration, ctx.court_standard, ctx.width, ctx.height)
@@ -603,7 +608,7 @@ def detect(ctx: DetectorContext) -> list[DetectedEvent]:
     trajectories = geometry.ball_trajectories(ctx.tracks, min_median_size=min_size)
     if not trajectories:
         return []
-    all_samples = geometry.ball_positions(ctx.tracks)
+    all_samples = geometry.ball_positions(ctx.tracks) if ball_samples is None else ball_samples
     sample_sizes: dict[tuple[float, float, float], float] = {}
     for track in ctx.tracks:
         if track.kind != "ball" or not track.boxes:
@@ -612,12 +617,8 @@ def detect(ctx: DetectorContext) -> list[DetectedEvent]:
             cx, cy = box_center((box[1], box[2], box[3], box[4]))
             sample_sizes[(float(box[0]), cx, cy)] = max(box[3] - box[1], box[4] - box[2])
 
-    players = []
-    for track in ctx.tracks:
-        if track.kind != "player" or not track.boxes:
-            continue
-        boxes = sorted(track.boxes, key=lambda b: b[0])
-        players.append((track, [b[0] for b in boxes], boxes))
+    if players is None:
+        players = geometry.player_timelines(ctx.tracks)
 
     candidates: list[tuple[str, float, DetectedEvent]] = []
     for homography, hoops, view_start, view_end in views:

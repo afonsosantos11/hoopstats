@@ -12,24 +12,21 @@ EXPANDED_BOX_MARGIN = 0.6
 TrackedBox = tuple[float, float, float, float, float]
 
 
-def _sort_track(track) -> tuple[list[float], list[TrackedBox]]:
-    boxes = sorted(track.boxes, key=lambda b: b[0])
-    return [b[0] for b in boxes], boxes
-
-
-def detect(ctx: DetectorContext, shots: list[DetectedEvent]) -> list[DetectedEvent]:
-    ball_samples = geometry.ball_positions(ctx.tracks)
+def detect(
+    ctx: DetectorContext,
+    shots: list[DetectedEvent],
+    *,
+    ball_samples: list[tuple[float, float, float]] | None = None,
+    players: list[tuple] | None = None,
+) -> list[DetectedEvent]:
+    if ball_samples is None:
+        ball_samples = geometry.ball_positions(ctx.tracks)
     if len(ball_samples) < 2:
         return []
 
-    players = []
-    player_by_id = {}
-    for track in ctx.tracks:
-        if track.kind != "player" or not track.boxes:
-            continue
-        times, boxes = _sort_track(track)
-        players.append((track, times, boxes))
-        player_by_id[track.db_track_id] = (track, times, boxes)
+    if players is None:
+        players = geometry.player_timelines(ctx.tracks)
+    player_by_id = {track.db_track_id: (track, times, boxes) for track, times, boxes in players}
 
     events: list[DetectedEvent] = []
     for shot in shots:
@@ -42,7 +39,7 @@ def detect(ctx: DetectorContext, shots: list[DetectedEvent]) -> list[DetectedEve
         lookback_start = shot.start_s - LOOKBACK_S
         possession_start = shot.start_s - SHOT_POSSESSION_WINDOW_S
 
-        window = [sample for sample in ball_samples if lookback_start <= sample[0] <= shot.start_s]
+        window = geometry.window_samples(ball_samples, lookback_start, shot.start_s)
         best = None
         for track, times, boxes in players:
             if track.team_id is None or track.team_id != shot.team_id:

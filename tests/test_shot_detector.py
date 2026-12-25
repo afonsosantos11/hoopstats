@@ -191,6 +191,30 @@ def test_hoop_projection_and_boundaries():
     assert geometry.hoop_court_points("NBA") == [(1.6, 7.62), (27.05, 7.62)]
 
 
+def test_window_samples_uses_inclusive_time_bounds():
+    samples = [(1.0, 10.0, 20.0), (2.0, 30.0, 40.0), (3.0, 50.0, 60.0)]
+    assert geometry.window_samples(samples, 1.0, 2.0) == samples[:2]
+    assert geometry.window_samples(samples, 2.0, 2.0) == [samples[1]]
+    assert geometry.window_samples(samples, 2.0, 3.0, include_start=False) == [samples[2]]
+    assert geometry.window_samples(samples, 4.0, 5.0) == []
+    assert geometry.window_samples([], 0.0, 1.0) == []
+
+
+def test_run_all_prepares_shared_ball_samples_once(monkeypatch):
+    from hoopstats.pipeline.detectors import run_all
+
+    calls = []
+    original = geometry.ball_positions
+
+    def spy(tracks):
+        calls.append(1)
+        return original(tracks)
+
+    monkeypatch.setattr(geometry, "ball_positions", spy)
+    assert run_all(_ctx([])) == []
+    assert calls == [1]
+
+
 def test_ball_positions_merges_sorts_and_dedupes_multiple_ball_tracks():
     first = ArtifactTrack(
         db_track_id=1, kind="ball", team_id=None, boxes=[(1.0, 100, 100, 110, 110), (0.0, 0, 0, 10, 10)]
