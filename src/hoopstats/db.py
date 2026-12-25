@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS events (
   reopened_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_events_game ON events(game_id, status);
+CREATE INDEX IF NOT EXISTS idx_events_pending_game ON events(status, game_id) WHERE status = 'pending';
 CREATE TABLE IF NOT EXISTS processing (
   game_id INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
   kind TEXT NOT NULL,
