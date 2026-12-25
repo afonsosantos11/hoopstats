@@ -282,6 +282,37 @@ def test_recover_interrupted_jobs_marks_running_failed_and_keeps_queued(conn, se
     assert retried["status"] == "queued"
 
 
+def test_claim_next_job_uses_index_and_orders_queued_jobs(conn, settings):
+    games_ = [_game_with_video(conn, settings)[0] for _ in range(5)]
+    rows = [
+        (games_[0]["id"], "full", "done", "2026-01-01 00:00:04"),
+        (games_[1]["id"], "redetect", "queued", "2026-01-01 00:00:03"),
+        (games_[2]["id"], "full", "failed", "2026-01-01 00:00:00"),
+        (games_[3]["id"], "full", "queued", "2026-01-01 00:00:02"),
+        (games_[4]["id"], "redetect", "queued", "2026-01-01 00:00:02"),
+    ]
+    with conn:
+        conn.executemany(
+            """
+            INSERT INTO processing (game_id, kind, stage, status, progress, error, updated_at)
+            VALUES (?, ?, NULL, ?, 0, NULL, ?)
+            """,
+            rows,
+        )
+    plan = [
+        row["detail"]
+        for row in conn.execute(
+            "EXPLAIN QUERY PLAN SELECT game_id, kind FROM processing WHERE status = 'queued' ORDER BY updated_at, game_id LIMIT 1"
+        )
+    ]
+    assert any("idx_processing_status" in detail for detail in plan)
+    assert not any("SCAN processing" in detail or "TEMP B-TREE" in detail for detail in plan)
+    assert state.claim_next_job(conn) == (games_[3]["id"], "full")
+    assert state.claim_next_job(conn) == (games_[4]["id"], "redetect")
+    assert state.claim_next_job(conn) == (games_[1]["id"], "redetect")
+    assert state.claim_next_job(conn) is None
+
+
 def test_concurrent_start_analysis_cannot_overwrite_active_job(conn, settings):
     import threading
 

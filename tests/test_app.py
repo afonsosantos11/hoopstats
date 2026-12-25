@@ -89,5 +89,33 @@ def test_open_db_creates_hot_indexes(settings):
         "idx_tracks_game",
         "idx_track_segments_track",
         "idx_jersey_reads_track",
+        "idx_processing_status",
     } <= indexes
+    conn.close()
+
+
+def test_open_db_adds_processing_index_to_existing_db(tmp_path):
+    import sqlite3
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    old = sqlite3.connect(data_dir / "hoopstats.db")
+    old.execute(
+        """
+        CREATE TABLE processing (
+          game_id INTEGER PRIMARY KEY,
+          kind TEXT NOT NULL,
+          stage TEXT,
+          status TEXT NOT NULL,
+          progress REAL NOT NULL DEFAULT 0,
+          error TEXT,
+          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+    old.commit()
+    old.close()
+    conn = open_db(data_dir)
+    indexes = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+    assert "idx_processing_status" in indexes
     conn.close()

@@ -87,6 +87,7 @@ CREATE TABLE IF NOT EXISTS processing (
   error TEXT,
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE INDEX IF NOT EXISTS idx_processing_status ON processing(status, updated_at, game_id);
 CREATE TABLE IF NOT EXISTS jersey_reads (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
