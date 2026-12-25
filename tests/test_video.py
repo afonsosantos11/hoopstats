@@ -1,4 +1,5 @@
 import shutil
+import time
 
 import numpy as np
 import pytest
@@ -65,6 +66,22 @@ def test_iter_frames_sampling_and_limit(clip):
     assert len(list(video.iter_frames(clip, 5.0, 160, 120, max_frames=3))) == 3
     first = [f for _, _, f in video.iter_frames(clip, 5.0, 160, 120, max_frames=1)][0]
     assert first.shape == (120, 160, 3)
+
+
+def test_iter_frames_yields_writable_independent_frames(clip):
+    got = list(video.iter_frames(clip, 5.0, 160, 120, max_frames=2))
+    first, second = got[0][2], got[1][2]
+    assert first.flags.writeable and second.flags.writeable
+    first[:, :] = 0
+    assert second.sum() > 0
+
+
+def test_iter_frames_early_close_does_not_wait_for_ffmpeg(clip):
+    started = time.monotonic()
+    frames = video.iter_frames(clip, 5.0, 160, 120)
+    next(frames)
+    frames.close()
+    assert time.monotonic() - started < 1.0
 
 
 def test_missing_binary(monkeypatch, clip):
