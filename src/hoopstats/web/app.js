@@ -10,7 +10,7 @@ var HSApp;
         const act = el.dataset.act;
         if (act === 'select-call') {
             HSApp.state.selectedId = Number(el.dataset.id);
-            HSApp.paint();
+            HSApp.paintSelection();
         }
         else if (act === 'clear-filters') {
             HSApp.state.filters = { period: '', group: 'all', team: '' };
@@ -227,7 +227,7 @@ var HSApp;
         }
         else if (kind === 'jump-call') {
             HSApp.state.selectedId = Number(el.value);
-            HSApp.paint();
+            HSApp.paintSelection();
         }
         else if (kind === 'cal-landmark') {
             HSApp.state.cal.landmarkId = el.value;
@@ -317,7 +317,7 @@ var HSApp;
             const i = q.findIndex((x) => x.id === cur.id);
             const next = key.toLowerCase() === 'n' ? (i + 1) % q.length : (i - 1 + q.length) % q.length;
             HSApp.state.selectedId = q[next].id;
-            HSApp.paint();
+            HSApp.paintSelection();
         }
     });
     window.addEventListener('hashchange', () => { void HSApp.render(); });

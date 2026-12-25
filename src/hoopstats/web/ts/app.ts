@@ -10,7 +10,7 @@ namespace HSApp {
     const act = el.dataset.act;
     if (act === 'select-call') {
       state.selectedId = Number(el.dataset.id);
-      paint();
+      paintSelection();
     } else if (act === 'clear-filters') {
       state.filters = { period: '', group: 'all', team: '' };
       paint();
@@ -143,7 +143,7 @@ namespace HSApp {
     else if (kind === 'filter-period') { state.filters.period = el.value; paint(); }
     else if (kind === 'filter-group') { state.filters.group = el.value; paint(); }
     else if (kind === 'filter-team') { state.filters.team = el.value; paint(); }
-    else if (kind === 'jump-call') { state.selectedId = Number(el.value); paint(); }
+    else if (kind === 'jump-call') { state.selectedId = Number(el.value); paintSelection(); }
     else if (kind === 'cal-landmark') { state.cal.landmarkId = el.value; paint(); }
     else if (kind === 'track-team') await setTrackTeam(Number(el.dataset.track), el.value === '' ? null : Number(el.value));
     else if (kind === 'event-made') await updateCallResult(Number(el.dataset.event), 'made', el.value);
@@ -203,7 +203,7 @@ namespace HSApp {
       const cur = currentPending(); const i = q.findIndex((x) => x.id === cur!.id);
       const next = key.toLowerCase() === 'n' ? (i + 1) % q.length : (i - 1 + q.length) % q.length;
       state.selectedId = q[next].id;
-      paint();
+      paintSelection();
     }
   });
 
