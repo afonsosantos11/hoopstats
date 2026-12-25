@@ -270,8 +270,6 @@ def run_analysis(
         home_team_id, away_team_id = away_team_id, home_team_id
     tracking.classify_teams(result, home_team_id=home_team_id, away_team_id=away_team_id)
     tracking.store_tracks(conn, game_id, result)
-    initial_artifact = tracking.artifact_from_result(result)
-    tracking.write_artifact(settings, game_id, result)
 
     state.mark_stage(conn, game_id, "identity", 0.8)
     reader = jersey_reader_factory()
@@ -290,7 +288,7 @@ def run_analysis(
 
     identity.record_reads_from_tracks(conn, game_id, result, reader, progress=on_identity_progress)
     identity.auto_assign_identities(conn, game_id)
-    artifact = tracking.write_result_artifact(conn, settings, game_id, result, initial=initial_artifact)
+    artifact = tracking.write_result_artifact(conn, settings, game_id, result)
 
     state.mark_stage(conn, game_id, "detecting", 0.9)
     game = games.get_game(conn, game_id)
@@ -330,6 +328,7 @@ def run_redetect(conn, settings: Settings, game_id: int) -> None:
     artifact = tracking.load_artifact(settings, game_id)
     if artifact is None:
         raise Invalid("no tracking data; run analysis first")
+    artifact = tracking.reconcile_artifact_teams(conn, game_id, artifact)
     old = game["capabilities"]
     old_tracking = old.get("tracking") if isinstance(old.get("tracking"), dict) else {}
     tracking_fps = old_tracking.get("fps")

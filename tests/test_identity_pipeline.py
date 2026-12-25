@@ -278,10 +278,12 @@ def test_set_track_team_and_api(client, conn, settings):
     c3.close()
     r = client.put(f"/api/tracks/{t2['id']}", json={"team_id": h2["id"]})
     assert r.status_code == 200 and r.json()["team_id"] == h2["id"]
-    assert tracking.load_artifact(settings, game["id"]).tracks[0].team_id == h2["id"]
+    artifact = tracking.load_artifact(settings, game["id"])
+    assert artifact.tracks[0].team_id == a2["id"]  # the large artifact file is not rewritten
+    assert tracking.reconcile_artifact_teams(conn, game["id"], artifact).tracks[0].team_id == h2["id"]
     r = client.put(f"/api/tracks/{t2['id']}", json={"team_id": None})
     assert r.status_code == 200 and r.json()["team_id"] is None
-    assert tracking.load_artifact(settings, game["id"]).tracks[0].team_id is None
+    assert tracking.reconcile_artifact_teams(conn, game["id"], artifact).tracks[0].team_id is None
     reads = client.get(f"/api/games/{game['id']}/jersey-reads")
     assert reads.status_code == 200 and reads.json()[0]["number"] == "9"
     assert client.get("/api/games/999/jersey-reads").status_code == 404

@@ -243,7 +243,8 @@ thresholds.
 - `GET /api/games/{id}/jersey-reads` exposes the jersey-number evidence behind
   identity suggestions, and `PUT /api/tracks/{id}` (body `{"team_id": int|null}`)
   corrects a track's team: that track's automatic events move to the corrected
-  team and an existing `tracking.json` is updated so later redetects keep it.
+  team and later redetects reconcile team ids from the database, so the stored
+  `tracking.json` does not need to be rewritten on every correction.
 
 After each analysis the game stores `capabilities` describing what the
 automatic detectors could do for this video: `calibration` (`available`,

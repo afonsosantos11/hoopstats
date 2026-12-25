@@ -574,11 +574,31 @@ def test_update_artifact_teams_refreshes_from_db(conn, settings):
         ],
     )
     tracks.set_track_team(conn, tr["id"], p2["team_id"])
+    reconciled = tracking.reconcile_artifact_teams(conn, g["id"], artifact)
+    assert reconciled.tracks[0].team_id == p2["team_id"]
+    assert reconciled.tracks[1].team_id == p2["team_id"]  # unknown id untouched
     updated = tracking.update_artifact_teams(settings, conn, g["id"], artifact)
     assert updated.tracks[0].team_id == p2["team_id"]
-    assert updated.tracks[1].team_id == p2["team_id"]  # unknown id untouched
     loaded = tracking.load_artifact(settings, g["id"])
     assert [t.team_id for t in loaded.tracks] == [p2["team_id"], p2["team_id"]]
+
+
+def test_run_analysis_writes_artifact_once(conn, settings, monkeypatch):
+    g, h, a, ana, bea = _fixture_game(conn, settings)
+    _manual_calibration(conn, g["id"])
+    state.start_analysis(conn, g["id"])
+    writes = []
+    original = tracking._write_artifact_file
+
+    def spy(cfg, game_id, artifact):
+        writes.append(game_id)
+        return original(cfg, game_id, artifact)
+
+    monkeypatch.setattr(tracking, "_write_artifact_file", spy)
+    worker = PipelineWorker(settings, detector_factory=E2EDetector, jersey_reader_factory=ColorReader)
+    assert worker.run_once() is True
+    assert writes == [g["id"]]
+    assert state.get_processing(conn, g["id"])["status"] == "done"
 
 
 def test_run_analysis_failure_is_recorded_and_worker_survives(conn, settings):
@@ -716,7 +736,7 @@ def test_retry_failed_partial_analysis_clears_and_does_not_duplicate(conn, setti
     assert worker.run_once() is True
     assert state.get_processing(conn, g["id"])["status"] == "failed"
     artifact = state.tracking_artifact_path(settings, g["id"])
-    assert artifact.exists()
+    assert not artifact.exists()  # tracking artifact is written once after identity completes
     partial_tracks = tracks.list_tracks(conn, g["id"])
     assert partial_tracks
     player_track = next(t for t in partial_tracks if t["kind"] == "player")
@@ -756,6 +776,7 @@ def test_retry_failed_partial_analysis_clears_and_does_not_duplicate(conn, setti
     worker2 = PipelineWorker(settings, detector_factory=E2EDetector, jersey_reader_factory=ColorReader)
     assert worker2.run_once() is True
     assert state.get_processing(conn, g["id"])["status"] == "done"
+    assert artifact.exists()
     assert len(tracks.list_tracks(conn, g["id"])) == 3
     shots = events.list_events(conn, g["id"], type="shot")
     assert len(shots) == 1 and shots[0]["status"] == "confirmed"
@@ -871,7 +892,9 @@ def test_track_team_api_correction_survives_redetect(conn, settings):
     assert r.status_code == 200 and r.json()["team_id"] == corrected_team
     assert events.get_event(conn, shot["id"])["team_id"] == corrected_team
     artifact = tracking.load_artifact(settings, g["id"])
-    assert [t.team_id for t in artifact.tracks if t.db_track_id == player_track["id"]] == [corrected_team]
+    assert artifact is not None
+    reconciled = tracking.reconcile_artifact_teams(conn, g["id"], artifact)
+    assert [t.team_id for t in reconciled.tracks if t.db_track_id == player_track["id"]] == [corrected_team]
 
     assert state.schedule_redetect(conn, settings, g["id"]) is True
     worker2 = PipelineWorker(strict, detector_factory=E2EDetector, jersey_reader_factory=identity.NullJerseyReader)
