@@ -1,16 +1,10 @@
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 
 from hoopstats import events
 from hoopstats.api.deps import get_conn, get_settings
 
 router = APIRouter(prefix="/api")
-
-
-def _reject_bool(value):
-    if isinstance(value, bool):
-        raise ValueError("must not be a boolean")
-    return value
 
 
 class ManualEventIn(BaseModel):
@@ -21,11 +15,6 @@ class ManualEventIn(BaseModel):
     team_id: int | None = None
     payload: dict = Field(default_factory=dict)
 
-    @field_validator("start_s", "end_s", mode="before")
-    @classmethod
-    def _reject_booleans(cls, value):
-        return _reject_bool(value)
-
 
 class EventPatch(BaseModel):
     status: str | None = None
@@ -34,11 +23,6 @@ class EventPatch(BaseModel):
     end_s: float | None = None
     player_id: int | None = None
     team_id: int | None = None
-
-    @field_validator("start_s", "end_s", mode="before")
-    @classmethod
-    def _reject_booleans(cls, value):
-        return _reject_bool(value)
 
 
 @router.post("/games/{game_id}/events", status_code=201)

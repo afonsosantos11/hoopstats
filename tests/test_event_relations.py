@@ -267,12 +267,7 @@ def test_replace_pending_repairs_confirmed_relation_to_regenerated_shot(conn):
         {"shot": 0.85, "assist": 0.8},
     )
     pending_assist = events.list_events(conn, g["id"], type="assist")[0]
-    with conn:
-        conn.execute(
-            "UPDATE events SET status = 'confirmed', decided_at = datetime('now') WHERE id = ?",
-            (pending_assist["id"],),
-        )
-    confirmed_assist = events.get_event(conn, pending_assist["id"])
+    confirmed_assist = events.update_event(conn, pending_assist["id"], {"status": "confirmed"})
     old_shot = events.list_events(conn, g["id"], type="shot")[0]
     assert confirmed_assist["related_event_id"] == old_shot["id"]
 

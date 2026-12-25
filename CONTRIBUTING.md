@@ -6,7 +6,7 @@ Thanks for taking a look at HoopStats. Issues and pull requests are welcome.
 
 You need Python 3.13, [uv](https://docs.astral.sh/uv/) and `ffmpeg`/`ffprobe` on
 `PATH`; the frontend checks also need Node.js 22/npm. On NixOS, run `nix-shell`
-first to get uv, ffmpeg and tesseract.
+first to get uv, ffmpeg, tesseract and the OpenCV library path.
 
 ```bash
 uv sync

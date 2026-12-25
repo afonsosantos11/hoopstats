@@ -21,17 +21,12 @@ class PipelineWorker:
         self._detector_factory = detector_factory
         self._jersey_reader_factory = jersey_reader_factory
         self._lock = threading.Lock()
-        self._run_lock = threading.Lock()
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
         self._conn: sqlite3.Connection | None = None
 
     def run_once(self) -> bool:
-        with self._run_lock:
-            return self._run_once()
-
-    def _run_once(self) -> bool:
         if self._conn is None:
             self._conn = open_db(self.settings.data_dir)
         conn = self._conn
@@ -90,7 +85,6 @@ class PipelineWorker:
             self._wake.set()
             thread = self._thread
         if thread is not None and thread is not threading.current_thread():
-            # shortcut: shutdown waits 5s; long analyses may keep their daemon thread until process exit.
             thread.join(timeout=5)
         with self._lock:
             if self._thread is thread and not (thread is not None and thread.is_alive()):

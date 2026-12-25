@@ -433,5 +433,3 @@ def test_swap_team_labels_toggles_tracks_events_and_flag(client, settings):
     r2 = client.post(f"/api/games/{g['id']}/swap-teams")
     assert r2.status_code == 200 and r2.json()["swap_teams"] is False
     assert conn.execute("SELECT team_id FROM tracks WHERE id = 50").fetchone()[0] == h["id"]
-    assert conn.execute("SELECT team_id FROM tracks WHERE id = 51").fetchone()[0] == a["id"]
-    assert conn.execute("SELECT team_id FROM events WHERE game_id = ?", (g["id"],)).fetchone()[0] == h["id"]

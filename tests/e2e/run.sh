@@ -7,11 +7,9 @@ here="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$here"
 
 if [ -x .venv/bin/python ] && .venv/bin/python -c "import hoopstats" >/dev/null 2>&1; then
-  PY=(.venv/bin/python)
-elif [ -n "${PYTHON:-}" ]; then
-  read -r -a PY <<< "$PYTHON"
+  PY=".venv/bin/python"
 else
-  PY=(uv run python)
+  PY="${PYTHON:-uv run python}"
 fi
 
 CHROME_BIN="${CHROME_BIN:-$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chrome || true)}"
@@ -33,8 +31,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-"${PY[@]}" tests/e2e/seed.py "$TMP/data" "$TMP/sample.webm" > "$TMP/seed.log"
-HOOPSTATS_DATA_DIR="$TMP/data" "${PY[@]}" -m uvicorn hoopstats.api.app:app --host 127.0.0.1 --port "$PORT" > "$TMP/server.log" 2>&1 &
+"$PY" tests/e2e/seed.py "$TMP/data" "$TMP/sample.webm" > "$TMP/seed.log"
+HOOPSTATS_DATA_DIR="$TMP/data" "$PY" -m uvicorn hoopstats.api.app:app --host 127.0.0.1 --port "$PORT" > "$TMP/server.log" 2>&1 &
 SERVER_PID=$!
 
 for _ in $(seq 1 80); do
@@ -47,5 +45,4 @@ if ! curl -fsS "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1; then
   exit 1
 fi
 
-PYTHON_JSON="$(node -e 'console.log(JSON.stringify(process.argv.slice(1)))' -- "${PY[@]}")"
-BASE_URL="http://127.0.0.1:$PORT" DB_PATH="$TMP/data/hoopstats.db" PYTHON_JSON="$PYTHON_JSON" CHROME_BIN="$CHROME_BIN" SHOTS_DIR="${SHOTS_DIR:-$TMP/shots}" node tests/e2e/ui.mjs
+BASE_URL="http://127.0.0.1:$PORT" DB_PATH="$TMP/data/hoopstats.db" PYTHON="$PY" CHROME_BIN="$CHROME_BIN" SHOTS_DIR="${SHOTS_DIR:-$TMP/shots}" node tests/e2e/ui.mjs

@@ -424,15 +424,6 @@ def update_event(
             raise Invalid("only automatic candidates can return to pending")
     if status == "confirmed" and effective_player_id is None and effective_team_id is None:
         raise Invalid("assign a player or team before confirming")
-    if status == "confirmed" and row["related_event_id"] is not None:
-        linked = conn.execute("SELECT status FROM events WHERE id = ?", (row["related_event_id"],)).fetchone()
-        if linked is None or linked["status"] != "confirmed":
-            raise Invalid("cannot confirm a call linked to an unconfirmed shot")
-    pending_edit = (
-        row["source"] == "auto"
-        and status == "pending"
-        and any(field in changes for field in ("payload", "start_s", "end_s", "player_id", "team_id"))
-    )
 
     with conn:
         conn.execute(
@@ -443,9 +434,7 @@ def update_event(
                 start_s = ?, end_s = ?,
                 payload_json = ?,
                 decided_at = CASE WHEN ? THEN CASE WHEN ? = 'pending' THEN NULL ELSE datetime('now') END ELSE decided_at END,
-                reopened_at = CASE WHEN ? THEN datetime('now')
-                    WHEN ? THEN CASE WHEN ? = 'pending' THEN datetime('now') ELSE NULL END
-                    ELSE reopened_at END
+                reopened_at = CASE WHEN ? THEN CASE WHEN ? = 'pending' THEN datetime('now') ELSE NULL END ELSE reopened_at END
             WHERE id = ?
             """,
             (
@@ -458,7 +447,6 @@ def update_event(
                 json.dumps(payload),
                 status_changed,
                 status,
-                pending_edit,
                 status_changed,
                 status,
                 event_id,
@@ -483,41 +471,23 @@ def update_event(
                 _set_linked_status(conn, [r["id"] for r in rows], "rejected")
             elif status == "confirmed":
                 limits = thresholds if thresholds is not None else DEFAULT_THRESHOLDS
-                rows = conn.execute(
-                    "SELECT * FROM events WHERE related_event_id = ? AND source = 'auto' AND status = 'pending'",
-                    (event_id,),
-                ).fetchall()
-                cleared = []
-                if rows:
-                    context = _scoped_event_context(conn, game["id"], rows)
-                    for child in rows:
-                        if child["confidence"] is None:
-                            continue
-                        if child["confidence"] < limits.get(child["type"], DEFAULT_THRESHOLD):
-                            continue
-                        resolved = effective_event(conn, child, context)
-                        if resolved["player_id"] is not None or resolved["team_id"] is not None:
-                            cleared.append(child["id"])
+                rows = _linked_auto_events(conn, event_id, "status = 'pending'")
+                cleared = [
+                    r["id"]
+                    for r in rows
+                    if r["confidence"] is not None and r["confidence"] >= limits.get(r["type"], DEFAULT_THRESHOLD)
+                ]
                 _set_linked_status(conn, cleared, "confirmed")
     return get_event(conn, event_id)
 
 
 def delete_manual_event(conn: sqlite3.Connection, event_id: int) -> None:
-    row = conn.execute("SELECT source, type FROM events WHERE id = ?", (event_id,)).fetchone()
+    row = conn.execute("SELECT source FROM events WHERE id = ?", (event_id,)).fetchone()
     if row is None:
         raise NotFound(f"event {event_id} not found")
     if row["source"] != "manual":
         raise Invalid("only manual events can be deleted")
     with conn:
-        if row["type"] == "shot":
-            conn.execute(
-                """
-                UPDATE events
-                SET status = 'rejected', decided_at = datetime('now')
-                WHERE related_event_id = ? AND source = 'auto' AND status IN ('pending', 'confirmed')
-                """,
-                (event_id,),
-            )
         conn.execute("DELETE FROM events WHERE id = ?", (event_id,))
 
 

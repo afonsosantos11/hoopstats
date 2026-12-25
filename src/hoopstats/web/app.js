@@ -291,8 +291,6 @@ var HSApp;
         if (HSApp.state.view !== 'review' || !HSApp.state.gameId)
             return;
         const key = e.key;
-        if (onCallControl && /^[cCrRzZ]$/.test(key))
-            return;
         if (key === 'z' || key === 'Z') {
             e.preventDefault();
             const target = HSApp.lastDecidedTarget();

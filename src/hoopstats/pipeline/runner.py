@@ -356,7 +356,7 @@ def run_redetect(conn, settings: Settings, game_id: int) -> None:
         height=artifact.height,
         court_standard=game["court_standard"],
         tracks=artifact.tracks,
-        jersey_ocr=bool(old["jersey_ocr"]) if "jersey_ocr" in old else identity.default_jersey_reader().available,
+        jersey_ocr=bool(old.get("jersey_ocr", False)),
         tracking_fps=tracking_fps,
         tracking_batch_size=tracking_batch_size,
         tracking_device=tracking_device,

@@ -16,6 +16,7 @@ from hoopstats.pipeline import state
 from hoopstats.pipeline.detect import Detector, detect_batch
 from hoopstats.tracks import TRACK_KINDS
 
+TRACK_FPS = 10.0
 MIN_PLAYER_HITS = 5
 MIN_BALL_HITS = 3
 MAX_PLAYER_MISSES = 10
@@ -206,7 +207,7 @@ def _load_checkpoint_state(meta: object, index: int, npz) -> dict:
             raise ValueError
         boxes.append(tuple(float(v) for v in box))
     misses = meta["misses"]
-    if isinstance(misses, bool) or not isinstance(misses, int) or misses < 0:
+    if isinstance(misses, bool) or not isinstance(misses, int):
         raise ValueError
     n_color = meta["n_color"]
     if isinstance(n_color, bool) or not isinstance(n_color, int) or n_color < 0:
@@ -231,9 +232,7 @@ def _load_checkpoint_state(meta: object, index: int, npz) -> dict:
     last_color_t = meta["last_color_t"]
     last_crop_t = meta["last_crop_t"]
     for value in (last_color_t, last_crop_t):
-        if value is not None and (
-            isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
-        ):
+        if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
             raise ValueError
     return {
         "kind": kind,
@@ -679,19 +678,10 @@ def classify_teams(result: TrackingResult, *, home_team_id: int, away_team_id: i
 def store_tracks(conn, game_id: int, result: TrackingResult) -> None:
     game = get_game(conn, game_id)
     team_ids = game_team_ids(game)
-    if (
-        isinstance(result.fps, bool)
-        or not isinstance(result.fps, (int, float))
-        or not math.isfinite(result.fps)
-        or result.fps <= 0
-    ):
-        raise Invalid("fps must be a finite positive number")
     spans: list[tuple[float, float]] = []
     for track in result.tracks:
         if track.kind not in TRACK_KINDS:
             raise Invalid(f"unknown track kind {track.kind!r}")
-        if not track.boxes:
-            raise Invalid("track must contain at least one box")
         start_s = track.boxes[0][0]
         end_s = float(track.boxes[-1][0] + 1.0 / result.fps)
         if not math.isfinite(start_s) or not math.isfinite(end_s):
@@ -785,7 +775,18 @@ def write_result_artifact(
     game_id: int,
     result: TrackingResult,
 ) -> TrackingArtifact:
-    artifact = reconcile_artifact_teams(conn, game_id, artifact_from_result(result))
+    artifact = TrackingArtifact(
+        fps=float(result.fps),
+        width=int(result.width),
+        height=int(result.height),
+        frames=int(result.frames),
+        tracks=[
+            ArtifactTrack(t.db_track_id, t.kind, t.team_id, list(t.boxes))
+            for t in result.tracks
+            if t.db_track_id is not None
+        ],
+    )
+    artifact = reconcile_artifact_teams(conn, game_id, artifact)
     _write_artifact_file(settings, game_id, artifact)
     return artifact
 
@@ -834,7 +835,6 @@ def load_artifact(settings: Settings, game_id: int) -> TrackingArtifact | None:
             if team_id is not None and (isinstance(team_id, bool) or not isinstance(team_id, int)):
                 raise ValueError
             boxes = []
-            previous_t = None
             for box in item["boxes"]:
                 if not isinstance(box, list) or len(box) != 5:
                     raise ValueError
@@ -843,14 +843,7 @@ def load_artifact(settings: Settings, game_id: int) -> TrackingArtifact | None:
                 values = (float(box[0]), float(box[1]), float(box[2]), float(box[3]), float(box[4]))
                 if not all(math.isfinite(v) for v in values):
                     raise ValueError
-                if values[0] < 0 or values[3] <= values[1] or values[4] <= values[2]:
-                    raise ValueError
-                if previous_t is not None and values[0] < previous_t:
-                    raise ValueError
-                previous_t = values[0]
                 boxes.append(values)
-            if not boxes:
-                raise ValueError
             artifact_tracks.append(ArtifactTrack(db_track_id, kind, team_id, boxes))
     except (KeyError, TypeError, ValueError) as exc:
         raise Invalid("tracking artifact is corrupt") from exc

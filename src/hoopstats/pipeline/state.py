@@ -7,7 +7,8 @@ from hoopstats.config import Settings
 from hoopstats.errors import Conflict, Invalid, NotFound
 from hoopstats.games import game_dir, get_game
 
-PIPELINE_STAGES = ("probe", "calibrating", "tracking", "identity", "detecting", "done")
+PIPELINE_STAGES = ("probe", "calibrating", "tracking", "identity", "detecting")
+JOB_KINDS = ("full", "redetect")
 ACTIVE_STATUSES = ("queued", "running")
 TRACKING_ARTIFACT_FILENAME = "tracking.json"
 TRACKING_CHECKPOINT_FILENAME = "tracking.partial.json"
@@ -102,6 +103,10 @@ def _reset_analysis_rows(conn: sqlite3.Connection, game: dict, game_id: int) -> 
     calibration = game["calibration"]
     status = "uploaded" if game["video_path"] is not None else "created"
     conn.execute("DELETE FROM events WHERE game_id = ? AND source = 'auto'", (game_id,))
+    conn.execute(
+        "DELETE FROM jersey_reads WHERE track_id IN (SELECT id FROM tracks WHERE game_id = ?)",
+        (game_id,),
+    )
     conn.execute("DELETE FROM tracks WHERE game_id = ?", (game_id,))
     conn.execute("DELETE FROM processing WHERE game_id = ?", (game_id,))
     clear_auto = calibration is not None and calibration.get("source") == "auto"
@@ -146,20 +151,17 @@ def start_analysis(conn: sqlite3.Connection, game_id: int, settings: Settings | 
         _queue_full_analysis(conn, game_id)
     if reset:
         _remove_tracking_artifacts(settings, game_id, keep_checkpoint=True)
-    else:
-        _remove_tracking_artifacts(settings, game_id, keep_checkpoint=False)
     return get_processing(conn, game_id)
 
 
-def reset_analysis(conn: sqlite3.Connection, game_id: int, settings: Settings | None = None) -> dict:
+def reset_analysis(
+    conn: sqlite3.Connection, game_id: int, settings: Settings | None = None, *, keep_checkpoint: bool = False
+) -> dict:
     with conn:
         _begin_immediate(conn)
         game = get_game(conn, game_id)
-        row = _processing_row(conn, game_id)
-        if row is not None and row["status"] in ACTIVE_STATUSES:
-            raise Conflict("analysis already in progress")
         _reset_analysis_rows(conn, game, game_id)
-    _remove_tracking_artifacts(settings, game_id, keep_checkpoint=False)
+    _remove_tracking_artifacts(settings, game_id, keep_checkpoint=keep_checkpoint)
     return get_game(conn, game_id)
 
 

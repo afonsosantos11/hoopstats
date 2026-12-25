@@ -13,18 +13,17 @@ namespace HSApp {
   export async function loadIdentityPage(): Promise<void> {
     const id = state.gameId;
     if (!id) return;
-    const seq = ++runtime.identitySeq;
     const fetchPage = (page: number) => api('/games/' + id + '/identity?offset=' + (page * IDENTITY_PAGE_SIZE) + '&limit=' + IDENTITY_PAGE_SIZE);
     let page = Math.max(0, state.identityPage);
     let data = await fetchPage(page);
-    if (state.gameId !== id || runtime.identitySeq !== seq) return;
+    if (state.gameId !== id) return;
     const total = Number(data && data.total) || 0;
     const pages = Math.max(1, Math.ceil(total / IDENTITY_PAGE_SIZE));
     if (page > pages - 1) {
       page = pages - 1;
       state.identityPage = page;
       data = await fetchPage(page);
-      if (state.gameId !== id || runtime.identitySeq !== seq) return;
+      if (state.gameId !== id) return;
     }
     state.identityTotal = total;
     state.tracks = (data && data.tracks) || [];
@@ -63,12 +62,10 @@ namespace HSApp {
       api('/games/' + id), api('/games/' + id + '/stats'), api('/games/' + id + '/review'), api('/games/' + id + '/events'),
       api('/games/' + id + '/analysis'), api('/presets'),
     ]);
-    if (state.gameId !== id) return;
     state.game = game; state.stats = stats; state.queue = queue || []; state.events = events || [];
     state.analysis = analysis; state.presets = presets || [];
     if (state.view === 'setup') await identity;
-    if (state.gameId !== id) return;
-    if (state.view !== 'setup') { state.tracks = []; state.reads = []; state.identityTotal = 0; state.identityError = null; }
+    else { state.tracks = []; state.reads = []; state.identityTotal = 0; state.identityError = null; }
   }
   export async function refreshEventState(): Promise<void> {
     const id = state.gameId;
@@ -76,7 +73,6 @@ namespace HSApp {
     const [stats, queue, events] = await Promise.all([
       api('/games/' + id + '/stats'), api('/games/' + id + '/review'), api('/games/' + id + '/events'),
     ]);
-    if (state.gameId !== id) return;
     state.stats = stats; state.queue = queue || []; state.events = events || [];
   }
 
@@ -148,7 +144,6 @@ namespace HSApp {
 
   export function afterPaint() {
     if (state.view === 'games') {
-      clearTimeout(runtime.pollTimer!);
       const running = state.games.some((g) => { const sm = state.summaries[g.id]; return sm && (sm.status === 'queued' || sm.status === 'running'); });
       if (running) runtime.pollTimer = setTimeout(async () => { if (state.view !== 'games') return; await refreshActiveSummaries(); if (state.view === 'games') paint(); }, 2000);
       return;
@@ -207,10 +202,9 @@ namespace HSApp {
         }
         if (analysis.status === 'done') toast('Analysis complete', 'ok');
         else toast('Analysis failed' + (analysis.error ? ': ' + analysis.error : ''), 'bad');
-        try { await refreshGame(); } catch (err) { toast(err.message || 'Could not refresh the game', 'bad'); }
-        if (state.gameId !== gid || state.view !== view) return;
+        await refreshGame();
         paint();
-      } catch (err) { if (state.gameId === gid && state.view === view) schedulePoll(); }
+      } catch (err) { schedulePoll(); }
     }, 1400);
   }
 
@@ -276,7 +270,6 @@ namespace HSApp {
           view = 'games'; gid = null;
         } else {
           await loadGame(gid, view === 'setup');
-          if (seq !== runtime.renderSeq) return;
         }
       }
       state.view = view; state.gameId = gid;

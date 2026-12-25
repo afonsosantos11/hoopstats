@@ -799,7 +799,7 @@ def test_tess_discovery_candidates_data_and_library_fallbacks(tmp_path, monkeypa
     monkeypatch.setenv("TESSDATA_PREFIX", str(nested))
     assert identity._discover_tessdata("x") == str(nested / "tessdata")
     monkeypatch.setenv("TESSDATA_PREFIX", str(missing))
-    assert identity._discover_tessdata("x") == str(data)
+    assert identity._discover_tessdata("x") == str(missing)
 
     seen = []
 

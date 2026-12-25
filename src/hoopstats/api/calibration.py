@@ -1,9 +1,8 @@
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 
 from hoopstats import calibration
 from hoopstats.api.deps import get_conn, get_settings, get_worker
-from hoopstats.errors import Conflict
 from hoopstats.pipeline import geometry, state
 
 router = APIRouter(prefix="/api")
@@ -14,13 +13,6 @@ class CalibPointIn(BaseModel):
     v: float
     x: float
     y: float
-
-    @field_validator("u", "v", "x", "y", mode="before")
-    @classmethod
-    def _reject_booleans(cls, value):
-        if isinstance(value, bool):
-            raise ValueError("must not be a boolean")
-        return value
 
 
 class PresetIn(BaseModel):
@@ -87,8 +79,6 @@ def set_game_calibration(
     conn=Depends(get_conn),
     settings=Depends(get_settings),
 ):
-    if state.get_processing(conn, game_id)["status"] in state.ACTIVE_STATUSES:
-        raise Conflict("analysis already in progress")
     points = None if body.points is None else [point.model_dump() for point in body.points]
     result = calibration.set_game_calibration(conn, game_id, points=points, preset_id=body.preset_id)
     if state.schedule_redetect(conn, settings, game_id):
