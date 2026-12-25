@@ -230,6 +230,47 @@ def test_record_reads_concurrent_with_progress_and_validation(conn):
         identity.record_reads_from_tracks(conn, g["id"], result, Reader(), max_workers=0)
 
 
+def test_null_reader_skips_crop_work_and_worker_pool(conn, monkeypatch):
+    g, h, a, p1, p2 = _setup(conn)
+
+    class ExplodingTracks(list):
+        def __iter__(self):
+            raise AssertionError("null reader should not inspect crops")
+
+    def exploding_pool(**_kwargs):
+        raise AssertionError("null reader should not create a thread pool")
+
+    monkeypatch.setattr(identity, "ThreadPoolExecutor", exploding_pool)
+    result = tracking.TrackingResult(fps=10.0, width=320, height=240, frames=1, tracks=ExplodingTracks())
+    assert identity.record_reads_from_tracks(conn, g["id"], result, identity.NullJerseyReader(), max_workers=4) == 0
+    with pytest.raises(Invalid):
+        identity.record_reads_from_tracks(conn, g["id"], result, identity.NullJerseyReader(), max_workers=0)
+
+
+def test_auto_assign_batches_queries_and_updates(conn):
+    g, h, a, p1, p2 = _setup(conn)
+    for i in range(8):
+        tr = tracks.create_track(conn, g["id"], "player", i * 10, i * 10 + 10, team_id=h["id"])
+        tracks.split_segment(conn, tr["segments"][0]["id"], i * 10 + 5)
+        identity.store_jersey_reads(
+            conn, g["id"], [{"track_id": tr["id"], "number": "23", "confidence": 0.95, "at_s": float(i)}]
+        )
+    statements = []
+    conn.set_trace_callback(statements.append)
+    try:
+        counts = identity.auto_assign_identities(conn, g["id"])
+    finally:
+        conn.set_trace_callback(None)
+    assert counts == {"assigned": 8, "unresolved": 0}
+    assert len([s for s in statements if s.lstrip().upper().startswith("SELECT")]) <= 5
+    assert all(
+        s["player_id"] == p1["id"]
+        for t in tracks.list_tracks(conn, g["id"])
+        for s in t["segments"]
+        if t["kind"] == "player"
+    )
+
+
 def test_set_track_team_and_api(client, conn, settings):
     g, h, a, p1, p2 = _setup(conn)
     tr = tracks.create_track(conn, g["id"], "player", 0, 10, team_id=h["id"])
