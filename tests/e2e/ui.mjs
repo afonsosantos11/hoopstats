@@ -376,6 +376,7 @@ await waitFor(`window.__trackPuts === 1 && (async () => { const t = (await (awai
 let trk = (await apiGet('/games/1/tracks')).find(t => t.id === 2);
 const trackPuts = await ev(`const n = window.__trackPuts; window.fetch = window.__origFetch; return n;`);
 check(tchg.dis && trackPuts === 1 && trk.team_id === 2, 'Track team select disables while pending and ignores concurrent changes (one PUT)', { tchg, trackPuts, team: trk.team_id });
+await waitFor(`!document.querySelector('[data-change="track-team"][data-track="2"]').disabled`);
 await change('[data-change="track-team"][data-track="2"]', '1');
 trk = (await apiGet('/games/1/tracks')).find(t => t.id === 2);
 check(trk.team_id === 1, 'Track team can be set back to the home team', trk);
