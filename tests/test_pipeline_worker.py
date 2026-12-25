@@ -1,6 +1,8 @@
 import json
 import math
+import tempfile
 import time
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -24,6 +26,28 @@ def _make_video(path, frames, width=W, height=H, fps=FPS):
     writer.release()
 
 
+_VIDEO_BYTES: bytes | None = None
+
+
+def _fixture_video_bytes() -> bytes:
+    global _VIDEO_BYTES
+    if _VIDEO_BYTES is None:
+        frames = []
+        for i in range(30):
+            frame = np.zeros((H, W, 3), np.uint8)
+            # home player (red torso) at image x=220, away player (blue torso) at x=420, ball near home player until t=0.5
+            frame[100:160, 205:235] = (30, 30, 220)  # red (BGR)
+            frame[120:180, 405:435] = (220, 30, 30)  # blue (BGR), below the arc so it does not graze the ball
+            if i <= 5:
+                frame[138:142, 218:222] = (240, 240, 240)
+            frames.append(frame)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "source.avi"
+            _make_video(path, frames)
+            _VIDEO_BYTES = path.read_bytes()
+    return _VIDEO_BYTES
+
+
 def _fixture_game(conn, settings):
     n = conn.execute("SELECT COUNT(*) AS n FROM teams").fetchone()["n"]
     h = rosters.create_team(conn, f"Home{n}")
@@ -32,17 +56,8 @@ def _fixture_game(conn, settings):
     bea = rosters.add_player(conn, a["id"], "Bea", "11")
     g = games.create_game(conn, "Game", h["id"], a["id"])
     path = games.game_dir(settings, g["id"]) / "source.avi"
-    frames = []
-    for i in range(30):
-        frame = np.zeros((H, W, 3), np.uint8)
-        # home player (red torso) at image x=220, away player (blue torso) at x=420, ball near home player until t=0.5
-        frame[100:160, 205:235] = (30, 30, 220)  # red (BGR)
-        frame[120:180, 405:435] = (220, 30, 30)  # blue (BGR), below the arc so it does not graze the ball
-        if i <= 5:
-            frame[138:142, 218:222] = (240, 240, 240)
-        frames.append(frame)
     path.parent.mkdir(parents=True, exist_ok=True)
-    _make_video(path, frames)
+    path.write_bytes(_fixture_video_bytes())
     with conn:
         conn.execute("UPDATE games SET video_path = ? WHERE id = ?", (f"games/{g['id']}/source.avi", g["id"]))
     return g, h, a, ana, bea

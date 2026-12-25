@@ -8,8 +8,14 @@ BLUE = (180, 90, 30)
 ORANGE = (0, 140, 255)
 
 
+_BASE_FRAMES = {}
+
+
 def court_frame(width=1920, height=1080):
-    return np.full((height, width, 3), BLUE, dtype=np.uint8)
+    base = _BASE_FRAMES.get((width, height))
+    if base is None:
+        base = _BASE_FRAMES[(width, height)] = np.full((height, width, 3), BLUE, dtype=np.uint8)
+    return base.copy()
 
 
 def with_ball(frame, x, y, radius):

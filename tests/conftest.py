@@ -1,7 +1,5 @@
 import pytest
-from fastapi.testclient import TestClient
 
-from hoopstats.api.app import create_app
 from hoopstats.config import Settings
 from hoopstats.db import open_db
 
@@ -20,5 +18,9 @@ def conn(settings):
 
 @pytest.fixture
 def client(settings):
+    from fastapi.testclient import TestClient
+
+    from hoopstats.api.app import create_app
+
     with TestClient(create_app(settings)) as c:
         yield c
