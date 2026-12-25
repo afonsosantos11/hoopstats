@@ -246,7 +246,7 @@ namespace HSApp {
 
   export function closeCal(): void { state.cal = blankCal(); }
 
-  export function openCal(mode: CalMode): void { state.cal = blankCal(true, mode); paint(); }
+  export function openCal(mode: CalMode): void { state.cal = blankCal(true, mode); paintCalibrationEditor(); }
 
   export async function requestCalPreview(): Promise<void> {
     const c = state.cal;
@@ -254,9 +254,9 @@ namespace HSApp {
     const seq = ++c.previewSeq;
     c.preview = null;
     c.previewError = null;
-    if (!c.points.length) { c.previewLoading = false; paint(); return; }
+    if (!calPreviewReady(c.points)) { c.previewLoading = false; paintCalibrationIncremental(); return; }
     c.previewLoading = true;
-    paint();
+    paintCalibrationIncremental();
     const g = currentGame();
     try {
       const res = await api('/calibration/preview', {
@@ -276,7 +276,7 @@ namespace HSApp {
       c.preview = null;
       c.previewError = err.message || 'Preview failed';
     } finally {
-      if (state.cal === c && c.previewSeq === seq) { c.previewLoading = false; paint(); }
+      if (state.cal === c && c.previewSeq === seq) { c.previewLoading = false; paintCalibrationIncremental(); }
     }
   }
 
@@ -310,7 +310,7 @@ namespace HSApp {
       closeCal();
       toast('Manual calibration saved', 'ok');
       await refreshGame();
-      paint();
+      paintCalibrationCard();
     } catch (err) { toast(err.message || 'Could not save the calibration', 'bad'); }
   }
 

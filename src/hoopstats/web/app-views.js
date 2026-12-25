@@ -542,7 +542,7 @@ var HSApp;
                     '<button type="button" class="dd-btn line small" data-act="cal-open-custom">' + HSApp.icon('court') + 'Pick known points on a frame</button></div>' +
                     '<p class="dd-formnote">Capture a video frame and click the four court corners, or mark any visible court landmarks for a least-squares fit with a live guide preview.</p>'
                 : '<p class="dd-formnote">Upload a video first to calibrate from a frame.</p>') +
-            HSApp.calibrationEditor() +
+            '<div data-cal-editor>' + HSApp.calibrationEditor() + '</div>' +
             '<h3 class="dd-subhead">Saved presets · ' + HSApp.esc(g.court_standard) + '</h3>' + presetForm +
             (presetRows ? '<div class="dd-presetlist" aria-label="Saved preset list">' + presetRows + '</div>' : '') + saveForm +
             '</div></section>';

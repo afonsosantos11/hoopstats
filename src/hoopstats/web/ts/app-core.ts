@@ -142,6 +142,136 @@ namespace HSApp {
     afterPaint();
   }
 
+  const calHtmlCache = new WeakMap<Element, string>();
+  function syncCalHtml(el: Element, html: string): void {
+    if (calHtmlCache.get(el) === html) return;
+    calHtmlCache.set(el, html);
+    el.innerHTML = html;
+  }
+  function syncCalText(el: Element, text: string): void {
+    if (el.textContent !== text) el.textContent = text;
+  }
+  function syncCalCursor(stage: HTMLElement, c: CalState): void {
+    let cur = stage.querySelector<HTMLElement>('.dd-calcur');
+    if (!c.cursor) {
+      if (cur) cur.remove();
+      return;
+    }
+    if (!cur) {
+      cur = document.createElement('span');
+      cur.className = 'dd-calcur';
+      cur.setAttribute('aria-hidden', 'true');
+      stage.appendChild(cur);
+    }
+    const left = (c.cursor.u * 100).toFixed(2) + '%';
+    const top = (c.cursor.v * 100).toFixed(2) + '%';
+    if (cur.style.left !== left) cur.style.left = left;
+    if (cur.style.top !== top) cur.style.top = top;
+  }
+  function syncCornerMarks(stage: HTMLElement, c: CalState): void {
+    const marks = Array.from(stage.querySelectorAll<HTMLElement>('.dd-calpt'));
+    const cursor = stage.querySelector<HTMLElement>('.dd-calcur');
+    for (let i = 0; i < c.clicks.length; i++) {
+      const pt = c.clicks[i];
+      let mark = marks[i];
+      if (!mark) {
+        mark = document.createElement('span');
+        mark.className = 'dd-calpt';
+        const b = document.createElement('b');
+        b.textContent = String(i + 1);
+        mark.appendChild(b);
+        stage.insertBefore(mark, cursor);
+      } else {
+        let b = mark.querySelector('b');
+        if (!b) { b = document.createElement('b'); mark.appendChild(b); }
+        const num = String(i + 1);
+        if (b.textContent !== num) b.textContent = num;
+      }
+      const left = ((pt.u / c.width) * 100).toFixed(2) + '%';
+      const top = ((pt.v / c.height) * 100).toFixed(2) + '%';
+      if (mark.style.left !== left) mark.style.left = left;
+      if (mark.style.top !== top) mark.style.top = top;
+    }
+    for (let i = c.clicks.length; i < marks.length; i++) marks[i].remove();
+  }
+
+  function calibrationSetupRoot(): HTMLElement | null {
+    const root = document.getElementById('app');
+    if (!root || state.view !== 'setup' || root.dataset.paintedView !== 'setup' || root.dataset.paintedGame !== String(state.gameId) || !currentGame()) return null;
+    return root;
+  }
+
+  // Calibration-only repaint: replace one card, keep Identity and the rest of Setup alive.
+  export function paintCalibrationCard(): void {
+    const root = calibrationSetupRoot();
+    if (!root) { paint(); return; }
+    const card = root.querySelector<HTMLElement>('.dd-card[aria-label="Camera calibration"]');
+    if (!card) { paint(); return; }
+    card.outerHTML = calibrationCard();
+    afterPaint();
+  }
+
+  // Calibration editor transition (open/capture/retake/close): keep the card, video and identity DOM.
+  export function paintCalibrationEditor(): void {
+    const root = calibrationSetupRoot();
+    if (!root) { paint(); return; }
+    const slot = root.querySelector<HTMLElement>('[data-cal-editor]');
+    if (!slot) { paintCalibrationCard(); return; }
+    slot.innerHTML = calibrationEditor();
+    afterPaint();
+  }
+
+  // Calibration interaction (click/keyboard/undo/landmark/preview): patch only changed calibration nodes.
+  export function paintCalibrationIncremental(): void {
+    const root = calibrationSetupRoot();
+    if (!root) { paint(); return; }
+    const c = state.cal;
+    if (!c.open || !c.dataUrl) { paintCalibrationEditor(); return; }
+    const editor = root.querySelector<HTMLElement>('.dd-caleditor');
+    if (!editor) { paint(); return; }
+    const stage = editor.querySelector<HTMLElement>('.dd-calstage');
+    const hint = editor.querySelector<HTMLElement>('.dd-calhint');
+    const saveBtn = editor.querySelector<HTMLButtonElement>('[data-act="cal-save"]');
+    const undoBtn = editor.querySelector<HTMLButtonElement>('[data-act="cal-undo"]');
+    if (!stage || !stage.querySelector('img') || !hint || !saveBtn || !undoBtn) { paint(); return; }
+    if (c.mode === 'custom') {
+      const overlay = stage.querySelector<SVGSVGElement>('svg.dd-caloverlay');
+      const guides = overlay ? overlay.querySelector<SVGGElement>('[data-cal-guides]') : null;
+      const hoops = overlay ? overlay.querySelector<SVGGElement>('[data-cal-hoops]') : null;
+      const marks = overlay ? overlay.querySelector<SVGGElement>('[data-cal-marks]') : null;
+      const status = editor.querySelector<HTMLElement>('[data-cal-preview]');
+      const select = editor.querySelector<HTMLSelectElement>('[data-change="cal-landmark"]');
+      if (!overlay || !guides || !hoops || !marks || !status || !select) { paint(); return; }
+      syncCalText(hint, calCustomHint(c));
+      const geom = calCustomGeometry(c);
+      syncCalHtml(guides, calCustomGuidesHtml(c));
+      syncCalHtml(hoops, calCustomHoopsHtml(c, geom));
+      syncCalHtml(marks, calCustomMarksHtml(c, geom));
+      syncCalCursor(stage, c);
+      const cur = calCurrentLandmark(c);
+      if (select.value !== cur.id) select.value = cur.id;
+      syncCalText(status, calPreviewStatus(c));
+      const bad = !!(c.previewError && calPreviewReady(c.points));
+      if (status.classList.contains('bad') !== bad) status.classList.toggle('bad', bad);
+      saveBtn.disabled = !calPreviewCanSave(c);
+      undoBtn.disabled = !c.points.length;
+    } else {
+      const list = editor.querySelector<HTMLOListElement>('.dd-calcornerlist');
+      if (!list) { paint(); return; }
+      syncCalHtml(hint, calCornerHint(c));
+      syncCornerMarks(stage, c);
+      syncCalCursor(stage, c);
+      const items = list.querySelectorAll<HTMLElement>('li');
+      for (let i = 0; i < items.length; i++) {
+        const done = i < c.clicks.length;
+        if (items[i].classList.contains('done') !== done) items[i].classList.toggle('done', done);
+      }
+      saveBtn.disabled = c.clicks.length !== 4;
+      undoBtn.disabled = !c.clicks.length;
+    }
+    afterPaint();
+  }
+
   export function afterPaint() {
     if (state.view === 'games') {
       const running = state.games.some((g) => { const sm = state.summaries[g.id]; return sm && (sm.status === 'queued' || sm.status === 'running'); });
