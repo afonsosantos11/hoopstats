@@ -64,6 +64,8 @@ namespace HSApp {
     else if (state.view === 'setup') content = setupView();
     else content = reviewView();
     root.innerHTML = shell(state.view, content);
+    root.dataset.paintedView = state.view;
+    root.dataset.paintedGame = state.gameId == null ? '' : String(state.gameId);
     afterPaint();
     if (focusKey) {
       const target = Array.from(root.querySelectorAll<HTMLSelectElement>('[data-focus-key]')).find((el) => el.dataset.focusKey === focusKey);
@@ -71,6 +73,41 @@ namespace HSApp {
         try { target.focus({ preventScroll: true }); } catch (err) { target.focus(); }
       }
     }
+  }
+
+  // Selection-only repaint: keep the shell, queue, filter/jump controls and video in place.
+  export function paintSelection(): void {
+    const root = document.getElementById('app');
+    if (!root || state.view !== 'review' || root.dataset.paintedView !== 'review' || root.dataset.paintedGame !== String(state.gameId) || !currentGame()) {
+      paint();
+      return;
+    }
+    const cur = currentPending();
+    if (!cur) { paint(); return; }
+    const desk = root.querySelector<HTMLElement>('.dd-desk');
+    const meta = root.querySelector<HTMLElement>('.dd-meta');
+    const title = root.querySelector<HTMLElement>('.dd-title');
+    const sub = root.querySelector<HTMLElement>('.dd-sub');
+    const callrow = root.querySelector<HTMLElement>('.dd-callrow');
+    const side = root.querySelector<HTMLElement>('.dd-evidence');
+    const queue = root.querySelector<HTMLElement>('.dd-queue');
+    const card = queue ? queue.querySelector<HTMLElement>('.dd-qcard[data-id="' + cur.id + '"]') : null;
+    if (!desk || !meta || !title || !sub || !callrow || !side || !queue || !card) { paint(); return; }
+    const parts = reviewCallParts(cur);
+    meta.innerHTML = parts.meta;
+    title.innerHTML = parts.title;
+    sub.innerHTML = parts.sub;
+    callrow.innerHTML = parts.callrow;
+    queue.querySelectorAll<HTMLElement>('.dd-qcard.on').forEach((el) => el.classList.remove('on'));
+    queue.querySelectorAll<HTMLElement>('.dd-qcard[aria-current]').forEach((el) => el.removeAttribute('aria-current'));
+    card.classList.add('on');
+    card.setAttribute('aria-current', 'true');
+    side.outerHTML = parts.side;
+    const jump = root.querySelector<HTMLSelectElement>('[data-change="jump-call"]');
+    if (jump) jump.value = String(cur.id);
+    const chip = root.querySelector<HTMLElement>('.dd-frame .dd-fchip');
+    if (chip) chip.textContent = parts.clock;
+    afterPaint();
   }
 
   export function afterPaint() {

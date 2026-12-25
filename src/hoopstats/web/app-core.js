@@ -100,6 +100,8 @@ var HSApp;
         else
             content = HSApp.reviewView();
         root.innerHTML = HSApp.shell(HSApp.state.view, content);
+        root.dataset.paintedView = HSApp.state.view;
+        root.dataset.paintedGame = HSApp.state.gameId == null ? '' : String(HSApp.state.gameId);
         afterPaint();
         if (focusKey) {
             const target = Array.from(root.querySelectorAll('[data-focus-key]')).find((el) => el.dataset.focusKey === focusKey);
@@ -114,6 +116,49 @@ var HSApp;
         }
     }
     HSApp.paint = paint;
+    // Selection-only repaint: keep the shell, queue, filter/jump controls and video in place.
+    function paintSelection() {
+        const root = document.getElementById('app');
+        if (!root || HSApp.state.view !== 'review' || root.dataset.paintedView !== 'review' || root.dataset.paintedGame !== String(HSApp.state.gameId) || !HSApp.currentGame()) {
+            paint();
+            return;
+        }
+        const cur = HSApp.currentPending();
+        if (!cur) {
+            paint();
+            return;
+        }
+        const desk = root.querySelector('.dd-desk');
+        const meta = root.querySelector('.dd-meta');
+        const title = root.querySelector('.dd-title');
+        const sub = root.querySelector('.dd-sub');
+        const callrow = root.querySelector('.dd-callrow');
+        const side = root.querySelector('.dd-evidence');
+        const queue = root.querySelector('.dd-queue');
+        const card = queue ? queue.querySelector('.dd-qcard[data-id="' + cur.id + '"]') : null;
+        if (!desk || !meta || !title || !sub || !callrow || !side || !queue || !card) {
+            paint();
+            return;
+        }
+        const parts = HSApp.reviewCallParts(cur);
+        meta.innerHTML = parts.meta;
+        title.innerHTML = parts.title;
+        sub.innerHTML = parts.sub;
+        callrow.innerHTML = parts.callrow;
+        queue.querySelectorAll('.dd-qcard.on').forEach((el) => el.classList.remove('on'));
+        queue.querySelectorAll('.dd-qcard[aria-current]').forEach((el) => el.removeAttribute('aria-current'));
+        card.classList.add('on');
+        card.setAttribute('aria-current', 'true');
+        side.outerHTML = parts.side;
+        const jump = root.querySelector('[data-change="jump-call"]');
+        if (jump)
+            jump.value = String(cur.id);
+        const chip = root.querySelector('.dd-frame .dd-fchip');
+        if (chip)
+            chip.textContent = parts.clock;
+        afterPaint();
+    }
+    HSApp.paintSelection = paintSelection;
     function afterPaint() {
         if (HSApp.state.view === 'games') {
             const running = HSApp.state.games.some((g) => { const sm = HSApp.state.summaries[g.id]; return sm && (sm.status === 'queued' || sm.status === 'running'); });

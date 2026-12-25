@@ -199,6 +199,35 @@ namespace HSApp {
     return { side: side, gauge: gauge };
   }
 
+  export function reviewCallParts(cur: HS.Event): { meta: string; title: string; sub: string; callrow: string; side: string; clock: string } {
+    const g = currentGame()!;
+    const an = state.analysis;
+    const anActive = an && (an.status === 'queued' || an.status === 'running');
+    const visible = filteredQueue();
+    const p = playerInfo(cur.player_id);
+    const team = teamOf(eventTeamId(cur));
+    const idx = visible.findIndex((q) => q.id === cur.id) + 1;
+    const stats: HS.Stats = state.stats || ({ pending_count: state.queue.length, teams: {} } as HS.Stats);
+    const scoreHome = stats.teams && stats.teams.home ? stats.teams.home.pts : 0;
+    const scoreAway = stats.teams && stats.teams.away ? stats.teams.away.pts : 0;
+    const home = gameSideTeam(g, 'home'), away = gameSideTeam(g, 'away');
+    const ev = reviewEvidence(cur);
+    const title = eventLabel(cur) + (p ? ' <span>by ' + esc(p.name) + '</span>' : (team ? ' <span>· ' + esc(team.name) + '</span>' : ' <span>· player needed</span>'));
+    const sub = p ? esc(team ? team.name : '') + ' · #' + esc(p.number) : (team ? esc(team.name) + ' · player unassigned' : 'Team not assigned yet');
+    const clock = fmtTime(cur.start_s);
+    const gclock = gameClock(cur.start_s, cur.period, g.periods);
+    const gclockHtml = gclock ? '<span class="dd-metasep" aria-hidden="true"></span><span class="dd-gclock" aria-label="Game clock ' + esc(gclock) + '">' + esc(gclock) + '</span>' : '';
+    const meta = '<span class="dd-metaplain"><span>' + clock + '</span>' + gclockHtml + '<span class="dd-metasep" aria-hidden="true"></span><span>Call ' + idx + ' of ' + visible.length + '</span></span>' +
+      (anActive ? '<span class="dd-pill warn">Analyzing' + (an!.stage ? ' · ' + esc(an!.stage) : '') + ' · ' + Math.round((an!.progress || 0) * 100) + '%</span>' : '') +
+      '<span class="dd-metascore" aria-label="Score: ' + esc(home ? home.name : 'Home') + ' ' + scoreHome + ', ' + esc(away ? away.name : 'Away') + ' ' + scoreAway + '">' + esc((home ? home.name : 'Home').slice(0, 3).toUpperCase()) + ' <b>' + scoreHome + '</b><i>–</i><b>' + scoreAway + '</b> ' + esc((away ? away.name : 'Away').slice(0, 3).toUpperCase()) + '</span>';
+    const callrow = ev.gauge +
+      '<div class="dd-actions">' +
+        '<button type="button" class="dd-btn line" data-act="decide" data-decision="reject">' + icon('x') + 'Scratch</button>' +
+        '<button type="button" class="dd-btn ink" data-act="decide" data-decision="confirm">' + icon('check') + 'Confirm</button>' +
+      '</div>';
+    return { meta, title, sub, callrow, side: ev.side, clock };
+  }
+
   export function reviewView(): string {
     const g = currentGame();
     if (!g) return '<div class="dd-page"><div class="dd-empty"><h1>No game selected.</h1><p>Create a game and upload a video to start reviewing calls.</p><div class="dd-emptybtns"><a class="dd-btn ink" href="#/games">Open games</a></div></div></div>';
@@ -223,45 +252,25 @@ namespace HSApp {
         manualAddForm() + editPanel() + decidedList() + manualList() +
       '</div>';
     }
-    const visible = filteredQueue();
-    const p = playerInfo(cur.player_id);
-    const team = teamOf(eventTeamId(cur));
-    const idx = visible.findIndex((q) => q.id === cur.id) + 1;
-    const stats: HS.Stats = state.stats || ({ pending_count: state.queue.length, teams: {} } as HS.Stats);
-    const scoreHome = stats.teams && stats.teams.home ? stats.teams.home.pts : 0;
-    const scoreAway = stats.teams && stats.teams.away ? stats.teams.away.pts : 0;
-    const home = gameSideTeam(g, 'home'), away = gameSideTeam(g, 'away');
-    const ev = reviewEvidence(cur);
-    const title = eventLabel(cur) + (p ? ' <span>by ' + esc(p.name) + '</span>' : (team ? ' <span>· ' + esc(team.name) + '</span>' : ' <span>· player needed</span>'));
-    const sub = p ? esc(team ? team.name : '') + ' · #' + esc(p.number) : (team ? esc(team.name) + ' · player unassigned' : 'Team not assigned yet');
-    const clock = fmtTime(cur.start_s);
-    const gclock = gameClock(cur.start_s, cur.period, g.periods);
-    const gclockHtml = gclock ? '<span class="dd-metasep" aria-hidden="true"></span><span class="dd-gclock" aria-label="Game clock ' + esc(gclock) + '">' + esc(gclock) + '</span>' : '';
+    const parts = reviewCallParts(cur);
     let frame;
     if (g.video_path) {
-      frame = '<span class="dd-fchip">' + clock + '</span>';
+      frame = '<span class="dd-fchip">' + parts.clock + '</span>';
     } else {
       frame = '<div class="dd-novideo">' + icon('film') + '<b>No video uploaded</b><span>Upload the game film on the Setup screen to review calls against the footage.</span><a href="#/g/' + g.id + '/setup">Open Setup</a></div>';
     }
     return '<div class="dd-desk">' +
       '<div class="dd-left">' +
-        '<div class="dd-meta"><span class="dd-metaplain"><span>' + clock + '</span>' + gclockHtml + '<span class="dd-metasep" aria-hidden="true"></span><span>Call ' + idx + ' of ' + visible.length + '</span></span>' +
-          (anActive ? '<span class="dd-pill warn">Analyzing' + (an!.stage ? ' · ' + esc(an!.stage) : '') + ' · ' + Math.round((an!.progress || 0) * 100) + '%</span>' : '') +
-          '<span class="dd-metascore" aria-label="Score: ' + esc(home ? home.name : 'Home') + ' ' + scoreHome + ', ' + esc(away ? away.name : 'Away') + ' ' + scoreAway + '">' + esc((home ? home.name : 'Home').slice(0, 3).toUpperCase()) + ' <b>' + scoreHome + '</b><i>–</i><b>' + scoreAway + '</b> ' + esc((away ? away.name : 'Away').slice(0, 3).toUpperCase()) + '</span></div>' +
-        '<h1 class="dd-title">' + title + '</h1>' +
-        '<p class="dd-sub">' + sub + '</p>' +
+        '<div class="dd-meta">' + parts.meta + '</div>' +
+        '<h1 class="dd-title">' + parts.title + '</h1>' +
+        '<p class="dd-sub">' + parts.sub + '</p>' +
         '<div class="dd-frame"' + (g.video_path ? ' data-video-host' : '') + '>' + frame + '</div>' +
-        '<div class="dd-callrow">' + ev.gauge +
-          '<div class="dd-actions">' +
-            '<button type="button" class="dd-btn line" data-act="decide" data-decision="reject">' + icon('x') + 'Scratch</button>' +
-            '<button type="button" class="dd-btn ink" data-act="decide" data-decision="confirm">' + icon('check') + 'Confirm</button>' +
-          '</div>' +
-        '</div>' +
+        '<div class="dd-callrow">' + parts.callrow + '</div>' +
         filterBar(cur) + queueRow(cur) +
         decidedList() + manualList() +
         '<p class="dd-keys"><kbd>C</kbd> confirm · <kbd>R</kbd> reject · <kbd>N</kbd>/<kbd>P</kbd> step · <kbd>Z</kbd> undo<button type="button" class="dd-textbtn dd-addcallbtn" data-act="manual-toggle">' + icon('plus') + 'Add a call by hand</button></p>' +
         manualAddForm() + editPanel() +
-      '</div>' + ev.side +
+      '</div>' + parts.side +
     '</div>';
   }
 
