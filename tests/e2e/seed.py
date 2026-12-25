@@ -25,7 +25,7 @@ def make_video(path: Path) -> None:
             "-f",
             "lavfi",
             "-i",
-            "testsrc2=size=960x540:rate=15",
+            "testsrc2=size=960x540:rate=5",
             "-t",
             "8",
             "-c:v",

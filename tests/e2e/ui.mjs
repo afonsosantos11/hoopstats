@@ -75,7 +75,7 @@ async function waitFor(expr, timeout = 15000) {
   const t0 = Date.now();
   while (Date.now() - t0 < timeout) {
     try { if (await ev(`return Boolean(await (async () => (${expr}))());`)) return true; } catch (err) { /* page may be re-rendering */ }
-    await sleep(100);
+    await sleep(25);
   }
   return false;
 }
@@ -195,7 +195,7 @@ const vinfo = await ev(`const v = document.querySelector('video.dd-video'); awai
 check(vinfo.readyState >= 1 && vinfo.duration > 0, 'video metadata loads and seeks', vinfo);
 
 // persistent video: same element across panels and call switches, paused when leaving review
-let pv = await ev(`const v = document.querySelector('video.dd-video'); window.__vid = v; v.muted = true; v.currentTime = 1.2; await new Promise(r => { v.addEventListener('seeked', r, { once: true }); setTimeout(r, 600); }); return { t: v.currentTime, same: document.querySelector('video.dd-video') === window.__vid };`);
+let pv = await ev(`const v = document.querySelector('video.dd-video'); window.__vid = v; v.muted = true; v.currentTime = 1.2; await new Promise(r => { v.addEventListener('seeked', r, { once: true }); setTimeout(r, 400); }); return { t: v.currentTime, same: document.querySelector('video.dd-video') === window.__vid };`);
 await ev(`document.querySelector('.dd-addcallbtn').click(); return true;`);
 await idle();
 let pv2 = await ev(`const v = document.querySelector('video.dd-video'); return { same: v === window.__vid, t: v && v.currentTime, form: !!document.querySelector('form[data-form="add-call"]') };`);
@@ -206,7 +206,7 @@ await ev(`document.querySelector('.dd-qcard[data-id="14"]').click(); return true
 await idle();
 pv2 = await ev(`const v = document.querySelector('video.dd-video'); return { same: v === window.__vid, t: v && v.currentTime, h1: document.querySelector('h1').textContent };`);
 check(pv2.same && /3PT missed/.test(pv2.h1) && pv2.t > 6.5, 'Switching calls reuses the video element and seeks to the new call', pv2);
-await ev(`const v = document.querySelector('video.dd-video'); v.muted = true; await v.play().catch(() => {}); await new Promise(r => setTimeout(r, 250)); return true;`);
+await ev(`const v = document.querySelector('video.dd-video'); v.muted = true; await v.play().catch(() => {}); await new Promise(r => setTimeout(r, 100)); return true;`);
 await ev(`document.querySelector('.dd-snavlink[href="#/g/1/stats"]').click(); return true;`);
 await waitFor(`location.hash === '#/g/1/stats' && !!document.querySelector('.dd-bs')`);
 const pvPaused = await ev(`return window.__vid.paused === true`);
@@ -360,7 +360,7 @@ await ev(`
     if (String(url).endsWith('/api/tracks/2') && opts && opts.method === 'PUT') {
       window.__trackPuts++;
       const orig = window.__origFetch;
-      return new Promise((resolve) => setTimeout(() => resolve(orig.call(window, url, opts)), 400));
+      return new Promise((resolve) => setTimeout(() => resolve(orig.call(window, url, opts)), 250));
     }
     return window.__origFetch.call(window, url, opts);
   };
@@ -388,7 +388,7 @@ await ev(`
   window.fetch = function (url, opts) {
     if (String(url).endsWith('/api/segments/2/split') && opts && opts.method === 'POST') {
       window.__splitPosts++;
-      return new Promise((resolve) => setTimeout(() => resolve(window.__origFetch.call(window, url, opts)), 450));
+      return new Promise((resolve) => setTimeout(() => resolve(window.__origFetch.call(window, url, opts)), 250));
     }
     return window.__origFetch.call(window, url, opts);
   };
@@ -534,7 +534,7 @@ const uploadGameId = await ev(`const teams = await (await fetch('/api/teams')).j
 await go(BASE + '/#/g/' + uploadGameId + '/setup');
 await ev(`
   const orig = XMLHttpRequest.prototype.send;
-  XMLHttpRequest.prototype.send = function (body) { window.__usedXHR = true; const xhr = this; setTimeout(() => orig.call(xhr, body), 800); };
+  XMLHttpRequest.prototype.send = function (body) { window.__usedXHR = true; const xhr = this; setTimeout(() => orig.call(xhr, body), 400); };
   const dt = new DataTransfer();
   dt.items.add(new File([new Uint8Array(64 * 1024)], 'tiny.mp4', { type: 'video/mp4' }));
   const form = document.querySelector('form[data-form="upload-video"]');
