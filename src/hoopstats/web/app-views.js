@@ -12,6 +12,9 @@ var HSApp;
         return null;
     }
     HSApp.parseHash = parseHash;
+    function teamAbbr(name) {
+        return name.replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || 'TM';
+    }
     // ---------- shell ----------
     HSApp.NAV = [
         ['review', 'Review', 'film'],
@@ -148,7 +151,7 @@ var HSApp;
         if (conf != null) {
             const pctV = Math.round(conf * 100), th = Math.round(threshold * 100), gap = Math.max(0, th - pctV);
             gauge = '<div class="dd-gaugebox">' +
-                '<div class="dd-gaugelabels"><span class="dd-gaugelabel">Confidence</span><b>' + conf.toFixed(2) + '</b><span class="dd-gaugesub">' + (below ? 'below the ' + threshold.toFixed(2) + ' auto line' : 'above the ' + threshold.toFixed(2) + ' auto line') + '</span></div>' +
+                '<div class="dd-gaugelabels"><span class="dd-gaugelabel">Confidence</span><b>' + conf.toFixed(2) + '</b><span class="dd-gaugesub">' + (below ? 'below the ' + threshold.toFixed(2) + ' auto line' : 'at or above the ' + threshold.toFixed(2) + ' auto line') + '</span></div>' +
                 '<div class="dd-gauge" role="img" aria-label="Confidence ' + conf.toFixed(2) + ' out of 1. Auto-confirm line at ' + threshold.toFixed(2) + '">' +
                 '<div class="dd-gaugetrack">' +
                 '<span class="dd-gaugefill" style="width:' + pctV + '%"></span>' +
@@ -164,6 +167,7 @@ var HSApp;
             const homeT = HSApp.gameSideTeam(g, 'home'), awayT = HSApp.gameSideTeam(g, 'away');
             const currentTeam = HSApp.eventTeamId(cur);
             const teamSel = '<label class="dd-field"><span>Team</span><select class="dd-select" data-change="event-team" data-event="' + cur.id + '" aria-label="Team for this call">' +
+                '<option value=""' + (currentTeam == null ? ' selected' : '') + '>Team unknown</option>' +
                 [homeT, awayT].filter(Boolean).map((t) => '<option value="' + t.id + '"' + (currentTeam === t.id ? ' selected' : '') + '>' + HSApp.esc(t.name) + '</option>').join('') + '</select></label>';
             let resultFields = '';
             if (cur.type === 'shot') {
@@ -226,7 +230,7 @@ var HSApp;
         const gclockHtml = gclock ? '<span class="dd-metasep" aria-hidden="true"></span><span class="dd-gclock" aria-label="Game clock ' + HSApp.esc(gclock) + '">' + HSApp.esc(gclock) + '</span>' : '';
         const meta = '<span class="dd-metaplain"><span>' + clock + '</span>' + gclockHtml + '<span class="dd-metasep" aria-hidden="true"></span><span>Call ' + idx + ' of ' + visible.length + '</span></span>' +
             (anActive ? '<span class="dd-pill warn">Analyzing' + (an.stage ? ' · ' + HSApp.esc(an.stage) : '') + ' · ' + Math.round((an.progress || 0) * 100) + '%</span>' : '') +
-            '<span class="dd-metascore" aria-label="Score: ' + HSApp.esc(home ? home.name : 'Home') + ' ' + scoreHome + ', ' + HSApp.esc(away ? away.name : 'Away') + ' ' + scoreAway + '">' + HSApp.esc((home ? home.name : 'Home').slice(0, 3).toUpperCase()) + ' <b>' + scoreHome + '</b><i>–</i><b>' + scoreAway + '</b> ' + HSApp.esc((away ? away.name : 'Away').slice(0, 3).toUpperCase()) + '</span>';
+            '<span class="dd-metascore" aria-label="Score: ' + HSApp.esc(home ? home.name : 'Home') + ' ' + scoreHome + ', ' + HSApp.esc(away ? away.name : 'Away') + ' ' + scoreAway + '">' + HSApp.esc(teamAbbr(home ? home.name : 'Home')) + ' <b>' + scoreHome + '</b><i>–</i><b>' + scoreAway + '</b> ' + HSApp.esc(teamAbbr(away ? away.name : 'Away')) + '</span>';
         const callrow = ev.gauge +
             '<div class="dd-actions">' +
             '<button type="button" class="dd-btn line" data-act="decide" data-decision="reject">' + HSApp.icon('x') + 'Scratch</button>' +
@@ -291,7 +295,7 @@ var HSApp;
             return '<div class="dd-page"><h1 class="dd-sr">Stats</h1><p class="dd-emptyline">No stats yet.</p></div>';
         const home = HSApp.gameSideTeam(g, 'home'), away = HSApp.gameSideTeam(g, 'away');
         const homeName = home ? home.name : 'Home', awayName = away ? away.name : 'Away';
-        const abbr = (name) => name.replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || 'TM';
+        const abbr = teamAbbr;
         const rowsFor = (teamId, side) => {
             const rows = st.players.filter((r) => r.team_id === teamId);
             const top = rows.reduce((m, r) => Math.max(m, r.pts), 0);
@@ -328,7 +332,7 @@ var HSApp;
         }).join('');
         const pend = st.pending_count || 0;
         const totalShots = st.shots.length;
-        const periods = g.periods && g.periods.length ? g.periods.length + ' periods' : g.court_standard + ' court';
+        const periods = g.periods && g.periods.length ? (g.periods.length === 1 ? '1 period' : g.periods.length + ' periods') : g.court_standard + ' court';
         return '<div class="dd-page">' +
             '<div class="dd-pagehead"><div><h1>Box score</h1><p>Every number comes from confirmed events only. ' + HSApp.esc(g.title) + '.</p></div>' +
             '<div class="dd-pageactions">' +

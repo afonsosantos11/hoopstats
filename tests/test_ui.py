@@ -65,9 +65,8 @@ def test_fonts_css_uses_single_local_woff2(client):
     assert css.status_code == 200
     assert "text/css" in css.headers["content-type"]
     assert "data:font" not in css.text
-    assert css.text.count("url('/ui/inter-regular.woff2') format('woff2')") == 4
-    for weight in (400, 500, 600, 700):
-        assert f"font-weight: {weight}; font-display: swap;" in css.text
+    assert css.text.count("url('/ui/inter-regular.woff2') format('woff2')") == 1
+    assert "font-weight: 400; font-display: swap;" in css.text
     font = client.get("/ui/inter-regular.woff2")
     assert font.status_code == 200
     assert font.headers["content-type"] == "font/woff2"

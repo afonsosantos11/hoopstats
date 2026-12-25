@@ -54,16 +54,6 @@ Box = tuple[float, float, float, float, float]
 Player = tuple[ArtifactTrack, list[float], list[Box]]
 
 
-def _window_samples(
-    ball_samples: list[tuple[float, float, float]], start_s: float, end_s: float
-) -> list[tuple[float, float, float]]:
-    return geometry.window_samples(ball_samples, start_s, end_s)
-
-
-def _active_players(players: list[Player], start_s: float, end_s: float) -> list[Player]:
-    return [player for player in players if player[1] and player[1][0] <= end_s and player[1][-1] >= start_s]
-
-
 def _calibration_views(
     calibration: dict,
     court_standard: str,
@@ -128,7 +118,7 @@ def _find_shooter(
     start_s: float,
     end_s: float,
 ) -> tuple[ArtifactTrack, list[float], list[Box], tuple[float, float, float, float], float] | None:
-    window = _window_samples(ball_samples, start_s, end_s)
+    window = geometry.window_samples(ball_samples, start_s, end_s)
     if not window:
         return None
     best = None
@@ -152,7 +142,7 @@ def _nearest_shooter(
     start_s: float,
     end_s: float,
 ) -> tuple[ArtifactTrack, list[float], list[Box], tuple[float, float, float, float], float, float, float] | None:
-    window = _window_samples(ball_samples, start_s, end_s)
+    window = geometry.window_samples(ball_samples, start_s, end_s)
     best = None
     for t, cx, cy in window:
         for track, times, boxes in players:
@@ -172,13 +162,6 @@ def _nearest_shooter(
     return best[1]
 
 
-def _earliest_sample(ball_samples: list[tuple[float, float, float]], start_s: float, end_s: float) -> float | None:
-    for t, _cx, _cy in ball_samples:
-        if start_s <= t <= end_s:
-            return t
-    return None
-
-
 def _release_time(
     times: list[float],
     boxes: list[Box],
@@ -187,7 +170,7 @@ def _release_time(
     end_s: float,
 ) -> float | None:
     latest = None
-    for t, cx, cy in _window_samples(ball_samples, start_s, end_s):
+    for t, cx, cy in geometry.window_samples(ball_samples, start_s, end_s):
         box = geometry.box_at(times, boxes, t)
         if box is not None and point_in_box((cx, cy), box):
             latest = t
@@ -424,7 +407,7 @@ def _process_visit(
     range_end = min(last, len(trajectory) - 2)
     for k in range(max(0, first - 1), range_end + 1):
         t_k, cx_k, cy_k = trajectory[k]
-        _t_next, cx_next, cy_next = trajectory[k + 1]
+        t_next, cx_next, cy_next = trajectory[k + 1]
         if cy_k <= hoop.v + CROSSING_EPS_PX and cy_next > hoop.v + CROSSING_EPS_PX:
             frac = (hoop.v - cy_k) / (cy_next - cy_k) if cy_next != cy_k else 0.0
             crossing_cx = cx_k + frac * (cx_next - cx_k)
@@ -439,7 +422,7 @@ def _process_visit(
                     continue
                 made = True
                 cross_cx = crossing_cx
-                cross_t = t_k
+                cross_t = t_k + frac * (t_next - t_k)
                 break
 
     if first > 0:
@@ -457,7 +440,7 @@ def _process_visit(
         )
 
     window_start = visit_start_t - POSSESSION_WINDOW_S
-    traj_window = _window_samples(attribution_trajectory, window_start, visit_start_t)
+    traj_window = geometry.window_samples(attribution_trajectory, window_start, visit_start_t)
     if not traj_window:
         return None
     ft_shooter = _free_throw_shooter(ctx, homography, players, visit_start_t)
