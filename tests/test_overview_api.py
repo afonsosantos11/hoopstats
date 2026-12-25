@@ -1,4 +1,27 @@
+import pytest
+
 from hoopstats import games, rosters
+
+
+class _IdleWorker:
+    def start(self):
+        pass
+
+    def stop(self):
+        pass
+
+    def notify(self):
+        pass
+
+
+@pytest.fixture
+def client(settings):
+    from fastapi.testclient import TestClient
+
+    from hoopstats.api.app import create_app
+
+    with TestClient(create_app(settings, worker=_IdleWorker())) as c:
+        yield c
 
 
 def _setup_game(client, title="Game"):
