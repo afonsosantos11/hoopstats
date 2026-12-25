@@ -47,8 +47,15 @@ def create_track(
     game = get_game(conn, game_id)
     if kind not in TRACK_KINDS:
         raise Invalid(f"unknown track kind {kind!r}")
-    if not math.isfinite(start_s) or not math.isfinite(end_s):
-        raise Invalid("track bounds must be finite")
+    if (
+        isinstance(start_s, bool)
+        or isinstance(end_s, bool)
+        or not isinstance(start_s, (int, float))
+        or not isinstance(end_s, (int, float))
+        or not math.isfinite(start_s)
+        or not math.isfinite(end_s)
+    ):
+        raise Invalid("track bounds must be finite numbers")
     if start_s < 0:
         raise Invalid("start_s must be >= 0")
     if end_s <= start_s:
@@ -187,6 +194,8 @@ def assign_segment_player(conn: sqlite3.Connection, segment_id: int, player_id: 
 
 def split_segment(conn: sqlite3.Connection, segment_id: int, at_s: float) -> list[dict]:
     segment = get_segment(conn, segment_id)
+    if isinstance(at_s, bool) or not isinstance(at_s, (int, float)) or not math.isfinite(at_s):
+        raise Invalid("split time must be a finite number")
     if not segment["start_s"] < at_s < segment["end_s"]:
         raise Invalid("split time must be strictly inside the segment")
     with conn:

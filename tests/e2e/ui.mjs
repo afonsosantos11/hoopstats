@@ -1,15 +1,15 @@
 // Browser e2e checks for the HoopStats web UI against a seeded local server.
 // Driven by tests/e2e/run.sh (env: CHROME_BIN, BASE_URL, DB_PATH, PYTHON, SHOTS_DIR).
-import { spawn, execSync } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 const CHROME = process.env.CHROME_BIN || 'chrome';
 const BASE = process.env.BASE_URL || 'http://127.0.0.1:8137';
 const OUT = process.env.SHOTS_DIR || '/tmp/hoopstats-e2e-shots';
 const DB_PATH = process.env.DB_PATH || '';
-const PYTHON = process.env.PYTHON || 'python3';
+const PYTHON = process.env.PYTHON_JSON ? JSON.parse(process.env.PYTHON_JSON) : (process.env.PYTHON || 'python3').split(/\s+/);
 const DB_STATE = fileURLToPath(new URL('./db_state.py', import.meta.url));
-const dbState = (mode) => execSync(`${PYTHON} ${DB_STATE} ${DB_PATH} ${mode}`);
+const dbState = (mode) => execFileSync(PYTHON[0], [...PYTHON.slice(1), DB_STATE, DB_PATH, mode]);
 mkdirSync(OUT, { recursive: true });
 const PORT = Number(process.env.CDP_PORT || 20000 + Math.floor(Math.random() * 20000));
 const chrome = spawn(CHROME, ['--headless=new', '--no-sandbox', '--disable-gpu', '--autoplay-policy=no-user-gesture-required', `--remote-debugging-port=${PORT}`, '--window-size=1440,987', '--hide-scrollbars', 'about:blank'], { stdio: 'ignore' });
@@ -344,7 +344,7 @@ s = await ev(`return {
   lastRun: document.querySelector('.dd-lastrun') && document.querySelector('.dd-lastrun').textContent,
   applyDisabled: (() => { const b = [...document.querySelectorAll('.dd-card button')].find(x => /Apply preset/.test(x.textContent)); return b ? b.disabled : null; })()
 };`);
-check(/Setup/.test(s.h1) && s.pill === 'Complete' || s.pill === 'Not started', 'Setup renders analysis card', s);
+check(/Setup/.test(s.h1) && (s.pill === 'Complete' || s.pill === 'Not started'), 'Setup renders analysis card', s);
 check(s.caps >= 5 && s.periods === 4 && s.segs === 3 && s.tracks === 3 && s.calPill.includes('Manual corners') && s.presetBtn && s.applyDisabled === true, 'Setup: caps, 4 periods, 3 track segments, calibration, preset save, Apply disabled with no presets', s);
 check(s.trackFps === '10' && s.trackBatch === '8' && s.trackDev === 'cuda:0' && s.trackModel === 'yolo11s.pt' && s.trackImgsz === '1280' && s.trackBallConf === '0.08' && s.lastRun === 'Last run: 10 fps · batch 8 · cuda:0 · yolo11n.pt @ 640 px · ball conf 0.10', 'Setup shows tracking controls prefilled and last run config', s);
 await shot('setup');

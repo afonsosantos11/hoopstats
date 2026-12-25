@@ -15,10 +15,11 @@ var HSApp;
         const id = HSApp.state.gameId;
         if (!id)
             return;
+        const seq = ++HSApp.runtime.identitySeq;
         const fetchPage = (page) => HSApp.api('/games/' + id + '/identity?offset=' + (page * HSApp.IDENTITY_PAGE_SIZE) + '&limit=' + HSApp.IDENTITY_PAGE_SIZE);
         let page = Math.max(0, HSApp.state.identityPage);
         let data = await fetchPage(page);
-        if (HSApp.state.gameId !== id)
+        if (HSApp.state.gameId !== id || HSApp.runtime.identitySeq !== seq)
             return;
         const total = Number(data && data.total) || 0;
         const pages = Math.max(1, Math.ceil(total / HSApp.IDENTITY_PAGE_SIZE));
@@ -26,7 +27,7 @@ var HSApp;
             page = pages - 1;
             HSApp.state.identityPage = page;
             data = await fetchPage(page);
-            if (HSApp.state.gameId !== id)
+            if (HSApp.state.gameId !== id || HSApp.runtime.identitySeq !== seq)
                 return;
         }
         HSApp.state.identityTotal = total;
@@ -83,6 +84,8 @@ var HSApp;
             HSApp.api('/games/' + id), HSApp.api('/games/' + id + '/stats'), HSApp.api('/games/' + id + '/review'), HSApp.api('/games/' + id + '/events'),
             HSApp.api('/games/' + id + '/analysis'), HSApp.api('/presets'),
         ]);
+        if (HSApp.state.gameId !== id)
+            return;
         HSApp.state.game = game;
         HSApp.state.stats = stats;
         HSApp.state.queue = queue || [];
@@ -91,7 +94,9 @@ var HSApp;
         HSApp.state.presets = presets || [];
         if (HSApp.state.view === 'setup')
             await identity;
-        else {
+        if (HSApp.state.gameId !== id)
+            return;
+        if (HSApp.state.view !== 'setup') {
             HSApp.state.tracks = [];
             HSApp.state.reads = [];
             HSApp.state.identityTotal = 0;
@@ -106,6 +111,8 @@ var HSApp;
         const [stats, queue, events] = await Promise.all([
             HSApp.api('/games/' + id + '/stats'), HSApp.api('/games/' + id + '/review'), HSApp.api('/games/' + id + '/events'),
         ]);
+        if (HSApp.state.gameId !== id)
+            return;
         HSApp.state.stats = stats;
         HSApp.state.queue = queue || [];
         HSApp.state.events = events || [];
@@ -208,6 +215,7 @@ var HSApp;
     HSApp.paintSelection = paintSelection;
     function afterPaint() {
         if (HSApp.state.view === 'games') {
+            clearTimeout(HSApp.runtime.pollTimer);
             const running = HSApp.state.games.some((g) => { const sm = HSApp.state.summaries[g.id]; return sm && (sm.status === 'queued' || sm.status === 'running'); });
             if (running)
                 HSApp.runtime.pollTimer = setTimeout(async () => { if (HSApp.state.view !== 'games')
@@ -291,11 +299,19 @@ var HSApp;
                     HSApp.toast('Analysis complete', 'ok');
                 else
                     HSApp.toast('Analysis failed' + (analysis.error ? ': ' + analysis.error : ''), 'bad');
-                await refreshGame();
+                try {
+                    await refreshGame();
+                }
+                catch (err) {
+                    HSApp.toast(err.message || 'Could not refresh the game', 'bad');
+                }
+                if (HSApp.state.gameId !== gid || HSApp.state.view !== view)
+                    return;
                 paint();
             }
             catch (err) {
-                schedulePoll();
+                if (HSApp.state.gameId === gid && HSApp.state.view === view)
+                    schedulePoll();
             }
         }, 1400);
     }
@@ -374,6 +390,8 @@ var HSApp;
                 }
                 else {
                     await loadGame(gid, view === 'setup');
+                    if (seq !== HSApp.runtime.renderSeq)
+                        return;
                 }
             }
             HSApp.state.view = view;

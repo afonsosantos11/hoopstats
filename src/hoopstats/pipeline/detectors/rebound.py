@@ -15,21 +15,32 @@ NEAREST_MAX_GAP_RATIO = 0.2
 
 def _nearest_gain(players, window):
     best = None
-    for t, cx, cy in window:
-        for track, times, boxes in players:
+    for track, times, boxes in players:
+        run = 0
+        run_start = None
+        run_gap = 0.0
+        for t, cx, cy in window:
             if not times or times[0] > t or times[-1] < t:
+                run = 0
                 continue
             box = geometry.box_at(times, boxes, t)
             if box is None:
+                run = 0
                 continue
             x0, y0, x1, y1 = box
             gap = math.hypot(max(x0 - cx, 0.0, cx - x1), max(y0 - cy, 0.0, cy - y1))
             size = min(x1 - x0, y1 - y0)
             if gap <= 0.0 or gap > NEAREST_MAX_GAP_RATIO * size:
+                run = 0
                 continue
-            gap_ratio = gap / max(1.0, size)
-            if best is None or (t, gap) < (best[0], best[1]):
-                best = (t, gap, track, gap_ratio)
+            if run == 0:
+                run_start = t
+                run_gap = gap
+            run += 1
+            if run >= MIN_SAMPLES:
+                candidate = (run_start, run_gap, track, run_gap / max(1.0, size))
+                if best is None or (candidate[0], candidate[1]) < (best[0], best[1]):
+                    best = candidate
     if best is None:
         return None
     return best[0], best[2], best[3]
@@ -52,7 +63,7 @@ def detect(
 
     events: list[DetectedEvent] = []
     for shot in shots:
-        if shot.type != "shot" or shot.payload.get("made") is not False:
+        if shot.type not in ("shot", "free_throw") or shot.payload.get("made") is not False:
             continue
         # The ball is not available for a rebound until it reaches the rim.
         window_start = shot.end_s if shot.end_s is not None else shot.start_s
