@@ -592,7 +592,7 @@ const added = evs.filter(e => e.source === 'manual');
 s = await ev(`return { form: !!document.querySelector('form[data-form="add-call"]'), undo: !!document.querySelector('.toast .toast-act[data-act="delete-event"]') };`);
 check(added.length === manualCountBefore + 1 && added.some(e => e.type === 'steal' && e.start_s === 12 && e.player_id === 1 && e.status === 'confirmed') && !s.form && s.undo, 'Manual call added outside the queue, toast offers Undo', { n: added.length, undo: s.undo });
 await ev(`const b = [...document.querySelectorAll('.toast .toast-act[data-act="delete-event"]')].pop(); b.click(); return true;`);
-await waitFor(`!document.querySelector('.toast .toast-act[data-act="delete-event"]')`);
+await waitFor(`!(await (await fetch('/api/games/1/events')).json()).some(e => e.source === 'manual' && e.type === 'steal' && e.start_s === 12)`);
 await idle();
 evs = await apiGet('/games/1/events');
 check(evs.filter(e => e.source === 'manual').length === manualCountBefore, 'Toast Undo deletes the manual call');
