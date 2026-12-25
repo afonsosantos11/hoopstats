@@ -179,6 +179,29 @@ def list_games(conn: sqlite3.Connection) -> list[dict]:
     return [_game_dict(row) for row in rows]
 
 
+def list_games_overview(conn: sqlite3.Connection) -> dict:
+    listed = list_games(conn)
+    pending = {
+        row["game_id"]: row["count"]
+        for row in conn.execute(
+            "SELECT game_id, COUNT(*) AS count FROM events WHERE status = 'pending' GROUP BY game_id"
+        )
+    }
+    processing = {
+        row["game_id"]: row for row in conn.execute("SELECT game_id, status, stage, progress FROM processing")
+    }
+    summaries = {}
+    for game in listed:
+        row = processing.get(game["id"])
+        summaries[game["id"]] = {
+            "pending": pending.get(game["id"], 0),
+            "status": row["status"] if row is not None else "idle",
+            "stage": row["stage"] if row is not None else None,
+            "progress": row["progress"] if row is not None else 0,
+        }
+    return {"games": listed, "summaries": summaries}
+
+
 def update_game(
     conn: sqlite3.Connection,
     game_id: int,

@@ -57,6 +57,11 @@ def list_games(conn=Depends(get_conn)):
     return games.list_games(conn)
 
 
+@router.get("/games/overview")
+def games_overview(conn=Depends(get_conn)):
+    return games.list_games_overview(conn)
+
+
 @router.get("/games/{game_id}")
 def get_game(game_id: int, conn=Depends(get_conn)):
     return games.get_game(conn, game_id)
