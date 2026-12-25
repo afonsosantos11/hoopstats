@@ -1,9 +1,13 @@
+import ctypes
+import ctypes.util
+import glob
 import math
 import os
 import re
 import shutil
 import subprocess
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from typing import Protocol
@@ -65,6 +69,328 @@ def _parse_tsv(output: str) -> JerseyReading | None:
     return JerseyReading(best, min(1.0, best_conf / 100.0))
 
 
+_TESS_LIB_RE = re.compile(r"^libtesseract\.so(?:\.\d+)*$")
+_TESS_LIB_NAMES = ("libtesseract.so.5", "libtesseract.so.4", "libtesseract.so")
+_TESSDATA_DIRS = (
+    "share/tessdata",
+    "share/tesseract-ocr/tessdata",
+    "share/tesseract-ocr/5/tessdata",
+    "share/tesseract-ocr/4.00/tessdata",
+    "share/tesseract/tessdata",
+)
+
+
+class _TessUnavailable(Exception):
+    pass
+
+
+def _resolve_binary(binary: str) -> str | None:
+    if os.path.sep in binary or (os.altsep is not None and os.altsep in binary):
+        return binary if os.path.exists(binary) else None
+    return shutil.which(binary)
+
+
+def _is_elf(path: str) -> bool:
+    try:
+        with open(path, "rb") as fh:
+            return fh.read(4) == b"\x7fELF"
+    except OSError:
+        return False
+
+
+def _ldd_libtesseract(binary: str) -> list[str]:
+    if not _is_elf(binary):
+        return []
+    try:
+        proc = subprocess.run(["ldd", binary], capture_output=True, text=True, timeout=5, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    found = []
+    for line in proc.stdout.splitlines():
+        match = re.search(r"libtesseract\.so\S*\s*=>\s*(\S+)", line)
+        if match and os.path.isfile(match.group(1)):
+            found.append(match.group(1))
+    return found
+
+
+def _library_candidates(binary: str) -> Iterator[str]:
+    resolved = _resolve_binary(binary)
+    if resolved is None:
+        return
+    seen: set[str] = set()
+
+    def fresh(path: str) -> bool:
+        if path in seen:
+            return False
+        seen.add(path)
+        return True
+
+    paths = {os.path.abspath(resolved), os.path.realpath(resolved)}
+    for path in paths:
+        root = os.path.dirname(os.path.dirname(path))
+        for lib_dir in (os.path.join(root, "lib"), os.path.join(root, "lib64")):
+            for lib_path in glob.glob(os.path.join(lib_dir, "libtesseract.so*")):
+                if _TESS_LIB_RE.fullmatch(os.path.basename(lib_path)) and os.path.isfile(lib_path):
+                    if fresh(lib_path):
+                        yield lib_path
+    for lib_path in _ldd_libtesseract(os.path.abspath(resolved)):
+        if fresh(lib_path):
+            yield lib_path
+    if any(_is_elf(path) for path in paths):
+        found_lib = ctypes.util.find_library("tesseract")
+        if found_lib and fresh(found_lib):
+            yield found_lib
+        for name in _TESS_LIB_NAMES:
+            if fresh(name):
+                yield name
+
+
+def _discover_tessdata(binary: str) -> str | None:
+    env = os.environ.get("TESSDATA_PREFIX", "").strip()
+    if env:
+        if os.path.isfile(os.path.join(env, "eng.traineddata")):
+            return env
+        nested = os.path.join(env, "tessdata")
+        if os.path.isfile(os.path.join(nested, "eng.traineddata")):
+            return nested
+        return env
+    resolved = _resolve_binary(binary)
+    if resolved is None:
+        return None
+    candidates: list[str] = []
+    for path in {os.path.abspath(resolved), os.path.realpath(resolved)}:
+        root = os.path.dirname(os.path.dirname(path))
+        candidates.extend(os.path.join(root, rel) for rel in _TESSDATA_DIRS)
+    candidates.extend(
+        (
+            "/usr/share/tesseract-ocr/5/tessdata",
+            "/usr/share/tesseract-ocr/4.00/tessdata",
+            "/usr/share/tesseract-ocr/tessdata",
+            "/usr/share/tessdata",
+            "/usr/local/share/tessdata",
+        )
+    )
+    for candidate in candidates:
+        if os.path.isfile(os.path.join(candidate, "eng.traineddata")):
+            return candidate
+    return None
+
+
+class _TessLibrary:
+    _REQUIRED = (
+        "TessBaseAPICreate",
+        "TessBaseAPIDelete",
+        "TessBaseAPIEnd",
+        "TessBaseAPIInit3",
+        "TessBaseAPISetPageSegMode",
+        "TessBaseAPISetVariable",
+        "TessBaseAPISetImage",
+        "TessBaseAPIRecognize",
+        "TessBaseAPIGetTsvText",
+        "TessDeleteText",
+        "TessBaseAPIClear",
+    )
+
+    def __init__(self, path: str):
+        lib = ctypes.CDLL(path)
+        if any(not hasattr(lib, name) for name in self._REQUIRED):
+            raise OSError(f"{path} does not expose the Tesseract C API")
+        lib.TessBaseAPICreate.restype = ctypes.c_void_p
+        lib.TessBaseAPIDelete.argtypes = [ctypes.c_void_p]
+        lib.TessBaseAPIDelete.restype = None
+        lib.TessBaseAPIEnd.argtypes = [ctypes.c_void_p]
+        lib.TessBaseAPIEnd.restype = None
+        lib.TessBaseAPIInit3.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p]
+        lib.TessBaseAPIInit3.restype = ctypes.c_int
+        lib.TessBaseAPISetPageSegMode.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        lib.TessBaseAPISetPageSegMode.restype = None
+        lib.TessBaseAPISetVariable.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p]
+        lib.TessBaseAPISetVariable.restype = ctypes.c_int
+        lib.TessBaseAPISetImage.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+        ]
+        lib.TessBaseAPISetImage.restype = None
+        lib.TessBaseAPIRecognize.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        lib.TessBaseAPIRecognize.restype = ctypes.c_int
+        lib.TessBaseAPIGetTsvText.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        lib.TessBaseAPIGetTsvText.restype = ctypes.c_void_p
+        lib.TessDeleteText.argtypes = [ctypes.c_void_p]
+        lib.TessDeleteText.restype = None
+        lib.TessBaseAPIClear.argtypes = [ctypes.c_void_p]
+        lib.TessBaseAPIClear.restype = None
+        self._lib = lib
+
+    def create(self) -> int | None:
+        handle = self._lib.TessBaseAPICreate()
+        return int(handle) if handle else None
+
+    def init(self, handle: int, datapath: str | None) -> int:
+        data = os.fsencode(datapath) if datapath else None
+        return int(self._lib.TessBaseAPIInit3(handle, data, b"eng"))
+
+    def set_page_seg_mode(self, handle: int, mode: int) -> None:
+        self._lib.TessBaseAPISetPageSegMode(handle, mode)
+
+    def set_variable(self, handle: int, name: str, value: str) -> bool:
+        return bool(self._lib.TessBaseAPISetVariable(handle, name.encode(), value.encode()))
+
+    def set_image(self, handle: int, image: np.ndarray) -> None:
+        height, width = image.shape[:2]
+        self._lib.TessBaseAPISetImage(
+            handle,
+            image.ctypes.data_as(ctypes.c_void_p),
+            int(width),
+            int(height),
+            1,
+            int(width),
+        )
+
+    def recognize(self, handle: int) -> int:
+        return int(self._lib.TessBaseAPIRecognize(handle, None))
+
+    def tsv_text(self, handle: int) -> str | None:
+        ptr = self._lib.TessBaseAPIGetTsvText(handle, 0)
+        if not ptr:
+            return None
+        try:
+            return ctypes.string_at(ptr).decode("utf-8", errors="replace")
+        finally:
+            self._lib.TessDeleteText(ptr)
+
+    def clear(self, handle: int) -> None:
+        self._lib.TessBaseAPIClear(handle)
+
+    def end(self, handle: int) -> None:
+        self._lib.TessBaseAPIEnd(handle)
+
+    def delete(self, handle: int) -> None:
+        self._lib.TessBaseAPIDelete(handle)
+
+
+def _load_tess_library(binary: str) -> _TessLibrary | None:
+    for candidate in _library_candidates(binary):
+        try:
+            return _TessLibrary(candidate)
+        except (OSError, AttributeError):
+            continue
+    return None
+
+
+class _TessPool:
+    def __init__(self, lib: _TessLibrary, datapath: str | None):
+        self._lib = lib
+        self._datapath = datapath
+        self._lock = threading.Lock()
+        self._init_lock = threading.Lock()
+        self._idle: list[int] = []
+        self._all: set[int] = set()
+        self._closed = False
+        self._failed = False
+
+    def _delete_handle(self, handle: int) -> None:
+        try:
+            self._lib.delete(handle)
+        except Exception:
+            pass
+
+    def _destroy_handle(self, handle: int) -> None:
+        try:
+            self._lib.end(handle)
+        except Exception:
+            pass
+        self._delete_handle(handle)
+
+    def _create_handle(self) -> int:
+        with self._init_lock:
+            with self._lock:
+                if self._closed or self._failed:
+                    raise _TessUnavailable
+            handle: int | None = None
+            initialized = False
+            try:
+                handle = self._lib.create()
+                if handle is None:
+                    raise _TessUnavailable
+                if self._lib.init(handle, self._datapath) != 0:
+                    raise _TessUnavailable
+                initialized = True
+                self._lib.set_page_seg_mode(handle, 7)
+                if not self._lib.set_variable(handle, "tessedit_char_whitelist", "0123456789"):
+                    raise _TessUnavailable
+            except Exception:
+                if handle is not None:
+                    if initialized:
+                        self._destroy_handle(handle)
+                    else:
+                        self._delete_handle(handle)
+                with self._lock:
+                    self._failed = True
+                raise _TessUnavailable from None
+            with self._lock:
+                if self._closed or self._failed:
+                    discard = True
+                else:
+                    discard = False
+                    self._all.add(handle)
+            if discard:
+                self._destroy_handle(handle)
+                raise _TessUnavailable
+            return handle
+
+    def read(self, image: np.ndarray) -> JerseyReading | None:
+        image = np.ascontiguousarray(image)
+        with self._lock:
+            if self._closed or self._failed:
+                raise _TessUnavailable
+            handle = self._idle.pop() if self._idle else None
+        if handle is None:
+            handle = self._create_handle()
+        try:
+            self._lib.set_image(handle, image)
+            if self._lib.recognize(handle) != 0:
+                return None
+            raw = self._lib.tsv_text(handle)
+            if raw is None:
+                return None
+            return _parse_tsv(raw)
+        finally:
+            try:
+                self._lib.clear(handle)
+            except Exception:
+                pass
+            with self._lock:
+                discard = self._closed
+                if discard:
+                    self._all.discard(handle)
+                else:
+                    self._idle.append(handle)
+            if discard:
+                self._destroy_handle(handle)
+
+    def close(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            idle = self._idle
+            self._idle = []
+            for handle in idle:
+                self._all.discard(handle)
+        for handle in idle:
+            self._destroy_handle(handle)
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
+
+
 class TesseractJerseyReader:
     available = True
 
@@ -72,6 +398,45 @@ class TesseractJerseyReader:
         self._binary = binary
         # Parallel workers each spawn Tesseract; keep each subprocess single-threaded.
         self._env = {**os.environ, "OMP_THREAD_LIMIT": "1"}
+        self._pool: _TessPool | None = None
+        self._pool_checked = False
+        self._api_failed = False
+        self._pool_lock = threading.Lock()
+
+    def _get_pool(self) -> _TessPool | None:
+        if self._api_failed:
+            return None
+        pool = self._pool
+        if pool is not None:
+            return pool
+        with self._pool_lock:
+            if self._api_failed:
+                return None
+            if not self._pool_checked:
+                self._pool_checked = True
+                try:
+                    lib = _load_tess_library(self._binary)
+                    if lib is not None:
+                        self._pool = _TessPool(lib, _discover_tessdata(self._binary))
+                except Exception:
+                    self._pool = None
+                    self._api_failed = True
+            return self._pool
+
+    def close(self) -> None:
+        with self._pool_lock:
+            pool = self._pool
+            self._pool = None
+            self._pool_checked = True
+            self._api_failed = True
+        if pool is not None:
+            pool.close()
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
 
     def read(self, crop_bgr: np.ndarray) -> JerseyReading | None:
         crop = cv2.resize(crop_bgr, None, fx=3.0, fy=3.0, interpolation=cv2.INTER_CUBIC)
@@ -79,6 +444,13 @@ class TesseractJerseyReader:
         _, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
         if binary.mean() < 127:
             binary = cv2.bitwise_not(binary)
+        pool = self._get_pool()
+        if pool is not None:
+            try:
+                return pool.read(binary)
+            except Exception:
+                with self._pool_lock:
+                    self._api_failed = True
         ok, encoded = cv2.imencode(".png", binary)
         if not ok:
             return None
