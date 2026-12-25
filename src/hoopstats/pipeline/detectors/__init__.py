@@ -1,4 +1,5 @@
 from hoopstats.events import CandidateEvent
+from hoopstats.pipeline import geometry
 from hoopstats.pipeline.detectors import assist, rebound, shot
 from hoopstats.pipeline.detectors.base import DetectedEvent, DetectorContext
 
@@ -6,9 +7,11 @@ DETECTOR_REGISTRY = {"shot": shot, "assist": assist, "rebound": rebound}
 
 
 def run_all(ctx: DetectorContext) -> list[CandidateEvent]:
-    shots = shot.detect(ctx)
-    assists = assist.detect(ctx, shots)
-    rebounds = rebound.detect(ctx, shots)
+    ball_samples = geometry.ball_positions(ctx.tracks)
+    players = geometry.player_timelines(ctx.tracks)
+    shots = shot.detect(ctx, ball_samples=ball_samples, players=players)
+    assists = assist.detect(ctx, shots, ball_samples=ball_samples, players=players)
+    rebounds = rebound.detect(ctx, shots, ball_samples=ball_samples, players=players)
     detected = [*shots, *assists, *rebounds]
     return [
         CandidateEvent(

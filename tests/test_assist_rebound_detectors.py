@@ -145,9 +145,9 @@ def test_run_all_registers_detectors_and_relations(monkeypatch):
     )
     import hoopstats.pipeline.detectors as pkg
 
-    monkeypatch.setattr(pkg.shot, "detect", lambda c: [shot_ev])
-    monkeypatch.setattr(pkg.assist, "detect", lambda c, shots: [assist_ev])
-    monkeypatch.setattr(pkg.rebound, "detect", lambda c, shots: [rebound_ev])
+    monkeypatch.setattr(pkg.shot, "detect", lambda c, **kwargs: [shot_ev])
+    monkeypatch.setattr(pkg.assist, "detect", lambda c, shots, **kwargs: [assist_ev])
+    monkeypatch.setattr(pkg.rebound, "detect", lambda c, shots, **kwargs: [rebound_ev])
     out = pkg.run_all(ctx)
     assert [c.type for c in out] == ["shot", "assist", "rebound"]
     assert all(isinstance(c, CandidateEvent) for c in out)
