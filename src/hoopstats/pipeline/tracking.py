@@ -460,7 +460,7 @@ def _batched(frames: Iterable[tuple[int, float, np.ndarray]], size: int):
 
 
 def track_video(
-    frames: Iterable[tuple[int, float, np.ndarray]],
+    frames: (Iterable[tuple[int, float, np.ndarray]] | Callable[[int], Iterable[tuple[int, float, np.ndarray]]]),
     detector: Detector,
     *,
     fps: float,
@@ -500,17 +500,23 @@ def track_video(
     persisted_closed = 0
     frames_count = 0
     signature = checkpoint_signature if checkpoint_signature is not None else {}
+    loaded = None
     if checkpoint_path is not None:
         loaded = _load_checkpoint(checkpoint_path, signature=signature, fps=fps, width=width, height=height)
-        if loaded is not None:
-            frames_count = loaded["frames_count"]
-            open_states = loaded["open_states"]
-            closed = loaded["closed"]
-            closed_shards = loaded["closed_shards"]
-            persisted_closed = len(closed)
-            frames = islice(frames, loaded["frames_done"], None)
-            if progress is not None and frames_count > 0:
-                progress(frames_count)
+    start_frame = 0
+    if loaded is not None:
+        frames_count = loaded["frames_count"]
+        open_states = loaded["open_states"]
+        closed = loaded["closed"]
+        closed_shards = loaded["closed_shards"]
+        persisted_closed = len(closed)
+        start_frame = loaded["frames_done"]
+        if progress is not None and frames_count > 0:
+            progress(frames_count)
+    if callable(frames):
+        frames = frames(start_frame)
+    elif start_frame:
+        frames = islice(frames, start_frame, None)
     last_checkpoint = time.monotonic()
     for chunk in _batched(frames, batch_size):
         detections_batch = detect_batch(detector, [frame for _idx, _t, frame in chunk])

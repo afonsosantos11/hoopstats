@@ -151,6 +151,9 @@ def _read_frame(stream, buf: bytearray) -> bool:
     return True
 
 
+_SEEK_PREROLL_S = 1.0
+
+
 def iter_frames(
     path: Path,
     fps: float,
@@ -158,25 +161,37 @@ def iter_frames(
     height: int,
     *,
     max_frames: int | None = None,
+    start_frame: int = 0,
 ) -> Iterator[tuple[int, float, np.ndarray]]:
     if not math.isfinite(fps) or fps <= 0:
         raise Invalid("fps must be a finite positive number")
+    if isinstance(start_frame, bool) or not isinstance(start_frame, int) or start_frame < 0:
+        raise Invalid("start_frame must be a non-negative integer")
+    cmd = ["ffmpeg", "-v", "error"]
+    if start_frame:
+        seek_s = max(0.0, start_frame / fps - _SEEK_PREROLL_S)
+        if seek_s > 0:
+            # Keep absolute timestamps so the fps sampling grid matches a full decode from frame 0.
+            cmd += ["-ss", f"{seek_s:.6f}", "-copyts", "-start_at_zero"]
+        # Quarter-frame threshold avoids timebase rounding dropping or keeping the boundary frame.
+        trim_start = (start_frame - 0.25) / fps
+        video_filter = f"fps={fps},trim=start={trim_start:.9f},setpts=PTS-STARTPTS"
+    else:
+        video_filter = f"fps={fps}"
+    cmd += [
+        "-i",
+        str(path),
+        "-vf",
+        video_filter,
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "bgr24",
+        "-",
+    ]
     try:
         proc = subprocess.Popen(
-            [
-                "ffmpeg",
-                "-v",
-                "error",
-                "-i",
-                str(path),
-                "-vf",
-                f"fps={fps}",
-                "-f",
-                "rawvideo",
-                "-pix_fmt",
-                "bgr24",
-                "-",
-            ],
+            cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
@@ -184,16 +199,18 @@ def iter_frames(
         raise Invalid("ffmpeg/ffprobe not found on PATH") from None
     assert proc.stdout is not None and proc.stderr is not None
     frame_size = width * height * 3
-    idx = 0
+    idx = start_frame
+    yielded = 0
     reached_limit = False
     try:
-        while max_frames is None or idx < max_frames:
+        while max_frames is None or yielded < max_frames:
             buf = bytearray(frame_size)
             if not _read_frame(proc.stdout, buf):
                 break
             frame = np.frombuffer(buf, np.uint8).reshape(height, width, 3)
             yield idx, idx / fps, frame
             idx += 1
+            yielded += 1
         else:
             reached_limit = True
         if not reached_limit:
