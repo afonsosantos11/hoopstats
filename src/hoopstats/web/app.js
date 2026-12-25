@@ -231,7 +231,6 @@ var HSApp;
         }
         else if (kind === 'cal-landmark') {
             HSApp.state.cal.landmarkId = el.value;
-            HSApp.paintCalibrationIncremental();
         }
         else if (kind === 'track-team')
             await HSApp.setTrackTeam(Number(el.dataset.track), el.value === '' ? null : Number(el.value));
