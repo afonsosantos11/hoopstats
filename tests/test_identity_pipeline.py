@@ -668,3 +668,313 @@ def test_assign_track_player_api_updates_every_segment(client, conn, settings):
     ball = tracks.create_track(conn, g["id"], "ball", 0, 600)
     with pytest.raises(Invalid):
         tracks.assign_track_player(conn, ball["id"], p2["id"])
+
+
+class _FakeFn:
+    def __init__(self, result=None):
+        self.result = result
+        self.calls = []
+        self.argtypes = None
+        self.restype = None
+
+    def __call__(self, *args):
+        self.calls.append(args)
+        return self.result(*args) if callable(self.result) else self.result
+
+
+def _fake_c_api(*, ptr: int = 123, create_handle: int = 42):
+    lib = type("Lib", (), {})()
+    lib.TessBaseAPICreate = _FakeFn(create_handle)
+    lib.TessBaseAPIDelete = _FakeFn(None)
+    lib.TessBaseAPIEnd = _FakeFn(None)
+    lib.TessBaseAPIInit3 = _FakeFn(0)
+    lib.TessBaseAPISetPageSegMode = _FakeFn(None)
+    lib.TessBaseAPISetVariable = _FakeFn(1)
+    lib.TessBaseAPISetImage = _FakeFn(None)
+    lib.TessBaseAPIRecognize = _FakeFn(0)
+    lib.TessBaseAPIGetTsvText = _FakeFn(ptr)
+    lib.TessDeleteText = _FakeFn(None)
+    lib.TessBaseAPIClear = _FakeFn(None)
+    return lib
+
+
+def test_tess_library_wrapper_covers_c_api(monkeypatch):
+    raw = _fake_c_api()
+    monkeypatch.setattr(identity.ctypes, "CDLL", lambda path: raw)
+    monkeypatch.setattr(identity.ctypes, "string_at", lambda ptr: TSV.encode())
+    lib = identity._TessLibrary("fake-lib")
+    handle = lib.create()
+    assert handle == 42
+    assert lib.init(handle, "/data") == 0
+    lib.set_page_seg_mode(handle, 7)
+    assert lib.set_variable(handle, "tessedit_char_whitelist", "0123456789") is True
+    lib.set_image(handle, np.zeros((5, 4), np.uint8))
+    assert lib.recognize(handle) == 0
+    assert lib.tsv_text(handle) == TSV
+    lib.clear(handle)
+    lib.end(handle)
+    lib.delete(handle)
+    assert raw.TessBaseAPISetVariable.calls == [(42, b"tessedit_char_whitelist", b"0123456789")]
+    assert raw.TessBaseAPISetImage.calls[0][2:4] == (4, 5)
+    assert raw.TessDeleteText.calls == [(123,)]
+
+    null_raw = _fake_c_api(ptr=0)
+    monkeypatch.setattr(identity.ctypes, "CDLL", lambda path: null_raw)
+    assert identity._TessLibrary("fake-lib").tsv_text(42) is None
+
+    monkeypatch.setattr(identity.ctypes, "CDLL", lambda path: type("Empty", (), {})())
+    with pytest.raises(OSError):
+        identity._TessLibrary("incomplete")
+
+
+def test_tess_discovery_candidates_data_and_library_fallbacks(tmp_path, monkeypatch):
+    monkeypatch.setattr(identity.shutil, "which", lambda name: None)
+    assert identity._resolve_binary("missing-tess") is None
+    missing = tmp_path / "missing"
+    assert identity._resolve_binary(str(missing)) is None
+
+    exe = tmp_path / "bin" / "tesseract"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"#!/bin/sh\n")
+    assert identity._resolve_binary(str(exe)) == str(exe)
+    assert identity._resolve_binary("tesseract") is None
+
+    assert identity._is_elf(str(missing)) is False
+    assert identity._ldd_libtesseract(str(exe)) == []
+    monkeypatch.setattr(identity, "_is_elf", lambda path: True)
+    lib_path = tmp_path / "libtesseract.so.5"
+    lib_path.write_bytes(b"x")
+    monkeypatch.setattr(
+        identity.subprocess,
+        "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(
+            args[0], 0, stdout=f"libtesseract.so.5 => {lib_path} (0x1)\n", stderr=""
+        ),
+    )
+    assert identity._ldd_libtesseract(str(exe)) == [str(lib_path)]
+
+    def timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired(args[0], 1)
+
+    monkeypatch.setattr(identity.subprocess, "run", timeout)
+    assert identity._ldd_libtesseract(str(exe)) == []
+
+    root = tmp_path / "root"
+    root_exe = root / "bin" / "tesseract"
+    root_exe.parent.mkdir(parents=True)
+    root_exe.write_bytes(b"x")
+    root_lib = root / "lib" / "libtesseract.so.5"
+    root_lib.parent.mkdir()
+    root_lib.write_bytes(b"x")
+    (root / "lib" / "not-tess.so").write_bytes(b"x")
+    monkeypatch.setattr(identity, "_is_elf", lambda path: True)
+    monkeypatch.setattr(identity, "_ldd_libtesseract", lambda path: [str(lib_path)])
+    monkeypatch.setattr(identity.ctypes.util, "find_library", lambda name: "libtess-found.so")
+    candidates = list(identity._library_candidates(str(root_exe)))
+    assert str(root_lib) in candidates
+    assert str(lib_path) in candidates
+    assert "libtess-found.so" in candidates
+    assert "libtesseract.so.4" in candidates
+    monkeypatch.setattr(identity.shutil, "which", lambda name: None)
+    assert list(identity._library_candidates("missing")) == []
+
+    monkeypatch.setattr(identity, "_resolve_binary", lambda binary: None)
+    monkeypatch.delenv("TESSDATA_PREFIX", raising=False)
+    assert identity._discover_tessdata("missing") is None
+    monkeypatch.setattr(identity, "_resolve_binary", lambda binary: str(root_exe))
+    assert identity._discover_tessdata("x") is None
+    data = root / "share" / "tessdata"
+    data.mkdir(parents=True)
+    (data / "eng.traineddata").write_bytes(b"")
+    assert identity._discover_tessdata("x") == str(data)
+
+    env = tmp_path / "env"
+    env.mkdir()
+    (env / "eng.traineddata").write_bytes(b"")
+    monkeypatch.setenv("TESSDATA_PREFIX", str(env))
+    assert identity._discover_tessdata("x") == str(env)
+    nested = tmp_path / "nested"
+    (nested / "tessdata").mkdir(parents=True)
+    (nested / "tessdata" / "eng.traineddata").write_bytes(b"")
+    monkeypatch.setenv("TESSDATA_PREFIX", str(nested))
+    assert identity._discover_tessdata("x") == str(nested / "tessdata")
+    monkeypatch.setenv("TESSDATA_PREFIX", str(missing))
+    assert identity._discover_tessdata("x") == str(missing)
+
+    seen = []
+
+    def fake_lib(path):
+        seen.append(path)
+        if path == "bad":
+            raise OSError("bad")
+        return "good-lib"
+
+    monkeypatch.setattr(identity, "_library_candidates", lambda binary: iter(["bad", "good"]))
+    monkeypatch.setattr(identity, "_TessLibrary", fake_lib)
+    assert identity._load_tess_library("x") == "good-lib"
+    assert seen == ["bad", "good"]
+
+
+def test_tess_pool_handles_failures_and_close_races(monkeypatch):
+    class BadCleanup(FakeTessLibrary):
+        def delete(self, handle):
+            raise RuntimeError("delete failed")
+
+        def end(self, handle):
+            raise RuntimeError("end failed")
+
+    bad = BadCleanup()
+    pool = identity._TessPool(bad, None)
+    handle = pool._create_handle()
+    pool._destroy_handle(handle)
+    pool.close()
+    pool.close()
+
+    class NoCreate(FakeTessLibrary):
+        def create(self):
+            return None
+
+    pool_no_create = identity._TessPool(NoCreate(), None)
+    with pytest.raises(identity._TessUnavailable):
+        pool_no_create.read(np.zeros((5, 5), np.uint8))
+    with pytest.raises(identity._TessUnavailable):
+        pool_no_create.read(np.zeros((5, 5), np.uint8))
+
+    class BadRecognize(FakeTessLibrary):
+        def recognize(self, handle):
+            return 1
+
+    pool_bad_rec = identity._TessPool(BadRecognize(), None)
+    assert pool_bad_rec.read(np.zeros((5, 5), np.uint8)) is None
+
+    class NoTsv(FakeTessLibrary):
+        def tsv_text(self, handle):
+            return None
+
+    pool_no_tsv = identity._TessPool(NoTsv(), None)
+    assert pool_no_tsv.read(np.zeros((5, 5), np.uint8)) is None
+
+    class BadClear(FakeTessLibrary):
+        def clear(self, handle):
+            raise RuntimeError("clear failed")
+
+    pool_bad_clear = identity._TessPool(BadClear(), None)
+    assert pool_bad_clear.read(np.zeros((5, 5), np.uint8)) is not None
+
+    class Closing(FakeTessLibrary):
+        def set_image(self, handle, image):
+            super().set_image(handle, image)
+            pool_closing.close()
+
+    fake_close = Closing()
+    pool_closing = identity._TessPool(fake_close, None)
+    assert pool_closing.read(np.zeros((5, 5), np.uint8)) is not None
+    assert pool_closing._closed and not pool_closing._idle
+    assert fake_close.ended == fake_close.created
+
+    closed = identity._TessPool(FakeTessLibrary(), None)
+    closed.close()
+    with pytest.raises(identity._TessUnavailable):
+        closed._create_handle()
+    with pytest.raises(identity._TessUnavailable):
+        closed.read(np.zeros((5, 5), np.uint8))
+
+    pool_del = identity._TessPool(FakeTessLibrary(), None)
+    monkeypatch.setattr(pool_del, "close", lambda: (_ for _ in ()).throw(RuntimeError("close failed")))
+    identity._TessPool.__del__(pool_del)
+
+
+def test_reader_pool_and_discovery_exceptions_fall_back_to_cli(monkeypatch):
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout=TSV.encode(), stderr=b"")
+
+    monkeypatch.setattr(identity.subprocess, "run", fake_run)
+
+    class BrokenPool(FakeTessLibrary):
+        def set_image(self, handle, image):
+            raise RuntimeError("broken image")
+
+    _install_fake_api(monkeypatch, BrokenPool())
+    reader = identity.TesseractJerseyReader("tesseract")
+    first = reader.read(np.zeros((20, 20, 3), np.uint8))
+    second = reader.read(np.zeros((20, 20, 3), np.uint8))
+    reader.close()
+    assert first is not None and second is not None and len(calls) == 2
+
+    def boom(binary):
+        raise RuntimeError("discovery failed")
+
+    calls.clear()
+    monkeypatch.setattr(identity, "_load_tess_library", boom)
+    reader2 = identity.TesseractJerseyReader("tesseract")
+    assert reader2.read(np.zeros((20, 20, 3), np.uint8)) is not None
+    assert reader2.read(np.zeros((20, 20, 3), np.uint8)) is not None
+    reader2._pool = type("Pool", (), {"close": lambda self: (_ for _ in ()).throw(RuntimeError())})()
+    identity.TesseractJerseyReader.__del__(reader2)
+    assert len(calls) == 2
+
+    _disable_api(monkeypatch)
+    monkeypatch.setattr(identity.cv2, "imencode", lambda ext, img: (False, None))
+    assert identity.TesseractJerseyReader("tesseract").read(np.zeros((20, 20, 3), np.uint8)) is None
+
+
+def test_identity_validation_branches_and_unread_tracks(conn):
+    g, h, a, p1, p2 = _setup(conn)
+    tr = _track_with_reads(conn, g["id"], h["id"], [("23", 0.95, 1.0)])
+    with pytest.raises(Invalid):
+        identity.store_jersey_reads(conn, g["id"], ["nope"])
+    with pytest.raises(Invalid):
+        identity.store_jersey_reads(conn, g["id"], [{}])
+    with pytest.raises(Invalid):
+        identity.store_jersey_reads(conn, g["id"], [{"track_id": True, "number": "23", "confidence": 0.9, "at_s": 1.0}])
+    with pytest.raises(Invalid):
+        identity.store_jersey_reads(
+            conn, g["id"], [{"track_id": 99999, "number": "23", "confidence": 0.9, "at_s": 1.0}]
+        )
+
+    class BadReadings:
+        available = True
+
+        def read(self, crop):
+            value = int(crop[0, 0, 0])
+            if value == 0:
+                return identity.JerseyReading("bad", 0.9)
+            if value == 1:
+                return identity.JerseyReading("23", 2.0)
+            return None
+
+    result = tracking.TrackingResult(
+        fps=10.0,
+        width=320,
+        height=240,
+        frames=1,
+        tracks=[
+            tracking.TrackedTrack(
+                kind="player",
+                boxes=[(0.0, 0, 0, 10, 10)],
+                color_samples=[],
+                crops=[
+                    (0.0, np.zeros((4, 4, 3), np.uint8)),
+                    (1.0, np.ones((4, 4, 3), np.uint8)),
+                    (2.0, np.full((4, 4, 3), 2, np.uint8)),
+                ],
+                team_id=h["id"],
+                db_track_id=tr["id"],
+            )
+        ],
+    )
+    progress = []
+    assert (
+        identity.record_reads_from_tracks(
+            conn, g["id"], result, BadReadings(), max_workers=1, progress=lambda d, t: progress.append((d, t))
+        )
+        == 0
+    )
+    assert progress[-1] == (3, 3)
+    unread = tracks.create_track(conn, g["id"], "player", 100, 200, team_id=a["id"])
+    counts = identity.auto_assign_identities(conn, g["id"])
+    assert counts == {"assigned": 1, "unresolved": 1}
+    assert unread["id"]
