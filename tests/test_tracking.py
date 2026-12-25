@@ -284,6 +284,86 @@ def test_track_video_resumes_from_checkpoint(tmp_path):
     assert resumed.frames == 16
     assert _track_summary(resumed) == _track_summary(reference)
     assert not checkpoint.exists()
+    assert not list(tmp_path.glob("*.closed.*.npz"))
+
+
+def test_checkpoint_appends_only_newly_closed_tracks(tmp_path):
+    checkpoint = tmp_path / "tracking.partial.json"
+    state = {
+        "kind": "player",
+        "boxes": [(0.0, 0, 0, 10, 10)] * 5,
+        "misses": 1,
+        "last_color_t": None,
+        "last_crop_t": None,
+        "color_samples": [],
+        "crops": [],
+    }
+    payload = {
+        "signature": {"video": "game.avi"},
+        "fps": 10.0,
+        "width": 320,
+        "height": 240,
+        "batch_size": 4,
+        "frames_done": 8,
+        "frames_count": 8,
+        "open_states": {"player": [], "ball": []},
+        "closed": [state, state],
+    }
+    shards, persisted = tracking._save_checkpoint(checkpoint, payload, closed_shards=[], persisted_closed=0)
+    saved = json.loads(checkpoint.read_text())
+    assert saved["closed_count"] == 2 and len(saved["closed_shards"]) == 1 and "closed" not in saved
+    assert len(list(tmp_path.glob("*.closed.*.npz"))) == 1
+    payload["closed"] = [*payload["closed"], state]
+    shards, persisted = tracking._save_checkpoint(checkpoint, payload, closed_shards=shards, persisted_closed=persisted)
+    updated = json.loads(checkpoint.read_text())
+    assert updated["closed_count"] == 3 and len(updated["closed_shards"]) == 2
+    shards, persisted = tracking._save_checkpoint(checkpoint, payload, closed_shards=shards, persisted_closed=persisted)
+    final = json.loads(checkpoint.read_text())
+    assert final["closed_count"] == 3 and len(final["closed_shards"]) == 2
+    tracking._remove_checkpoint(checkpoint)
+    assert not checkpoint.exists() and not list(tmp_path.glob("*.closed.*.npz"))
+
+
+def test_resume_with_closed_tracks_from_shards(tmp_path):
+    D = detect.Detection
+    script = []
+    for i in range(40):
+        dets = [D("player", (200, 100, 230, 160), 0.9)]
+        if i < 5:
+            dets.append(D("player", (50 + i, 20, 70 + i, 50), 0.9))
+        script.append(dets)
+    reference = tracking.track_video(_frames(40), ScriptDetector(script), fps=10.0, width=320, height=240, batch_size=4)
+    checkpoint = tmp_path / "tracking.partial.json"
+    signature = {"video": "game.avi"}
+    with pytest.raises(RuntimeError, match="interrupted"):
+        tracking.track_video(
+            _frames(40),
+            ScriptDetector(script, fail_at=24),
+            fps=10.0,
+            width=320,
+            height=240,
+            batch_size=4,
+            checkpoint_path=checkpoint,
+            checkpoint_signature=signature,
+            checkpoint_interval_s=0,
+        )
+    saved = json.loads(checkpoint.read_text())
+    assert saved["frames_done"] == 24
+    assert saved["closed_count"] == 1 and len(saved["closed_shards"]) == 1
+    assert len(list(tmp_path.glob("*.closed.*.npz"))) == 1
+    resumed = tracking.track_video(
+        _frames(40),
+        ScriptDetector(script, start=24),
+        fps=10.0,
+        width=320,
+        height=240,
+        batch_size=4,
+        checkpoint_path=checkpoint,
+        checkpoint_signature=signature,
+        checkpoint_interval_s=0,
+    )
+    assert _track_summary(resumed) == _track_summary(reference)
+    assert not checkpoint.exists() and not list(tmp_path.glob("*.closed.*.npz"))
 
 
 def test_track_video_ignores_corrupt_or_mismatched_checkpoint(tmp_path):

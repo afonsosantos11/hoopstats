@@ -217,12 +217,15 @@ thresholds.
 - `POST /api/games/{id}/analysis` queues a background analysis job (`202`;
   `422` without a video, `409` while a job is active or when analysis is already
   complete — use restart to run it again). Tracking checkpoints periodically
-  (every ~5 s) to `tracking.partial.json` plus `tracking.partial.npz` crops in the
-  game directory (no pickle files are loaded). Retrying a `failed` job clears the partial
+  (every 30 s by default, `HOOPSTATS_TRACK_CHECKPOINT_INTERVAL_S`) to
+  `tracking.partial.json` plus `tracking.partial.npz` crops and append-only
+  `tracking.partial.closed.*.npz` shards for closed tracks in the game directory
+  (no pickle files are loaded). Retrying a `failed` job clears the partial
   automatic results but keeps a valid checkpoint, so tracking skips the frames
   already processed and resumes progress from there; a corrupt or mismatched
   checkpoint (different video, fps or dimensions) is ignored and tracking starts
-  from the beginning. The checkpoint is removed when tracking completes.
+  from the beginning. The checkpoint and its shards are removed when tracking
+  completes.
 - `GET /api/games/{id}/analysis` reports the job: `status` is `idle`, `queued`,
   `running`, `done` or `failed`; `stage` walks through `probe`,
   `calibrating`, `tracking`, `identity`, `detecting`, then `done`; `progress`
