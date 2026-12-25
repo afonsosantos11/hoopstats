@@ -85,20 +85,24 @@ def _event_context(conn: sqlite3.Connection, game_id: int) -> dict:
         row["id"]: row["team_id"]
         for row in conn.execute("SELECT id, team_id FROM players WHERE team_id IN (?, ?)", team_ids)
     }
+    event_tracks = "SELECT track_id FROM events WHERE game_id = ? AND track_id IS NOT NULL"
     tracks = {
         row["id"]: row["team_id"]
-        for row in conn.execute("SELECT id, team_id FROM tracks WHERE game_id = ?", (game_id,))
+        for row in conn.execute(
+            f"SELECT id, team_id FROM tracks WHERE game_id = ? AND id IN ({event_tracks})",
+            (game_id, game_id),
+        )
     }
     segments: dict[int, list[tuple[float, float, int | None]]] = {}
     rows = conn.execute(
-        """
+        f"""
         SELECT ts.track_id, ts.start_s, ts.end_s, ts.player_id
         FROM track_segments ts
         JOIN tracks t ON t.id = ts.track_id
-        WHERE t.game_id = ?
+        WHERE t.game_id = ? AND ts.track_id IN ({event_tracks})
         ORDER BY ts.id
         """,
-        (game_id,),
+        (game_id, game_id),
     ).fetchall()
     for row in rows:
         segments.setdefault(row["track_id"], []).append((row["start_s"], row["end_s"], row["player_id"]))
