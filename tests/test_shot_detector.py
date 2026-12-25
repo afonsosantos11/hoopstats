@@ -467,6 +467,14 @@ def test_free_throw_detected_when_lane_players_break_at_release():
     assert ev.confidence <= shot.WEAK_ATTRIBUTION_CONFIDENCE_CAP
 
 
+def test_free_throw_lane_does_not_trust_ball_track_starting_below_rim():
+    shooter = _player(5.8, 7.5, tid=4, team_id=10, times=tuple(i * 0.1 for i in range(20)))
+    lane_a = _moving_player(2.5, 5.0, move_t=99.0, tid=5, team_id=20)
+    lane_b = _moving_player(3.5, 10.0, move_t=99.0, tid=6, team_id=10)
+    ball = _ball([(0.7, 130, 210), (0.9, 78, 195), (1.1, 130, 210)])
+    assert shot.detect(_ctx([shooter, lane_a, lane_b, ball])) == []
+
+
 def test_partial_ball_track_short_of_rim_recovers_pending_free_throw():
     shooter = _player(5.8, 7.5, tid=4, team_id=10, times=tuple(i * 0.1 for i in range(20)))
     lane_a = _player(2.5, 5.0, tid=5, team_id=20, times=tuple(i * 0.1 for i in range(20)))
