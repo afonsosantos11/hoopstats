@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Tool wrapper: run pytest under the project's nix-shell environment.
+set -euo pipefail
+exec nix-shell --run "uv run pytest -q $*"
