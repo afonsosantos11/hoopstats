@@ -318,9 +318,10 @@ whose download was flaky on the 26.04 runners.
 - **SonarQube Cloud, secretless** (SonarQube auth + scan actions, both
   SHA-pinned): the job exchanges the GitHub
   OIDC token (`id-token: write`) for a short-lived project-scoped Sonar token,
-  so no `SONAR_TOKEN` secret is stored. It runs Python coverage
-  (`coverage.xml`), JS coverage (`lcov.info` from the Node test reporter,
-  source-mapped to the TypeScript sources),
+  so no `SONAR_TOKEN` secret is stored. The `check` and `frontend` jobs publish
+  Python coverage (`coverage.xml`) and JS coverage (`lcov.info` from the Node
+  test reporter, with source maps) as short-lived artifacts; the `sonar` job
+  downloads those reports and scans without re-running the test suites. It
   waits for the quality gate and fails if it does not pass. On SonarQube Cloud
   the repository must be bound to a project through the GitHub integration
   and an organization admin must enable **Secretless analysis for GitHub
