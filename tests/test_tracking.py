@@ -78,15 +78,68 @@ def test_yolo_adapter_with_fake_module(monkeypatch):
     frame = np.zeros((10, 10, 3), np.uint8)
     got = det.detect(frame)
     assert calls["model"] == "yolo11n.pt" and det.device == "cpu"
-    assert calls["predicts"][-1] == ("ndarray", {"verbose": False, "conf": 0.10, "imgsz": 640, "device": "cpu"})
+    assert calls["predicts"][-1] == (
+        "ndarray",
+        {"verbose": False, "conf": 0.10, "imgsz": 640, "device": "cpu", "classes": [0, 32]},
+    )
     assert [(d.label, d.bbox, d.confidence) for d in got] == [
         ("player", (1.0, 2.0, 30.0, 60.0), 0.9),
         ("ball", (5.0, 6.0, 10.0, 12.0), 0.8),
     ]
     batch = det.detect_batch([frame, frame])
-    assert calls["predicts"][-1] == ("list", {"verbose": False, "conf": 0.10, "imgsz": 640, "device": "cpu"})
+    assert calls["predicts"][-1] == (
+        "list",
+        {"verbose": False, "conf": 0.10, "imgsz": 640, "device": "cpu", "classes": [0, 32]},
+    )
     assert len(batch) == 2 and all(len(dets) == 2 for dets in batch)
     assert det.detect_batch([]) == []
+
+
+def test_yolo_adapter_reads_result_arrays_in_one_pass(monkeypatch):
+    calls = {}
+
+    class Tensor:
+        def __init__(self, array):
+            self.array = np.asarray(array)
+
+        def detach(self):
+            return self
+
+        def cpu(self):
+            return self
+
+        def numpy(self):
+            return self.array
+
+    class FakeBoxes:
+        xyxy = Tensor([[1, 2, 30, 60], [5, 6, 10, 12], [0, 0, 5, 5], [7, 7, 20, 30]])
+        conf = Tensor([0.9, 0.08, 0.7, 0.2])
+        cls = Tensor([0, 32, 2, 0])
+
+    class FakeResult:
+        names = {0: "person", 2: "car", 32: "sports ball"}
+        boxes = FakeBoxes()
+
+    class FakeYOLO:
+        names = {0: "person", 2: "car", 32: "sports ball"}
+
+        def __init__(self, name):
+            calls["model"] = name
+
+        def predict(self, source, **kwargs):
+            calls["kwargs"] = kwargs
+            return [FakeResult()]
+
+    mod = types.ModuleType("ultralytics")
+    mod.YOLO = FakeYOLO
+    monkeypatch.setitem(sys.modules, "ultralytics", mod)
+    det = detect.YoloDetector("yolo11n.pt", device="cpu", ball_conf=0.05)
+    got = det.detect(np.zeros((10, 10, 3), np.uint8))
+    assert calls["kwargs"]["classes"] == [0, 32]
+    assert [(d.label, d.bbox, d.confidence) for d in got] == [
+        ("player", (1.0, 2.0, 30.0, 60.0), 0.9),
+        ("ball", (5.0, 6.0, 10.0, 12.0), 0.08),
+    ]
 
 
 def test_yolo_adapter_configurable_model_imgsz_and_ball_conf(monkeypatch):
@@ -121,7 +174,7 @@ def test_yolo_adapter_configurable_model_imgsz_and_ball_conf(monkeypatch):
     det = detect.YoloDetector("yolo11s.pt", device="cpu", imgsz=1280, ball_conf=0.05)
     got = det.detect(np.zeros((10, 10, 3), np.uint8))
     assert calls["model"] == "yolo11s.pt"
-    assert calls["kwargs"] == {"verbose": False, "conf": 0.05, "imgsz": 1280, "device": "cpu"}
+    assert calls["kwargs"] == {"verbose": False, "conf": 0.05, "imgsz": 1280, "device": "cpu", "classes": [0, 32]}
     assert [(d.label, d.confidence) for d in got] == [("player", 0.3), ("ball", 0.06)]
     for kwargs in ({"imgsz": 31}, {"imgsz": True}, {"ball_conf": 0}, {"ball_conf": 1.1}, {"person_conf": float("nan")}):
         with pytest.raises(Invalid):
