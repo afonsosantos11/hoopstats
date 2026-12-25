@@ -15,13 +15,13 @@ namespace HSApp {
   }
 
   // ---------- shell ----------
-  export const NAV: [View, string, string][] = [
+  const NAV: [View, string, string][] = [
     ['review', 'Review', 'film'],
     ['stats', 'Stats', 'chart'],
     ['setup', 'Setup', 'sliders'],
     ['games', 'Games', 'list'],
   ];
-  export function navHref(view: View, gid: number | null): string {
+  function navHref(view: View, gid: number | null): string {
     if (view === 'games') return '#/games';
     return gid ? '#/g/' + gid + '/' + view : '#/games';
   }
@@ -61,7 +61,7 @@ namespace HSApp {
   }
 
   // ---------- review view ----------
-  export function filterBar(cur: HS.Event | null): string {
+  function filterBar(cur: HS.Event | null): string {
     const g = currentGame();
     if (!g) return '';
     const f = state.filters;
@@ -90,7 +90,7 @@ namespace HSApp {
       jump + '</div>';
   }
 
-  export function queueRow(cur: HS.Event | null): string {
+  function queueRow(cur: HS.Event | null): string {
     const visible = filteredQueue();
     if (!visible.length) return '';
     return '<div class="dd-queue" aria-label="Open calls">' + visible.map((q) => {
@@ -105,7 +105,7 @@ namespace HSApp {
     }).join('') + '</div>';
   }
 
-  export function reviewEvidence(cur: HS.Event): { side: string; gauge: string } {
+  function reviewEvidence(cur: HS.Event): { side: string; gauge: string } {
     const g = currentGame()!;
     const p = playerInfo(cur.player_id);
     const conf = typeof cur.confidence === 'number' ? cur.confidence : null;
@@ -353,7 +353,7 @@ namespace HSApp {
 
   // ---------- setup view ----------
   export const ANALYSIS_LABELS: Record<string, string> = { idle: 'Not started', queued: 'Queued', running: 'Running', done: 'Complete', failed: 'Failed' };
-  export function analysisCard(): string {
+  function analysisCard(): string {
     const g = currentGame()!;
     const a = state.analysis || ({ status: 'idle' } as HS.Analysis);
     const active = a.status === 'queued' || a.status === 'running';
@@ -400,10 +400,10 @@ namespace HSApp {
     '</section>';
   }
 
-  export function periodsDefault(): HS.Period[] {
+  function periodsDefault(): HS.Period[] {
     return [1, 2, 3, 4].map((q) => ({ label: 'Q' + q, start_s: (q - 1) * 600, end_s: q * 600 }));
   }
-  export function periodRows(periods: HS.Period[]): string {
+  function periodRows(periods: HS.Period[]): string {
     return periods.map((p) => '<div class="dd-prow">' +
       '<input data-p="label" aria-label="Period label" placeholder="Q1" value="' + esc(p.label) + '">' +
       '<input data-p="start" aria-label="Period start time" placeholder="0:00" value="' + fmtTime(p.start_s) + '">' +
@@ -411,7 +411,7 @@ namespace HSApp {
       '<button type="button" class="dd-iconbtn" data-act="period-del" aria-label="Remove period">' + icon('x') + '</button></div>').join('');
   }
 
-  export function videoCard(): string {
+  function videoCard(): string {
     const g = currentGame()!;
     const periods = g.periods && g.periods.length ? g.periods : periodsDefault();
     const fileName = g.video_path ? g.video_path.split('/').pop() : null;
@@ -472,7 +472,7 @@ namespace HSApp {
       '</div></section>';
   }
 
-  export function calibrationCard(): string {
+  function calibrationCard(): string {
     const g = currentGame()!;
     const cal = g.calibration;
     const capsCal = g.capabilities && g.capabilities.calibration ? g.capabilities.calibration : null;
@@ -524,7 +524,7 @@ namespace HSApp {
       '</div></section>';
   }
 
-  export function identityCard(): string {
+  function identityCard(): string {
     const g = currentGame()!;
     const readsBy: Record<number, HS.JerseyRead[]> = {};
     for (const r of state.reads) (readsBy[r.track_id] = readsBy[r.track_id] || []).push(r);
@@ -597,7 +597,7 @@ namespace HSApp {
   }
 
   // ---------- games view ----------
-  export function gameBadge(g: HS.Game): [string, string] {
+  function gameBadge(g: HS.Game): [string, string] {
     const sm = state.summaries[g.id];
     if (sm) {
       if (sm.status === 'queued' || sm.status === 'running') return ['processing', 'Analyzing' + (sm.progress ? ' · ' + Math.round(sm.progress * 100) + '%' : '')];
@@ -617,7 +617,7 @@ namespace HSApp {
     };
     return map[g.status] || ['setup', g.status];
   }
-  export function newGameForm(): string {
+  function newGameForm(): string {
     const opts = state.teams.map((t) => '<option value="' + t.id + '">' + esc(t.name) + '</option>').join('');
     if (state.teams.length < 2) {
       return '<form class="dd-form dd-newgame" data-form="new-game"><p class="dd-formnote">Add at least two teams first, then create a game here.</p>' +

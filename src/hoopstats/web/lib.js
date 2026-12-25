@@ -148,7 +148,7 @@
         const def = MANUAL_DEFS[sel];
         return def ? { type: def[0], payload: Object.assign({}, def[1]) } : null;
     }
-    const api = { esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, courtDims, courtSVG, calLandmarks, manualCallDef, MANUAL_DEFS };
+    const api = { esc, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, courtDims, courtSVG, calLandmarks, manualCallDef, MANUAL_DEFS };
     root.HS_LIB = api;
     if (typeof module !== 'undefined' && module.exports)
         module.exports = api;

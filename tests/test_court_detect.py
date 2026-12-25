@@ -36,6 +36,14 @@ def test_detect_court_blank_returns_none():
     assert court.detect_court(np.zeros((240, 320, 3), np.uint8)) is None
 
 
+def test_detect_court_rejects_tiny_quad():
+    import cv2
+
+    img = np.zeros((480, 640, 3), np.uint8)
+    cv2.rectangle(img, (100, 100), (300, 200), (200, 200, 200), -1)
+    assert court.detect_court(img) is None
+
+
 def test_detect_court_nba_dims():
     det = court.detect_court(_court_frame(), "NBA")
     assert {(p["x"], p["y"]) for p in det.points} == {(0.0, 0.0), (28.65, 0.0), (28.65, 15.24), (0.0, 15.24)}

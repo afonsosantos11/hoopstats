@@ -51,7 +51,11 @@ def detect_court(frame_bgr: np.ndarray, court_standard: str = "FIBA") -> CourtDe
         approx = cv2.approxPolyDP(contour, 0.02 * cv2.arcLength(contour, True), True)
         if len(approx) != 4 or not cv2.isContourConvex(approx):
             continue
-        quality = min(1.0, max(0.0, area / max(cv2.contourArea(approx), 1.0)))
+        fidelity = min(1.0, max(0.0, area / max(cv2.contourArea(approx), 1.0)))
+        coverage = min(1.0, area / (0.15 * image_area))
+        quality = fidelity * coverage
+        if quality < AUTO_CALIBRATION_MIN_QUALITY:
+            continue
         pts = _order_quad(approx)
         corners = [(0.0, 0.0), (length, 0.0), (length, width), (0.0, width)]
         points = [

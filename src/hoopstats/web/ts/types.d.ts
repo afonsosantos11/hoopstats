@@ -261,7 +261,6 @@ declare namespace HS {
 
   interface Lib {
     esc(s: unknown): string;
-    pad2(n: number): string;
     fmtTime(sec: unknown): string;
     fmtTimeExact(sec: unknown): string;
     parseClock(value: unknown): number;

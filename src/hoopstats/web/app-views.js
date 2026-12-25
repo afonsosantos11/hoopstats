@@ -16,7 +16,7 @@ var HSApp;
         return name.replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || 'TM';
     }
     // ---------- shell ----------
-    HSApp.NAV = [
+    const NAV = [
         ['review', 'Review', 'film'],
         ['stats', 'Stats', 'chart'],
         ['setup', 'Setup', 'sliders'],
@@ -27,17 +27,16 @@ var HSApp;
             return '#/games';
         return gid ? '#/g/' + gid + '/' + view : '#/games';
     }
-    HSApp.navHref = navHref;
     function shell(view, content) {
         const g = HSApp.currentGame();
         const gid = g ? g.id : null;
         const pend = g && HSApp.state.stats ? HSApp.state.stats.pending_count : 0;
-        const links = HSApp.NAV.map(([key, label, ic]) => {
+        const links = NAV.map(([key, label, ic]) => {
             const on = (view === 'games' && key === 'games') || (view === key && gid);
             const badge = key === 'review' && pend ? '<span class="dd-snavbadge">' + pend + '</span>' : '';
             return '<a class="dd-snavlink' + (on ? ' on' : '') + '" href="' + navHref(key, gid) + '"' + (on ? ' aria-current="page"' : '') + '>' + HSApp.icon(ic) + '<span>' + label + '</span>' + badge + '</a>';
         }).join('');
-        const toplinks = HSApp.NAV.map(([key, label, ic]) => {
+        const toplinks = NAV.map(([key, label, ic]) => {
             const on = (view === 'games' && key === 'games') || (view === key && gid);
             return '<a class="dd-navlink' + (on ? ' on' : '') + '" href="' + navHref(key, gid) + '"' + (on ? ' aria-current="page"' : '') + '>' + HSApp.icon(ic) + label + '</a>';
         }).join('');
@@ -95,7 +94,6 @@ var HSApp;
             '<label class="dd-filter"><span>Team</span><select class="dd-select" data-change="filter-team" data-focus-key="filter-team" aria-label="Filter by team">' + teamOpts + '</select></label>' +
             jump + '</div>';
     }
-    HSApp.filterBar = filterBar;
     function queueRow(cur) {
         const visible = HSApp.filteredQueue();
         if (!visible.length)
@@ -111,7 +109,6 @@ var HSApp;
                 '<b>' + HSApp.esc(HSApp.eventLabel(q)) + '</b><small>' + HSApp.esc(who) + '</small></button>';
         }).join('') + '</div>';
     }
-    HSApp.queueRow = queueRow;
     function reviewEvidence(cur) {
         const g = HSApp.currentGame();
         const p = HSApp.playerInfo(cur.player_id);
@@ -209,7 +206,6 @@ var HSApp;
             '</aside>';
         return { side: side, gauge: gauge };
     }
-    HSApp.reviewEvidence = reviewEvidence;
     function reviewCallParts(cur) {
         const g = HSApp.currentGame();
         const an = HSApp.state.analysis;
@@ -426,11 +422,9 @@ var HSApp;
             '<div class="dd-cardfoot">' + action + '<span class="dd-formnote">Runs the detectors on the uploaded video and fills the review queue.</span></div>' +
             '</section>';
     }
-    HSApp.analysisCard = analysisCard;
     function periodsDefault() {
         return [1, 2, 3, 4].map((q) => ({ label: 'Q' + q, start_s: (q - 1) * 600, end_s: q * 600 }));
     }
-    HSApp.periodsDefault = periodsDefault;
     function periodRows(periods) {
         return periods.map((p) => '<div class="dd-prow">' +
             '<input data-p="label" aria-label="Period label" placeholder="Q1" value="' + HSApp.esc(p.label) + '">' +
@@ -438,7 +432,6 @@ var HSApp;
             '<input data-p="end" aria-label="Period end time" placeholder="10:00" value="' + HSApp.fmtTime(p.end_s) + '">' +
             '<button type="button" class="dd-iconbtn" data-act="period-del" aria-label="Remove period">' + HSApp.icon('x') + '</button></div>').join('');
     }
-    HSApp.periodRows = periodRows;
     function videoCard() {
         const g = HSApp.currentGame();
         const periods = g.periods && g.periods.length ? g.periods : periodsDefault();
@@ -500,7 +493,6 @@ var HSApp;
             '<p class="dd-formnote" style="margin-top:6px">Per-game overrides for the next analysis run. Leave a field empty and device on Auto to use the server defaults. For small or far players try model yolo11s.pt or yolo11m.pt, image size 1280 or 1920, and ball confidence 0.08.</p>' +
             '</div></section>';
     }
-    HSApp.videoCard = videoCard;
     function calibrationCard() {
         const g = HSApp.currentGame();
         const cal = g.calibration;
@@ -551,7 +543,6 @@ var HSApp;
             (presetRows ? '<div class="dd-presetlist" aria-label="Saved preset list">' + presetRows + '</div>' : '') + saveForm +
             '</div></section>';
     }
-    HSApp.calibrationCard = calibrationCard;
     function identityCard() {
         const g = HSApp.currentGame();
         const readsBy = {};
@@ -612,7 +603,6 @@ var HSApp;
             '<div class="dd-cardfoot"><span class="dd-formnote">Assigning a segment links every automatic call on that stretch of video to the player; confirmed events move with it.</span></div>' +
             '</section>';
     }
-    HSApp.identityCard = identityCard;
     function setupView() {
         const g = HSApp.currentGame();
         if (!g)
@@ -653,7 +643,6 @@ var HSApp;
         };
         return map[g.status] || ['setup', g.status];
     }
-    HSApp.gameBadge = gameBadge;
     function newGameForm() {
         const opts = HSApp.state.teams.map((t) => '<option value="' + t.id + '">' + HSApp.esc(t.name) + '</option>').join('');
         if (HSApp.state.teams.length < 2) {
@@ -672,7 +661,6 @@ var HSApp;
             '<p class="dd-formnote">Next you\'ll upload the video, set periods and start the analysis on the Setup screen.</p>' +
             '</form>';
     }
-    HSApp.newGameForm = newGameForm;
     function gamesView() {
         const games = HSApp.state.games.slice().sort((a, b) => b.id - a.id);
         const list = games.length ? games.map((g) => {
