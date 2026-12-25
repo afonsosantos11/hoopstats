@@ -516,6 +516,32 @@ def test_classify_teams_and_referee():
     assert ref.kind == "referee" and ref.team_id is None
 
 
+def test_classify_teams_vectorized_matches_large_field():
+    rng = np.random.default_rng(7)
+
+    def track(feature):
+        return tracking.TrackedTrack(
+            kind="player", boxes=[(0.0, 0, 0, 1, 1)], color_samples=[np.asarray(feature, dtype=float)], crops=[]
+        )
+
+    home = [track([120 + rng.normal(0, 2), 140 + rng.normal(0, 2), 220 + rng.normal(0, 2)]) for _ in range(1500)]
+    away = [track([120 + rng.normal(0, 2), 200 + rng.normal(0, 2), 160 + rng.normal(0, 2)]) for _ in range(1500)]
+    refs = [track([120, 128, 128]) for _ in range(3)]
+    result = tracking.TrackingResult(fps=10.0, width=1920, height=1080, frames=1, tracks=[*home, *away, *refs])
+    tracking.classify_teams(result, home_team_id=7, away_team_id=8)
+    home_teams = {t.team_id for t in home}
+    away_teams = {t.team_id for t in away}
+    assert len(home_teams) == 1 and len(away_teams) == 1 and home_teams != away_teams
+    assert home_teams <= {7, 8} and away_teams <= {7, 8}
+    assert all(t.kind == "referee" and t.team_id is None for t in refs)
+
+    # Identical colours still produce a valid farthest pair and one team.
+    identical = [track([100, 100, 100]) for _ in range(4)]
+    result = tracking.TrackingResult(fps=10.0, width=320, height=240, frames=1, tracks=identical)
+    tracking.classify_teams(result, home_team_id=7, away_team_id=8)
+    assert all(t.kind == "player" and t.team_id == 7 for t in identical)
+
+
 def test_classify_teams_fewer_than_two_tracks_leaves_unassigned():
     result = tracking.TrackingResult(
         fps=10.0,

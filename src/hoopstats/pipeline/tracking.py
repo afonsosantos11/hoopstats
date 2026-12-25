@@ -554,33 +554,48 @@ def track_video(
 
 def classify_teams(result: TrackingResult, *, home_team_id: int, away_team_id: int) -> None:
     players = [t for t in result.tracks if t.kind == "player" and t.color_samples]
-    if len(players) < 2:
+    n = len(players)
+    if n < 2:
         return
-    features = [np.median(np.stack(t.color_samples), axis=0).astype(float) for t in players]
-    best = (-1.0, 0, 1)
-    for i in range(len(features)):
-        for j in range(i + 1, len(features)):
-            dist = float(np.sum((features[i] - features[j]) ** 2))
-            if dist > best[0]:
-                best = (dist, i, j)
-    centers = np.stack([features[best[1]], features[best[2]]])
+    features = np.stack([np.median(np.stack(t.color_samples), axis=0) for t in players]).astype(float)
+    # Chunked farthest-pair search keeps the n² work vectorized without allocating an n² matrix.
+    norms = np.einsum("ij,ij->i", features, features)
+    best_dist = -1.0
+    best_i, best_j = 0, 1
+    chunk = 256
+    for start in range(0, n - 1, chunk):
+        end = min(start + chunk, n - 1)
+        d2 = features[start:end] @ features.T
+        d2 *= -2.0
+        d2 += norms[start:end, None]
+        d2 += norms[None, :]
+        flat = int(np.argmax(d2))
+        row, col = divmod(flat, n)
+        dist = float(d2[row, col])
+        if dist > best_dist:
+            best_dist = dist
+            best_i, best_j = start + row, col
+    if best_dist <= 0.0:
+        best_i, best_j = 0, 1
+    centers = features[[best_i, best_j]].copy()
     for _ in range(20):
-        labels = [int(np.argmin([np.sum((f - c) ** 2) for c in centers])) for f in features]
-        if len(set(labels)) < 2:
+        d0 = np.sum((features - centers[0]) ** 2, axis=1)
+        d1 = np.sum((features - centers[1]) ** 2, axis=1)
+        labels = d0 > d1
+        if labels.all() or not labels.any():
             break
-        centers = np.stack(
-            [np.mean([f for f, lab in zip(features, labels, strict=True) if lab == k], axis=0) for k in (0, 1)]
-        )
+        centers = np.stack([features[~labels].mean(axis=0), features[labels].mean(axis=0)])
     if tuple(centers[1]) < tuple(centers[0]):
         centers = centers[::-1]
-    for track, feature in zip(players, features, strict=True):
-        dists = [float(np.linalg.norm(feature - c)) for c in centers]
-        nearest = 0 if dists[0] <= dists[1] else 1
-        if min(dists) > REFEREE_MIN_DISTANCE:
+    dists = np.linalg.norm(features[:, None, :] - centers[None, :, :], axis=2)
+    nearest = np.where(dists[:, 0] <= dists[:, 1], 0, 1)
+    min_dists = dists.min(axis=1)
+    for track, nearest_i, min_dist in zip(players, nearest.tolist(), min_dists.tolist(), strict=True):
+        if min_dist > REFEREE_MIN_DISTANCE:
             track.kind = "referee"
             track.team_id = None
         else:
-            track.team_id = home_team_id if nearest == 0 else away_team_id
+            track.team_id = home_team_id if nearest_i == 0 else away_team_id
 
 
 def store_tracks(conn, game_id: int, result: TrackingResult) -> None:
