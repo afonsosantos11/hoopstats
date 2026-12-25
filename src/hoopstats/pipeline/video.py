@@ -152,6 +152,7 @@ def _read_frame(stream, buf: bytearray) -> bool:
 
 
 _SEEK_PREROLL_S = 1.0
+_SEEK_PREROLL_FRAMES = 2.0
 
 
 def iter_frames(
@@ -162,14 +163,27 @@ def iter_frames(
     *,
     max_frames: int | None = None,
     start_frame: int = 0,
+    source_fps: float | None = None,
 ) -> Iterator[tuple[int, float, np.ndarray]]:
     if not math.isfinite(fps) or fps <= 0:
         raise Invalid("fps must be a finite positive number")
     if isinstance(start_frame, bool) or not isinstance(start_frame, int) or start_frame < 0:
         raise Invalid("start_frame must be a non-negative integer")
+    if source_fps is not None and (
+        isinstance(source_fps, bool)
+        or not isinstance(source_fps, (int, float))
+        or not math.isfinite(source_fps)
+        or source_fps <= 0
+    ):
+        raise Invalid("source_fps must be a finite positive number")
     cmd = ["ffmpeg", "-v", "error"]
     if start_frame:
-        seek_s = max(0.0, start_frame / fps - _SEEK_PREROLL_S)
+        if source_fps is None:
+            source_fps = probe_video(path).fps
+        # The fps filter can pick a source frame up to one source interval before the target grid;
+        # two source intervals of preroll include it for arbitrarily low source frame rates.
+        preroll_s = max(_SEEK_PREROLL_S, _SEEK_PREROLL_FRAMES / source_fps)
+        seek_s = max(0.0, start_frame / fps - preroll_s)
         if seek_s > 0:
             # Keep absolute timestamps so the fps sampling grid matches a full decode from frame 0.
             cmd += ["-ss", f"{seek_s:.6f}", "-copyts", "-start_at_zero"]
