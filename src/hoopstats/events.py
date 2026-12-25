@@ -1,6 +1,7 @@
 import json
 import math
 import sqlite3
+from bisect import bisect_left
 from dataclasses import dataclass
 from typing import Literal, cast
 
@@ -62,9 +63,33 @@ def _check_span(start_s: float, end_s: float | None) -> None:
             raise Invalid("end_s must be greater than start_s")
 
 
+def _time_index(by_start: dict[float, int]) -> tuple[list[float], list[int]]:
+    ordered = sorted(by_start.items())
+    return [start_s for start_s, _ in ordered], [event_id for _, event_id in ordered]
+
+
+def _nearest_time_match(index: tuple[list[float], list[int]], start_s: float) -> tuple[float, int] | None:
+    times, ids = index
+    if not times or not math.isfinite(start_s):
+        return None
+    position = bisect_left(times, start_s)
+    best: tuple[float, int] | None = None
+    if position < len(times):
+        best = (abs(start_s - times[position]), ids[position])
+    if position:
+        previous = (abs(start_s - times[position - 1]), ids[position - 1])
+        if best is None or previous < best:
+            best = previous
+    if best is None or best[0] > 0.5:
+        return None
+    return best
+
+
 def validate_payload(event_type: str, payload: dict) -> dict:
     if event_type not in EVENT_TYPES:
         raise Invalid(f"unknown event type {event_type!r}")
+    if event_type not in ("shot", "free_throw") and type(payload) is dict and not payload:
+        return {}
     model = cast(
         type[BaseModel],
         {
@@ -511,7 +536,41 @@ def replace_pending_auto_events(
 ) -> dict:
     game = get_game(conn, game_id)
     game_teams = game_team_ids(game)
+    int_min, int_max = -(1 << 63), 1 << 63
+
+    def preload_tracks(ids: set[int]) -> dict[int, tuple[object, object]]:
+        found: dict[int, tuple[object, object]] = {}
+        ordered = sorted(ids)
+        for offset in range(0, len(ordered), 500):
+            chunk = ordered[offset : offset + 500]
+            placeholders = ",".join("?" * len(chunk))
+            for row in conn.execute(f"SELECT id, game_id, team_id FROM tracks WHERE id IN ({placeholders})", chunk):
+                found[row["id"]] = (row["game_id"], row["team_id"])
+        return found
+
+    def preload_events(ids: set[int]) -> dict[int, tuple[object, object, object]]:
+        found: dict[int, tuple[object, object, object]] = {}
+        ordered = sorted(ids)
+        for offset in range(0, len(ordered), 500):
+            chunk = ordered[offset : offset + 500]
+            placeholders = ",".join("?" * len(chunk))
+            for row in conn.execute(
+                f"SELECT id, game_id, type, status FROM events WHERE id IN ({placeholders})", chunk
+            ):
+                found[row["id"]] = (row["game_id"], row["type"], row["status"])
+        return found
+
+    preloaded_tracks = preload_tracks(
+        {
+            candidate.track_id
+            for candidate in candidates
+            if isinstance(candidate.track_id, int)
+            and not isinstance(candidate.track_id, bool)
+            and int_min <= candidate.track_id < int_max
+        }
+    )
     validated: list[tuple[CandidateEvent, dict]] = []
+    track_team_by_id: dict[int, int | None] = {}
     for candidate in candidates:
         payload = validate_payload(candidate.type, candidate.payload)
         _check_span(candidate.start_s, candidate.end_s)
@@ -521,15 +580,33 @@ def replace_pending_auto_events(
         if candidate.related_index is not None and candidate.related_event_id is not None:
             raise Invalid("related_index and related_event_id are mutually exclusive")
         if candidate.track_id is not None:
-            track = conn.execute("SELECT * FROM tracks WHERE id = ?", (candidate.track_id,)).fetchone()
-            if track is None or track["game_id"] != game_id:
+            if (
+                isinstance(candidate.track_id, int)
+                and not isinstance(candidate.track_id, bool)
+                and int_min <= candidate.track_id < int_max
+            ):
+                track = preloaded_tracks.get(candidate.track_id)
+            else:
+                row = conn.execute("SELECT * FROM tracks WHERE id = ?", (candidate.track_id,)).fetchone()
+                track = None if row is None else (row["game_id"], row["team_id"])
+            if track is None or track[0] != game_id:
                 raise Invalid(f"track {candidate.track_id} does not belong to game {game_id}")
-            if track["team_id"] is not None and track["team_id"] not in game_teams:
+            if track[1] is not None and track[1] not in game_teams:
                 raise Invalid(f"track {candidate.track_id} belongs to a team outside game {game_id}")
+            track_team_by_id[candidate.track_id] = track[1]
         if candidate.team_id is not None and candidate.team_id not in game_teams:
             raise Invalid(f"team {candidate.team_id} does not belong to game {game_id}")
         validated.append((candidate, payload))
 
+    preloaded_events = preload_events(
+        {
+            candidate.related_event_id
+            for candidate in candidates
+            if isinstance(candidate.related_event_id, int)
+            and not isinstance(candidate.related_event_id, bool)
+            and int_min <= candidate.related_event_id < int_max
+        }
+    )
     for position, (candidate, _) in enumerate(validated):
         idx = candidate.related_index
         if idx is not None:
@@ -545,15 +622,18 @@ def replace_pending_auto_events(
                 raise Invalid("invalid related_event_id")
             if candidate.type not in ("assist", "rebound"):
                 raise Invalid("only assist and rebound candidates can reference another event")
-            target = conn.execute("SELECT game_id, type, status FROM events WHERE id = ?", (related_id,)).fetchone()
-            if target is None or target["game_id"] != game_id:
+            if int_min <= related_id < int_max:
+                target = preloaded_events.get(related_id)
+            else:
+                row = conn.execute("SELECT game_id, type, status FROM events WHERE id = ?", (related_id,)).fetchone()
+                target = None if row is None else (row["game_id"], row["type"], row["status"])
+            if target is None or target[0] != game_id:
                 raise Invalid(f"event {related_id} does not belong to game {game_id}")
-            if target["type"] != "shot":
+            if target[1] != "shot":
                 raise Invalid("assist/rebound candidates must reference a shot")
-            if target["status"] not in ("confirmed", "rejected"):
+            if target[2] not in ("confirmed", "rejected"):
                 raise Invalid(f"event {related_id} is not decided")
 
-    counts = {"confirmed": 0, "pending": 0}
     with conn:
         pending_rows = conn.execute(
             """
@@ -581,80 +661,169 @@ def replace_pending_auto_events(
             "DELETE FROM events WHERE game_id = ? AND source = 'auto' AND status = 'pending' AND reopened_at IS NULL",
             (game_id,),
         )
-        ids: list[int] = []
-        inserted: list[tuple[int, str, int | None, float]] = []
-        for candidate, payload in validated:
-            cur = conn.execute(
-                """
-                INSERT INTO events
-                    (game_id, type, status, source, confidence, detector, detector_version,
-                     track_id, player_id, team_id, start_s, end_s, payload_json, related_event_id)
-                VALUES (?, ?, 'pending', 'auto', ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)
-                """,
-                (
-                    game_id,
-                    candidate.type,
-                    candidate.confidence,
-                    candidate.detector,
-                    candidate.detector_version,
-                    candidate.track_id,
-                    candidate.team_id,
-                    candidate.start_s,
-                    candidate.end_s,
-                    json.dumps(payload),
-                    candidate.related_event_id,
-                ),
-            )
-            assert cur.lastrowid is not None
-            new_id = cur.lastrowid
-            ids.append(new_id)
-            inserted.append((new_id, candidate.type, candidate.track_id, candidate.start_s))
-        for position, (candidate, _) in enumerate(validated):
-            if candidate.related_index is not None:
-                conn.execute(
-                    "UPDATE events SET related_event_id = ? WHERE id = ?",
-                    (ids[candidate.related_index], ids[position]),
+        candidate_track_ids = list({candidate.track_id for candidate, _ in validated if candidate.track_id is not None})
+        segments: dict[int, list[tuple[float, float, int | None]]] = {}
+        if candidate_track_ids:
+            segment_rows: list[sqlite3.Row] = []
+            for offset in range(0, len(candidate_track_ids), 500):
+                chunk = candidate_track_ids[offset : offset + 500]
+                placeholders = ",".join("?" * len(chunk))
+                segment_rows.extend(
+                    conn.execute(
+                        f"""
+                        SELECT ts.id, ts.track_id, ts.start_s, ts.end_s, ts.player_id
+                        FROM track_segments ts
+                        JOIN tracks t ON t.id = ts.track_id
+                        WHERE t.game_id = ? AND ts.track_id IN ({placeholders})
+                        ORDER BY ts.id
+                        """,
+                        (game_id, *chunk),
+                    ).fetchall()
                 )
+            if len(candidate_track_ids) > 500:
+                segment_rows.sort(key=lambda row: row[0])
+            for segment in segment_rows:
+                segments.setdefault(segment["track_id"], []).append(
+                    (segment["start_s"], segment["end_s"], segment["player_id"])
+                )
+        segment_context = {"segments": segments}
+        resolved_players: list[int | None] = []
+        for candidate, _ in validated:
+            if candidate.track_id is not None:
+                resolved_players.append(_resolve_segment(segment_context, candidate.track_id, candidate.start_s))
+            else:
+                resolved_players.append(None)
 
-        for decided_id, old_type, old_track_id, old_start_s in links_to_repair:
-            matches = [
-                (abs(start_s - old_start_s), new_id)
-                for new_id, type_, track_id, start_s in inserted
-                if type_ == old_type and track_id == old_track_id and abs(start_s - old_start_s) <= 0.5
-            ]
-            new_related = min(matches)[1] if matches else None
-            conn.execute(
-                "UPDATE events SET related_event_id = ? WHERE id = ?",
-                (new_related, decided_id),
-            )
+        related_ids = list(
+            {candidate.related_event_id for candidate, _ in validated if candidate.related_event_id is not None}
+        )
+        related_statuses: dict[int, str] = {}
+        for offset in range(0, len(related_ids), 500):
+            chunk = related_ids[offset : offset + 500]
+            placeholders = ",".join("?" * len(chunk))
+            for row in conn.execute(f"SELECT id, status FROM events WHERE id IN ({placeholders})", chunk):
+                related_statuses[row["id"]] = row["status"]
 
-        final_statuses: dict[int, str] = {}
-        context = _event_context(conn, game_id)
+        counts = {"confirmed": 0, "pending": 0}
+        statuses: list[str] = ["pending"] * len(validated)
         for relational in (False, True):
             for position, (candidate, _) in enumerate(validated):
                 has_relation = candidate.related_index is not None or candidate.related_event_id is not None
                 if has_relation != relational:
                     continue
-                row = conn.execute("SELECT * FROM events WHERE id = ?", (ids[position],)).fetchone()
-                effective = effective_event(conn, row, context)
+                player_id = resolved_players[position]
+                if player_id is not None:
+                    resolvable = True
+                else:
+                    team_id = candidate.team_id
+                    if candidate.track_id is not None:
+                        track_team = track_team_by_id.get(candidate.track_id)
+                        if track_team is not None:
+                            team_id = track_team
+                    resolvable = team_id is not None
                 threshold = thresholds.get(candidate.type, DEFAULT_THRESHOLD)
-                resolvable = effective["player_id"] is not None or effective["team_id"] is not None
                 confirmed = candidate.confidence >= threshold and resolvable
                 if relational:
                     if candidate.related_index is not None:
-                        target_confirmed = final_statuses[candidate.related_index] == "confirmed"
+                        target_confirmed = statuses[candidate.related_index] == "confirmed"
                     else:
-                        target = conn.execute(
-                            "SELECT status FROM events WHERE id = ?", (candidate.related_event_id,)
-                        ).fetchone()
-                        target_confirmed = target is not None and target["status"] == "confirmed"
+                        related_id = candidate.related_event_id
+                        target_confirmed = related_id is not None and related_statuses.get(related_id) == "confirmed"
                     confirmed = confirmed and target_confirmed
                 status = "confirmed" if confirmed else "pending"
-                final_statuses[position] = status
-                if confirmed:
-                    conn.execute(
-                        "UPDATE events SET status = 'confirmed', decided_at = datetime('now') WHERE id = ?",
-                        (ids[position],),
-                    )
+                statuses[position] = status
                 counts[status] += 1
+
+        ids: list[int] = []
+        predicted_ids: list[int] = []
+        if validated:
+            max_id_row = conn.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()
+            max_before = max_id_row[0] if max_id_row is not None else 0
+            seq_row = conn.execute("SELECT seq FROM sqlite_sequence WHERE name = 'events'").fetchone()
+            seq = seq_row[0] if seq_row is not None else 0
+            first_new_id = max(max_before, seq) + 1
+            predicted_ids = list(range(first_new_id, first_new_id + len(validated)))
+            insert_sql_head = """
+                INSERT INTO events
+                    (game_id, type, status, source, confidence, detector, detector_version,
+                     track_id, player_id, team_id, start_s, end_s, payload_json, related_event_id, decided_at)
+                VALUES """
+            insert_row_sql = (
+                "(?, ?, ?, 'auto', ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, "
+                "CASE WHEN ? = 'confirmed' THEN datetime('now') ELSE NULL END)"
+            )
+            insert_sql_cache: dict[int, str] = {}
+            dumped_payloads: dict[tuple[str, tuple[tuple[str, object], ...]], str] = {}
+            insert_params: list[object] = []
+            for position, (candidate, payload) in enumerate(validated):
+                payload_key = (candidate.type, tuple(payload.items()))
+                payload_json = dumped_payloads.get(payload_key)
+                if payload_json is None:
+                    payload_json = json.dumps(payload)
+                    dumped_payloads[payload_key] = payload_json
+                related_id = candidate.related_event_id
+                if candidate.related_index is not None and candidate.related_index < position:
+                    related_id = predicted_ids[candidate.related_index]
+                insert_params.extend(
+                    (
+                        game_id,
+                        candidate.type,
+                        statuses[position],
+                        candidate.confidence,
+                        candidate.detector,
+                        candidate.detector_version,
+                        candidate.track_id,
+                        candidate.team_id,
+                        candidate.start_s,
+                        candidate.end_s,
+                        payload_json,
+                        related_id,
+                        statuses[position],
+                    )
+                )
+            getlimit = getattr(conn, "getlimit", None)
+            variable_limit = getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER) if getlimit is not None else 75 * 13
+            chunk_rows = max(1, min(75, variable_limit // 13))
+            chunk_size = chunk_rows * 13
+            for offset in range(0, len(insert_params), chunk_size):
+                insert_chunk = insert_params[offset : offset + chunk_size]
+                rows_in_chunk = len(insert_chunk) // 13
+                insert_sql = insert_sql_cache.get(rows_in_chunk)
+                if insert_sql is None:
+                    insert_sql = insert_sql_head + ",".join([insert_row_sql] * rows_in_chunk)
+                    insert_sql_cache[rows_in_chunk] = insert_sql
+                conn.execute(insert_sql, insert_chunk)
+            ids = [
+                row["id"]
+                for row in conn.execute("SELECT id FROM events WHERE id > ? ORDER BY id", (max_before,)).fetchall()
+            ]
+        assert len(ids) == len(validated)
+
+        related_updates: list[tuple[int | None, int]] = []
+        if ids != predicted_ids:
+            for position, (candidate, _) in enumerate(validated):
+                if candidate.related_index is not None:
+                    related_updates.append((ids[candidate.related_index], ids[position]))
+        else:
+            for position, (candidate, _) in enumerate(validated):
+                if candidate.related_index is not None and candidate.related_index >= position:
+                    related_updates.append((ids[candidate.related_index], ids[position]))
+        inserted_index: dict[tuple[str, int | None], dict[float, int]] = {}
+        for position, (candidate, _) in enumerate(validated):
+            times = inserted_index.setdefault((candidate.type, candidate.track_id), {})
+            previous = times.get(candidate.start_s)
+            new_id = ids[position]
+            if previous is None or new_id < previous:
+                times[candidate.start_s] = new_id
+        indexed_inserted = {bucket: _time_index(times) for bucket, times in inserted_index.items()}
+        for decided_id, old_type, old_track_id, old_start_s in links_to_repair:
+            index = indexed_inserted.get((old_type, old_track_id))
+            match = _nearest_time_match(index, old_start_s) if index is not None else None
+            new_related = match[1] if match is not None else None
+            related_updates.append((new_related, decided_id))
+        if related_updates:
+            conn.executemany(
+                "UPDATE events SET related_event_id = ? WHERE id = ?",
+                related_updates,
+            )
     return counts
