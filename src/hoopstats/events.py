@@ -371,9 +371,16 @@ def update_event(
     game = get_game(conn, row["game_id"])
     game_teams = game_team_ids(game)
 
-    payload = json.loads(row["payload_json"])
+    old_payload = json.loads(row["payload_json"])
+    payload = old_payload
     if "payload" in changes:
         payload = validate_payload(row["type"], changes["payload"])
+    became_made = (
+        row["type"] == "shot"
+        and "payload" in changes
+        and old_payload.get("made") is False
+        and payload.get("made") is True
+    )
     start_s = changes.get("start_s", row["start_s"])
     end_s = changes.get("end_s", row["end_s"])
     _check_span(start_s, end_s)
@@ -468,9 +475,19 @@ def update_event(
             conn.execute(
                 """
                 UPDATE events
-                SET status = 'rejected', decided_at = datetime('now')
+                SET status = 'rejected', decided_at = datetime('now'), reopened_at = datetime('now')
                 WHERE related_event_id = ? AND source = 'auto' AND type = 'assist'
                     AND status IN ('pending', 'confirmed')
+                """,
+                (event_id,),
+            )
+        elif became_made:
+            conn.execute(
+                """
+                UPDATE events
+                SET status = 'pending', decided_at = NULL, reopened_at = NULL
+                WHERE related_event_id = ? AND source = 'auto' AND type = 'assist'
+                    AND status = 'rejected' AND reopened_at IS NOT NULL
                 """,
                 (event_id,),
             )

@@ -405,6 +405,68 @@ def test_assist_rejects_intervening_opponent_touch():
     assert assist.detect(_ctx([teammate, shooter, opponent, ball]), [made]) == []
 
 
+def _shot_player(x_court, y_court=7.5, tid=1, team_id=10, times=(0.0, 0.1, 0.2, 0.3, 0.4, 0.5)):
+    cx = 40.0 + x_court * 20.0
+    y1 = 40.0 + y_court * 20.0
+    return ArtifactTrack(
+        db_track_id=tid,
+        kind="player",
+        team_id=team_id,
+        boxes=[(t, cx - 15, y1 - 60, cx + 15, y1) for t in times],
+    )
+
+
+def _shot_ball(points, tid=99):
+    return ArtifactTrack(
+        db_track_id=tid,
+        kind="ball",
+        team_id=None,
+        boxes=[(t, cx - 3, cy - 3, cx + 3, cy + 3) for t, cx, cy in points],
+    )
+
+
+def test_bystander_at_free_throw_line_with_lane_players_stays_live_shot():
+    shooter = _shot_player(18.0)
+    sx = 40.0 + 18.0 * 20.0
+    pts = [
+        (0.0, sx, 160),
+        (0.2, sx, 160),
+        (0.4, sx, 160),
+        (0.5, sx, 160),
+        (0.6, 430, 130),
+        (0.7, 470, 115),
+        (0.8, 510, 130),
+        (0.9, 550, 170),
+        (1.0, 568.5, 190),
+        (1.1, 568.5, 210),
+    ]
+    bystander = _shot_player(5.8, tid=7, team_id=20, times=tuple(i * 0.1 for i in range(21)))
+    lane_a = _shot_player(2.5, 5.0, tid=8, team_id=20, times=tuple(round(-0.4 + i * 0.1, 2) for i in range(24)))
+    lane_b = _shot_player(3.5, 10.0, tid=9, team_id=10, times=tuple(round(-0.4 + i * 0.1, 2) for i in range(24)))
+    homography = calibration.compute_homography(
+        [
+            {"u": 40, "v": 40, "x": 0, "y": 0},
+            {"u": 600, "v": 40, "x": 28, "y": 0},
+            {"u": 600, "v": 340, "x": 28, "y": 15},
+            {"u": 40, "v": 340, "x": 0, "y": 15},
+        ]
+    )
+    ctx = DetectorContext(
+        game_id=1,
+        duration_s=10.0,
+        court_standard="FIBA",
+        calibration={"source": "manual", "homography": homography},
+        width=640,
+        height=420,
+        tracks=[shooter, bystander, lane_a, lane_b, _shot_ball(pts)],
+    )
+    got = shot.detect(ctx)
+    assert len(got) == 1
+    assert got[0].type == "shot"
+    assert got[0].track_id == 1 and got[0].team_id == 10
+    assert got[0].payload["points"] == 3
+
+
 def test_made_shot_end_time_interpolates_crossing():
     homography = calibration.compute_homography(
         [
@@ -495,3 +557,32 @@ def test_load_artifact_rejects_degenerate_boxes(conn, settings):
     )
     with pytest.raises(Invalid):
         tracking.load_artifact(settings, g["id"])
+
+
+def test_missed_to_made_edit_restores_auto_rejected_assist(conn):
+    g, p1, p2, tid = _ready(conn)
+    events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [
+            make_candidate(track_id=tid, payload={"made": True, "points": 3}),
+            events.CandidateEvent(
+                type="assist",
+                start_s=10.0,
+                confidence=0.9,
+                detector="d",
+                detector_version="1",
+                payload={},
+                track_id=tid,
+                related_index=0,
+            ),
+        ],
+        {"shot": 0.85, "assist": 0.8},
+    )
+    shot_event = [e for e in events.list_events(conn, g["id"]) if e["type"] == "shot"][0]
+    assist_event = [e for e in events.list_events(conn, g["id"]) if e["type"] == "assist"][0]
+    assert assist_event["status"] == "confirmed"
+    events.update_event(conn, shot_event["id"], {"payload": {"made": False, "points": 3}})
+    assert events.get_event(conn, assist_event["id"])["status"] == "rejected"
+    events.update_event(conn, shot_event["id"], {"payload": {"made": True, "points": 3}})
+    assert events.get_event(conn, assist_event["id"])["status"] == "pending"
