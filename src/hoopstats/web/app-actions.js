@@ -60,7 +60,17 @@ var HSApp;
         const cur = HSApp.currentPending();
         if (!cur || !playerId)
             return;
-        const seg = cur.track_id != null ? HSApp.segmentFor(cur.track_id, cur.start_s) : null;
+        let seg = cur.track_id != null ? HSApp.segmentFor(cur.track_id, cur.start_s) : null;
+        if (!seg && cur.track_id != null && !HSApp.state.tracks.some((t) => t.id === cur.track_id)) {
+            try {
+                const tr = await HSApp.api('/tracks/' + cur.track_id);
+                const segs = (tr && tr.segments) || [];
+                seg = segs.find((s) => s.start_s <= cur.start_s && cur.start_s < s.end_s) || segs[segs.length - 1] || null;
+            }
+            catch (err) {
+                seg = null;
+            }
+        }
         try {
             if (seg)
                 await HSApp.api('/segments/' + seg.id, { method: 'PUT', body: JSON.stringify({ player_id: Number(playerId) }) });

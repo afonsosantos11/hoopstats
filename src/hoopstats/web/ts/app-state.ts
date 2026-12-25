@@ -95,6 +95,8 @@ namespace HSApp {
     videoSeekKey: string | null;
     cal: CalState;
     identityPage: number;
+    identityTotal: number;
+    identityError: string | null;
   }
   export const state: State = {
     teams: [], games: [], thresholds: {}, view: 'games', gameId: null,
@@ -106,7 +108,7 @@ namespace HSApp {
     inflight: {},
     videoEl: null, videoKey: null, videoSeekKey: null,
     cal: blankCal(),
-    identityPage: 0,
+    identityPage: 0, identityTotal: 0, identityError: null,
   };
   export const runtime: { renderSeq: number; pollTimer: ReturnType<typeof setTimeout> | null } = {
     renderSeq: 0,

@@ -5,6 +5,7 @@ from hoopstats.errors import Invalid, NotFound
 from hoopstats.games import game_team_ids, get_game
 
 TRACK_KINDS = ("player", "ball", "referee", "other")
+IDENTITY_MAX_LIMIT = 200
 
 
 def _segment_dict(row: sqlite3.Row) -> dict:
@@ -89,6 +90,73 @@ def list_tracks(conn: sqlite3.Connection, game_id: int) -> list[dict]:
         }
         for row in rows
     ]
+
+
+def list_identity_page(conn: sqlite3.Connection, game_id: int, offset: int = 0, limit: int = 50) -> dict:
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        raise Invalid("offset must be a non-negative integer")
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= IDENTITY_MAX_LIMIT:
+        raise Invalid(f"limit must be between 1 and {IDENTITY_MAX_LIMIT}")
+    if conn.execute("SELECT 1 FROM games WHERE id = ?", (game_id,)).fetchone() is None:
+        raise NotFound(f"game {game_id} not found")
+    total = conn.execute("SELECT COUNT(*) FROM tracks WHERE game_id = ? AND kind = 'player'", (game_id,)).fetchone()[0]
+    rows = conn.execute(
+        "SELECT * FROM tracks WHERE game_id = ? AND kind = 'player' ORDER BY id LIMIT ? OFFSET ?",
+        (game_id, limit, offset),
+    ).fetchall()
+    ids = [row["id"] for row in rows]
+    segments_by_track: dict[int, list[dict]] = {}
+    reads: list[dict] = []
+    if ids:
+        placeholders = ",".join("?" * len(ids))
+        segment_rows = conn.execute(
+            f"SELECT * FROM track_segments WHERE track_id IN ({placeholders}) ORDER BY track_id, start_s, id",
+            ids,
+        ).fetchall()
+        for segment in segment_rows:
+            segments_by_track.setdefault(segment["track_id"], []).append(_segment_dict(segment))
+        read_rows = conn.execute(
+            f"""
+            SELECT id, track_id, number, confidence, at_s
+            FROM (
+                SELECT r.id, r.track_id, r.number, r.confidence, r.at_s,
+                       ROW_NUMBER() OVER (PARTITION BY r.track_id ORDER BY r.at_s, r.id) AS rn
+                FROM jersey_reads r
+                WHERE r.track_id IN ({placeholders})
+            )
+            WHERE rn <= 3
+            ORDER BY track_id, at_s, id
+            """,
+            ids,
+        ).fetchall()
+        reads = [
+            {
+                "id": read["id"],
+                "track_id": read["track_id"],
+                "number": read["number"],
+                "confidence": read["confidence"],
+                "at_s": read["at_s"],
+            }
+            for read in read_rows
+        ]
+    tracks = [
+        {
+            "id": row["id"],
+            "game_id": row["game_id"],
+            "kind": row["kind"],
+            "team_id": row["team_id"],
+            "segments": segments_by_track.get(row["id"], []),
+        }
+        for row in rows
+    ]
+    return {"tracks": tracks, "reads": reads, "total": total, "offset": offset, "limit": limit}
+
+
+def get_track(conn: sqlite3.Connection, track_id: int) -> dict:
+    row = conn.execute("SELECT * FROM tracks WHERE id = ?", (track_id,)).fetchone()
+    if row is None:
+        raise NotFound(f"track {track_id} not found")
+    return _track_dict(conn, row)
 
 
 def get_segment(conn: sqlite3.Connection, segment_id: int) -> dict:

@@ -512,20 +512,21 @@ namespace HSApp {
 
   export function identityCard(): string {
     const g = currentGame()!;
-    const playerTracks = state.tracks.filter((t) => t.kind === 'player');
     const readsBy: Record<number, HS.JerseyRead[]> = {};
     for (const r of state.reads) (readsBy[r.track_id] = readsBy[r.track_id] || []).push(r);
     const home = gameSideTeam(g, 'home'), away = gameSideTeam(g, 'away');
     const teamOptions = (selectedId: number | null): string => '<option value=""' + (selectedId == null ? ' selected' : '') + '>Team unknown</option>' +
       [home, away].filter(Boolean).map((tm) => '<option value="' + tm!.id + '"' + (selectedId === tm!.id ? ' selected' : '') + '>' + esc(tm!.name) + '</option>').join('');
-    const n = playerTracks.length;
+    const n = state.identityTotal;
     const pages = Math.max(1, Math.ceil(n / IDENTITY_PAGE_SIZE));
     const page = Math.min(Math.max(0, state.identityPage), pages - 1);
     const first = page * IDENTITY_PAGE_SIZE;
-    const pageTracks = playerTracks.slice(first, first + IDENTITY_PAGE_SIZE);
+    const pageTracks = state.tracks;
     let body: string;
     let pager = '';
-    if (!n) {
+    if (state.identityError) {
+      body = '<p class="dd-emptyline">Could not load player tracks. ' + esc(state.identityError) + '</p>';
+    } else if (!n) {
       body = '<p class="dd-emptyline">No player tracks yet. Run the analysis to create tracks, then assign the ones without a confident identity.</p>';
     } else {
       if (pages > 1) {

@@ -99,10 +99,9 @@ namespace HSApp {
     } else if (act === 'cal-save') {
       await saveManualCalibration();
     } else if (act === 'identity-prev') {
-      if (state.identityPage > 0) { state.identityPage -= 1; await render(); }
+      if (state.identityPage > 0) { state.identityPage -= 1; await refreshIdentity(); paint(); }
     } else if (act === 'identity-next') {
-      const n = state.tracks.filter((t) => t.kind === 'player').length;
-      if ((state.identityPage + 1) * IDENTITY_PAGE_SIZE < n) { state.identityPage += 1; await render(); }
+      if ((state.identityPage + 1) * IDENTITY_PAGE_SIZE < state.identityTotal) { state.identityPage += 1; await refreshIdentity(); paint(); }
     } else if (act === 'new-game-toggle') {
       state.gamesFormOpen = !state.gamesFormOpen;
       paint();

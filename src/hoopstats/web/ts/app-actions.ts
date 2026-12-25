@@ -44,7 +44,14 @@ namespace HSApp {
   export async function assignPlayer(playerId: string): Promise<void> {
     const cur = currentPending();
     if (!cur || !playerId) return;
-    const seg = cur.track_id != null ? segmentFor(cur.track_id, cur.start_s) : null;
+    let seg = cur.track_id != null ? segmentFor(cur.track_id, cur.start_s) : null;
+    if (!seg && cur.track_id != null && !state.tracks.some((t) => t.id === cur.track_id)) {
+      try {
+        const tr = await api('/tracks/' + cur.track_id);
+        const segs = (tr && tr.segments) || [];
+        seg = segs.find((s: HS.Segment) => s.start_s <= cur.start_s && cur.start_s < s.end_s) || segs[segs.length - 1] || null;
+      } catch (err) { seg = null; }
+    }
     try {
       if (seg) await api('/segments/' + seg.id, { method: 'PUT', body: JSON.stringify({ player_id: Number(playerId) }) });
       else await api('/events/' + cur.id, { method: 'PATCH', body: JSON.stringify({ player_id: Number(playerId) }) });
