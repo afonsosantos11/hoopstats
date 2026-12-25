@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
 from hoopstats import tracks
@@ -27,6 +27,21 @@ class TrackPlayerPut(BaseModel):
 @router.get("/games/{game_id}/tracks")
 def list_tracks(game_id: int, conn=Depends(get_conn)):
     return tracks.list_tracks(conn, game_id)
+
+
+@router.get("/games/{game_id}/identity")
+def list_identity_page(
+    game_id: int,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=tracks.IDENTITY_MAX_LIMIT),
+    conn=Depends(get_conn),
+):
+    return tracks.list_identity_page(conn, game_id, offset, limit)
+
+
+@router.get("/tracks/{track_id}")
+def get_track(track_id: int, conn=Depends(get_conn)):
+    return tracks.get_track(conn, track_id)
 
 
 @router.put("/segments/{segment_id}")

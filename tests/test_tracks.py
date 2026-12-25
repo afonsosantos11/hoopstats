@@ -118,3 +118,81 @@ def test_track_and_segment_reject_other_team_identity(conn):
         tracks.assign_segment_player(conn, seg, p3["id"])
     assigned = tracks.assign_segment_player(conn, seg, p["id"])
     assert assigned["player_id"] == p["id"]
+
+
+def test_identity_page_filters_paginates_and_caps_reads(conn):
+    h, a, g = _game(conn)
+    p1 = tracks.create_track(conn, g["id"], "player", 0, 60)
+    ball = tracks.create_track(conn, g["id"], "ball", 0, 60)
+    p2 = tracks.create_track(conn, g["id"], "player", 10, 70)
+    tracks.split_segment(conn, p1["segments"][0]["id"], 30)
+    with conn:
+        for at_s in (5, 1, 2, 3):
+            conn.execute(
+                "INSERT INTO jersey_reads (track_id, number, confidence, at_s) VALUES (?, ?, ?, ?)",
+                (p1["id"], "23", 0.9, at_s),
+            )
+        conn.execute(
+            "INSERT INTO jersey_reads (track_id, number, confidence, at_s) VALUES (?, ?, ?, ?)",
+            (p2["id"], "11", 0.8, 4),
+        )
+        conn.execute(
+            "INSERT INTO jersey_reads (track_id, number, confidence, at_s) VALUES (?, ?, ?, ?)",
+            (ball["id"], "99", 0.1, 0),
+        )
+    statements = []
+    conn.set_trace_callback(statements.append)
+    try:
+        page = tracks.list_identity_page(conn, g["id"], 0, 1)
+    finally:
+        conn.set_trace_callback(None)
+    assert page["total"] == 2 and page["offset"] == 0 and page["limit"] == 1
+    assert [t["id"] for t in page["tracks"]] == [p1["id"]]
+    assert [s["start_s"] for s in page["tracks"][0]["segments"]] == [0, 30]
+    assert [(r["number"], r["at_s"]) for r in page["reads"]] == [("23", 1), ("23", 2), ("23", 3)]
+    assert len(statements) <= 5, statements
+    second = tracks.list_identity_page(conn, g["id"], 1, 1)
+    assert [t["id"] for t in second["tracks"]] == [p2["id"]]
+    assert [(r["track_id"], r["number"]) for r in second["reads"]] == [(p2["id"], "11")]
+    beyond = tracks.list_identity_page(conn, g["id"], 2, 1)
+    assert beyond["total"] == 2 and beyond["tracks"] == [] and beyond["reads"] == []
+
+
+def test_identity_page_rejects_bad_params_and_missing_game(conn):
+    h, a, g = _game(conn)
+    for offset, limit in ((-1, 50), (0, 0), (0, -5), (0, 201), (True, 50), (0, False)):
+        with pytest.raises(Invalid):
+            tracks.list_identity_page(conn, g["id"], offset, limit)
+    with pytest.raises(NotFound):
+        tracks.list_identity_page(conn, 999, 0, 50)
+
+
+def test_identity_page_api_and_single_track(client, settings):
+    h = client.post("/api/teams", json={"name": "H"}).json()
+    a = client.post("/api/teams", json={"name": "A"}).json()
+    g = client.post("/api/games", json={"title": "G", "home_team_id": h["id"], "away_team_id": a["id"]}).json()
+    conn = open_db(settings.data_dir)
+    t1 = tracks.create_track(conn, g["id"], "player", 0, 60)
+    tracks.create_track(conn, g["id"], "referee", 0, 30)
+    t2 = tracks.create_track(conn, g["id"], "player", 5, 65)
+    conn.close()
+    r = client.get(f"/api/games/{g['id']}/identity?offset=0&limit=1")
+    assert r.status_code == 200
+    data = r.json()
+    assert data["total"] == 2 and data["offset"] == 0 and data["limit"] == 1
+    assert [t["id"] for t in data["tracks"]] == [t1["id"]]
+    assert data["reads"] == []
+    r = client.get(f"/api/games/{g['id']}/identity?offset=1&limit=5")
+    assert [t["id"] for t in r.json()["tracks"]] == [t2["id"]]
+    assert client.get(f"/api/games/{g['id']}/identity?offset=99").json()["tracks"] == []
+    empty_game = client.post(
+        "/api/games", json={"title": "Empty", "home_team_id": h["id"], "away_team_id": a["id"]}
+    ).json()
+    empty = client.get(f"/api/games/{empty_game['id']}/identity").json()
+    assert empty == {"tracks": [], "reads": [], "total": 0, "offset": 0, "limit": 50}
+    for query in ("offset=-1", "limit=0", "limit=201", "limit=abc", "offset=abc"):
+        assert client.get(f"/api/games/{g['id']}/identity?{query}").status_code == 422
+    assert client.get("/api/games/999/identity").status_code == 404
+    single = client.get(f"/api/tracks/{t1['id']}")
+    assert single.status_code == 200 and single.json()["segments"][0]["id"] == t1["segments"][0]["id"]
+    assert client.get("/api/tracks/999").status_code == 404

@@ -541,21 +541,23 @@ var HSApp;
     HSApp.calibrationCard = calibrationCard;
     function identityCard() {
         const g = HSApp.currentGame();
-        const playerTracks = HSApp.state.tracks.filter((t) => t.kind === 'player');
         const readsBy = {};
         for (const r of HSApp.state.reads)
             (readsBy[r.track_id] = readsBy[r.track_id] || []).push(r);
         const home = HSApp.gameSideTeam(g, 'home'), away = HSApp.gameSideTeam(g, 'away');
         const teamOptions = (selectedId) => '<option value=""' + (selectedId == null ? ' selected' : '') + '>Team unknown</option>' +
             [home, away].filter(Boolean).map((tm) => '<option value="' + tm.id + '"' + (selectedId === tm.id ? ' selected' : '') + '>' + HSApp.esc(tm.name) + '</option>').join('');
-        const n = playerTracks.length;
+        const n = HSApp.state.identityTotal;
         const pages = Math.max(1, Math.ceil(n / HSApp.IDENTITY_PAGE_SIZE));
         const page = Math.min(Math.max(0, HSApp.state.identityPage), pages - 1);
         const first = page * HSApp.IDENTITY_PAGE_SIZE;
-        const pageTracks = playerTracks.slice(first, first + HSApp.IDENTITY_PAGE_SIZE);
+        const pageTracks = HSApp.state.tracks;
         let body;
         let pager = '';
-        if (!n) {
+        if (HSApp.state.identityError) {
+            body = '<p class="dd-emptyline">Could not load player tracks. ' + HSApp.esc(HSApp.state.identityError) + '</p>';
+        }
+        else if (!n) {
             body = '<p class="dd-emptyline">No player tracks yet. Run the analysis to create tracks, then assign the ones without a confident identity.</p>';
         }
         else {

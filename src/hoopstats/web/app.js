@@ -153,14 +153,15 @@ var HSApp;
         else if (act === 'identity-prev') {
             if (HSApp.state.identityPage > 0) {
                 HSApp.state.identityPage -= 1;
-                await HSApp.render();
+                await HSApp.refreshIdentity();
+                HSApp.paint();
             }
         }
         else if (act === 'identity-next') {
-            const n = HSApp.state.tracks.filter((t) => t.kind === 'player').length;
-            if ((HSApp.state.identityPage + 1) * HSApp.IDENTITY_PAGE_SIZE < n) {
+            if ((HSApp.state.identityPage + 1) * HSApp.IDENTITY_PAGE_SIZE < HSApp.state.identityTotal) {
                 HSApp.state.identityPage += 1;
-                await HSApp.render();
+                await HSApp.refreshIdentity();
+                HSApp.paint();
             }
         }
         else if (act === 'new-game-toggle') {
