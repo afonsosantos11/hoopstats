@@ -145,6 +145,18 @@ test('courtSVG draws made/missed shots per team, focus ring and escaped label', 
   assert.match(nba, /class="focus-miss"/);
 });
 
+test('courtFocusSVG renders made/missed focus marks and ignores invalid focus', () => {
+  assert.equal(lib.courtFocusSVG(null), '');
+  assert.equal(lib.courtFocusSVG({ x: NaN, y: 2 }), '');
+  assert.equal(lib.courtFocusSVG({ x: 2, y: Infinity }), '');
+  assert.equal(
+    lib.courtFocusSVG({ x: 23.6, y: 11.8, made: true, team: 'home' }),
+    '<g class="shot-focus"><circle class="focus-halo" cx="236.0" cy="118.0" r="11"/><circle class="focus-dot home" cx="236.0" cy="118.0" r="4.6"/></g>'
+  );
+  assert.match(lib.courtFocusSVG({ x: 10, y: 5, made: true, team: 'away' }), /class="focus-dot away"/);
+  assert.match(lib.courtFocusSVG({ x: 10, y: 5, made: false }), /class="focus-miss"/);
+});
+
 test('calLandmarks covers FIBA and NBA floor landmarks with coordinates', () => {
   const fiba = lib.calLandmarks('FIBA');
   const byId = Object.fromEntries(fiba.map((l) => [l.id, l]));

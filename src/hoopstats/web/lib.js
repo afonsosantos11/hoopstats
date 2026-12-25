@@ -65,6 +65,16 @@
             ? { L: 28.65, W: 15.24, paintL: 5.79, paintW: 4.88, ftR: 1.83, arcR: 7.24, corner: 0.91, hoopOff: 1.6 }
             : { L: 28, W: 15, paintL: 5.8, paintW: 4.9, ftR: 1.8, arcR: 6.75, corner: 0.9, hoopOff: 1.575 };
     }
+    function courtFocusSVG(focus) {
+        const S = 10;
+        if (!focus || !isFinite(focus.x) || !isFinite(focus.y))
+            return '';
+        const fx = (focus.x * S).toFixed(1), fy = (focus.y * S).toFixed(1);
+        return '<g class="shot-focus"><circle class="focus-halo" cx="' + fx + '" cy="' + fy + '" r="11"/>' +
+            (focus.made
+                ? '<circle class="focus-dot ' + (focus.team === 'away' ? 'away' : 'home') + '" cx="' + fx + '" cy="' + fy + '" r="4.6"/>'
+                : '<circle class="focus-miss" cx="' + fx + '" cy="' + fy + '" r="4.2"/>') + '</g>';
+    }
     function courtSVG(opts) {
         const o = opts || {};
         const d = courtDims(o.standard);
@@ -90,14 +100,7 @@
                 ? '<circle class="shot made ' + team + '" cx="' + cx + '" cy="' + cy + '" r="4.2"/>'
                 : '<circle class="shot miss ' + team + '" cx="' + cx + '" cy="' + cy + '" r="3.9"/>';
         }).join('');
-        let focus = '';
-        if (o.focus && isFinite(o.focus.x) && isFinite(o.focus.y)) {
-            const fx = (o.focus.x * S).toFixed(1), fy = (o.focus.y * S).toFixed(1);
-            focus = '<g class="shot-focus"><circle class="focus-halo" cx="' + fx + '" cy="' + fy + '" r="11"/>' +
-                (o.focus.made
-                    ? '<circle class="focus-dot ' + (o.focus.team === 'away' ? 'away' : 'home') + '" cx="' + fx + '" cy="' + fy + '" r="4.6"/>'
-                    : '<circle class="focus-miss" cx="' + fx + '" cy="' + fy + '" r="4.2"/>') + '</g>';
-        }
+        const focus = courtFocusSVG(o.focus);
         return '<svg class="court-svg" viewBox="-5 -5 ' + (L + 10) + ' ' + (W + 10) + '" role="img" aria-label="' +
             esc(o.label || 'Shot chart on a court') + '">' +
             '<rect class="cl-floor" x="-5" y="-5" width="' + (L + 10) + '" height="' + (W + 10) + '"/>' +
@@ -146,7 +149,7 @@
         const def = MANUAL_DEFS[sel];
         return def ? { type: def[0], payload: Object.assign({}, def[1]) } : null;
     }
-    const api = { esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, courtDims, courtSVG, calLandmarks, manualCallDef, MANUAL_DEFS };
+    const api = { esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, courtDims, courtFocusSVG, courtSVG, calLandmarks, manualCallDef, MANUAL_DEFS };
     root.HS_LIB = api;
     if (typeof module !== 'undefined' && module.exports)
         module.exports = api;

@@ -4,7 +4,7 @@ var HSApp;
 (function (HSApp) {
     var _a;
     // Pure helpers live in lib.js so Node unit tests can cover them (tests/js).
-    _a = window.HS_LIB, HSApp.esc = _a.esc, HSApp.fmtTime = _a.fmtTime, HSApp.fmtTimeExact = _a.fmtTimeExact, HSApp.parseClock = _a.parseClock, HSApp.fmtMin = _a.fmtMin, HSApp.pct = _a.pct, HSApp.gameClock = _a.gameClock, HSApp.eventLabel = _a.eventLabel, HSApp.courtDims = _a.courtDims, HSApp.courtSVG = _a.courtSVG, HSApp.calLandmarks = _a.calLandmarks, HSApp.manualCallDef = _a.manualCallDef;
+    _a = window.HS_LIB, HSApp.esc = _a.esc, HSApp.fmtTime = _a.fmtTime, HSApp.fmtTimeExact = _a.fmtTimeExact, HSApp.parseClock = _a.parseClock, HSApp.fmtMin = _a.fmtMin, HSApp.pct = _a.pct, HSApp.gameClock = _a.gameClock, HSApp.eventLabel = _a.eventLabel, HSApp.courtDims = _a.courtDims, HSApp.courtFocusSVG = _a.courtFocusSVG, HSApp.courtSVG = _a.courtSVG, HSApp.calLandmarks = _a.calLandmarks, HSApp.manualCallDef = _a.manualCallDef;
     HSApp.$ = (sel, root) => (root || document).querySelector(sel);
     HSApp.IDENTITY_PAGE_SIZE = 50;
     HSApp.ICON_PATHS = {

@@ -270,6 +270,7 @@ declare namespace HS {
     gameClock(startS: unknown, period: string | null | undefined, periods: Period[] | null | undefined): string;
     eventLabel(ev: { type?: string; payload?: EventPayload } | null | undefined): string;
     courtDims(standard?: string): CourtDims;
+    courtFocusSVG(focus?: CourtFocus | null): string;
     courtSVG(opts?: CourtSVGOptions): string;
     calLandmarks(standard?: string): CalLandmark[];
     manualCallDef(sel: string): ManualCallDef | null;

@@ -125,7 +125,8 @@ namespace HSApp {
     const queue = root.querySelector<HTMLElement>('.dd-queue');
     const card = queue ? queue.querySelector<HTMLElement>('.dd-qcard[data-id="' + cur.id + '"]') : null;
     if (!desk || !meta || !title || !sub || !callrow || !side || !queue || !card) { paint(); return; }
-    const parts = reviewCallParts(cur);
+    const parts = reviewCallParts(cur, false);
+    if (!updateReviewEvidence(side, cur, parts.evidence)) { paint(); return; }
     meta.innerHTML = parts.meta;
     title.innerHTML = parts.title;
     sub.innerHTML = parts.sub;
@@ -134,9 +135,14 @@ namespace HSApp {
     queue.querySelectorAll<HTMLElement>('.dd-qcard[aria-current]').forEach((el) => el.removeAttribute('aria-current'));
     card.classList.add('on');
     card.setAttribute('aria-current', 'true');
-    side.outerHTML = parts.side;
     const jump = root.querySelector<HTMLSelectElement>('[data-change="jump-call"]');
-    if (jump) jump.value = String(cur.id);
+    if (jump) {
+      const prevOpt = jump.options[jump.selectedIndex];
+      jump.value = String(cur.id);
+      const nextOpt = jump.options[jump.selectedIndex];
+      if (prevOpt && prevOpt !== nextOpt) prevOpt.removeAttribute('selected');
+      if (nextOpt && !nextOpt.hasAttribute('selected')) nextOpt.setAttribute('selected', '');
+    }
     const chip = root.querySelector<HTMLElement>('.dd-frame .dd-fchip');
     if (chip) chip.textContent = parts.clock;
     afterPaint();
