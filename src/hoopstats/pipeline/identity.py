@@ -11,7 +11,7 @@ from typing import Protocol
 import cv2
 import numpy as np
 
-from hoopstats import games, tracks
+from hoopstats import games
 from hoopstats.errors import Invalid, NotFound
 from hoopstats.pipeline.tracking import TrackingResult
 
@@ -169,6 +169,11 @@ def record_reads_from_tracks(
     max_workers: int | None = None,
     progress: Callable[[int, int], None] | None = None,
 ) -> int:
+    workers = DEFAULT_JERSEY_WORKERS if max_workers is None else max_workers
+    if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
+        raise Invalid("max_workers must be a positive integer")
+    if not getattr(reader, "available", True):
+        return 0
     items: list[tuple[int, float, np.ndarray]] = []
     for track in result.tracks:
         if track.kind != "player" or track.db_track_id is None:
@@ -176,9 +181,6 @@ def record_reads_from_tracks(
         for at_s, crop in track.crops:
             items.append((track.db_track_id, float(at_s), crop))
     total = len(items)
-    workers = DEFAULT_JERSEY_WORKERS if max_workers is None else max_workers
-    if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
-        raise Invalid("max_workers must be a positive integer")
 
     def collect(track_id: int, at_s: float, reading: JerseyReading | None) -> dict | None:
         if reading is None:
@@ -222,18 +224,42 @@ def auto_assign_identities(conn, game_id: int) -> dict:
     game = games.get_game(conn, game_id)
     team_ids = games.game_team_ids(game)
     rows = conn.execute("SELECT * FROM tracks WHERE game_id = ? AND kind = 'player' ORDER BY id", (game_id,)).fetchall()
+    segments_by_track: dict[int, list] = {}
+    for segment in conn.execute(
+        """
+        SELECT ts.id, ts.track_id, ts.player_id
+        FROM track_segments ts
+        JOIN tracks t ON t.id = ts.track_id
+        WHERE t.game_id = ? AND t.kind = 'player'
+        ORDER BY ts.track_id, ts.start_s, ts.id
+        """,
+        (game_id,),
+    ):
+        segments_by_track.setdefault(segment["track_id"], []).append(segment)
+    reads_by_track: dict[int, list] = {}
+    for read in conn.execute(
+        """
+        SELECT r.track_id, r.number, r.confidence
+        FROM jersey_reads r
+        JOIN tracks t ON t.id = r.track_id
+        WHERE t.game_id = ? AND t.kind = 'player'
+        ORDER BY r.track_id, r.id
+        """,
+        (game_id,),
+    ):
+        reads_by_track.setdefault(read["track_id"], []).append(read)
+    players_by_number: dict[str, list] = {}
+    for player in conn.execute("SELECT id, team_id, number FROM players WHERE team_id IN (?, ?) ORDER BY id", team_ids):
+        players_by_number.setdefault(player["number"], []).append(player)
+    track_updates: list[tuple[int, int]] = []
+    segment_updates: list[tuple[int, int]] = []
     assigned = 0
     unresolved = 0
     for track in rows:
-        segments = conn.execute(
-            "SELECT * FROM track_segments WHERE track_id = ? ORDER BY start_s, id", (track["id"],)
-        ).fetchall()
-        unassigned = [s for s in segments if s["player_id"] is None]
+        unassigned = [s for s in segments_by_track.get(track["id"], ()) if s["player_id"] is None]
         if not unassigned:
             continue
-        reads = conn.execute(
-            "SELECT number, confidence FROM jersey_reads WHERE track_id = ?", (track["id"],)
-        ).fetchall()
+        reads = reads_by_track.get(track["id"], [])
         if not reads:
             unresolved += 1
             continue
@@ -246,20 +272,21 @@ def auto_assign_identities(conn, game_id: int) -> dict:
         if count / len(reads) < JERSEY_MIN_SHARE or conf_sum / count < JERSEY_MIN_CONFIDENCE:
             unresolved += 1
             continue
-        matches = conn.execute(
-            "SELECT id, team_id FROM players WHERE number = ? AND team_id IN (?, ?) ORDER BY id",
-            (top_number, *team_ids),
-        ).fetchall()
+        matches = players_by_number.get(top_number, [])
         if len(matches) > 1:
             matches = [m for m in matches if m["team_id"] == track["team_id"]]
         if len(matches) != 1:
             unresolved += 1
             continue
         player = matches[0]
-        tracks.set_track_team(conn, track["id"], player["team_id"])
-        for segment in unassigned:
-            tracks.assign_segment_player(conn, segment["id"], player["id"])
+        track_updates.append((player["team_id"], track["id"]))
+        segment_updates.extend((player["id"], segment["id"]) for segment in unassigned)
         assigned += 1
+    with conn:
+        if track_updates:
+            conn.executemany("UPDATE tracks SET team_id = ? WHERE id = ?", track_updates)
+        if segment_updates:
+            conn.executemany("UPDATE track_segments SET player_id = ? WHERE id = ?", segment_updates)
     return {"assigned": assigned, "unresolved": unresolved}
 
 
