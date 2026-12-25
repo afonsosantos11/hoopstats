@@ -23,6 +23,11 @@ jobs:
           enable-cache: true
       - run: uv sync --locked
       - uses: ./.github/actions/setup-ffmpeg
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml') }}
+          restore-keys: pre-commit-${{ runner.os }}-
       - run: uv run pre-commit run --all-files --show-diff-on-failure
       - run: uv run --locked --no-build mypy src/hoopstats
       - name: Python tests with coverage
@@ -40,16 +45,11 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+          cache: npm
       - run: npm ci --ignore-scripts
       - run: npm run build
       - name: Check committed web bundles are up to date
         run: git diff --exit-code -- src/hoopstats/web/lib.js src/hoopstats/web/app-*.js src/hoopstats/web/app.js
-      - run: node --check src/hoopstats/web/lib.js
-      - run: node --check src/hoopstats/web/app-state.js
-      - run: node --check src/hoopstats/web/app-views.js
-      - run: node --check src/hoopstats/web/app-core.js
-      - run: node --check src/hoopstats/web/app-actions.js
-      - run: node --check src/hoopstats/web/app.js
       - name: Build TypeScript sources with source maps for coverage
         run: npm run build -- --sourceMap
       - name: Frontend tests with coverage
