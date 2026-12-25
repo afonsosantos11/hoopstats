@@ -448,6 +448,19 @@ def _process_visit(
         ft_track, _ft_times, _ft_boxes, last_near, ft_side = ft_shooter
         if not _lane_lineup_ready(ctx, homography, players, visit_start_t, ft_side):
             ft_shooter = None
+        else:
+            ball_shooter = _find_shooter(players, attribution_trajectory, window_start, visit_start_t)
+            if ball_shooter is not None and ball_shooter[0].db_track_id != ft_track.db_track_id:
+                length, width = COURT_STANDARDS[ctx.court_standard]
+                key_length = geometry.KEY_LENGTH[ctx.court_standard]
+                box = ball_shooter[3]
+                try:
+                    bx, by = calibration.project(homography, (box[0] + box[2]) / 2.0, box[3])
+                except Invalid:
+                    bx, by = key_length, width / 2.0
+                line_x = key_length if ft_side == "left" else length - key_length
+                if math.hypot(bx - line_x, by - width / 2.0) > 6.0:
+                    ft_shooter = None
     if ft_shooter is not None:
         ft_track, _ft_times, _ft_boxes, last_near, _ft_side = ft_shooter
         end_t = cross_t if cross_t is not None else visit_last_t
