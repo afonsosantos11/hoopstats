@@ -1,4 +1,5 @@
 import math
+from bisect import bisect_left, bisect_right
 from typing import cast
 
 from hoopstats import calibration
@@ -6,7 +7,7 @@ from hoopstats.errors import Invalid
 from hoopstats.games import COURT_STANDARDS
 from hoopstats.pipeline import geometry
 from hoopstats.pipeline.detectors.base import DetectedEvent, DetectorContext
-from hoopstats.pipeline.geometry import box_center, point_in_box
+from hoopstats.pipeline.geometry import box_center
 from hoopstats.pipeline.tracking import ArtifactTrack
 
 DETECTOR_NAME = "trajectory-shot"
@@ -52,6 +53,7 @@ MADE_MIN_CROSSING_SIZE_HOOP_FRACTION = 0.45
 
 Box = tuple[float, float, float, float, float]
 Player = tuple[ArtifactTrack, list[float], list[Box]]
+Players = list[Player] | geometry.PlayerTimelines
 
 
 def _window_samples(
@@ -60,7 +62,9 @@ def _window_samples(
     return geometry.window_samples(ball_samples, start_s, end_s)
 
 
-def _active_players(players: list[Player], start_s: float, end_s: float) -> list[Player]:
+def _active_players(players: Players, start_s: float, end_s: float) -> list[Player]:
+    if isinstance(players, geometry.PlayerTimelines):
+        return players.active(start_s, end_s)
     return [player for player in players if player[1] and player[1][0] <= end_s and player[1][-1] >= start_s]
 
 
@@ -123,7 +127,7 @@ def _calibration_views(
 
 
 def _find_shooter(
-    players: list[Player],
+    players: Players,
     ball_samples: list[tuple[float, float, float]],
     start_s: float,
     end_s: float,
@@ -132,41 +136,77 @@ def _find_shooter(
     if not window:
         return None
     best = None
-    for track, times, boxes in players:
+    tolerance = geometry.BOX_TIME_TOLERANCE_S
+    margin = EXPANDED_BOX_MARGIN
+    for track, times, boxes in _active_players(players, start_s, end_s):
         if not times or times[0] > end_s or times[-1] < start_s:
             continue
+        count = len(boxes)
         for t, cx, cy in window:
-            box = geometry.box_at(times, boxes, t)
-            if box is None:
+            idx = bisect_left(times, t)
+            best_dt = math.inf
+            found = False
+            if idx > 0 and idx - 1 < count:
+                dt = t - times[idx - 1]
+                if dt <= tolerance and dt < best_dt:
+                    bx0, by0, bx1, by1 = boxes[idx - 1][1:]
+                    best_dt = dt
+                    found = True
+            if idx < count:
+                dt = times[idx] - t
+                if dt <= tolerance and dt < best_dt:
+                    bx0, by0, bx1, by1 = boxes[idx][1:]
+                    found = True
+            if not found:
                 continue
-            if point_in_box((cx, cy), box, EXPANDED_BOX_MARGIN) and (best is None or t > best[0]):
-                best = (t, track, times, boxes, box)
+            mx = (bx1 - bx0) * margin
+            my = (by1 - by0) * margin
+            if bx0 - mx <= cx <= bx1 + mx and by0 - my <= cy <= by1 + my and (best is None or t > best[0]):
+                best = (t, track, times, boxes, (bx0, by0, bx1, by1))
     if best is None:
         return None
     return best[1], best[2], best[3], best[4], best[0]
 
 
 def _nearest_shooter(
-    players: list[Player],
+    players: Players,
     ball_samples: list[tuple[float, float, float]],
     start_s: float,
     end_s: float,
 ) -> tuple[ArtifactTrack, list[float], list[Box], tuple[float, float, float, float], float, float, float] | None:
     window = _window_samples(ball_samples, start_s, end_s)
+    if not window:
+        return None
+    candidates = _active_players(players, start_s, end_s)
     best = None
+    tolerance = geometry.BOX_TIME_TOLERANCE_S
+    hypot = math.hypot
     for t, cx, cy in window:
-        for track, times, boxes in players:
+        for track, times, boxes in candidates:
             if not times or times[0] > t or times[-1] < t:
                 continue
-            box = geometry.box_at(times, boxes, t)
-            if box is None:
+            idx = bisect_left(times, t)
+            count = len(boxes)
+            best_dt = math.inf
+            found = False
+            if idx > 0 and idx - 1 < count:
+                dt = t - times[idx - 1]
+                if dt <= tolerance and dt < best_dt:
+                    x0, y0, x1, y1 = boxes[idx - 1][1:]
+                    best_dt = dt
+                    found = True
+            if idx < count:
+                dt = times[idx] - t
+                if dt <= tolerance and dt < best_dt:
+                    x0, y0, x1, y1 = boxes[idx][1:]
+                    found = True
+            if not found:
                 continue
-            x0, y0, x1, y1 = box
             dx = max(x0 - cx, 0.0, cx - x1)
             dy = max(y0 - cy, 0.0, cy - y1)
-            dist = math.hypot(dx, dy)
+            dist = hypot(dx, dy)
             if best is None or dist < best[0] or (dist == best[0] and t > best[1][4]):
-                best = (dist, (track, times, boxes, box, t, dist, min(x1 - x0, y1 - y0)))
+                best = (dist, (track, times, boxes, (x0, y0, x1, y1), t, dist, min(x1 - x0, y1 - y0)))
     if best is None:
         return None
     return best[1]
@@ -187,9 +227,24 @@ def _release_time(
     end_s: float,
 ) -> float | None:
     latest = None
+    tolerance = geometry.BOX_TIME_TOLERANCE_S
+    count = len(boxes)
     for t, cx, cy in _window_samples(ball_samples, start_s, end_s):
-        box = geometry.box_at(times, boxes, t)
-        if box is not None and point_in_box((cx, cy), box):
+        idx = bisect_left(times, t)
+        best_dt = math.inf
+        found = False
+        if idx > 0 and idx - 1 < count:
+            dt = t - times[idx - 1]
+            if dt <= tolerance and dt < best_dt:
+                x0, y0, x1, y1 = boxes[idx - 1][1:]
+                best_dt = dt
+                found = True
+        if idx < count:
+            dt = times[idx] - t
+            if dt <= tolerance and dt < best_dt:
+                x0, y0, x1, y1 = boxes[idx][1:]
+                found = True
+        if found and x0 <= cx <= x1 and y0 <= cy <= y1:
             latest = t
     return latest
 
@@ -197,10 +252,14 @@ def _release_time(
 def _grounded_foot_box(
     times: list[float], boxes: list[Box], anchor_t: float
 ) -> tuple[float, float, float, float] | None:
-    near = [box for box in boxes if anchor_t - GROUNDED_FOOT_WINDOW_S <= box[0] <= anchor_t + GROUNDED_FOOT_WINDOW_S]
-    if near:
+    lo = bisect_left(times, anchor_t - GROUNDED_FOOT_WINDOW_S)
+    hi = bisect_right(times, anchor_t + GROUNDED_FOOT_WINDOW_S)
+    chosen = None
+    for box in boxes[lo:hi]:
         # The lowest box bottom in the image is the closest contact with the floor.
-        chosen = max(near, key=lambda box: box[4])
+        if chosen is None or box[4] > chosen[4]:
+            chosen = box
+    if chosen is not None:
         return (chosen[1], chosen[2], chosen[3], chosen[4])
     return geometry.box_at(times, boxes, anchor_t)
 
@@ -208,41 +267,64 @@ def _grounded_foot_box(
 def _free_throw_shooter(
     ctx: DetectorContext,
     homography: list[list[float]],
-    players: list[Player],
+    players: Players,
     visit_start_t: float,
 ) -> tuple[ArtifactTrack, list[float], list[Box], float, str] | None:
     length, width = COURT_STANDARDS[ctx.court_standard]
     ft_y = width / 2.0
     window_start = visit_start_t - POSSESSION_WINDOW_S
+    window_end = visit_start_t + 0.2
+    h00, h01, h02 = homography[0]
+    h10, h11, h12 = homography[1]
+    h20, h21, h22 = homography[2]
+    hypot = math.hypot
+    left_x = 5.8
+    right_x = length - 5.8
+    dwell_radius = FREE_THROW_DWELL_RADIUS_M
     best: tuple[tuple[float, float], ArtifactTrack, list[float], list[Box], float, str] | None = None
-    for track, times, boxes in players:
-        if not times or times[0] > visit_start_t + 0.2 or times[-1] < window_start:
+    for track, times, boxes in _active_players(players, window_start, window_end):
+        if not times or times[0] > window_end or times[-1] < window_start:
             continue
-        near: list[tuple[float, float, str]] = []
-        for box in boxes:
+        first_near_t: float | None = None
+        last_near_t: float | None = None
+        last_side = ""
+        min_distance = math.inf
+        lo = bisect_left(times, window_start)
+        hi = bisect_right(times, window_end)
+        for box in boxes[lo:hi]:
             t = box[0]
-            if not (window_start <= t <= visit_start_t + 0.2):
+            u = (box[1] + box[3]) / 2.0
+            v = box[4]
+            denom = h20 * u + h21 * v + h22
+            if abs(denom) < 1e-12:
                 continue
-            try:
-                x, y = calibration.project(homography, (box[1] + box[3]) / 2.0, box[4])
-            except Invalid:
-                continue
-            dl = math.hypot(x - 5.8, y - ft_y)
-            dr = math.hypot(x - (length - 5.8), y - ft_y)
-            side = "left" if dl < dr else "right"
-            distance = min(dl, dr)
-            if distance <= FREE_THROW_DWELL_RADIUS_M:
-                near.append((t, distance, side))
-        if not near:
+            x = (h00 * u + h01 * v + h02) / denom
+            y = (h10 * u + h11 * v + h12) / denom
+            dl = hypot(x - left_x, y - ft_y)
+            dr = hypot(x - right_x, y - ft_y)
+            if dl < dr:
+                side = "left"
+                distance = dl
+            else:
+                side = "right"
+                distance = dr
+            if distance <= dwell_radius:
+                if first_near_t is None:
+                    first_near_t = t
+                last_near_t = t
+                last_side = side
+                if distance < min_distance:
+                    min_distance = distance
+        if first_near_t is None or last_near_t is None:
             continue
-        if visit_start_t - near[-1][0] > FREE_THROW_RECENT_S:
+        if visit_start_t - last_near_t > FREE_THROW_RECENT_S:
             continue
-        dwell = near[-1][0] - near[0][0]
+        dwell = last_near_t - first_near_t
         if dwell < FREE_THROW_MIN_DWELL_S:
             continue
-        score = (dwell, -min(d for _t, d, _s in near))
+        score = (dwell, -min_distance)
         if best is None or score > best[0]:
-            best = (score, track, times, boxes, near[-1][0], near[-1][2])
+            best = (score, track, times, boxes, last_near_t, last_side)
     if best is None:
         return None
     _score, track, times, boxes, last_near, side = best
@@ -252,7 +334,7 @@ def _free_throw_shooter(
 def _lane_lineup_count(
     ctx: DetectorContext,
     homography: list[list[float]],
-    players: list[Player],
+    players: Players,
     visit_start_t: float,
     side: str,
 ) -> int:
@@ -262,26 +344,42 @@ def _lane_lineup_count(
         x_low, x_high = COURT_STANDARDS[ctx.court_standard][0] - 5.6, COURT_STANDARDS[ctx.court_standard][0] - 0.6
     window_start = visit_start_t - FREE_THROW_LANE_WINDOW_S
     window_end = visit_start_t + 0.2
+    h00, h01, h02 = homography[0]
+    h10, h11, h12 = homography[1]
+    h20, h21, h22 = homography[2]
+    hypot = math.hypot
     count = 0
-    for _track, times, boxes in players:
+    for _track, times, boxes in _active_players(players, window_start, window_end):
         if not times or times[0] > window_end or times[-1] < window_start:
             continue
         points = []
-        for box in boxes:
-            if not (window_start <= box[0] <= window_end):
+        lo = bisect_left(times, window_start)
+        hi = bisect_right(times, window_end)
+        for box in boxes[lo:hi]:
+            u = (box[1] + box[3]) / 2.0
+            v = box[4]
+            denom = h20 * u + h21 * v + h22
+            if abs(denom) < 1e-12:
                 continue
-            try:
-                x, y = calibration.project(homography, (box[1] + box[3]) / 2.0, box[4])
-            except Invalid:
-                continue
-            points.append((x, y))
+            points.append(((h00 * u + h01 * v + h02) / denom, (h10 * u + h11 * v + h12) / denom))
         if len(points) < FREE_THROW_LANE_MIN_BOXES:
             continue
-        if not all(x_low <= x <= x_high and (4.0 <= y <= 6.0 or 9.0 <= y <= 11.0) for x, y in points):
-            continue
-        xs = [p[0] for p in points]
-        ys = [p[1] for p in points]
-        if math.hypot(max(xs) - min(xs), max(ys) - min(ys)) <= FREE_THROW_LANE_MAX_SPREAD_M:
+        min_x = max_x = points[0][0]
+        min_y = max_y = points[0][1]
+        valid = True
+        for x, y in points:
+            if not (x_low <= x <= x_high and (4.0 <= y <= 6.0 or 9.0 <= y <= 11.0)):
+                valid = False
+                break
+            if x < min_x:
+                min_x = x
+            if x > max_x:
+                max_x = x
+            if y < min_y:
+                min_y = y
+            if y > max_y:
+                max_y = y
+        if valid and hypot(max_x - min_x, max_y - min_y) <= FREE_THROW_LANE_MAX_SPREAD_M:
             count += 1
     return count
 
@@ -289,7 +387,7 @@ def _lane_lineup_count(
 def _lane_lineup_ready(
     ctx: DetectorContext,
     homography: list[list[float]],
-    players: list[Player],
+    players: Players,
     visit_start_t: float,
     side: str,
 ) -> bool:
@@ -369,13 +467,16 @@ def _recover_free_throw_tail(
     ctx: DetectorContext,
     hoop: geometry.HoopROI,
     homography: list[list[float]],
-    players: list[Player],
+    players: Players,
     trajectory: list[tuple[float, float, float]],
     view_start: float,
     view_end: float | None,
+    *,
+    tail: tuple[list[tuple[float, float, float]], int, int, float] | None = None,
 ) -> DetectedEvent | None:
     """Recover a free throw whose ball track ends just short of the rim."""
-    tail = _extrapolate_tail(trajectory, hoop, view_start, view_end)
+    if tail is None:
+        tail = _extrapolate_tail(trajectory, hoop, view_start, view_end)
     if tail is None:
         return None
     _extension, _first_ext, _last_ext, enter_t = tail
@@ -403,7 +504,7 @@ def _process_visit(
     ctx: DetectorContext,
     hoop: geometry.HoopROI,
     homography: list[list[float]],
-    players: list[Player],
+    players: Players,
     trajectory: list[tuple[float, float, float]],
     all_samples: list[tuple[float, float, float]],
     first: int,
@@ -597,7 +698,7 @@ def detect(
     ctx: DetectorContext,
     *,
     ball_samples: list[tuple[float, float, float]] | None = None,
-    players: list[Player] | None = None,
+    players: Players | None = None,
 ) -> list[DetectedEvent]:
     if not isinstance(ctx.calibration, dict):
         return []
@@ -605,61 +706,92 @@ def detect(
     if not views:
         return []
     min_size = MIN_BALL_MEDIAN_SIZE_PX * ctx.width / BALL_SIZE_REFERENCE_WIDTH
-    trajectories = geometry.ball_trajectories(ctx.tracks, min_median_size=min_size)
+    if ball_samples is None:
+        ball_samples = geometry.ball_positions(ctx.tracks)
+    prepared = ball_samples if isinstance(ball_samples, geometry.BallSamples) else geometry._ball_data(ctx.tracks)
+    trajectories = prepared.trajectories
+    trajectory_bounds = prepared.trajectory_bounds
+    sample_sizes = prepared.sample_sizes
     if not trajectories:
         return []
-    all_samples = geometry.ball_positions(ctx.tracks) if ball_samples is None else ball_samples
-    sample_sizes: dict[tuple[float, float, float], float] = {}
-    for track in ctx.tracks:
-        if track.kind != "ball" or not track.boxes:
+    all_samples = ball_samples
+    trajectory_tails: list[tuple[float, float] | None] = []
+    for trajectory, _median_size in trajectories:
+        if len(trajectory) < 3:
+            trajectory_tails.append(None)
             continue
-        for box in track.boxes:
-            cx, cy = box_center((box[1], box[2], box[3], box[4]))
-            sample_sizes[(float(box[0]), cx, cy)] = max(box[3] - box[1], box[4] - box[2])
+        (t0, _x0, _y0), (t1, _x1, _y1), (t2, x2, y2) = trajectory[-3:]
+        gap_a = t1 - t0
+        gap_b = t2 - t1
+        if (
+            0.02 <= gap_a <= FREE_THROW_TAIL_MAX_SAMPLE_GAP_S
+            and 0.02 <= gap_b <= FREE_THROW_TAIL_MAX_SAMPLE_GAP_S
+            and abs(gap_a - gap_b) <= FREE_THROW_TAIL_GAP_TOLERANCE * max(gap_a, gap_b)
+        ):
+            trajectory_tails.append((x2, y2))
+        else:
+            trajectory_tails.append(None)
 
     if players is None:
         players = geometry.player_timelines(ctx.tracks)
 
     candidates: list[tuple[str, float, DetectedEvent]] = []
+    hypot = math.hypot
     for homography, hoops, view_start, view_end in views:
         for hoop in hoops:
             min_hoop_size = max(min_size, hoop.ball_diameter_px * MIN_BALL_SIZE_HOOP_FRACTION)
-            for trajectory, median_size in trajectories:
+            radius = VISIT_RADIUS_FACTOR * hoop.radius_px
+            bound_margin = 1e-9 * max(1.0, abs(hoop.u), abs(hoop.v), radius)
+            for trajectory_index, (trajectory, median_size) in enumerate(trajectories):
                 if median_size < min_hoop_size:
                     continue
-                i = 0
                 n = len(trajectory)
                 saw_visit = False
-                while i < n:
-                    _t, cx, cy = trajectory[i]
-                    if math.hypot(cx - hoop.u, cy - hoop.v) > VISIT_RADIUS_FACTOR * hoop.radius_px:
-                        i += 1
-                        continue
-                    saw_visit = True
-                    first = i
+                min_x, max_x, min_y, max_y = trajectory_bounds[trajectory_index]
+                if not (
+                    max_x < hoop.u - radius - bound_margin
+                    or min_x > hoop.u + radius + bound_margin
+                    or max_y < hoop.v - radius - bound_margin
+                    or min_y > hoop.v + radius + bound_margin
+                ):
+                    i = 0
                     while i < n:
-                        _ti, cxi, cyi = trajectory[i]
-                        if math.hypot(cxi - hoop.u, cyi - hoop.v) > VISIT_RADIUS_FACTOR * hoop.radius_px:
-                            break
-                        i += 1
-                    last = i - 1
-                    visit_start = trajectory[first][0]
-                    if visit_start < view_start or (view_end is not None and visit_start >= view_end):
-                        continue
-                    event = _process_visit(
-                        ctx, hoop, homography, players, trajectory, all_samples, first, last, sample_sizes
-                    )
-                    if event is not None:
-                        candidates.append((hoop.side, visit_start, event))
+                        _t, cx, cy = trajectory[i]
+                        if hypot(cx - hoop.u, cy - hoop.v) > radius:
+                            i += 1
+                            continue
+                        saw_visit = True
+                        first = i
+                        while i < n:
+                            _ti, cxi, cyi = trajectory[i]
+                            if hypot(cxi - hoop.u, cyi - hoop.v) > radius:
+                                break
+                            i += 1
+                        last = i - 1
+                        visit_start = trajectory[first][0]
+                        if visit_start < view_start or (view_end is not None and visit_start >= view_end):
+                            continue
+                        event = _process_visit(
+                            ctx, hoop, homography, players, trajectory, all_samples, first, last, sample_sizes
+                        )
+                        if event is not None:
+                            candidates.append((hoop.side, visit_start, event))
                 if not saw_visit:
-                    recovered = _recover_free_throw_tail(
-                        ctx, hoop, homography, players, trajectory, view_start, view_end
-                    )
-                    if recovered is not None:
-                        candidates.append((hoop.side, recovered.start_s, recovered))
+                    tail_point = trajectory_tails[trajectory_index]
+                    if tail_point is None:
+                        continue
+                    x2, y2 = tail_point
+                    distance = hypot(hoop.u - x2, hoop.v - y2)
+                    if not (radius < distance <= FREE_THROW_TAIL_APPROACH_RADIUS_FACTOR * hoop.radius_px):
                         continue
                     tail = _extrapolate_tail(trajectory, hoop, view_start, view_end)
                     if tail is None:
+                        continue
+                    recovered = _recover_free_throw_tail(
+                        ctx, hoop, homography, players, trajectory, view_start, view_end, tail=tail
+                    )
+                    if recovered is not None:
+                        candidates.append((hoop.side, recovered.start_s, recovered))
                         continue
                     extension, first_ext, last_ext, _enter_t = tail
                     extended = [*trajectory, *extension]
@@ -709,7 +841,7 @@ def detect(
                 ex, ey = event.payload.get("x"), event.payload.get("y")
                 px, py = prev_event.payload.get("x"), prev_event.payload.get("y")
                 if all(isinstance(val, (int, float)) for val in (ex, ey, px, py)):
-                    same_spot = math.hypot(cast(float, ex) - cast(float, px), cast(float, ey) - cast(float, py)) <= 0.5
+                    same_spot = hypot(cast(float, ex) - cast(float, px), cast(float, ey) - cast(float, py)) <= 0.5
             if same_track or same_spot:
                 duplicate = index
                 break

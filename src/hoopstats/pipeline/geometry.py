@@ -1,7 +1,8 @@
-import bisect
 import math
+from bisect import bisect_left, bisect_right
 from collections.abc import Iterable
 from dataclasses import dataclass
+from operator import itemgetter
 
 import numpy as np
 
@@ -25,6 +26,7 @@ KEY_WIDTH = {"FIBA": 4.9, "NBA": 4.88}
 COURT_GUIDE_MARGIN = 0.25
 CIRCLE_SAMPLES = 64
 ARC_SAMPLES = 48
+_TIME_KEY = itemgetter(0)
 
 
 @dataclass(frozen=True)
@@ -278,16 +280,118 @@ def point_in_box(
     return x0 <= x <= x1 and y0 <= y <= y1
 
 
+Box = tuple[float, float, float, float, float]
+PlayerTimeline = tuple[ArtifactTrack, list[float], list[Box]]
+
+
+class BallSamples(list[tuple[float, float, float]]):
+    """Ball positions plus the per-track data derived from the same scan."""
+
+    __slots__ = ("trajectories", "trajectory_bounds", "sample_sizes")
+
+    def __init__(
+        self,
+        samples: list[tuple[float, float, float]],
+        trajectories: list[tuple[list[tuple[float, float, float]], float]],
+        trajectory_bounds: list[tuple[float, float, float, float]],
+        sample_sizes: dict[tuple[float, float, float], float],
+    ) -> None:
+        super().__init__(samples)
+        self.trajectories = trajectories
+        self.trajectory_bounds = trajectory_bounds
+        self.sample_sizes = sample_sizes
+
+
+class PlayerTimelines(list[PlayerTimeline]):
+    """Player timelines with a lazy time-bucket index for overlap queries."""
+
+    BUCKET_S = 2.0
+    MAX_BUCKETS = 512
+    __slots__ = ("_index", "_wide", "_by_id")
+
+    def __init__(self, players: Iterable[PlayerTimeline] = ()) -> None:
+        super().__init__(players)
+        self._index: dict[int, list[int]] | None = None
+        self._wide: list[int] | None = None
+        self._by_id: dict[int, PlayerTimeline] | None = None
+
+    def _build_index(self) -> None:
+        buckets: dict[int, list[int]] = {}
+        wide: list[int] = []
+        bucket_s = self.BUCKET_S
+        max_buckets = self.MAX_BUCKETS
+        isfinite = math.isfinite
+        floor = math.floor
+        for i, player in enumerate(self):
+            times = player[1]
+            if not times:
+                continue
+            first, last = times[0], times[-1]
+            if not (isfinite(first) and isfinite(last)) or first > last:
+                wide.append(i)
+                continue
+            if first >= 0.0:
+                start = int(first / bucket_s)
+            else:
+                start = floor(first / bucket_s)
+            if last >= 0.0:
+                end = int(last / bucket_s)
+            else:
+                end = floor(last / bucket_s)
+            if end - start > max_buckets:
+                wide.append(i)
+                continue
+            for key in range(start, end + 1):
+                bucket = buckets.get(key)
+                if bucket is None:
+                    buckets[key] = [i]
+                else:
+                    bucket.append(i)
+        self._index = buckets
+        self._wide = wide
+
+    def active(self, start_s: float, end_s: float) -> list[PlayerTimeline]:
+        if not (math.isfinite(start_s) and math.isfinite(end_s)) or end_s < start_s:
+            return [player for player in self if player[1] and player[1][0] <= end_s and player[1][-1] >= start_s]
+        if self._index is None:
+            self._build_index()
+        first_key = math.floor(start_s / self.BUCKET_S)
+        last_key = math.floor(end_s / self.BUCKET_S)
+        if last_key - first_key > self.MAX_BUCKETS:
+            return [player for player in self if player[1] and player[1][0] <= end_s and player[1][-1] >= start_s]
+        index = self._index
+        assert index is not None
+        candidates: set[int] = set(self._wide) if self._wide else set()
+        for key in range(first_key, last_key + 1):
+            bucket = index.get(key)
+            if bucket:
+                candidates.update(bucket)
+        if not candidates:
+            return []
+        return [
+            self[i] for i in sorted(candidates) if self[i][1] and self[i][1][0] <= end_s and self[i][1][-1] >= start_s
+        ]
+
+    def by_id(self, track_id: int) -> PlayerTimeline | None:
+        if self._by_id is None:
+            self._by_id = {player[0].db_track_id: player for player in self}
+        return self._by_id.get(track_id)
+
+
 def box_at(times: list[float], boxes: list[tuple], t: float) -> tuple[float, float, float, float] | None:
-    idx = bisect.bisect_left(times, t)
+    idx = bisect_left(times, t)
     best = None
     best_dt = math.inf
-    for j in (idx - 1, idx):
-        if 0 <= j < len(boxes):
-            dt = abs(times[j] - t)
-            if dt <= BOX_TIME_TOLERANCE_S and dt < best_dt:
-                best = boxes[j][1:]
-                best_dt = dt
+    count = len(boxes)
+    if idx > 0 and idx - 1 < count:
+        dt = abs(times[idx - 1] - t)
+        if dt <= BOX_TIME_TOLERANCE_S and dt < best_dt:
+            best = boxes[idx - 1][1:]
+            best_dt = dt
+    if idx < count:
+        dt = abs(times[idx] - t)
+        if dt <= BOX_TIME_TOLERANCE_S and dt < best_dt:
+            best = boxes[idx][1:]
     return best
 
 
@@ -300,30 +404,85 @@ def _is_stationary_ball_track(track: ArtifactTrack) -> bool:
     return max(xs) - min(xs) < STATIC_BALL_MAX_RANGE_PX and max(ys) - min(ys) < STATIC_BALL_MAX_RANGE_PX
 
 
+def _ball_data(tracks: Iterable[ArtifactTrack]) -> BallSamples:
+    sample_sizes: dict[tuple[float, float, float], float] = {}
+    trajectories: list[tuple[list[tuple[float, float, float]], float]] = []
+    trajectory_bounds: list[tuple[float, float, float, float]] = []
+    track_samples: list[tuple[float, float, float]] = []
+    half = 0.5
+    for track in tracks:
+        if track.kind != "ball" or not track.boxes:
+            continue
+        boxes = track.boxes
+        check_static = len(boxes) >= STATIC_BALL_MIN_BOXES
+        min_x = math.inf
+        max_x = -math.inf
+        min_y = math.inf
+        max_y = -math.inf
+        sizes: list[float] = []
+        samples: list[tuple[float, float, float]] = []
+        last_t: float | None = None
+        prev_t = -math.inf
+        monotonic = True
+        for box in boxes:
+            t = float(box[0])
+            if t < prev_t:
+                monotonic = False
+            prev_t = t
+            cx = (box[1] + box[3]) * half
+            cy = (box[2] + box[4]) * half
+            w = box[3] - box[1]
+            h = box[4] - box[2]
+            size = w if w >= h else h
+            sample = (t, cx, cy)
+            sample_sizes[sample] = size
+            sizes.append(size)
+            if cx < min_x:
+                min_x = cx
+            if cx > max_x:
+                max_x = cx
+            if cy < min_y:
+                min_y = cy
+            if cy > max_y:
+                max_y = cy
+            if monotonic and (last_t is None or t != last_t):
+                samples.append(sample)
+                last_t = t
+        if check_static and max_x - min_x < STATIC_BALL_MAX_RANGE_PX and max_y - min_y < STATIC_BALL_MAX_RANGE_PX:
+            continue
+        if not monotonic:
+            samples = []
+            last_t = None
+            for box in sorted(boxes, key=_TIME_KEY):
+                t = float(box[0])
+                if last_t is not None and t == last_t:
+                    continue
+                samples.append((t, (box[1] + box[3]) * half, (box[2] + box[4]) * half))
+                last_t = t
+        if samples:
+            track_samples.extend(samples)
+            sizes.sort()
+            mid = len(sizes) // 2
+            median_size = float(sizes[mid]) if len(sizes) % 2 else (float(sizes[mid - 1]) + float(sizes[mid])) * half
+            trajectories.append((samples, median_size))
+            trajectory_bounds.append((min_x, max_x, min_y, max_y))
+    track_samples.sort(key=_TIME_KEY)
+    deduped: list[tuple[float, float, float]] = []
+    last_sample_t: float | None = None
+    for sample in track_samples:
+        if last_sample_t is not None and sample[0] == last_sample_t:
+            continue
+        deduped.append(sample)
+        last_sample_t = sample[0]
+    return BallSamples(deduped, trajectories, trajectory_bounds, sample_sizes)
+
+
 def ball_trajectories(
     tracks: Iterable[ArtifactTrack], *, min_median_size: float = 0.0
 ) -> list[tuple[list[tuple[float, float, float]], float]]:
     """Return each plausible ball track with its median box size in pixels."""
-    trajectories: list[tuple[list[tuple[float, float, float]], float]] = []
-    for track in tracks:
-        if track.kind != "ball" or not track.boxes or _is_stationary_ball_track(track):
-            continue
-        sizes = [max(box[3] - box[1], box[4] - box[2]) for box in track.boxes]
-        median_size = float(np.median(sizes))
-        if median_size < min_median_size:
-            continue
-        samples: list[tuple[float, float, float]] = []
-        last_t: float | None = None
-        for box in sorted(track.boxes, key=lambda item: item[0]):
-            t = float(box[0])
-            if last_t is not None and t == last_t:
-                continue
-            cx, cy = box_center((box[1], box[2], box[3], box[4]))
-            samples.append((t, cx, cy))
-            last_t = t
-        if samples:
-            trajectories.append((samples, median_size))
-    return trajectories
+    trajectories = _ball_data(tracks).trajectories
+    return [item for item in trajectories if not (item[1] < min_median_size)]
 
 
 def ball_tracks(
@@ -337,38 +496,27 @@ def window_samples(samples: list[tuple], start_s: float, end_s: float, *, includ
     """Return the time-ordered slice of samples inside an inclusive time window."""
     if not samples or end_s < start_s:
         return []
-    lo = (bisect.bisect_left if include_start else bisect.bisect_right)(samples, start_s, key=lambda sample: sample[0])
-    hi = bisect.bisect_right(samples, end_s, key=lambda sample: sample[0])
+    lo = (bisect_left if include_start else bisect_right)(samples, start_s, key=_TIME_KEY)
+    hi = bisect_right(samples, end_s, key=_TIME_KEY)
     return samples[lo:hi]
 
 
-def player_timelines(
-    tracks: Iterable[ArtifactTrack],
-) -> list[tuple[ArtifactTrack, list[float], list[tuple]]]:
-    players = []
+def player_timelines(tracks: Iterable[ArtifactTrack]) -> PlayerTimelines:
+    players: list[PlayerTimeline] = []
     for track in tracks:
         if track.kind != "player" or not track.boxes:
             continue
-        boxes = sorted(track.boxes, key=lambda box: box[0])
-        players.append((track, [box[0] for box in boxes], boxes))
-    return players
+        boxes = track.boxes
+        times = [box[0] for box in boxes]
+        if len(times) > 1:
+            ordered = sorted(times)
+            if ordered != times:
+                order = sorted(range(len(times)), key=times.__getitem__)
+                boxes = [boxes[i] for i in order]
+                times = ordered
+        players.append((track, times, boxes))
+    return PlayerTimelines(players)
 
 
-def ball_positions(tracks: Iterable[ArtifactTrack]) -> list[tuple[float, float, float]]:
-    samples: list[tuple[float, float, float]] = []
-    for track in tracks:
-        if track.kind != "ball" or _is_stationary_ball_track(track):
-            continue
-        for box in track.boxes:
-            t = float(box[0])
-            cx, cy = box_center((box[1], box[2], box[3], box[4]))
-            samples.append((t, cx, cy))
-    samples.sort(key=lambda sample: sample[0])
-    deduped: list[tuple[float, float, float]] = []
-    last_t: float | None = None
-    for sample in samples:
-        if last_t is not None and sample[0] == last_t:
-            continue
-        deduped.append(sample)
-        last_t = sample[0]
-    return deduped
+def ball_positions(tracks: Iterable[ArtifactTrack]) -> BallSamples:
+    return _ball_data(tracks)
