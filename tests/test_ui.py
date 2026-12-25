@@ -58,3 +58,18 @@ def test_video_endpoint_streams_file_and_range(client):
     r = client.get(f"/api/games/{game['id']}/video", headers={"Range": "bytes=0-7"})
     assert r.status_code == 206
     assert r.content == payload[:8]
+
+
+def test_fonts_css_uses_single_local_woff2(client):
+    css = client.get("/ui/fonts.css")
+    assert css.status_code == 200
+    assert "text/css" in css.headers["content-type"]
+    assert "data:font" not in css.text
+    assert css.text.count("url('/ui/inter-regular.woff2') format('woff2')") == 4
+    for weight in (400, 500, 600, 700):
+        assert f"font-weight: {weight}; font-display: swap;" in css.text
+    font = client.get("/ui/inter-regular.woff2")
+    assert font.status_code == 200
+    assert font.headers["content-type"] == "font/woff2"
+    assert len(font.content) == 48368
+    assert font.content[:4] == b"wOF2"
