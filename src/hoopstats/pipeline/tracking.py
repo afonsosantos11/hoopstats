@@ -676,36 +676,11 @@ def write_artifact(settings: Settings, game_id: int, result: TrackingResult) -> 
     return _write_artifact_file(settings, game_id, artifact_from_result(result))
 
 
-def write_result_artifact(
-    conn,
-    settings: Settings,
-    game_id: int,
-    result: TrackingResult,
-    *,
-    initial: TrackingArtifact | None = None,
-) -> TrackingArtifact:
+def reconcile_artifact_teams(conn, game_id: int, artifact: TrackingArtifact) -> TrackingArtifact:
+    """Overlay current track teams from the database without rewriting the artifact file."""
     rows = conn.execute("SELECT id, team_id FROM tracks WHERE game_id = ?", (game_id,)).fetchall()
     current = {row["id"]: row["team_id"] for row in rows}
-    artifact = TrackingArtifact(
-        fps=float(result.fps),
-        width=int(result.width),
-        height=int(result.height),
-        frames=int(result.frames),
-        tracks=[
-            ArtifactTrack(t.db_track_id, t.kind, current.get(t.db_track_id, t.team_id), list(t.boxes))
-            for t in result.tracks
-            if t.db_track_id is not None
-        ],
-    )
-    if initial is None or artifact != initial:
-        _write_artifact_file(settings, game_id, artifact)
-    return artifact
-
-
-def update_artifact_teams(settings: Settings, conn, game_id: int, artifact: TrackingArtifact) -> TrackingArtifact:
-    rows = conn.execute("SELECT id, team_id FROM tracks WHERE game_id = ?", (game_id,)).fetchall()
-    current = {row["id"]: row["team_id"] for row in rows}
-    updated = TrackingArtifact(
+    return TrackingArtifact(
         fps=artifact.fps,
         width=artifact.width,
         height=artifact.height,
@@ -715,6 +690,32 @@ def update_artifact_teams(settings: Settings, conn, game_id: int, artifact: Trac
             for t in artifact.tracks
         ],
     )
+
+
+def write_result_artifact(
+    conn,
+    settings: Settings,
+    game_id: int,
+    result: TrackingResult,
+) -> TrackingArtifact:
+    artifact = TrackingArtifact(
+        fps=float(result.fps),
+        width=int(result.width),
+        height=int(result.height),
+        frames=int(result.frames),
+        tracks=[
+            ArtifactTrack(t.db_track_id, t.kind, t.team_id, list(t.boxes))
+            for t in result.tracks
+            if t.db_track_id is not None
+        ],
+    )
+    artifact = reconcile_artifact_teams(conn, game_id, artifact)
+    _write_artifact_file(settings, game_id, artifact)
+    return artifact
+
+
+def update_artifact_teams(settings: Settings, conn, game_id: int, artifact: TrackingArtifact) -> TrackingArtifact:
+    updated = reconcile_artifact_teams(conn, game_id, artifact)
     _write_artifact_file(settings, game_id, updated)
     return updated
 
