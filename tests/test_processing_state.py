@@ -193,6 +193,7 @@ def test_start_analysis_retries_failed_after_clearing_partial_state(conn, settin
     artifact = state.tracking_artifact_path(settings, g["id"])
     artifact.parent.mkdir(parents=True, exist_ok=True)
     artifact.write_text("{}")
+    (artifact.parent / "tracking.boxes.abc123.npy").write_bytes(b"boxes")
     auto_cal = {
         "source": "auto",
         "points": [],
@@ -209,7 +210,7 @@ def test_start_analysis_retries_failed_after_clearing_partial_state(conn, settin
     assert [e["id"] for e in events.list_events(conn, g["id"])] == [manual["id"]]
     assert tracks.list_tracks(conn, g["id"]) == []
     assert conn.execute("SELECT COUNT(*) AS n FROM jersey_reads").fetchone()["n"] == 0
-    assert not artifact.exists()
+    assert not artifact.exists() and not (artifact.parent / "tracking.boxes.abc123.npy").exists()
     game = games.get_game(conn, g["id"])
     assert game["capabilities"] == {} and game["status"] == "processing" and game["calibration"] is None
 
@@ -217,22 +218,28 @@ def test_start_analysis_retries_failed_after_clearing_partial_state(conn, settin
 def test_reset_analysis_with_settings_removes_tracking_artifact(conn, settings):
     g, h, a, p = _game_with_video(conn, settings)
     path = state.tracking_artifact_path(settings, g["id"])
+    sidecar = path.parent / "tracking.boxes.abc123.npy"
+    temp_sidecar = path.parent / ".tracking.boxes.abc123.npy.tmp"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("{}")
+    sidecar.write_bytes(b"boxes")
+    temp_sidecar.write_bytes(b"boxes")
     state.reset_analysis(conn, g["id"])
-    assert path.exists()
+    assert path.exists() and sidecar.exists()
     state.reset_analysis(conn, g["id"], settings)
-    assert not path.exists()
+    assert not path.exists() and not sidecar.exists() and not temp_sidecar.exists()
     state.reset_analysis(conn, g["id"], settings)  # missing artifact is fine
 
 
 def test_restart_analysis_passes_settings_and_removes_artifact(conn, settings):
     g, h, a, p = _game_with_video(conn, settings)
     path = state.tracking_artifact_path(settings, g["id"])
+    sidecar = path.parent / "tracking.boxes.abc123.npy"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("{}")
+    sidecar.write_bytes(b"boxes")
     started = state.restart_analysis(conn, g["id"], settings)
-    assert started["status"] == "queued" and not path.exists()
+    assert started["status"] == "queued" and not path.exists() and not sidecar.exists()
 
 
 def test_reset_and_restart_remove_tracking_checkpoint(conn, settings):

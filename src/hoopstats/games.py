@@ -395,7 +395,7 @@ def save_video(
         (settings.data_dir / old_path).unlink(missing_ok=True)
     from hoopstats.pipeline import state
 
-    state.tracking_artifact_path(settings, game_id).unlink(missing_ok=True)
+    state.delete_tracking_artifacts(settings, game_id)
     state.delete_tracking_checkpoint(settings, game_id)
     return get_game(conn, game_id)
 

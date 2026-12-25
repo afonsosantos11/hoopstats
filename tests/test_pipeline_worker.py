@@ -594,6 +594,9 @@ def test_update_artifact_teams_refreshes_from_db(conn, settings):
     assert reconciled.tracks[1].team_id == p2["team_id"]  # unknown id untouched
     updated = tracking.update_artifact_teams(settings, conn, g["id"], artifact)
     assert updated.tracks[0].team_id == p2["team_id"]
+    manifest = json.loads(state.tracking_artifact_path(settings, g["id"]).read_text())
+    assert manifest["version"] == 2
+    assert len(state.tracking_artifact_sidecar_paths(settings, g["id"])) == 1
     loaded = tracking.load_artifact(settings, g["id"])
     assert [t.team_id for t in loaded.tracks] == [p2["team_id"], p2["team_id"]]
 
@@ -658,6 +661,56 @@ def test_redetect_after_calibration_change_preserves_tracks_and_confirmed(conn, 
     assert [t["id"] for t in tracks.list_tracks(conn, g["id"])] == [t["id"] for t in before_tracks]
     assert [e["id"] for e in events.list_events(conn, g["id"])] == [e["id"] for e in before_events]
     assert games.get_game(conn, g["id"])["status"] == "ready"
+
+
+def test_redetect_parity_between_v1_and_v2_artifacts(conn, settings):
+    from hoopstats.pipeline import runner
+
+    g, h, a, ana, bea = _fixture_game(conn, settings)
+    _manual_calibration(conn, g["id"])
+    state.start_analysis(conn, g["id"])
+    assert PipelineWorker(settings, detector_factory=E2EDetector, jersey_reader_factory=ColorReader).run_once() is True
+    artifact = tracking.load_artifact(settings, g["id"])
+    assert artifact is not None and artifact.tracks
+    manifest = json.loads(state.tracking_artifact_path(settings, g["id"]).read_text())
+    assert manifest["version"] == 2
+    assert state.tracking_artifact_sidecar_paths(settings, g["id"])
+
+    def snapshot():
+        rows = conn.execute(
+            "SELECT type, status, source, confidence, team_id, start_s, payload_json, track_id "
+            "FROM events WHERE game_id = ? ORDER BY id",
+            (g["id"],),
+        ).fetchall()
+        return [dict(row) for row in rows], games.get_game(conn, g["id"])["capabilities"]
+
+    runner.run_redetect(conn, settings, g["id"])
+    v2_snapshot = snapshot()
+    assert tracking.load_artifact(settings, g["id"]) == artifact
+
+    legacy = {
+        "version": 1,
+        "fps": artifact.fps,
+        "width": artifact.width,
+        "height": artifact.height,
+        "frames": artifact.frames,
+        "tracks": [
+            {
+                "db_track_id": t.db_track_id,
+                "kind": t.kind,
+                "team_id": t.team_id,
+                "boxes": [list(box) for box in t.boxes],
+            }
+            for t in artifact.tracks
+        ],
+    }
+    path = state.tracking_artifact_path(settings, g["id"])
+    path.write_text(json.dumps(legacy))
+    for sidecar in state.tracking_artifact_sidecar_paths(settings, g["id"]):
+        sidecar.unlink()
+    assert tracking.load_artifact(settings, g["id"]) == artifact
+    runner.run_redetect(conn, settings, g["id"])
+    assert snapshot() == v2_snapshot
 
 
 def test_restart_clears_auto_results_and_keeps_manual_event(conn, settings):
