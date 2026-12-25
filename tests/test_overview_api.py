@@ -1,0 +1,122 @@
+from hoopstats import games, rosters
+
+
+def _setup_game(client, title="Game"):
+    home = client.post("/api/teams", json={"name": title + " Home"}).json()
+    away = client.post("/api/teams", json={"name": title + " Away"}).json()
+    g = client.post(
+        "/api/games",
+        json={"title": title, "home_team_id": home["id"], "away_team_id": away["id"]},
+    ).json()
+    return g["id"]
+
+
+def _add_event(conn, game_id, status, typ="shot"):
+    conn.execute(
+        "INSERT INTO events (game_id, type, status, source, start_s, payload_json) "
+        "VALUES (?, ?, ?, 'manual', 1.0, '{\"made\": true, \"points\": 2}')",
+        (game_id, typ, status),
+    )
+
+
+def _set_processing(conn, game_id, *, status, stage=None, progress=0.0, error=None):
+    conn.execute(
+        "INSERT OR REPLACE INTO processing (game_id, kind, stage, status, progress, error, updated_at) "
+        "VALUES (?, 'full', ?, ?, ?, ?, datetime('now'))",
+        (game_id, stage, status, progress, error),
+    )
+
+
+def test_games_overview_matches_stats_and_analysis(client, conn):
+    states = [
+        (None, None, 0.0, None),
+        ("queued", None, 0.0, None),
+        ("running", "tracking", 0.4, None),
+        ("done", "done", 1.0, None),
+        ("failed", "detect", 0.7, "boom"),
+    ]
+    ids = []
+    for i, (status, stage, progress, error) in enumerate(states):
+        gid = _setup_game(client, f"Game {i}")
+        ids.append(gid)
+        with conn:
+            for _ in range(i + 1):
+                _add_event(conn, gid, "pending")
+            for _ in range(3):
+                _add_event(conn, gid, "confirmed")
+            if status is not None:
+                _set_processing(conn, gid, status=status, stage=stage, progress=progress, error=error)
+
+    overview = client.get("/api/games/overview")
+    assert overview.status_code == 200
+    body = overview.json()
+    assert body["games"] == client.get("/api/games").json()
+    assert set(body["summaries"]) == {str(gid) for gid in ids}
+
+    for i, (gid, (status, stage, progress, _)) in enumerate(zip(ids, states, strict=True)):
+        summary = body["summaries"][str(gid)]
+        stats = client.get(f"/api/games/{gid}/stats").json()
+        analysis = client.get(f"/api/games/{gid}/analysis").json()
+        assert summary == {
+            "pending": stats["pending_count"],
+            "status": analysis["status"],
+            "stage": analysis["stage"],
+            "progress": analysis["progress"],
+        }
+        assert summary["pending"] == i + 1
+        assert summary["status"] == (status or "idle")
+        assert summary["stage"] == stage
+        assert summary["progress"] == progress
+        assert client.get(f"/api/games/{gid}").status_code == 200
+
+
+def test_games_overview_has_no_state_leak_and_handles_empty(client, conn):
+    empty = client.get("/api/games/overview").json()
+    assert empty == {"games": [], "summaries": {}}
+
+    first = _setup_game(client, "First")
+    second = _setup_game(client, "Second")
+    with conn:
+        _add_event(conn, first, "pending")
+        _set_processing(conn, first, status="running", stage="identity", progress=0.25)
+    before = client.get("/api/games/overview").json()
+    assert before["summaries"][str(first)]["status"] == "running"
+    assert before["summaries"][str(second)] == {"pending": 0, "status": "idle", "stage": None, "progress": 0}
+    assert str(first) in before["summaries"] and str(second) in before["summaries"]
+
+    with conn:
+        _set_processing(conn, first, status="done", stage="done", progress=1.0)
+        conn.execute("UPDATE processing SET error = 'old' WHERE game_id = ?", (first,))
+    after = client.get("/api/games/overview").json()
+    assert after["summaries"][str(second)] == {"pending": 0, "status": "idle", "stage": None, "progress": 0}
+
+    client.delete(f"/api/games/{first}")
+    remaining = client.get("/api/games/overview").json()
+    assert set(remaining["summaries"]) == {str(second)}
+    assert [g["id"] for g in remaining["games"]] == [second]
+
+    failed = client.get(f"/api/games/{second}/analysis").json()
+    assert failed["status"] == "idle" and failed["error"] is None
+
+
+def test_list_games_overview_uses_constant_number_of_queries(conn):
+    ids = []
+    with conn:
+        for i in range(12):
+            home = rosters.create_team(conn, f"Home {i}")
+            away = rosters.create_team(conn, f"Away {i}")
+            g = games.create_game(conn, f"G {i}", home["id"], away["id"])
+            ids.append(g["id"])
+            _add_event(conn, g["id"], "pending")
+            if i % 2:
+                _set_processing(conn, g["id"], status="queued")
+
+    queries = []
+    conn.set_trace_callback(queries.append)
+    try:
+        overview = games.list_games_overview(conn)
+    finally:
+        conn.set_trace_callback(None)
+    assert len(queries) <= 3
+    assert len(overview["games"]) == 12
+    assert all(overview["summaries"][gid]["pending"] == 1 for gid in ids)

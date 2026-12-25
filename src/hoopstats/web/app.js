@@ -320,27 +320,11 @@ var HSApp;
         }
     });
     window.addEventListener('hashchange', () => { void HSApp.render(); });
-    window.addEventListener('DOMContentLoaded', async () => {
+    window.addEventListener('DOMContentLoaded', () => {
         const skip = document.querySelector('.skip-link');
         if (skip)
             skip.addEventListener('click', (e) => { e.preventDefault(); const m = document.getElementById('main'); if (m)
                 m.focus(); });
-        try {
-            await HSApp.loadShell();
-        }
-        catch (err) {
-            const root = document.getElementById('app');
-            if (root)
-                root.innerHTML = '<div class="dd"><main id="main" class="dd-main"><div class="dd-page"><div class="dd-empty"><h1>Could not load HoopStats.</h1><p>' + HSApp.esc(err.message || String(err)) + '</p></div></div></main></div>';
-            return;
-        }
-        if (!HSApp.parseHash()) {
-            const want = HSApp.state.games.length ? '#/g/' + HSApp.state.games[HSApp.state.games.length - 1].id + '/review' : '#/games';
-            try {
-                history.replaceState(null, '', want);
-            }
-            catch (err) { /* ignore */ }
-        }
         void HSApp.render();
     });
 })(HSApp || (HSApp = {}));

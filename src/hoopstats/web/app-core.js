@@ -4,9 +4,10 @@ var HSApp;
 (function (HSApp) {
     // ---------- data loading ----------
     async function loadShell() {
-        const [teams, games, config] = await Promise.all([HSApp.api('/teams'), HSApp.api('/games'), HSApp.api('/config')]);
+        const [teams, overview, config] = await Promise.all([HSApp.api('/teams'), HSApp.api('/games/overview'), HSApp.api('/config')]);
         HSApp.state.teams = teams || [];
-        HSApp.state.games = games || [];
+        HSApp.state.games = (overview && overview.games) || [];
+        HSApp.state.summaries = (overview && overview.summaries) || {};
         HSApp.state.thresholds = (config && config.thresholds) || {};
     }
     HSApp.loadShell = loadShell;
@@ -233,20 +234,6 @@ var HSApp;
         }
     }
     HSApp.updateAnalysisProgress = updateAnalysisProgress;
-    async function loadSummaries() {
-        const out = {};
-        await Promise.all((HSApp.state.games || []).map(async (g) => {
-            try {
-                const [st, an] = await Promise.all([HSApp.api('/games/' + g.id + '/stats'), HSApp.api('/games/' + g.id + '/analysis')]);
-                out[g.id] = { pending: st.pending_count, status: an.status, stage: an.stage, progress: an.progress };
-            }
-            catch (err) {
-                out[g.id] = null;
-            }
-        }));
-        HSApp.state.summaries = out;
-    }
-    HSApp.loadSummaries = loadSummaries;
     async function refreshActiveSummaries() {
         const ids = (HSApp.state.games || []).filter((g) => {
             const sm = HSApp.state.summaries[g.id];
@@ -272,14 +259,23 @@ var HSApp;
     async function render() {
         const seq = ++HSApp.runtime.renderSeq;
         clearTimeout(HSApp.runtime.pollTimer);
-        const route = HSApp.parseHash() || { view: HSApp.state.view || 'games', gameId: HSApp.state.gameId };
-        let view = route.view || 'games';
-        let gid = view === 'games' ? null : route.gameId;
-        const previousGameId = HSApp.state.gameId;
+        let view = HSApp.state.view || 'games';
+        let gid = null;
         try {
             await loadShell();
             if (seq !== HSApp.runtime.renderSeq)
                 return;
+            if (!HSApp.parseHash()) {
+                const want = HSApp.state.games.length ? '#/g/' + HSApp.state.games[HSApp.state.games.length - 1].id + '/review' : '#/games';
+                try {
+                    history.replaceState(null, '', want);
+                }
+                catch (err) { /* ignore */ }
+            }
+            const route = HSApp.parseHash() || { view: HSApp.state.view || 'games', gameId: HSApp.state.gameId };
+            view = route.view || 'games';
+            gid = view === 'games' ? null : route.gameId;
+            const previousGameId = HSApp.state.gameId;
             if (view !== 'games') {
                 if (!gid || !HSApp.state.games.some((g) => g.id === gid)) {
                     view = 'games';
@@ -289,10 +285,6 @@ var HSApp;
                     await loadGame(gid);
                 }
             }
-            if (view === 'games')
-                await loadSummaries();
-            if (seq !== HSApp.runtime.renderSeq)
-                return;
             HSApp.state.view = view;
             HSApp.state.gameId = gid;
             const gameChanged = view !== 'games' && gid !== previousGameId;

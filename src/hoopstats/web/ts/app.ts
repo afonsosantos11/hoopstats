@@ -210,20 +210,9 @@ namespace HSApp {
 
   window.addEventListener('hashchange', () => { void render(); });
 
-  window.addEventListener('DOMContentLoaded', async () => {
+  window.addEventListener('DOMContentLoaded', () => {
     const skip = document.querySelector('.skip-link');
     if (skip) skip.addEventListener('click', (e) => { e.preventDefault(); const m = document.getElementById('main'); if (m) m.focus(); });
-    try {
-      await loadShell();
-    } catch (err) {
-      const root = document.getElementById('app');
-      if (root) root.innerHTML = '<div class="dd"><main id="main" class="dd-main"><div class="dd-page"><div class="dd-empty"><h1>Could not load HoopStats.</h1><p>' + esc(err.message || String(err)) + '</p></div></div></main></div>';
-      return;
-    }
-    if (!parseHash()) {
-      const want = state.games.length ? '#/g/' + state.games[state.games.length - 1].id + '/review' : '#/games';
-      try { history.replaceState(null, '', want); } catch (err) { /* ignore */ }
-    }
     void render();
   });
 }
