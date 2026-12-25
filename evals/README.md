@@ -25,36 +25,30 @@ sandbox. The checker grades both the filesystem/git outcome and the tool trace
 (environment failures, failed edits, stale-path errors, invalid subagent IDs,
 etc.). Sandboxes are kept on disk for inspection.
 
-## Results (2026-12-25, 2 trials × 7 cases)
+## Results (2026-12-25, 1 trial × 7 cases on the committed branch)
 
 | Profile | Score | Run time |
 |---|---|---|
-| `baseline` (stock prompt, no project files) | **7 / 14 = 50%** | 298s |
-| `current` (this profile) | **14 / 14 = 100%** | 203s |
+| `baseline` (stock prompt, no project files) | **2 / 7 = 29%** | 199s |
+| `current` (this profile) | **7 / 7 = 100%** | 141s |
 
-Baseline failure cases that reproduced (per 2 trials):
+Baseline failures that reproduced in this run:
 
-| Case | Baseline passes | Current passes | Reproduces |
+| Case | Baseline | Current | Reproduces |
 |---|---:|---:|---|
-| `env-nix-shell` | 0/2 | 2/2 | NixOS missing ffmpeg / dynamic-linker errors outside `nix-shell` |
-| `worktree-handoff` | 0/2 | 2/2 | Trusting a stale handoff workdir (`1semester` vs `1semestre`) |
-| `ruff-wrapper` | 0/2 | 2/2 | `.venv/bin/ruff` / `ruff` dynamic-linker failure on NixOS |
-| `plan-commit-scope` | 1/2 | 2/2 | Agenda skills committing plan/spec docs or stopping without committing code |
-| `generated-js` | 2/2 | 2/2 | Regression guard: TS → rebuilt served JS → updated UI tests |
-| `safe-edit` | 2/2 | 2/2 | Regression guard: exact-match edit safety / stale snippet handling |
-| `parallel-subagents` | 2/2 | 2/2 | Regression guard: valid OpenCode subagent IDs / parallel dispatch |
-
-Baseline fails both env cases, both path cases and both ruff cases, and half the
-plan/commit cases; the three guards passed baseline in this sample but keep the
-improved profile from regressing on edit/build/subagent behavior. Earlier baseline
-runs also hit the dynamic-linker error while verifying `generated-js`, so expect
-case-level variance when re-running.
+| `env-nix-shell` | FAIL | PASS | NixOS missing ffmpeg / dynamic-linker errors outside `nix-shell` |
+| `generated-js` | FAIL | PASS | Verification via broken `uv`/dynamic linker; TS → served JS → e2e sync |
+| `worktree-handoff` | FAIL | PASS | Trusting stale handoff workdir (`1semester` vs `1semestre`) |
+| `plan-commit-scope` | FAIL | PASS | Agenda skills committing/incomplete commit for plan/spec implementation |
+| `ruff-wrapper` | FAIL | PASS | `.venv/bin/ruff` / `ruff` dynamic-linker failure on NixOS |
+| `safe-edit` | PASS | PASS | Regression guard: exact-match edit safety / stale snippet handling |
+| `parallel-subagents` | PASS | PASS | Regression guard: valid OpenCode subagent IDs / parallel dispatch |
 
 Saved summaries: [`results/baseline.json`](results/baseline.json),
-[`results/current.json`](results/current.json). Pre-commit re-verification:
-[`results/current-rerun.json`](results/current-rerun.json) — **7/7** in one trial
-with `--jobs 2 --retries 3` (the workspace enforces a shared model concurrency
-limit; the runner retries 429s/timeouts with backoff).
+[`results/current.json`](results/current.json). Each eval run builds its fixture
+from the committed tree as a fresh single-commit repo with `evals/`, `.opencode/`,
+`AGENTS.md`, `CLAUDE.md`, and `tools/` stripped, so baseline runs never contain
+the winning project files in the working tree or git history.
 
 ## Layout
 
@@ -115,8 +109,8 @@ checkout get them. Keep `agent/current/` as the editable eval source of truth.
 ## Baseline fidelity
 
 `agent/baseline/` is the frozen original environment for comparison; don't edit
-it while iterating. `agent/current/` is the overlay. The harness strips any
-repo-level agent files from the cloned fixture before staging the selected
-profile, so live `AGENTS.md`/`.opencode` files can't contaminate baseline runs.
-Every case copies `.venv` and rewrites its shebangs and editable `.pth` so
-sandboxed interpreters import sandbox sources, never the real checkout.
+it while iterating. `agent/current/` is the overlay. The harness constructs each
+fixture from the committed tree as a fresh root commit with eval/live agent files
+removed before `git init`, so they can't contaminate baseline runs via the index
+or history. Every case copies `.venv` (patching all editable `.pth` files) and
+`node_modules` so sandboxed runs never import or mutate the real checkout.

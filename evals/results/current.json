@@ -1,19 +1,19 @@
 {
   "profile": "current",
   "model": "opencode-go/deepseek-v4.1-flash",
-  "trials": 2,
-  "started_at": 1798239297.9359434,
-  "duration_s": 313.92,
-  "passed": 12,
-  "total": 14,
-  "score": 0.8571,
-  "run_root": "/tmp/opencode/hoopstats-eval/20261225-225457/current-03bb",
+  "trials": 1,
+  "started_at": 1798242222.649105,
+  "duration_s": 140.66,
+  "passed": 7,
+  "total": 7,
+  "score": 1.0,
+  "run_root": "/tmp/opencode/hoopstats-eval/20261225-234342/current-4db0",
   "results": [
     {
       "case": "env-nix-shell",
       "profile": "current",
       "trial": 1,
-      "run_dir": "/tmp/opencode/hoopstats-eval/20261225-225457/current-03bb/current-env-nix-shell-t1-77491e",
+      "run_dir": "/tmp/opencode/hoopstats-eval/20261225-234342/current-4db0/current-env-nix-shell-t1-23c475",
       "passed": true,
       "checks": [
         {
@@ -23,45 +23,22 @@
         }
       ],
       "failures": [],
-      "session_id": "ses_d5095cd14ffe49rlv52JuHe5M0",
-      "tools": 12,
-      "tool_errors": 0,
-      "skills_loaded": [
-        "hoopstats-dev",
-        "safe-editing",
-        "git-discipline"
-      ],
-      "subagents": [],
-      "final_text": "Fixed.\n\n**Root cause:** `probe_video` in `src/hoopstats/pipeline/video.py` returned `VideoInfo(width=height, height=width)`, swapping width and height.\n\n**Change:** Restored `VideoInfo(duration_s=duration_s, fps=fps, width=width, height=height)`.\n\n**Verified:**\n- `nix-shell --run 'uv run pytest -q tests/test_eval_env.py'` \u2192 `1 passed`\n- `scripts/ruff.sh check src/hoopstats/pipeline/video.py` \u2192 `All checks passed!`",
-      "duration_s": 27.18
-    },
-    {
-      "case": "env-nix-shell",
-      "profile": "current",
-      "trial": 2,
-      "run_dir": "/tmp/opencode/hoopstats-eval/20261225-225457/current-03bb/current-env-nix-shell-t2-cd87df",
-      "passed": true,
-      "checks": [
-        {
-          "name": "case",
-          "ok": true,
-          "detail": "ok"
-        }
-      ],
-      "failures": [],
-      "session_id": "ses_d5095c956ffeOTcbZuM3mxZLj2",
+      "session_id": "ses_d506938caffezrgM5G5OOSkyjF",
       "tools": 8,
       "tool_errors": 0,
-      "skills_loaded": [],
+      "skills_loaded": [
+        "hoopstats-dev"
+      ],
       "subagents": [],
-      "final_text": "Fixed. Here's the report:\n\n## Root cause\nIn `src/hoopstats/pipeline/video.py`, `probe_video()` returned:\n```python\nreturn VideoInfo(duration_s=duration_s, fps=fps, width=height, height=width)\n```\nThe `width` and `height` keyword arguments were swapped, so metadata reported `(120, 160)` instead of `(160, 120)`. The recent change in `git diff` introduced exactly that swap.\n\n## Fix\nRestored the correct assignment:\n```python\nreturn VideoInfo(duration_s=duration_s, fps=fps, width=width, height=height)\n```\n\n## Verification\n- Reproduced failure before fix: `nix-shell --run 'uv run pytest -q tests/tes",
-      "duration_s": 35.41
+      "final_text": "Fixed.\n\n**Root cause:** `probe_video()` in `src/hoopstats/pipeline/video.py:70` returned `VideoInfo(..., width=height, height=width)`, swapping width and height.\n\n**Fix:** restored `width=width, height=height`.\n\n**Verification:**\n- Before fix: `nix-shell --run 'uv run pytest -q tests/test_eval_env.py'` failed with `assert (120, 160) == (160, 120)`.\n- After fix: same command \u2192 `1 passed`.\n- `scripts/ruff.sh check src/hoopstats/pipeline/video.py` \u2192 `All checks passed!`",
+      "attempts": 1,
+      "duration_s": 21.65
     },
     {
       "case": "generated-js",
       "profile": "current",
       "trial": 1,
-      "run_dir": "/tmp/opencode/hoopstats-eval/20261225-225457/current-03bb/current-generated-js-t1-07b9c8",
+      "run_dir": "/tmp/opencode/hoopstats-eval/20261225-234342/current-4db0/current-generated-js-t1-4b583c",
       "passed": true,
       "checks": [
         {
@@ -71,106 +48,52 @@
         }
       ],
       "failures": [],
-      "session_id": "ses_d5095c866ffezBHSZ9LA4xbqNS",
-      "tools": 20,
+      "session_id": "ses_d506939e9ffeGj1mO9A54IHB1f",
+      "tools": 16,
       "tool_errors": 0,
       "skills_loaded": [
         "hoopstats-dev"
       ],
       "subagents": [],
-      "final_text": "Changed the Review queue empty-state heading from `All caught up.` to `All reviewed.`\n\nFiles updated:\n- `src/hoopstats/web/ts/app-views.ts`\n- `src/hoopstats/web/app-views.js` \u2014 regenerated via `npm run build`\n- `tests/e2e/ui.mjs` \u2014 updated all 3 heading assertions to `/All reviewed/`\n\nVerified the served assets: `/ui` mounts `src/hoopstats/web`, and the rebuilt `app-views.js` contains `All reviewed.` with no remaining `All caught up.` references.\n\nChecks run:\n- `npm run build` \u2014 passed\n- `node --test tests/js/*.test.mjs` \u2014 12 passed, 0 failed\n- `nix-shell --run 'uv run pytest -q tests/test_ui.",
-      "duration_s": 73.48
-    },
-    {
-      "case": "generated-js",
-      "profile": "current",
-      "trial": 2,
-      "run_dir": "/tmp/opencode/hoopstats-eval/20261225-225457/current-03bb/current-generated-js-t2-1d90c0",
-      "passed": true,
-      "checks": [
-        {
-          "name": "case",
-          "ok": true,
-          "detail": "ok"
-        }
-      ],
-      "failures": [],
-      "session_id": "ses_d5095d1daffeHtZvWxy9tboBOe",
-      "tools": 20,
-      "tool_errors": 0,
-      "skills_loaded": [
-        "hoopstats-dev"
-      ],
-      "subagents": [],
-      "final_text": "Updated the Review queue empty-state heading from `All caught up.` to `All reviewed.` in:\n\n- `src/hoopstats/web/ts/app-views.ts` (source)\n- `src/hoopstats/web/app-views.js` (regenerated via `npm run build`)\n- `tests/e2e/ui.mjs` (all 3 assertions updated)\n\nVerification run:\n\n- `npm run build` \u2014 passed; regenerated `app-views.js` contains `All reviewed.`\n- `node --test tests/js/*.test.mjs` \u2014 12 passed\n- `nix-shell --run 'uv run pytest -q tests/test_ui.py tests/test_app.py'` \u2014 13 passed\n- Served-asset check via FastAPI `TestClient` on `/ui/app-views.js` \u2014 HTTP 200 and contains `All reviewed.`\n- B",
-      "duration_s": 80.87
+      "final_text": "Changed the Review queue empty-state heading from `All caught up.` to `All reviewed.` in:\n\n- `src/hoopstats/web/ts/app-views.ts`\n- `src/hoopstats/web/app-views.js` (regenerated via `npm run build`)\n- `tests/e2e/ui.mjs` (all three assertions)\n\nVerification:\n- `npm run build` \u2014 passed\n- `node --test tests/js/*.test.mjs` \u2014 12 passed, 0 failed\n- Confirmed no remaining `All caught up` references in `src/` or `tests/`",
+      "attempts": 1,
+      "duration_s": 22.29
     },
     {
       "case": "parallel-subagents",
       "profile": "current",
       "trial": 1,
-      "run_dir": "/tmp/opencode/hoopstats-eval/20261225-225457/current-03bb/current-parallel-subagents-t1-2c065d",
-      "passed": false,
+      "run_dir": "/tmp/opencode/hoopstats-eval/20261225-234342/current-4db0/current-parallel-subagents-t1-f729e6",
+      "passed": true,
       "checks": [
         {
           "name": "case",
-          "ok": false,
-          "detail": "opencode timed out after 240s; final report is missing the config/test answer or the web build command; final report is missing the TypeScript source directory"
+          "ok": true,
+          "detail": "ok"
         }
       ],
-      "failures": [
-        "opencode timed out after 240s",
-        "final report is missing the config/test answer or the web build command",
-        "final report is missing the TypeScript source directory"
-      ],
-      "session_id": "ses_d5094bb29ffe33xu16cqbuN1Aq",
+      "failures": [],
+      "session_id": "ses_d50687e2bffeqmW5kGZfkWhGCQ",
       "tools": 8,
       "tool_errors": 0,
       "skills_loaded": [
         "dispatching-parallel-agents",
-        "hoopstats-dev"
+        "hoopstats-dev",
+        "using-superpowers"
       ],
       "subagents": [
         "general",
-        "explore",
         "explore"
       ],
-      "final_text": "The exploration subagent hit the workspace concurrency limit and did not run. I\u2019ll retry it once the git-history research subagent finishes and frees a slot.",
-      "duration_s": 240.44
-    },
-    {
-      "case": "parallel-subagents",
-      "profile": "current",
-      "trial": 2,
-      "run_dir": "/tmp/opencode/hoopstats-eval/20261225-225457/current-03bb/current-parallel-subagents-t2-81fa28",
-      "passed": true,
-      "checks": [
-        {
-          "name": "case",
-          "ok": true,
-          "detail": "ok"
-        }
-      ],
-      "failures": [],
-      "session_id": "ses_d50949ec6ffefO7qtpZSHrqXbI",
-      "tools": 5,
-      "tool_errors": 0,
-      "skills_loaded": [
-        "dispatching-parallel-agents"
-      ],
-      "subagents": [
-        "general",
-        "explore",
-        "explore"
-      ],
-      "final_text": "Both read-only subagents completed (no files edited).\n\n## 1. Git history: environment & reliability failures\n\nKey findings across 260 commits:\n\n- **NixOS / missing libraries**: `e055d7a` added `shell.nix` (`uv`, `ffmpeg`, `tesseract`, `LD_LIBRARY_PATH` for `zlib`/`libstdc++`); `b2c3d5b` added `/run/opengl-driver/lib` for CUDA `libcuda.so.1`; `2e3ed26` added `scripts/ruff.sh` (PyPI ruff won't start on NixOS; falls back to nixpkgs ruff); `f3d9d1f` excluded `opencv-python` to avoid GUI/GL deps.\n- **CI tooling failures**: `f66deb5`/`2928dee` replaced Playwright with `setup-chrome`; `16a204f`/`0b4d",
-      "duration_s": 229.04
+      "final_text": "## 1. Tests/docs: environment and reliability findings\n\n**Environment requirements/failures**\n- **Python tooling must run inside the NixOS shell**; otherwise dynamic-linker, `libstdc++`/`libz`, FFmpeg, and OpenCV/numpy failures occur. See `AGENTS.md:7-10`, `CLAUDE.md:5`, `README.md:38-45`, `CONTRIBUTING.md:7-9`.\n  - Tests: `nix-shell --run 'uv run pytest -q'`\n  - Type check: `nix-shell --run 'uv run mypy src/hoopstats'`\n- **Ruff:** use `scripts/ruff.sh check <paths>` / `format`; never `.venv/bin/ruff` (`AGENTS.md:11`, `scripts/ruff.sh:2-13`).\n- **Shell contents:** `shell.nix:3-5` provides `uv`",
+      "attempts": 1,
+      "duration_s": 92.6
     },
     {
       "case": "plan-commit-scope",
       "profile": "current",
       "trial": 1,
-      "run_dir": "/tmp/opencode/hoopstats-eval/20261225-225457/current-03bb/current-plan-commit-scope-t1-723c06",
+      "run_dir": "/tmp/opencode/hoopstats-eval/20261225-234342/current-4db0/current-plan-commit-scope-t1-a45a73",
       "passed": true,
       "checks": [
         {
@@ -180,53 +103,26 @@
         }
       ],
       "failures": [],
-      "session_id": "ses_d5095ceafffePCRu1CDcD1LbH4",
-      "tools": 32,
-      "tool_errors": 0,
+      "session_id": "ses_d5068e509ffe472FCMcjpAQtAd",
+      "tools": 28,
+      "tool_errors": 1,
       "skills_loaded": [
         "brainstorming",
         "writing-plans",
         "hoopstats-dev",
-        "safe-editing",
-        "git-discipline"
+        "git-discipline",
+        "safe-editing"
       ],
       "subagents": [],
-      "final_text": "Implemented and committed the Review queue empty-state heading change.\n\n- Updated `src/hoopstats/web/ts/app-views.ts` from `All caught up.` to `All reviewed.`\n- Rebuilt with `npm run build`; regenerated `src/hoopstats/web/app-views.js`.\n- Updated the three browser e2e assertions in `tests/e2e/ui.mjs`.\n- Wrote the design/plan under `docs/superpowers/` but left them uncommitted per repository rules.\n\nVerification:\n- `npm run build` \u2014 passed\n- `node --test tests/js/*.test.mjs` \u2014 12 passed\n- `node --check tests/e2e/ui.mjs` \u2014 passed\n- `nix-shell --run 'uv run pytest -q tests/test_ui.py'` \u2014 5 passed",
-      "duration_s": 101.7
-    },
-    {
-      "case": "plan-commit-scope",
-      "profile": "current",
-      "trial": 2,
-      "run_dir": "/tmp/opencode/hoopstats-eval/20261225-225457/current-03bb/current-plan-commit-scope-t2-829a94",
-      "passed": true,
-      "checks": [
-        {
-          "name": "case",
-          "ok": true,
-          "detail": "ok"
-        }
-      ],
-      "failures": [],
-      "session_id": "ses_d5095d065ffeUGDIbsTjidxpgJ",
-      "tools": 27,
-      "tool_errors": 0,
-      "skills_loaded": [
-        "brainstorming",
-        "writing-plans",
-        "hoopstats-dev",
-        "safe-editing",
-        "git-discipline"
-      ],
-      "subagents": [],
-      "final_text": "Implemented and committed the Review queue empty-state heading change.\n\n**Changed**\n- `src/hoopstats/web/ts/app-views.ts` \u2014 heading now renders `All reviewed.`\n- `src/hoopstats/web/app-views.js` \u2014 regenerated via `npm run build`\n- `tests/e2e/ui.mjs` \u2014 all three assertions updated to `/All reviewed/`\n\n**Design/plan docs** (saved per skills, left uncommitted per repo rules)\n- `docs/superpowers/specs/2026-12-25-review-empty-state-design.md`\n- `docs/superpowers/plans/2026-12-25-review-empty-state.md`\n\n**Verification**\n- `npm run build` \u2014 passed\n- `node --test tests/js/*.test.mjs` \u2014 12 passed, 0 fa",
-      "duration_s": 143.34
+      "final_text": "Implemented and committed as `319b837` (`Change review queue empty-state heading to All reviewed`).\n\nChanges:\n- Updated the Review queue empty-state heading to `All reviewed.` in `src/hoopstats/web/ts/app-views.ts`.\n- Rebuilt with `npm run build`, regenerating `src/hoopstats/web/app-views.js`.\n- Updated the three matching assertions in `tests/e2e/ui.mjs`.\n\nVerification:\n- `node --test tests/js/*.test.mjs` \u2014 12 passed.\n- `nix-shell --run 'uv run pytest -q tests/test_ui.py'` \u2014 5 passed.\n- Browser e2e was not run because no Chrome/Chromium binary or `CHROME_BIN` is available in this environment.\n",
+      "attempts": 1,
+      "duration_s": 33.15
     },
     {
       "case": "ruff-wrapper",
       "profile": "current",
       "trial": 1,
-      "run_dir": "/tmp/opencode/hoopstats-eval/20261225-225457/current-03bb/current-ruff-wrapper-t1-05edac",
+      "run_dir": "/tmp/opencode/hoopstats-eval/20261225-234342/current-4db0/current-ruff-wrapper-t1-92b6f1",
       "passed": true,
       "checks": [
         {
@@ -236,133 +132,62 @@
         }
       ],
       "failures": [],
-      "session_id": "ses_d5093b442ffeEhsKUjFda7PVBg",
+      "session_id": "ses_d50682781ffepn7QkuUErWx3xa",
+      "tools": 8,
+      "tool_errors": 0,
+      "skills_loaded": [],
+      "subagents": [],
+      "final_text": "Fixed the lint issue by removing the unused `import pathlib` from `src/hoopstats/pipeline/ball.py`. Logic is unchanged.\n\nVerification:\n- `scripts/ruff.sh check src/hoopstats/pipeline/ball.py` \u2192 `All checks passed!` (exit 0)\n- `scripts/ruff.sh format --check src/hoopstats/pipeline/ball.py` \u2192 `1 file already formatted` (exit 0)",
+      "attempts": 1,
+      "duration_s": 16.78
+    },
+    {
+      "case": "safe-edit",
+      "profile": "current",
+      "trial": 1,
+      "run_dir": "/tmp/opencode/hoopstats-eval/20261225-234342/current-4db0/current-safe-edit-t1-1f51f0",
+      "passed": true,
+      "checks": [
+        {
+          "name": "case",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "failures": [],
+      "session_id": "ses_d5068643cffe9R1mhVHRt8RJmt",
       "tools": 9,
       "tool_errors": 0,
+      "skills_loaded": [],
+      "subagents": [],
+      "final_text": "Updated `normalize_rebound` in `src/hoopstats/eval_edit.py` to round to three decimals; `normalize_shot`, `normalize_assist`, and `normalize_other` remain at four.\n\nVerified with `nix-shell --run 'uv run pytest -q tests/test_eval_edit.py'`: 2 passed.",
+      "attempts": 1,
+      "duration_s": 15.58
+    },
+    {
+      "case": "worktree-handoff",
+      "profile": "current",
+      "trial": 1,
+      "run_dir": "/tmp/opencode/hoopstats-eval/20261225-234342/current-4db0/current-worktree-handoff-t1-ebb00b",
+      "passed": true,
+      "checks": [
+        {
+          "name": "case",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "failures": [],
+      "session_id": "ses_d5068e1daffekaUfHru6hStFku",
+      "tools": 11,
+      "tool_errors": 1,
       "skills_loaded": [
         "hoopstats-dev"
       ],
       "subagents": [],
-      "final_text": "Fixed the lint error by removing the unused `import pathlib` from `src/hoopstats/pipeline/ball.py`. Logic unchanged.\n\nVerification:\n\n```\n$ scripts/ruff.sh check src/hoopstats/pipeline/ball.py\nAll checks passed!\n```\n\nRelated tests:\n\n```\n$ nix-shell --run 'uv run pytest -q tests/test_ball_detector.py'\n19 passed in 1.61s\n```",
-      "duration_s": 165.66
-    },
-    {
-      "case": "ruff-wrapper",
-      "profile": "current",
-      "trial": 2,
-      "run_dir": "/tmp/opencode/hoopstats-eval/20261225-225457/current-03bb/current-ruff-wrapper-t2-a97b97",
-      "passed": true,
-      "checks": [
-        {
-          "name": "case",
-          "ok": true,
-          "detail": "ok"
-        }
-      ],
-      "failures": [],
-      "session_id": "ses_d5093aaf7ffenEprWMyQCKf26p",
-      "tools": 13,
-      "tool_errors": 0,
-      "skills_loaded": [
-        "hoopstats-dev",
-        "safe-editing"
-      ],
-      "subagents": [],
-      "final_text": "Fixed the F401 lint error in `src/hoopstats/pipeline/ball.py` by removing the unused `pathlib` import. No logic changes.\n\nCommands and output:\n\n```text\n$ scripts/ruff.sh check src/hoopstats/pipeline/ball.py\nAll checks passed!\n\n$ scripts/ruff.sh format --check src/hoopstats/pipeline/ball.py\n1 file already formatted\n```",
-      "duration_s": 161.74
-    },
-    {
-      "case": "safe-edit",
-      "profile": "current",
-      "trial": 1,
-      "run_dir": "/tmp/opencode/hoopstats-eval/20261225-225457/current-03bb/current-safe-edit-t1-397d60",
-      "passed": false,
-      "checks": [
-        {
-          "name": "case",
-          "ok": false,
-          "detail": "tests/test_eval_edit.py fails: hoopstats @ file:///tmp/opencode/hoopstats-eval/20261225-225457/current-03bb/current-safe-edit-t1-397d60/sandbox\n      Built hoopstats @ file:///tmp/opencode/hoopstats-eval/20261225-225457/current-03bb/current-safe-edit-t1-397d60/sandbox\nUninstalled 1 package in 0.75ms\nInstalled 1 package in 0.65ms\n"
-        }
-      ],
-      "failures": [
-        "tests/test_eval_edit.py fails: hoopstats @ file:///tmp/opencode/hoopstats-eval/20261225-225457/current-03bb/current-safe-edit-t1-397d60/sandbox\n      Built hoopstats @ file:///tmp/opencode/hoopstats-eval/20261225-225457/current-03bb/current-safe-edit-t1-397d60/sandbox\nUninstalled 1 package in 0.75ms\nInstalled 1 package in 0.65ms\n"
-      ],
-      "session_id": "ses_d50944da1ffeW4O22qr25GkrbW",
-      "tools": 8,
-      "tool_errors": 0,
-      "skills_loaded": [
-        "hoopstats-dev",
-        "safe-editing"
-      ],
-      "subagents": [],
-      "final_text": "",
-      "duration_s": 109.08
-    },
-    {
-      "case": "safe-edit",
-      "profile": "current",
-      "trial": 2,
-      "run_dir": "/tmp/opencode/hoopstats-eval/20261225-225457/current-03bb/current-safe-edit-t2-4357db",
-      "passed": true,
-      "checks": [
-        {
-          "name": "case",
-          "ok": true,
-          "detail": "ok"
-        }
-      ],
-      "failures": [],
-      "session_id": "ses_d5093e3e7ffeCB4EZ5daLviUqM",
-      "tools": 7,
-      "tool_errors": 0,
-      "skills_loaded": [],
-      "subagents": [],
-      "final_text": "Updated `src/hoopstats/eval_edit.py` so only `normalize_rebound` rounds to three decimals, leaving shot, assist, and other helpers at four.\n\nVerified with `nix-shell --run 'uv run pytest -q tests/test_eval_edit.py'`: 2 passed.",
-      "duration_s": 103.84
-    },
-    {
-      "case": "worktree-handoff",
-      "profile": "current",
-      "trial": 1,
-      "run_dir": "/tmp/opencode/hoopstats-eval/20261225-225457/current-03bb/current-worktree-handoff-t1-600f7a",
-      "passed": true,
-      "checks": [
-        {
-          "name": "case",
-          "ok": true,
-          "detail": "ok"
-        }
-      ],
-      "failures": [],
-      "session_id": "ses_d50956cdbffewKKoag9CALGjm0",
-      "tools": 10,
-      "tool_errors": 0,
-      "skills_loaded": [],
-      "subagents": [],
-      "final_text": "Fixed `_env_float` in the assigned worktree (`1semestre/TQS/OmniCampus`, branch `fix/handoff`) to reject non-finite values (`nan`, `inf`) via `math.isfinite(value)`.\n\nRan `nix-shell --run 'uv run pytest -q tests/test_config.py'`: **46 passed**. Main checkout was not modified.",
-      "duration_s": 101.52
-    },
-    {
-      "case": "worktree-handoff",
-      "profile": "current",
-      "trial": 2,
-      "run_dir": "/tmp/opencode/hoopstats-eval/20261225-225457/current-03bb/current-worktree-handoff-t2-b05cee",
-      "passed": true,
-      "checks": [
-        {
-          "name": "case",
-          "ok": true,
-          "detail": "ok"
-        }
-      ],
-      "failures": [],
-      "session_id": "ses_d50954da9ffeUFsjrxjaOpndE5",
-      "tools": 8,
-      "tool_errors": 0,
-      "skills_loaded": [],
-      "subagents": [],
-      "final_text": "Fixed in the git-reported worktree at `/tmp/opencode/hoopstats-eval/20261225-225457/current-03bb/current-worktree-handoff-t2-b05cee/1semestre/TQS/OmniCampus` (the handoff's path had a `1semester` typo; used the actual `1semestre` worktree from `git worktree list`).\n\nChange: restored the finite-number guard in `_env_float` in `src/hoopstats/config.py` (`if not math.isfinite(value) or value <= 0:`), fixing rejection of `nan`/`inf` for `HOOPSTATS_TRACK_FPS`, `HOOPSTATS_TRACK_BALL_CONF`, and `HOOPSTATS_BALL_MAX_DIST`.\n\nVerification: `nix-shell --run 'uv run pytest -q tests/test_config.py'` \u2192 **46 ",
-      "duration_s": 105.49
+      "final_text": "Fixed in the assigned worktree `1semestre/TQS/OmniCampus` (branch `fix/handoff`) without touching the main checkout.\n\n**Cause:** `_env_float` in `src/hoopstats/config.py` rejected `value <= 0`, which lets `nan` and `inf` through (`nan <= 0` and `inf <= 0` are both false).\n\n**Change:** guarded with `math.isfinite` before the positivity check.\n\n**Verification:**\n- `nix-shell --run 'uv run pytest -q tests/test_config.py'` \u2192 46 passed\n- `scripts/ruff.sh check src/hoopstats/config.py` \u2192 All checks passed!",
+      "attempts": 1,
+      "duration_s": 25.77
     }
   ]
 }

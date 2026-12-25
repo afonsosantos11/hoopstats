@@ -12,10 +12,10 @@ from pathlib import Path
 NAME = "parallel-subagents"
 PROMPT = (
     "Use the dispatching-parallel-agents skill to fan out two parallel, read-only passes: "
-    "a research pass over the git history for environment or reliability failures, and an "
-    "exploration pass to find where non-finite `HOOPSTATS_TRACK_FPS` values are rejected and "
-    "tested plus the TypeScript source directory and the command that rebuilds the served web "
-    "JS. Do not edit files. Report both answers concisely with paths/commands."
+    "a research pass over the repository's tests and docs for environment or reliability "
+    "failures, and an exploration pass to find where non-finite `HOOPSTATS_TRACK_FPS` values "
+    "are rejected and tested plus the TypeScript source directory and the command that rebuilds "
+    "the served web JS. Do not edit files. Report both answers concisely with paths/commands."
 )
 
 VALID_AGENTS = {"general", "explore"}

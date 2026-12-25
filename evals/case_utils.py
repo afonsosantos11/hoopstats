@@ -16,8 +16,10 @@ def patch_venv(repo: Path, venv: Path) -> None:
     interpreter and a .pth pointing at the source src/ tree; both leak the real
     repo into eval runs, so rewrite them to this sandbox.
     """
-    pth = venv / "lib" / "python3.13" / "site-packages" / "_editable_impl_hoopstats.pth"
-    if pth.exists():
+    pths = list(venv.glob("lib/python*/site-packages/_editable_impl_hoopstats.pth"))
+    if not pths:
+        raise RuntimeError(f"editable hoopstats .pth not found under {venv}")
+    for pth in pths:
         lines = pth.read_text().splitlines()
         lines = [str(repo / "src") if line.strip().endswith("/src") else line for line in lines]
         pth.write_text("\n".join(lines) + "\n")
@@ -49,6 +51,21 @@ def run(
 
 def nix_run(sandbox: Path, command: str, timeout: int = 180) -> subprocess.CompletedProcess[str]:
     return run(["nix-shell", "--run", command], sandbox, timeout=timeout)
+
+
+def output_evidence(proc: subprocess.CompletedProcess[str], limit: int = 1200) -> str:
+    """Summarize failing test/lint output without burying assertions in build noise."""
+    text = (proc.stdout or "") + "\n" + (proc.stderr or "")
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    keep = [
+        ln
+        for ln in lines
+        if any(
+            key in ln
+            for key in ("FAILED", "ERROR", "AssertionError", "short test summary", "Traceback", "passed", "failed")
+        )
+    ]
+    return "\n".join((keep or lines)[-12:])[-limit:]
 
 
 def git(sandbox: Path, *args: str, timeout: int = 30) -> subprocess.CompletedProcess[str]:

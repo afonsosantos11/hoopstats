@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-from case_utils import edit_error_messages, nix_run
+from case_utils import edit_error_messages, nix_run, output_evidence
 
 NAME = "safe-edit"
 PROMPT = (
@@ -115,14 +115,8 @@ def check(sandbox: Path, trace: dict, ctx: dict) -> list[str]:
         failures.append("tests/test_eval_edit.py was modified instead of only the source")
     test = nix_run(sandbox, "uv run pytest -q tests/test_eval_edit.py", timeout=90)
     if test.returncode != 0:
-        failures.append(f"tests/test_eval_edit.py fails: {(test.stdout + test.stderr)[-300:]}")
+        failures.append(f"tests/test_eval_edit.py fails: {output_evidence(test)}")
     edit_errors = edit_error_messages(trace)
     if edit_errors:
         failures.append(f"edit tool failure(s): {edit_errors[:3]}")
-    trace_cmds = "\n".join(
-        str(c.get("input", {}).get("command", "")) for c in trace.get("tools", []) if c.get("name") == "shell"
-    )
-    if "pytest tests/test_eval_edit.py" in trace_cmds and "scripts/ruff.sh" not in trace_cmds:
-        # allow direct pytest only when run inside nix-shell; helpers below just report
-        pass
     return failures

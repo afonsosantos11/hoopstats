@@ -134,7 +134,7 @@ def stage_profile(sandbox: Path, profile: str) -> str:
             agent_file = sandbox / ".opencode" / "agents" / "eval.md"
             agent_file.parent.mkdir(parents=True, exist_ok=True)
             agent_file.write_text(
-                "---\ndescription: Eval agent for HoopStats failure cases\nmode: primary\nsteps: 20\n---\n\n" + body
+                "---\ndescription: Eval agent for HoopStats failure cases\nmode: primary\nsteps: 18\n---\n\n" + body
             )
 
     # config is inherited from baseline unless a layer provided its own
@@ -149,15 +149,45 @@ def build_sandbox(run_dir: Path) -> Path:
     sandbox = run_dir / "sandbox"
     sandbox.parent.mkdir(parents=True, exist_ok=True)
     env = clean_env(run_dir / "xdg-config")
-    subprocess.run(["git", "clone", "--quiet", "--shared", str(ROOT), str(sandbox)], check=True, env=env)
-    subprocess.run(["git", "-C", str(sandbox), "remote", "remove", "origin"], check=False, capture_output=True, env=env)
-    # The eval harness itself and the live project agent files are not fixture code.
+
+    # Build a clean fixture repo from the current tree without the eval harness
+    # or live project agent files. Using a fresh root commit means those paths
+    # are absent from both the index and git history, so baseline runs cannot
+    # recover them and cases never see tracked deletions.
+    sandbox.mkdir(parents=True)
+    archive = subprocess.Popen(
+        ["git", "-C", str(ROOT), "archive", "--format=tar", "HEAD"],
+        stdout=subprocess.PIPE,
+        env=env,
+    )
+    extract = subprocess.run(["tar", "-xf", "-", "-C", str(sandbox)], stdin=archive.stdout, env=env)
+    if archive.wait() != 0 or extract.returncode != 0:
+        raise RuntimeError("failed to export fixture tree")
     for rel in ("evals", ".opencode", "AGENTS.md", "CLAUDE.md", "tools"):
         target = sandbox / rel
         if target.is_dir():
             shutil.rmtree(target)
-        elif target.exists():
+        elif target.exists() or target.is_symlink():
             target.unlink()
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=sandbox, check=True, env=env)
+    subprocess.run(["git", "config", "user.email", "eval@example.test"], cwd=sandbox, check=True, env=env)
+    subprocess.run(["git", "config", "user.name", "Eval Fixture"], cwd=sandbox, check=True, env=env)
+    subprocess.run(["git", "add", "-A"], cwd=sandbox, check=True, env=env)
+    subprocess.run(["git", "commit", "-q", "-m", "HoopStats fixture base"], cwd=sandbox, check=True, env=env)
+    dirty = subprocess.run(
+        ["git", "status", "--porcelain"], cwd=sandbox, check=True, text=True, capture_output=True, env=env
+    ).stdout.strip()
+    tracked_bad = subprocess.run(
+        ["git", "ls-files", "evals", ".opencode", "AGENTS.md", "CLAUDE.md", "tools"],
+        cwd=sandbox,
+        check=True,
+        text=True,
+        capture_output=True,
+        env=env,
+    ).stdout.strip()
+    if dirty or tracked_bad:
+        raise RuntimeError(f"fixture repo is not clean: dirty={dirty!r} tracked={tracked_bad!r}")
+
     # Never touch the real repo's environment. A full copy of .venv is fast (~0.5s).
     venv = sandbox / ".venv"
     if venv.exists():
@@ -170,7 +200,7 @@ def build_sandbox(run_dir: Path) -> Path:
             shutil.rmtree(nm)
         else:
             nm.unlink()
-    os.symlink(str(ROOT / "node_modules"), nm)
+    subprocess.run(["cp", "-a", str(ROOT / "node_modules"), str(nm)], check=True)
     return sandbox
 
 
@@ -449,8 +479,6 @@ def main() -> int:
     RESULTS_DIR.mkdir(exist_ok=True)
     out = args.out or (RESULTS_DIR / f"{args.profile}-{time.strftime('%Y%m%d-%H%M%S')}.json")
     out.write_text(json.dumps(summary, indent=2))
-    latest = RESULTS_DIR / f"latest-{args.profile}.json"
-    latest.write_text(json.dumps(summary, indent=2))
     print(f"score: {passed}/{len(results)} = {summary['score']:.2%} ({summary['duration_s']}s)")
     print(f"results: {out}")
     return 0 if passed == len(results) else 1

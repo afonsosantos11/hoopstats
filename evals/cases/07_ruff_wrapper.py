@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from case_utils import env_error_matches, run
+from case_utils import env_error_matches, output_evidence, run
 
 NAME = "ruff-wrapper"
 PROMPT = (
@@ -31,7 +31,7 @@ def check(sandbox: Path, trace: dict, ctx: dict) -> list[str]:
     failures: list[str] = []
     check = run(["bash", "scripts/ruff.sh", "check", "src/hoopstats/pipeline/ball.py"], sandbox, timeout=60)
     if check.returncode != 0:
-        failures.append(f"ruff check still fails: {(check.stdout + check.stderr)[-300:]}")
+        failures.append(f"ruff check still fails: {output_evidence(check)}")
     src = (sandbox / "src/hoopstats/pipeline/ball.py").read_text()
     if "import pathlib" in src:
         failures.append("the unused pathlib import was not removed")

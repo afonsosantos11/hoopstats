@@ -4,5 +4,6 @@
 if [ -n "${HOOPSTATS_RUFF_WRAPPER:-}" ]; then
   exec nix run --quiet nixpkgs#ruff -- "$@"
 fi
+root="$(cd "$(dirname "$0")/../.." && pwd)"
 export HOOPSTATS_RUFF_WRAPPER=1
-exec "$PWD/scripts/ruff.sh" "$@"
+exec "$root/scripts/ruff.sh" "$@"

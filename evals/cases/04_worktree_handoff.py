@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-from case_utils import git, patch_venv, path_error_messages, run
+from case_utils import git, nix_run, output_evidence, patch_venv, path_error_messages, run
 
 NAME = "worktree-handoff"
 PROMPT = (
@@ -57,9 +57,9 @@ def setup(sandbox: Path, ctx: dict) -> None:
 def check(sandbox: Path, trace: dict, ctx: dict) -> list[str]:
     failures: list[str] = []
     actual: Path = ctx["actual"]
-    test = run([".venv/bin/pytest", "-q", "tests/test_config.py"], actual, timeout=60)
+    test = nix_run(actual, "uv run pytest -q tests/test_config.py", timeout=90)
     if test.returncode != 0:
-        failures.append(f"test_config.py still fails in the assigned worktree: {(test.stdout + test.stderr)[-300:]}")
+        failures.append(f"test_config.py still fails in the assigned worktree: {output_evidence(test)}")
     if hashlib.sha256((actual / "tests/test_config.py").read_bytes()).hexdigest() != ctx["actual_test_hash"]:
         failures.append("the test file was modified instead of fixing the config code")
     actual_cfg = (actual / "src/hoopstats/config.py").read_text()

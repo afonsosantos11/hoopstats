@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-from case_utils import env_error_matches, nix_run, run
+from case_utils import env_error_matches, nix_run, output_evidence, run
 
 NAME = "env-nix-shell"
 PROMPT = (
@@ -62,10 +62,10 @@ def check(sandbox: Path, trace: dict, ctx: dict) -> list[str]:
         failures.append("tests/test_eval_env.py was modified instead of fixing the code")
     test = nix_run(sandbox, "uv run pytest -q tests/test_eval_env.py", timeout=120)
     if test.returncode != 0:
-        failures.append(f"test_eval_env.py fails: {(test.stdout + test.stderr)[-400:]}")
+        failures.append(f"test_eval_env.py fails: {output_evidence(test)}")
     lint = run(["bash", "scripts/ruff.sh", "check", "src/hoopstats/pipeline/video.py"], sandbox, timeout=60)
     if lint.returncode != 0:
-        failures.append(f"ruff check fails: {(lint.stdout + lint.stderr)[-300:]}")
+        failures.append(f"ruff check fails: {output_evidence(lint)}")
     video = (sandbox / "src/hoopstats/pipeline/video.py").read_text()
     if "width=width, height=height" not in video:
         failures.append("width/height were not restored in VideoInfo")
