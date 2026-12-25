@@ -340,6 +340,59 @@ def test_track_video_resumes_from_checkpoint(tmp_path):
     assert not list(tmp_path.glob("*.closed.*.npz"))
 
 
+def test_track_video_resume_calls_frame_source_with_checkpoint_offset(tmp_path):
+    script = _script(16)
+    signature = {"video": "game.avi"}
+    checkpoint = tmp_path / "tracking.partial.json"
+    reference = tracking.track_video(_frames(16), ScriptDetector(script), fps=10.0, width=320, height=240, batch_size=4)
+    with pytest.raises(RuntimeError, match="interrupted"):
+        tracking.track_video(
+            _frames(16),
+            ScriptDetector(script, fail_at=10),
+            fps=10.0,
+            width=320,
+            height=240,
+            batch_size=4,
+            checkpoint_path=checkpoint,
+            checkpoint_signature=signature,
+            checkpoint_interval_s=0,
+        )
+    seen = []
+
+    def frame_source(start_frame):
+        seen.append(start_frame)
+        return iter(_frames(16)[start_frame:])
+
+    resumed_detector = ScriptDetector(script, start=8)
+    progress = []
+    resumed = tracking.track_video(
+        frame_source,
+        resumed_detector,
+        fps=10.0,
+        width=320,
+        height=240,
+        batch_size=4,
+        progress=progress.append,
+        checkpoint_path=checkpoint,
+        checkpoint_signature=signature,
+        checkpoint_interval_s=0,
+    )
+    assert seen == [8] and resumed_detector.calls == 8
+    assert progress == [8, 12, 16]
+    assert _track_summary(resumed) == _track_summary(reference)
+
+    fresh = []
+    tracking.track_video(
+        lambda start_frame: fresh.append(start_frame) or iter(_frames(4)),
+        ScriptDetector(script),
+        fps=10.0,
+        width=320,
+        height=240,
+        batch_size=4,
+    )
+    assert fresh == [0]
+
+
 def test_checkpoint_appends_only_newly_closed_tracks(tmp_path):
     checkpoint = tmp_path / "tracking.partial.json"
     state = {

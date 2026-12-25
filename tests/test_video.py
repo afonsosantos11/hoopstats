@@ -1,4 +1,5 @@
 import shutil
+import subprocess
 import time
 
 import numpy as np
@@ -80,6 +81,61 @@ def test_iter_frames_early_close_does_not_wait_for_ffmpeg(clip):
     started = time.monotonic()
     frames = video.iter_frames(clip, 5.0, 160, 120)
     next(frames)
+    frames.close()
+    assert time.monotonic() - started < 1.0
+
+
+@pytest.mark.parametrize(("rate", "duration"), [("30", "4"), ("60000/1001", "2.5")])
+def test_iter_frames_start_frame_matches_sequential(tmp_path, rate, duration):
+    clip = tmp_path / "rate.avi"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            f"testsrc2=size=80x60:rate={rate}:duration={duration}",
+            "-c:v",
+            "mpeg4",
+            "-q:v",
+            "2",
+            str(clip),
+        ],
+        check=True,
+    )
+    full = list(video.iter_frames(clip, 10.0, 80, 60))
+    assert len(full) > 10
+    starts = [0, 1, 2, 5, len(full) // 2, len(full) - 1, len(full)]
+    for start in starts:
+        got = list(video.iter_frames(clip, 10.0, 80, 60, start_frame=start))
+        expected = full[start:]
+        assert [idx for idx, _, _ in got] == list(range(start, len(full)))
+        assert [t for _, t, _ in got] == pytest.approx([idx / 10.0 for idx in range(start, len(full))])
+        assert len(got) == len(expected)
+        for (_, _, frame), (_, _, expected_frame) in zip(got, expected, strict=True):
+            assert np.array_equal(frame, expected_frame)
+    limited = list(video.iter_frames(clip, 10.0, 80, 60, start_frame=7, max_frames=3))
+    assert [idx for idx, _, _ in limited] == [7, 8, 9]
+    for (_, _, frame), (_, _, expected_frame) in zip(limited, full[7:10], strict=True):
+        assert np.array_equal(frame, expected_frame)
+    assert list(video.iter_frames(clip, 10.0, 80, 60, start_frame=7, max_frames=0)) == []
+    assert list(video.iter_frames(clip, 10.0, 80, 60, start_frame=len(full) + 50)) == []
+
+
+def test_iter_frames_rejects_bad_start_frame(clip):
+    for bad in (-1, True, False, 1.5, "2"):
+        with pytest.raises(Invalid):
+            next(video.iter_frames(clip, 5.0, 160, 120, start_frame=bad))
+
+
+def test_iter_frames_offset_early_close_does_not_wait_for_ffmpeg(clip):
+    started = time.monotonic()
+    frames = video.iter_frames(clip, 5.0, 160, 120, start_frame=10)
+    idx, t, _ = next(frames)
+    assert idx == 10 and t == pytest.approx(2.0)
     frames.close()
     assert time.monotonic() - started < 1.0
 

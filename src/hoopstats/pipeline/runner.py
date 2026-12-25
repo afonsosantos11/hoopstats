@@ -240,7 +240,7 @@ def run_analysis(
         state.mark_stage(conn, game_id, "tracking", round(value, 4))
 
     result = tracking.track_video(
-        video.iter_frames(path, track_fps, info.width, info.height),
+        lambda start_frame: video.iter_frames(path, track_fps, info.width, info.height, start_frame=start_frame),
         detector,
         fps=track_fps,
         width=info.width,
