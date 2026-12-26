@@ -41,7 +41,7 @@ def probe_video(path: Path) -> VideoInfo:
             "-select_streams",
             "v:0",
             "-show_entries",
-            "stream=width,height,avg_frame_rate:format=duration",
+            "stream=width,height,avg_frame_rate,duration:stream_side_data=rotation:format=duration",
             "-of",
             "json",
             str(path),
@@ -53,6 +53,12 @@ def probe_video(path: Path) -> VideoInfo:
         stream = meta["streams"][0]
         width = int(stream["width"])
         height = int(stream["height"])
+        rotation = 0.0
+        for side_data in stream.get("side_data_list") or ():
+            if isinstance(side_data, dict) and side_data.get("rotation") is not None:
+                rotation = float(side_data["rotation"])
+        if round(abs(rotation)) % 180 == 90:
+            width, height = height, width
         num, den = (int(part) for part in str(stream["avg_frame_rate"]).split("/"))
         if den == 0:
             raise ValueError("zero frame rate denominator")
@@ -207,11 +213,11 @@ def iter_frames(
         proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
         )
     except FileNotFoundError:
         raise Invalid("ffmpeg/ffprobe not found on PATH") from None
-    assert proc.stdout is not None and proc.stderr is not None
+    assert proc.stdout is not None
     frame_size = width * height * 3
     idx = start_frame
     yielded = 0
@@ -230,8 +236,7 @@ def iter_frames(
         if not reached_limit:
             proc.wait()
             if proc.returncode != 0:
-                stderr = proc.stderr.read().decode(errors="replace").strip()[:300]
-                raise Invalid(f"video command failed: {stderr}")
+                raise Invalid("video command failed")
     finally:
         if proc.poll() is None:
             # Unblock ffmpeg if it is still writing frames into the pipe, then stop it promptly.
@@ -243,4 +248,3 @@ def iter_frames(
                 proc.kill()
                 proc.wait()
         proc.stdout.close()
-        proc.stderr.close()

@@ -6,7 +6,7 @@ from pydantic import BaseModel, field_validator
 
 from hoopstats import games
 from hoopstats.api.deps import get_conn, get_settings, get_worker
-from hoopstats.errors import Invalid, NotFound
+from hoopstats.errors import Conflict, Invalid, NotFound
 from hoopstats.pipeline import state
 
 router = APIRouter(prefix="/api")
@@ -41,6 +41,13 @@ class PeriodIn(BaseModel):
     label: str
     start_s: float
     end_s: float
+
+    @field_validator("start_s", "end_s", mode="before")
+    @classmethod
+    def _reject_booleans(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("must not be a boolean")
+        return value
 
 
 class PeriodsIn(BaseModel):
@@ -84,6 +91,8 @@ def update_game(
     standard_changed = (
         "court_standard" in updates and updates["court_standard"] != games.get_game(conn, game_id)["court_standard"]
     )
+    if standard_changed and state.get_processing(conn, game_id)["status"] in state.ACTIVE_STATUSES:
+        raise Conflict("analysis already in progress")
     result = games.update_game(conn, game_id, **updates)
     if standard_changed and state.schedule_redetect(conn, settings, game_id):
         get_worker(request).notify()
@@ -115,7 +124,7 @@ def get_video(game_id: int, conn=Depends(get_conn), settings=Depends(get_setting
     if not path.is_file():
         raise NotFound(f"video for game {game_id} is missing")
     media_type = mimetypes.guess_type(path.name)[0] or "video/mp4"
-    return FileResponse(path, media_type=media_type)
+    return FileResponse(path, media_type=media_type, headers={"X-Content-Type-Options": "nosniff"})
 
 
 @router.delete("/games/{game_id}", status_code=204)
