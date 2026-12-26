@@ -788,31 +788,46 @@ s = await ev(`return { setupUrls: window.__trimUrls.slice().map(u => u.replace(l
 check(!s.setupUrls.some(u => u.endsWith('/api/games/1/events')) && s.setupUrls.some(u => u.endsWith('/api/games/1/pending')) && !s.setupUrls.some(u => u.endsWith('/api/games/1/stats')) && s.setupUrls.some(u => u.includes('/api/games/1/identity')) && s.setupUrls.some(u => u.endsWith('/api/presets')) && !s.setupUrls.some(u => /\/api\/games\/1$/.test(u)), 'Setup navigation uses overview game data, loads presets and identity, and skips events', s.setupUrls);
 
 // Setup writes apply the write response (or targeted game + analysis refresh) without full GET fan-out
-await ev(`window.__trimUrls = []; window.__trimCalls = []; document.getElementById('toast-root').innerHTML = ''; const f = document.querySelector('form[data-form="edit-title"]'); f.querySelector('[name="title"]').value = 'Harbor City vs Northside — Trim'; f.querySelector('button[type="submit"]').click(); return true;`);
-await waitFor(`HSApp.state.game.title === 'Harbor City vs Northside — Trim' && [...document.querySelectorAll('.toast')].some(t => /Title saved/.test(t.textContent)) && window.__hsNet().active === 0`);
-s = await ev(`return { calls: window.__trimCalls.slice() };`);
-check(s.calls.length === 1 && s.calls[0].method === 'PATCH' && s.calls[0].path === '/api/games/1', 'Title save uses PATCH response without extra GETs', s.calls);
-await ev(`window.__trimUrls = []; window.__trimCalls = []; document.getElementById('toast-root').innerHTML = ''; const f = document.querySelector('form[data-form="edit-title"]'); f.querySelector('[name="title"]').value = 'Harbor City vs Northside'; f.querySelector('button[type="submit"]').click(); return true;`);
-await waitFor(`HSApp.state.game.title === 'Harbor City vs Northside' && [...document.querySelectorAll('.toast')].some(t => /Title saved/.test(t.textContent)) && window.__hsNet().active === 0`);
+const trimWrite = async (click, done) => {
+  await ev(`window.__trimUrls = []; window.__trimCalls = []; document.getElementById('toast-root').innerHTML = ''; ${click} return true;`);
+  await waitFor(`(${done}) && window.__hsNet().active === 0`);
+  return ev(`return window.__trimCalls.slice()`);
+};
+let calls = await trimWrite(
+  `const f = document.querySelector('form[data-form="edit-title"]'); f.querySelector('[name="title"]').value = 'Harbor City vs Northside — Trim'; f.querySelector('button[type="submit"]').click();`,
+  `HSApp.state.game.title === 'Harbor City vs Northside — Trim' && [...document.querySelectorAll('.toast')].some(t => /Title saved/.test(t.textContent))`,
+);
+check(calls.length === 1 && calls[0].method === 'PATCH' && calls[0].path === '/api/games/1', 'Title save uses PATCH response without extra GETs', calls);
+await trimWrite(
+  `const f = document.querySelector('form[data-form="edit-title"]'); f.querySelector('[name="title"]').value = 'Harbor City vs Northside'; f.querySelector('button[type="submit"]').click();`,
+  `HSApp.state.game.title === 'Harbor City vs Northside' && [...document.querySelectorAll('.toast')].some(t => /Title saved/.test(t.textContent))`,
+);
 
-await ev(`window.__trimUrls = []; window.__trimCalls = []; document.getElementById('toast-root').innerHTML = ''; const f = document.querySelector('form[data-form="tracking"]'); f.querySelector('[name="tracking_fps"]').value = '9'; f.querySelector('button[type="submit"]').click(); return true;`);
-await waitFor(`HSApp.state.game.tracking_fps === 9 && [...document.querySelectorAll('.toast')].some(t => /Tracking settings saved/.test(t.textContent)) && window.__hsNet().active === 0`);
-s = await ev(`return { calls: window.__trimCalls.slice() };`);
-check(s.calls.length === 1 && s.calls[0].method === 'PATCH' && s.calls[0].path === '/api/games/1', 'Tracking save uses PATCH response without extra GETs', s.calls);
-await ev(`window.__trimUrls = []; window.__trimCalls = []; document.getElementById('toast-root').innerHTML = ''; const f = document.querySelector('form[data-form="tracking"]'); f.querySelector('[name="tracking_fps"]').value = '10'; f.querySelector('button[type="submit"]').click(); return true;`);
-await waitFor(`HSApp.state.game.tracking_fps === 10 && [...document.querySelectorAll('.toast')].some(t => /Tracking settings saved/.test(t.textContent)) && window.__hsNet().active === 0`);
+calls = await trimWrite(
+  `const f = document.querySelector('form[data-form="tracking"]'); f.querySelector('[name="tracking_fps"]').value = '9'; f.querySelector('button[type="submit"]').click();`,
+  `HSApp.state.game.tracking_fps === 9 && [...document.querySelectorAll('.toast')].some(t => /Tracking settings saved/.test(t.textContent))`,
+);
+check(calls.length === 1 && calls[0].method === 'PATCH' && calls[0].path === '/api/games/1', 'Tracking save uses PATCH response without extra GETs', calls);
+await trimWrite(
+  `const f = document.querySelector('form[data-form="tracking"]'); f.querySelector('[name="tracking_fps"]').value = '10'; f.querySelector('button[type="submit"]').click();`,
+  `HSApp.state.game.tracking_fps === 10 && [...document.querySelectorAll('.toast')].some(t => /Tracking settings saved/.test(t.textContent))`,
+);
 
-await ev(`window.__trimUrls = []; window.__trimCalls = []; document.getElementById('toast-root').innerHTML = ''; document.querySelector('form[data-form="periods"] button[type="submit"]').click(); return true;`);
-await waitFor(`[...document.querySelectorAll('.toast')].some(t => /Periods saved/.test(t.textContent)) && window.__hsNet().active === 0`);
-s = await ev(`return { calls: window.__trimCalls.slice() };`);
-check(s.calls.length === 1 && s.calls[0].method === 'PUT' && s.calls[0].path === '/api/games/1/periods', 'Periods save uses PUT response without extra GETs', s.calls);
+calls = await trimWrite(
+  `document.querySelector('form[data-form="periods"] button[type="submit"]').click();`,
+  `[...document.querySelectorAll('.toast')].some(t => /Periods saved/.test(t.textContent))`,
+);
+check(calls.length === 1 && calls[0].method === 'PUT' && calls[0].path === '/api/games/1/periods', 'Periods save uses PUT response without extra GETs', calls);
 
-await ev(`window.__trimUrls = []; window.__trimCalls = []; document.getElementById('toast-root').innerHTML = ''; const f = document.querySelector('form[data-form="court-standard"]'); f.querySelector('[name="court_standard"]').value = 'NBA'; f.querySelector('button[type="submit"]').click(); return true;`);
-await waitFor(`HSApp.state.game.court_standard === 'NBA' && [...document.querySelectorAll('.toast')].some(t => /Court standard set to NBA/.test(t.textContent)) && window.__hsNet().active === 0`);
-s = await ev(`return { calls: window.__trimCalls.slice() };`);
-check(s.calls.length === 3 && s.calls.some(c => c.method === 'PATCH' && c.path === '/api/games/1') && s.calls.filter(c => c.method === 'GET' && c.path === '/api/games/1').length === 1 && s.calls.filter(c => c.method === 'GET' && c.path === '/api/games/1/analysis').length === 1 && !s.calls.some(c => /\/identity|\/pending|\/stats|\/presets/.test(c.path)), 'Court standard change refreshes game and analysis only', s.calls);
-await ev(`window.__trimUrls = []; window.__trimCalls = []; document.getElementById('toast-root').innerHTML = ''; const f = document.querySelector('form[data-form="court-standard"]'); f.querySelector('[name="court_standard"]').value = 'FIBA'; f.querySelector('button[type="submit"]').click(); return true;`);
-await waitFor(`HSApp.state.game.court_standard === 'FIBA' && [...document.querySelectorAll('.toast')].some(t => /Court standard set to FIBA/.test(t.textContent)) && window.__hsNet().active === 0`);
+calls = await trimWrite(
+  `const f = document.querySelector('form[data-form="court-standard"]'); f.querySelector('[name="court_standard"]').value = 'NBA'; f.querySelector('button[type="submit"]').click();`,
+  `HSApp.state.game.court_standard === 'NBA' && [...document.querySelectorAll('.toast')].some(t => /Court standard set to NBA/.test(t.textContent))`,
+);
+check(calls.length === 3 && calls.some(c => c.method === 'PATCH' && c.path === '/api/games/1') && calls.filter(c => c.method === 'GET' && c.path === '/api/games/1').length === 1 && calls.filter(c => c.method === 'GET' && c.path === '/api/games/1/analysis').length === 1 && !calls.some(c => /\/identity|\/pending|\/stats|\/presets/.test(c.path)), 'Court standard change refreshes game and analysis only', calls);
+await trimWrite(
+  `const f = document.querySelector('form[data-form="court-standard"]'); f.querySelector('[name="court_standard"]').value = 'FIBA'; f.querySelector('button[type="submit"]').click();`,
+  `HSApp.state.game.court_standard === 'FIBA' && [...document.querySelectorAll('.toast')].some(t => /Court standard set to FIBA/.test(t.textContent))`,
+);
 
 // calibration save / apply preset
 await ev(`document.getElementById('toast-root').innerHTML = ''; document.querySelector('[data-act="cal-open"]').click(); return true;`);
@@ -825,38 +840,47 @@ for (const [i, [fx, fy]] of trimFracs.entries()) {
   await ev(`const img = document.querySelector('.dd-calstage img'); const r = img.getBoundingClientRect(); const el = document.querySelector('.dd-calstage'); el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + r.width * ${fx}, clientY: r.top + r.height * ${fy} })); return true;`);
   await waitFor(`document.querySelectorAll('.dd-calpt').length === ${i + 1}`);
 }
-await ev(`window.__trimUrls = []; window.__trimCalls = []; document.getElementById('toast-root').innerHTML = ''; document.querySelector('[data-act="cal-save"]').click(); return true;`);
-await waitFor(`!document.querySelector('.dd-caleditor') && HSApp.state.game.calibration && HSApp.state.game.calibration.source === 'manual' && [...document.querySelectorAll('.toast')].some(t => /Manual calibration saved/.test(t.textContent)) && window.__hsNet().active === 0`);
-s = await ev(`return { calls: window.__trimCalls.slice() };`);
-check(s.calls.length === 3 && s.calls.some(c => c.method === 'PUT' && c.path === '/api/games/1/calibration') && s.calls.filter(c => c.method === 'GET' && c.path === '/api/games/1').length === 1 && s.calls.filter(c => c.method === 'GET' && c.path === '/api/games/1/analysis').length === 1 && !s.calls.some(c => /\/identity|\/pending|\/stats|\/presets/.test(c.path)), 'Manual calibration save refreshes game and analysis only', s.calls);
+calls = await trimWrite(
+  `document.querySelector('[data-act="cal-save"]').click();`,
+  `!document.querySelector('.dd-caleditor') && HSApp.state.game.calibration && HSApp.state.game.calibration.source === 'manual' && [...document.querySelectorAll('.toast')].some(t => /Manual calibration saved/.test(t.textContent))`,
+);
+check(calls.length === 3 && calls.some(c => c.method === 'PUT' && c.path === '/api/games/1/calibration') && calls.filter(c => c.method === 'GET' && c.path === '/api/games/1').length === 1 && calls.filter(c => c.method === 'GET' && c.path === '/api/games/1/analysis').length === 1 && !calls.some(c => /\/identity|\/pending|\/stats|\/presets/.test(c.path)), 'Manual calibration save refreshes game and analysis only', calls);
 
-await ev(`window.__trimUrls = []; window.__trimCalls = []; document.getElementById('toast-root').innerHTML = ''; const f = document.querySelector('form[data-form="save-preset"]'); f.querySelector('input[name="name"]').value = 'Trim Preset'; f.querySelector('button[type="submit"]').click(); return true;`);
-await waitFor(`document.querySelectorAll('.dd-presetrow').length === 1 && [...document.querySelectorAll('.toast')].some(t => /Preset "Trim Preset" saved/.test(t.textContent)) && !!document.querySelector('form[data-form="apply-preset"] button[type="submit"]:not(:disabled)') && window.__hsNet().active === 0`);
-s = await ev(`return { calls: window.__trimCalls.slice() };`);
-check(s.calls.length === 1 && s.calls[0].method === 'POST' && s.calls[0].path === '/api/presets', 'Save preset appends write response without extra GETs', s.calls);
+calls = await trimWrite(
+  `const f = document.querySelector('form[data-form="save-preset"]'); f.querySelector('input[name="name"]').value = 'Trim Preset'; f.querySelector('button[type="submit"]').click();`,
+  `document.querySelectorAll('.dd-presetrow').length === 1 && [...document.querySelectorAll('.toast')].some(t => /Preset "Trim Preset" saved/.test(t.textContent)) && !!document.querySelector('form[data-form="apply-preset"] button[type="submit"]:not(:disabled)')`,
+);
+check(calls.length === 1 && calls[0].method === 'POST' && calls[0].path === '/api/presets', 'Save preset appends write response without extra GETs', calls);
 
-await ev(`window.__trimUrls = []; window.__trimCalls = []; document.getElementById('toast-root').innerHTML = ''; const f = document.querySelector('form[data-form="rename-preset"]'); f.querySelector('input[name="name"]').value = 'Trim Preset B'; f.querySelector('button[type="submit"]').click(); return true;`);
-await waitFor(`document.querySelector('form[data-form="rename-preset"] input[name="name"]')?.getAttribute('aria-label') === 'Rename preset Trim Preset B' && [...document.querySelectorAll('.toast')].some(t => /Preset renamed/.test(t.textContent)) && window.__hsNet().active === 0`);
-s = await ev(`return { calls: window.__trimCalls.slice() };`);
-check(s.calls.length === 1 && s.calls[0].method === 'PATCH' && /^\/api\/presets\/\d+$/.test(s.calls[0].path), 'Rename preset replaces row from write response without extra GETs', s.calls);
+calls = await trimWrite(
+  `const f = document.querySelector('form[data-form="rename-preset"]'); f.querySelector('input[name="name"]').value = 'Trim Preset B'; f.querySelector('button[type="submit"]').click();`,
+  `document.querySelector('form[data-form="rename-preset"] input[name="name"]')?.getAttribute('aria-label') === 'Rename preset Trim Preset B' && [...document.querySelectorAll('.toast')].some(t => /Preset renamed/.test(t.textContent))`,
+);
+check(calls.length === 1 && calls[0].method === 'PATCH' && /^\/api\/presets\/\d+$/.test(calls[0].path), 'Rename preset replaces row from write response without extra GETs', calls);
 
-await ev(`window.__trimUrls = []; window.__trimCalls = []; document.getElementById('toast-root').innerHTML = ''; document.querySelector('form[data-form="apply-preset"] button[type="submit"]').click(); return true;`);
-await waitFor(`[...document.querySelectorAll('.toast')].some(t => /Camera preset applied/.test(t.textContent)) && HSApp.state.game.camera_preset_id != null && ((document.querySelector('.dd-card[aria-label="Camera calibration"]') || {}).textContent || '').includes('preset #') && window.__hsNet().active === 0`);
-s = await ev(`return { calls: window.__trimCalls.slice() };`);
-check(s.calls.length === 3 && s.calls.some(c => c.method === 'PUT' && c.path === '/api/games/1/calibration') && s.calls.filter(c => c.method === 'GET' && c.path === '/api/games/1').length === 1 && s.calls.filter(c => c.method === 'GET' && c.path === '/api/games/1/analysis').length === 1 && !s.calls.some(c => /\/identity|\/pending|\/stats|\/presets/.test(c.path)), 'Apply preset refreshes game and analysis only', s.calls);
+calls = await trimWrite(
+  `document.querySelector('form[data-form="apply-preset"] button[type="submit"]').click();`,
+  `[...document.querySelectorAll('.toast')].some(t => /Camera preset applied/.test(t.textContent)) && HSApp.state.game.camera_preset_id != null && ((document.querySelector('.dd-card[aria-label="Camera calibration"]') || {}).textContent || '').includes('preset #')`,
+);
+check(calls.length === 3 && calls.some(c => c.method === 'PUT' && c.path === '/api/games/1/calibration') && calls.filter(c => c.method === 'GET' && c.path === '/api/games/1').length === 1 && calls.filter(c => c.method === 'GET' && c.path === '/api/games/1/analysis').length === 1 && !calls.some(c => /\/identity|\/pending|\/stats|\/presets/.test(c.path)), 'Apply preset refreshes game and analysis only', calls);
 
-await ev(`window.__trimUrls = []; window.__trimCalls = []; document.getElementById('toast-root').innerHTML = ''; window.confirm = () => true; document.querySelector('[data-act="delete-preset"]').click(); return true;`);
-await waitFor(`document.querySelectorAll('.dd-presetrow').length === 0 && [...document.querySelectorAll('.dd-card button')].some(x => /Apply preset/.test(x.textContent) && x.disabled) && HSApp.state.game.camera_preset_id === null && HSApp.state.game.calibration && HSApp.state.game.calibration.source === 'preset' && [...document.querySelectorAll('.toast')].some(t => /Preset deleted/.test(t.textContent)) && window.__hsNet().active === 0`);
-s = await ev(`return { calls: window.__trimCalls.slice(), preset: HSApp.state.game.camera_preset_id, cal: HSApp.state.game.calibration.source };`);
-check(s.calls.length === 1 && s.calls[0].method === 'DELETE' && /^\/api\/presets\/\d+$/.test(s.calls[0].path), 'Delete preset removes row without extra GETs', s.calls);
+calls = await trimWrite(
+  `window.confirm = () => true; document.querySelector('[data-act="delete-preset"]').click();`,
+  `document.querySelectorAll('.dd-presetrow').length === 0 && [...document.querySelectorAll('.dd-card button')].some(x => /Apply preset/.test(x.textContent) && x.disabled) && HSApp.state.game.camera_preset_id === null && HSApp.state.game.calibration && HSApp.state.game.calibration.source === 'preset' && [...document.querySelectorAll('.toast')].some(t => /Preset deleted/.test(t.textContent))`,
+);
+s = await ev(`return { preset: HSApp.state.game.camera_preset_id, cal: HSApp.state.game.calibration.source };`);
+check(calls.length === 1 && calls[0].method === 'DELETE' && /^\/api\/presets\/\d+$/.test(calls[0].path), 'Delete preset removes row without extra GETs', calls);
 check(s.preset === null && s.cal === 'preset', 'Deleting an applied preset clears camera_preset_id in UI state and keeps calibration', s);
 
-await ev(`window.__trimUrls = []; window.__trimCalls = []; document.getElementById('toast-root').innerHTML = ''; document.querySelector('[data-act="swap-teams"]').click(); return true;`);
-await waitFor(`HSApp.state.game.swap_teams === true && [...document.querySelectorAll('.toast')].some(t => /Home and away team labels swapped/.test(t.textContent)) && !document.querySelector('[data-act="swap-teams"]').disabled && window.__hsNet().active === 0`);
-s = await ev(`return { calls: window.__trimCalls.slice() };`);
-check(s.calls.length === 2 && s.calls.some(c => c.method === 'POST' && c.path === '/api/games/1/swap-teams') && s.calls.filter(c => c.method === 'GET' && c.path.startsWith('/api/games/1/identity?')).length === 1 && !s.calls.some(c => /^\/api\/games\/1$/.test(c.path) || /\/pending|\/stats|\/analysis|\/presets/.test(c.path)), 'Swap teams refreshes identity only after write', s.calls);
-await ev(`window.__trimUrls = []; window.__trimCalls = []; document.getElementById('toast-root').innerHTML = ''; document.querySelector('[data-act="swap-teams"]').click(); return true;`);
-await waitFor(`HSApp.state.game.swap_teams === false && !document.querySelector('[data-act="swap-teams"]').disabled && window.__hsNet().active === 0`);
+calls = await trimWrite(
+  `document.querySelector('[data-act="swap-teams"]').click();`,
+  `HSApp.state.game.swap_teams === true && [...document.querySelectorAll('.toast')].some(t => /Home and away team labels swapped/.test(t.textContent)) && !document.querySelector('[data-act="swap-teams"]').disabled`,
+);
+check(calls.length === 2 && calls.some(c => c.method === 'POST' && c.path === '/api/games/1/swap-teams') && calls.filter(c => c.method === 'GET' && c.path.startsWith('/api/games/1/identity?')).length === 1 && !calls.some(c => /^\/api\/games\/1$/.test(c.path) || /\/pending|\/stats|\/analysis|\/presets/.test(c.path)), 'Swap teams refreshes identity only after write', calls);
+await trimWrite(
+  `document.querySelector('[data-act="swap-teams"]').click();`,
+  `HSApp.state.game.swap_teams === false && !document.querySelector('[data-act="swap-teams"]').disabled`,
+);
 await ev(`window.__trimUrls = []; window.__trimCalls = []; return true;`);
 s = await ev(`
   window.__trimUrls = [];
