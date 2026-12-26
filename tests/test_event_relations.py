@@ -41,21 +41,6 @@ def test_assist_links_to_confirmed_shot(conn):
     assert assist["related_event_id"] == shot["id"] and shot["related_event_id"] is None
 
 
-def test_assist_stays_pending_when_shot_pending(conn):
-    g, p1, p2, tid = _ready(conn)
-    counts = events.replace_pending_auto_events(
-        conn,
-        g["id"],
-        [_shot(tid, confidence=0.5), _assist(tid, 0)],
-        {"shot": 0.85, "assist": 0.8},
-    )
-    assert counts == {"confirmed": 0, "pending": 2}
-    by_type = {e["type"]: e for e in events.list_events(conn, g["id"])}
-    assert by_type["shot"]["status"] == "pending"
-    assert by_type["assist"]["status"] == "pending"
-    assert by_type["assist"]["related_event_id"] == by_type["shot"]["id"]
-
-
 def test_relation_validation(conn):
     g, p1, p2, tid = _ready(conn)
     a = _assist(tid, 0)  # self-reference

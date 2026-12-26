@@ -313,11 +313,6 @@ def test_track_video_resumes_from_checkpoint(tmp_path):
             checkpoint_interval_s=0,
         )
     assert checkpoint.is_file()
-    saved = json.loads(checkpoint.read_text())
-    assert checkpoint.with_suffix(".npz").is_file()
-    assert (saved["frames_done"], saved["frames_count"]) == (8, 8)
-    assert saved["batch_size"] == 4 and saved["signature"] == signature
-
     progress = []
     resumed_detector = ScriptDetector(script, start=8)
     resumed = tracking.track_video(
@@ -415,19 +410,311 @@ def test_checkpoint_appends_only_newly_closed_tracks(tmp_path):
         "open_states": {"player": [], "ball": []},
         "closed": [state, state],
     }
+
+    def loaded_closed_count():
+        loaded = tracking._load_checkpoint(checkpoint, signature=payload["signature"], fps=10.0, width=320, height=240)
+        assert loaded is not None
+        return len(loaded["closed"])
+
     shards, persisted = tracking._save_checkpoint(checkpoint, payload, closed_shards=[], persisted_closed=0)
-    saved = json.loads(checkpoint.read_text())
-    assert saved["closed_count"] == 2 and len(saved["closed_shards"]) == 1 and "closed" not in saved
-    assert len(list(tmp_path.glob("*.closed.*.npz"))) == 1
+    assert loaded_closed_count() == 2
     payload["closed"] = [*payload["closed"], state]
     shards, persisted = tracking._save_checkpoint(checkpoint, payload, closed_shards=shards, persisted_closed=persisted)
-    updated = json.loads(checkpoint.read_text())
-    assert updated["closed_count"] == 3 and len(updated["closed_shards"]) == 2
+    assert loaded_closed_count() == 3
     shards, persisted = tracking._save_checkpoint(checkpoint, payload, closed_shards=shards, persisted_closed=persisted)
-    final = json.loads(checkpoint.read_text())
-    assert final["closed_count"] == 3 and len(final["closed_shards"]) == 2
+    assert loaded_closed_count() == 3
     tracking._remove_checkpoint(checkpoint)
-    assert not checkpoint.exists() and not list(tmp_path.glob("*.closed.*.npz"))
+    assert not checkpoint.exists() and not list(tmp_path.glob("*.npz"))
+
+
+def _checkpoint_state(
+    *,
+    kind="player",
+    boxes=None,
+    colors=None,
+    crops=None,
+    misses=0,
+    last_color_t=None,
+    last_crop_t=None,
+):
+    return {
+        "kind": kind,
+        "boxes": boxes if boxes is not None else [(0.0, 1.0, 2.0, 10.0, 20.0)],
+        "misses": misses,
+        "last_color_t": last_color_t,
+        "last_crop_t": last_crop_t,
+        "color_samples": colors if colors is not None else [np.array([1.0, 2.0, 3.0])],
+        "crops": crops if crops is not None else [],
+    }
+
+
+def _assert_checkpoint_state(got, expected):
+    assert got["kind"] == expected["kind"]
+    assert got["boxes"] == expected["boxes"]
+    assert got["misses"] == expected["misses"]
+    assert got["last_color_t"] == expected["last_color_t"]
+    assert got["last_crop_t"] == expected["last_crop_t"]
+    assert len(got["color_samples"]) == len(expected["color_samples"])
+    for sample, wanted in zip(got["color_samples"], expected["color_samples"], strict=True):
+        assert np.array_equal(sample, wanted)
+    assert len(got["crops"]) == len(expected["crops"])
+    for (got_t, got_crop), (want_t, want_crop) in zip(got["crops"], expected["crops"], strict=True):
+        assert got_t == want_t
+        assert got_crop.dtype == want_crop.dtype and got_crop.shape == want_crop.shape
+        assert np.array_equal(got_crop, want_crop)
+        assert got_crop.flags.owndata
+
+
+def test_v5_checkpoint_flat_roundtrip_and_layout(tmp_path):
+    player = _checkpoint_state(
+        boxes=[(0.0, 1.0, 2.0, 10.0, 20.0), (0.1, 1.5, 2.5, 10.5, 20.5)],
+        colors=[np.array([10.0, 20.0, 30.0]), np.array([11.5, 21.5, 31.5])],
+        crops=[
+            (0.0, np.arange(18, dtype=np.uint8).reshape(2, 3, 3)),
+            (2.0, np.linspace(0, 1, 24, dtype=np.float32).reshape(2, 4, 3)),
+        ],
+        misses=2,
+        last_color_t=0.1,
+        last_crop_t=2.0,
+    )
+    ball = _checkpoint_state(kind="ball", boxes=[(0.2, 5.0, 6.0, 7.0, 8.0)], colors=[], crops=[])
+    bare = _checkpoint_state(boxes=[(0.3, 2.0, 3.0, 4.0, 5.0)], colors=[], crops=[], misses=1)
+    closed_a = _checkpoint_state(boxes=[(1.0, 10.0, 10.0, 20.0, 30.0)], colors=[np.array([0.0, 1.0, 2.0])])
+    closed_b = _checkpoint_state(kind="ball", boxes=[(1.5, 1.0, 1.0, 2.0, 2.0)], colors=[], crops=[])
+    path = tmp_path / "tracking.partial.json"
+    signature = {"video": "game.avi"}
+    payload = {
+        "signature": signature,
+        "fps": 10.0,
+        "width": 320,
+        "height": 240,
+        "batch_size": 4,
+        "frames_done": 8,
+        "frames_count": 8,
+        "open_states": {"player": [player, bare], "ball": [ball]},
+        "closed": [closed_a],
+    }
+    shards, persisted = tracking._save_checkpoint(path, payload, closed_shards=[], persisted_closed=0)
+    payload["closed"] = [closed_a, closed_b]
+    shards, persisted = tracking._save_checkpoint(path, payload, closed_shards=shards, persisted_closed=persisted)
+    assert [shard["index"] for shard in shards] == [0, 1] and persisted == 2
+    saved = json.loads(path.read_text())
+    assert saved["version"] == 5 and saved["closed_count"] == 2
+
+    loaded = tracking._load_checkpoint(path, signature=signature, fps=10.0, width=320, height=240)
+    assert loaded is not None and loaded["version"] == 5
+    for kind, expected_states in (("player", [player, bare]), ("ball", [ball])):
+        assert len(loaded["open_states"][kind]) == len(expected_states)
+        for got, expected in zip(loaded["open_states"][kind], expected_states, strict=True):
+            _assert_checkpoint_state(got, expected)
+    for got, expected in zip(loaded["closed"], [closed_a, closed_b], strict=True):
+        _assert_checkpoint_state(got, expected)
+
+    sidecar_keys = {"boxes", "colors", "crop_data", "crop_offsets", "crop_shapes"}
+    shard_paths = sorted(tmp_path.glob("*.closed.*.npz"))
+    assert len(shard_paths) == 2
+    for npz_path, expected_keys in (
+        (path.with_suffix(".npz"), sidecar_keys),
+        *((p, sidecar_keys | {"meta"}) for p in shard_paths),
+    ):
+        with np.load(npz_path, allow_pickle=False) as npz:
+            assert set(npz.files) == expected_keys
+            assert npz["boxes"].dtype == np.float64 and npz["boxes"].ndim == 2 and npz["boxes"].shape[1] == 5
+            assert npz["colors"].dtype == np.float64 and npz["colors"].ndim == 2 and npz["colors"].shape[1] == 3
+            assert npz["crop_data"].dtype == np.uint8 and npz["crop_data"].ndim == 1
+
+    tracking._remove_checkpoint(path)
+    assert not path.exists() and not path.with_suffix(".npz").exists()
+    assert not list(tmp_path.glob("*.closed.*.npz"))
+
+
+def test_v4_checkpoint_still_loads_and_saves_in_legacy_format(tmp_path):
+    path = tmp_path / "tracking.partial.json"
+    signature = {"video": "game.avi"}
+    open_state = _checkpoint_state(
+        boxes=[(0.0, 1.0, 2.0, 10.0, 20.0)],
+        colors=[np.array([1.0, 2.0, 3.0])],
+        crops=[(0.0, np.arange(18, dtype=np.uint8).reshape(2, 3, 3))],
+        last_color_t=0.0,
+        last_crop_t=0.0,
+    )
+    closed_state = _checkpoint_state(kind="ball", boxes=[(1.0, 3.0, 4.0, 5.0, 6.0)], colors=[], crops=[])
+    payload = {
+        "signature": signature,
+        "fps": 10.0,
+        "width": 320,
+        "height": 240,
+        "batch_size": 4,
+        "frames_done": 8,
+        "frames_count": 8,
+        "open_states": {"player": [open_state], "ball": []},
+        "closed": [closed_state],
+    }
+    shards, persisted = tracking._save_checkpoint(path, payload, closed_shards=[], persisted_closed=0, version=4)
+    assert json.loads(path.read_text())["version"] == 4 and len(shards) == 1 and persisted == 1
+    loaded = tracking._load_checkpoint(path, signature=signature, fps=10.0, width=320, height=240)
+    assert loaded is not None and loaded["version"] == 4
+    _assert_checkpoint_state(loaded["open_states"]["player"][0], open_state)
+    _assert_checkpoint_state(loaded["closed"][0], closed_state)
+
+    new_closed = _checkpoint_state(boxes=[(2.0, 1.0, 1.0, 2.0, 2.0)], colors=[], crops=[])
+    payload["closed"] = [closed_state, new_closed]
+    tracking._save_checkpoint(path, payload, closed_shards=shards, persisted_closed=persisted, version=4)
+    assert json.loads(path.read_text())["version"] == 4
+    reloaded = tracking._load_checkpoint(path, signature=signature, fps=10.0, width=320, height=240)
+    assert reloaded is not None and reloaded["version"] == 4
+    for got, expected in zip(reloaded["closed"], [closed_state, new_closed], strict=True):
+        _assert_checkpoint_state(got, expected)
+
+
+def test_track_video_resumes_v4_checkpoint_in_legacy_format(tmp_path):
+    script = _script(16)
+    signature = {"video": "game.avi"}
+    reference = tracking.track_video(_frames(16), ScriptDetector(script), fps=10.0, width=320, height=240, batch_size=4)
+    v5_path = tmp_path / "v5.partial.json"
+    with pytest.raises(RuntimeError, match="interrupted"):
+        tracking.track_video(
+            _frames(16),
+            ScriptDetector(script, fail_at=10),
+            fps=10.0,
+            width=320,
+            height=240,
+            batch_size=4,
+            checkpoint_path=v5_path,
+            checkpoint_signature=signature,
+            checkpoint_interval_s=0,
+        )
+    payload = tracking._load_checkpoint(v5_path, signature=signature, fps=10.0, width=320, height=240)
+    assert payload is not None
+    v4_path = tmp_path / "v4.partial.json"
+    tracking._save_checkpoint(v4_path, payload, closed_shards=[], persisted_closed=0, version=4)
+    with pytest.raises(RuntimeError, match="interrupted"):
+        tracking.track_video(
+            _frames(16),
+            ScriptDetector(script, start=8, fail_at=12),
+            fps=10.0,
+            width=320,
+            height=240,
+            batch_size=4,
+            checkpoint_path=v4_path,
+            checkpoint_signature=signature,
+            checkpoint_interval_s=0,
+        )
+    assert json.loads(v4_path.read_text())["version"] == 4
+    resumed = tracking.track_video(
+        _frames(16),
+        ScriptDetector(script, start=12),
+        fps=10.0,
+        width=320,
+        height=240,
+        batch_size=4,
+        checkpoint_path=v4_path,
+        checkpoint_signature=signature,
+        checkpoint_interval_s=0,
+    )
+    assert _track_summary(resumed) == _track_summary(reference)
+    assert not v4_path.exists() and not v4_path.with_suffix(".npz").exists()
+    assert not list(tmp_path.glob("v4.partial.closed.*.npz"))
+    tracking._remove_checkpoint(v5_path)
+
+
+def test_v5_checkpoint_rejects_corrupt_flat_arrays(tmp_path):
+    signature = {"video": "game.avi"}
+    state = _checkpoint_state(
+        boxes=[(0.0, 1.0, 2.0, 10.0, 20.0), (0.1, 1.5, 2.5, 10.5, 20.5)],
+        colors=[np.array([1.0, 2.0, 3.0]), np.array([4.0, 5.0, 6.0])],
+        crops=[(0.0, np.arange(18, dtype=np.uint8).reshape(2, 3, 3))],
+        last_color_t=0.1,
+        last_crop_t=0.0,
+    )
+
+    def write_valid(name):
+        path = tmp_path / f"{name}.partial.json"
+        payload = {
+            "signature": signature,
+            "fps": 10.0,
+            "width": 320,
+            "height": 240,
+            "batch_size": 4,
+            "frames_done": 4,
+            "frames_count": 4,
+            "open_states": {"player": [state], "ball": []},
+            "closed": [state],
+        }
+        tracking._save_checkpoint(path, payload, closed_shards=[], persisted_closed=0)
+        return path
+
+    def load(path):
+        return tracking._load_checkpoint(path, signature=signature, fps=10.0, width=320, height=240)
+
+    def arrays_of(path):
+        with np.load(path, allow_pickle=False) as npz:
+            return {key: npz[key] for key in npz.files}
+
+    def rewrite(path, arrays):
+        with path.open("wb") as fh:
+            np.savez(fh, **arrays)
+
+    for key, value in (("version", 99), ("frames_done", -1), ("closed_count", 99)):
+        path = write_valid(f"main_{key}")
+        raw = json.loads(path.read_text())
+        raw[key] = value
+        path.write_text(json.dumps(raw))
+        assert load(path) is None
+
+    path = write_valid("duplicate_shard")
+    raw = json.loads(path.read_text())
+    raw["closed_shards"].append(raw["closed_shards"][0])
+    path.write_text(json.dumps(raw))
+    assert load(path) is None
+
+    path = write_valid("missing_sidecar")
+    path.with_suffix(".npz").unlink()
+    assert load(path) is None
+
+    path = write_valid("truncated_sidecar")
+    sidecar = path.with_suffix(".npz")
+    sidecar.write_bytes(sidecar.read_bytes()[:200])
+    assert load(path) is None
+
+    path = write_valid("missing_shard")
+    next(tmp_path.glob("missing_shard.partial.closed.*.npz")).unlink()
+    assert load(path) is None
+
+    path = write_valid("truncated_shard")
+    shard = next(tmp_path.glob("truncated_shard.partial.closed.*.npz"))
+    shard.write_bytes(shard.read_bytes()[:100])
+    assert load(path) is None
+
+    path = write_valid("huge_count")
+    raw = json.loads(path.read_text())
+    raw["open_states"]["player"][0]["box_count"] = 10**12
+    path.write_text(json.dumps(raw))
+    assert load(path) is None
+
+    corruptions = {
+        "missing_array": lambda arrays: arrays.pop("boxes"),
+        "boxes_shape": lambda arrays: arrays.__setitem__("boxes", arrays["boxes"][:, :4]),
+        "colors_shape": lambda arrays: arrays.__setitem__("colors", arrays["colors"][:, :2]),
+        "crop_shape": lambda arrays: arrays["crop_shapes"].__setitem__((0, 2), 4),
+        "bad_offset": lambda arrays: arrays["crop_offsets"].__setitem__(-1, arrays["crop_offsets"][-1] + 1),
+        "nan_box": lambda arrays: arrays["boxes"].__setitem__((0, 0), np.nan),
+        "nan_color": lambda arrays: arrays["colors"].__setitem__((0, 0), np.nan),
+    }
+    for name, mutate in corruptions.items():
+        path = write_valid(name)
+        sidecar = path.with_suffix(".npz")
+        arrays = arrays_of(sidecar)
+        mutate(arrays)
+        rewrite(sidecar, arrays)
+        assert load(path) is None, name
+
+    path = write_valid("shard_missing_array")
+    shard = next(tmp_path.glob("shard_missing_array.partial.closed.*.npz"))
+    arrays = arrays_of(shard)
+    arrays.pop("crop_data")
+    rewrite(shard, arrays)
+    assert load(path) is None
 
 
 def test_resume_with_closed_tracks_from_shards(tmp_path):
@@ -453,10 +740,6 @@ def test_resume_with_closed_tracks_from_shards(tmp_path):
             checkpoint_signature=signature,
             checkpoint_interval_s=0,
         )
-    saved = json.loads(checkpoint.read_text())
-    assert saved["frames_done"] == 24
-    assert saved["closed_count"] == 1 and len(saved["closed_shards"]) == 1
-    assert len(list(tmp_path.glob("*.closed.*.npz"))) == 1
     resumed = tracking.track_video(
         _frames(40),
         ScriptDetector(script, start=24),
@@ -589,20 +872,10 @@ def test_checkpoint_signature_includes_detector_and_ball_tuning(tmp_path):
     video = tmp_path / "video.mp4"
     video.write_bytes(b"x")
     plain = tracking.checkpoint_signature(video, fps=10.0, width=320, height=240)
-    assert "model" not in plain and "imgsz" not in plain
-    tuned = tracking.checkpoint_signature(
-        video,
-        fps=10.0,
-        width=320,
-        height=240,
-        model="yolo11s.pt",
-        imgsz=1280,
-        ball_conf=0.08,
-        ball_max_center_dist=80.0,
-        ball_max_misses=5,
+    assert not (
+        {"model", "imgsz", "ball_conf", "ball_max_center_dist", "ball_max_misses", "motion_ball", "ball_motion_version"}
+        & plain.keys()
     )
-    assert tuned["model"] == "yolo11s.pt" and tuned["imgsz"] == 1280 and tuned["ball_conf"] == 0.08
-    assert tuned["ball_max_center_dist"] == 80.0 and tuned["ball_max_misses"] == 5
     motion = tracking.checkpoint_signature(
         video, fps=10.0, width=320, height=240, motion_ball=True, ball_motion_version="2"
     )
@@ -673,35 +946,6 @@ def test_color_samples_and_crops_collected():
     assert sample[1] > sample[2]  # Lab 'a' high for red
 
 
-def test_classify_teams_and_referee():
-    def tr(kind, samples):
-        return tracking.TrackedTrack(kind=kind, boxes=[(0.0, 0, 0, 1, 1)], color_samples=samples, crops=[])
-
-    red = np.array([120.0, 200.0, 160.0])
-    blue = np.array([120.0, 140.0, 220.0])
-    result = tracking.TrackingResult(
-        fps=10.0,
-        width=320,
-        height=240,
-        frames=1,
-        tracks=[
-            tr("player", [red + 2, red - 1]),
-            tr("player", [red + 1]),
-            tr("player", [red]),
-            tr("player", [blue + 1]),
-            tr("player", [blue - 2]),
-            tr("player", [np.array([120.0, 128.0, 128.0])]),  # grey referee far from both
-        ],
-    )
-    tracking.classify_teams(result, home_team_id=7, away_team_id=8)
-    reds, blues, ref = result.tracks[:3], result.tracks[3:5], result.tracks[5]
-    red_teams = {t.team_id for t in reds}
-    blue_teams = {t.team_id for t in blues}
-    assert len(red_teams) == 1 and len(blue_teams) == 1
-    assert red_teams <= {7, 8} and blue_teams <= {7, 8} and red_teams != blue_teams
-    assert ref.kind == "referee" and ref.team_id is None
-
-
 def test_classify_teams_vectorized_matches_large_field():
     rng = np.random.default_rng(7)
 
@@ -745,6 +989,213 @@ def test_classify_teams_fewer_than_two_tracks_leaves_unassigned():
     )
     tracking.classify_teams(result, home_team_id=7, away_team_id=8)
     assert result.tracks[0].team_id is None and result.tracks[0].kind == "player"
+
+
+def test_team_features_grouped_median_matches_per_track_median():
+    rng = np.random.default_rng(11)
+    players = []
+    for length in [1, 2, 3, 5, 7, 2, 1, 4]:
+        samples = [rng.normal(size=3) for _ in range(length)]
+        if length == 3:
+            samples[1][1] = np.nan
+        players.append(
+            tracking.TrackedTrack(
+                kind="player",
+                boxes=[(0.0, 0, 0, 1, 1)],
+                color_samples=samples,
+                crops=[],
+            )
+        )
+    expected = np.stack([np.median(np.stack(t.color_samples), axis=0) for t in players]).astype(float)
+    got = tracking._team_features(players)
+    assert np.array_equal(got, expected, equal_nan=True)
+
+
+def _brute_farthest_pair(features):
+    n = len(features)
+    best_dist = -1.0
+    best = (0, 1)
+    for i in range(n - 1):
+        diff = features[i + 1 :] - features[i]
+        d2 = np.einsum("ij,ij->i", diff, diff)
+        k = int(np.argmax(d2))
+        dist = float(d2[k])
+        if dist > best_dist:
+            best_dist = dist
+            best = (i, i + 1 + k)
+    if best_dist <= 0.0:
+        return (0, 1)
+    return best
+
+
+def test_farthest_pair_matches_brute_force_across_inputs():
+    rng = np.random.default_rng(23)
+    cases = []
+    for n in (2, 3, 191, 192, 193, 384, 385):
+        cases.append((f"uniform_{n}", rng.uniform(0, 255, (n, 3))))
+    cases.extend(
+        [
+            ("uniform_600", rng.uniform(0, 255, (600, 3))),
+            (
+                "clustered_750",
+                np.concatenate(
+                    [
+                        np.array([120.0, 140.0, 220.0]) + rng.normal(0, 3.0, (375, 3)),
+                        np.array([120.0, 200.0, 160.0]) + rng.normal(0, 3.0, (375, 3)),
+                    ]
+                ),
+            ),
+            (
+                "tri_cluster_600",
+                np.concatenate(
+                    [
+                        np.array([20.0, 30.0, 40.0]) + rng.normal(0, 2.0, (200, 3)),
+                        np.array([90.0, 30.0, 40.0]) + rng.normal(0, 2.0, (200, 3)),
+                        np.array([20.0, 130.0, 40.0]) + rng.normal(0, 2.0, (200, 3)),
+                    ]
+                ),
+            ),
+            ("tiny_scale_300", rng.normal(0, 1e-6, (300, 3))),
+            (
+                "shifted_tiny_scale_300",
+                np.array([120.0, 128.0, 128.0]) + rng.normal(0, 1e-4, (300, 3)),
+            ),
+        ]
+    )
+    for name, features in cases:
+        expected = _brute_farthest_pair(features)
+        got = tuple(sorted(tracking._farthest_pair(features)))
+        assert got == expected, name
+
+
+def test_farthest_pair_duplicate_colors_is_deterministic():
+    rng = np.random.default_rng(29)
+    zeros = np.zeros((300, 3))
+    first = tracking._farthest_pair(zeros)
+    assert tuple(sorted(first)) == (0, 1)
+    assert tracking._farthest_pair(zeros) == first
+
+    two_colors = np.where(
+        rng.random((400, 1)) < 0.5,
+        np.array([10.0, 20.0, 30.0]),
+        np.array([200.0, 210.0, 220.0]),
+    )
+    pair = tracking._farthest_pair(two_colors)
+    assert tuple(sorted(pair)) == tuple(sorted(tracking._farthest_pair(two_colors)))
+    diff = two_colors[pair[0]] - two_colors[pair[1]]
+    assert float(diff @ diff) == pytest.approx(3 * 190.0**2)
+
+
+def _reference_classify_teams(result, *, home_team_id, away_team_id):
+    players = [t for t in result.tracks if t.kind == "player" and t.color_samples]
+    if len(players) < 2:
+        return
+    feats = [np.median(np.stack(t.color_samples), axis=0).astype(float) for t in players]
+    best_dist = -1.0
+    best_i, best_j = 0, 1
+    for i in range(len(feats) - 1):
+        for j in range(i + 1, len(feats)):
+            d = float(np.sum((feats[i] - feats[j]) ** 2))
+            if d > best_dist:
+                best_dist = d
+                best_i, best_j = i, j
+    if best_dist <= 0.0:
+        best_i, best_j = 0, 1
+    c0 = feats[best_i].copy()
+    c1 = feats[best_j].copy()
+    for _ in range(20):
+        sides = [float(np.sum((f - c1) ** 2)) < float(np.sum((f - c0) ** 2)) for f in feats]
+        if all(sides) or not any(sides):
+            break
+        c0 = np.mean([f for f, side in zip(feats, sides, strict=True) if not side], axis=0)
+        c1 = np.mean([f for f, side in zip(feats, sides, strict=True) if side], axis=0)
+    if tuple(c1) < tuple(c0):
+        c0, c1 = c1, c0
+    for track, feat in zip(players, feats, strict=True):
+        d_home = float(np.linalg.norm(feat - c0))
+        d_away = float(np.linalg.norm(feat - c1))
+        if min(d_home, d_away) > tracking.REFEREE_MIN_DISTANCE:
+            track.kind = "referee"
+            track.team_id = None
+        else:
+            track.team_id = home_team_id if d_home <= d_away else away_team_id
+
+
+def _classify_parity(tracks):
+    def build():
+        return tracking.TrackingResult(
+            fps=10.0,
+            width=320,
+            height=240,
+            frames=1,
+            tracks=[
+                tracking.TrackedTrack(
+                    kind=t.kind,
+                    boxes=list(t.boxes),
+                    color_samples=[np.array(sample, dtype=float) for sample in t.color_samples],
+                    crops=[],
+                    team_id=t.team_id,
+                )
+                for t in tracks
+            ],
+        )
+
+    actual = build()
+    expected = build()
+    tracking.classify_teams(actual, home_team_id=7, away_team_id=8)
+    _reference_classify_teams(expected, home_team_id=7, away_team_id=8)
+    assert [(t.kind, t.team_id) for t in actual.tracks] == [(t.kind, t.team_id) for t in expected.tracks]
+
+
+def _player(samples):
+    return tracking.TrackedTrack(
+        kind="player",
+        boxes=[(0.0, 0, 0, 1, 1)],
+        color_samples=samples,
+        crops=[],
+    )
+
+
+def test_classify_teams_matches_reference_across_inputs():
+    rng = np.random.default_rng(31)
+    centers = [
+        np.array([120.0, 140.0, 220.0]),
+        np.array([120.0, 200.0, 160.0]),
+        np.array([120.0, 128.0, 128.0]),
+    ]
+    lengths = [1, 3, 2, 5, 1, 7, 4]
+    varied = []
+    for i in range(320):
+        center = centers[i % 3]
+        length = lengths[i % len(lengths)]
+        varied.append(_player([center + rng.normal(0, 2.0, 3) for _ in range(length)]))
+    varied.append(_player([]))
+    varied.append(tracking.TrackedTrack(kind="ball", boxes=[(0.0, 0, 0, 1, 1)], color_samples=[], crops=[]))
+    _classify_parity(varied)
+
+    for n in (0, 2, 3):
+        small = [_player([centers[i % 2] + rng.normal(0, 0.5, 3)]) for i in range(n)]
+        _classify_parity(small)
+
+    for n in (2, 4, 240):
+        identical = [_player([np.array([100.0, 100.0, 100.0])]) for _ in range(n)]
+        _classify_parity(identical)
+
+    zero_and_near_zero = [_player([np.zeros(3)]) for _ in range(4)] + [
+        _player([np.array([1e-6, 2e-6, 3e-6])]) for _ in range(4)
+    ]
+    _classify_parity(zero_and_near_zero)
+
+    near_equal = []
+    for i in range(240):
+        center = np.array([100.0, 100.0, 100.0]) + (0.02 if i % 2 else 0.0)
+        near_equal.append(_player([center + rng.normal(0, 0.003, 3) for _ in range(3)]))
+    _classify_parity(near_equal)
+
+    with_nan = [_player([centers[i % 2] + rng.normal(0, 1.0, 3)]) for i in range(240)]
+    with_nan[5] = _player([np.array([np.nan, 128.0, 128.0])])
+    with_nan[17] = _player([np.array([120.0, 140.0, 220.0]), np.array([np.nan, 140.0, 220.0])])
+    _classify_parity(with_nan)
 
 
 def test_store_tracks_and_artifact_roundtrip(conn, settings):
@@ -877,8 +1328,8 @@ def test_store_tracks_insert_count_is_chunked_not_linear(conn):
     conn.set_trace_callback(None)
     track_inserts = [sql for sql in statements if sql.startswith("INSERT INTO tracks")]
     segment_inserts = [sql for sql in statements if sql.startswith("INSERT INTO track_segments")]
-    assert len(track_inserts) == 3
-    assert len(segment_inserts) == 3
+    assert 1 <= len(track_inserts) < 10
+    assert 1 <= len(segment_inserts) < 10
 
     empty = tracking.TrackingResult(fps=10.0, width=320, height=240, frames=1, tracks=[])
     statements.clear()

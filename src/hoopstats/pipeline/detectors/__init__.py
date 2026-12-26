@@ -13,6 +13,9 @@ def run_all(ctx: DetectorContext) -> list[CandidateEvent]:
     assists = assist.detect(ctx, shots, ball_samples=ball_samples, players=players)
     rebounds = rebound.detect(ctx, shots, ball_samples=ball_samples, players=players)
     detected = [*shots, *assists, *rebounds]
+    index_by_id: dict[int, int] = {}
+    for i, candidate in enumerate(detected):
+        index_by_id.setdefault(id(candidate), i)
     return [
         CandidateEvent(
             type=event.type,
@@ -24,11 +27,7 @@ def run_all(ctx: DetectorContext) -> list[CandidateEvent]:
             end_s=event.end_s,
             track_id=event.track_id,
             team_id=event.team_id,
-            related_index=(
-                next((i for i, candidate in enumerate(detected) if candidate is event.related), None)
-                if event.related is not None
-                else None
-            ),
+            related_index=(index_by_id.get(id(event.related)) if event.related is not None else None),
         )
         for event in detected
     ]

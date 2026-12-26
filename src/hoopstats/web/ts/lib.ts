@@ -6,6 +6,22 @@
   const esc = (s: unknown): string => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[c]);
   const pad2 = (n: number): string => String(n).padStart(2, '0');
 
+  const DATE_OPTS: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', year: 'numeric' };
+  const dateCache = new Map<string, string>();
+  function fmtDate(iso: string | null | undefined): string {
+    if (!iso) return '';
+    const key = String(iso);
+    const cached = dateCache.get(key);
+    if (cached !== undefined) return cached;
+    const d = new Date(key.replace(' ', 'T') + (/(?:[zZ]|[+-]\d\d:?\d\d)$/.test(key) ? '' : 'Z'));
+    let out: string;
+    if (Number.isNaN(d.getTime())) out = key;
+    else out = d.toLocaleDateString(undefined, DATE_OPTS);
+    if (dateCache.size >= 1000) dateCache.clear();
+    dateCache.set(key, out);
+    return out;
+  }
+
   function fmtTime(sec: unknown): string {
     if (sec == null || sec === '' || !isFinite(Number(sec))) return '—';
     const s = Math.max(0, Math.floor(Number(sec)));
@@ -58,6 +74,29 @@
     const importance = (e: HS.Event): number => e.type === 'shot' ? ((e.payload || {}).points || 0) : e.type === 'free_throw' ? 1 : 0;
     return (events || []).filter((e) => e.status === 'pending')
       .sort((a, b) => (importance(b) - importance(a)) || (a.start_s - b.start_s) || (a.id - b.id));
+  }
+  function decidedOrder(a: { decided_at?: string | null; id: number }, b: { decided_at?: string | null; id: number }): number {
+    return String(b.decided_at || '').localeCompare(String(a.decided_at || '')) || b.id - a.id;
+  }
+  function recentDecided(events: HS.Event[] | null | undefined, limit: number, includeAll?: boolean): { total: number; rows: HS.Event[] } {
+    const src = events || [];
+    if (includeAll) {
+      const rows = src.filter((e) => e.source === 'auto' && e.status !== 'pending').sort(decidedOrder);
+      return { total: rows.length, rows };
+    }
+    const rows: HS.Event[] = [];
+    let total = 0;
+    for (const e of src) {
+      if (e.source !== 'auto' || e.status === 'pending') continue;
+      total++;
+      let i = rows.length;
+      while (i > 0 && decidedOrder(e, rows[i - 1]) < 0) i--;
+      if (i < limit) {
+        rows.splice(i, 0, e);
+        if (rows.length > limit) rows.pop();
+      }
+    }
+    return { total, rows };
   }
 
   function courtDims(standard?: string): HS.CourtDims {
@@ -174,8 +213,124 @@
     const def = MANUAL_DEFS[sel];
     return def ? { type: def[0], payload: Object.assign({}, def[1]) } : null;
   }
+  function rosterOption(player: HS.Player, selected?: boolean): string {
+    return '<option value="' + player.id + '"' + (selected ? ' selected' : '') + '>#' + esc(player.number) + ' ' + esc(player.name) + '</option>';
+  }
+  function lazyRosterSelectHtml(placeholder: string, selected?: HS.Player | null): string {
+    return '<option value="">' + esc(placeholder) + '</option>' + (selected ? rosterOption(selected, true) : '');
+  }
 
-  const api: HS.Lib = { esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, reviewQueue, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, MANUAL_DEFS };
+  interface RosterTeamEntry { team: HS.Team; index: number }
+  interface RosterPlayerEntry {
+    team: HS.Team;
+    teamIndex: number;
+    player: HS.Player;
+    index: number;
+    playersRef: HS.Player[];
+    info?: HS.PlayerInfo;
+  }
+  interface RosterTeamSnapshot extends RosterTeamEntry { playersRef: HS.Player[] | null; playersLen: number }
+
+  function createRosterLookup(): HS.RosterLookup {
+    let version = 0;
+    let syncedVersion = -1;
+    let teamsRef: HS.Team[] | null = null;
+    let teamsLen = -1;
+    let teamsById = new Map<unknown, RosterTeamEntry>();
+    let playersById = new Map<unknown, RosterPlayerEntry>();
+    let snapshots: RosterTeamSnapshot[] = [];
+    const playersOf = (team: HS.Team): HS.Player[] | null => team.players || null;
+    const notANumber = (id: unknown): boolean => typeof id === 'number' && id !== id;
+
+    function rebuild(teams: HS.Team[]): void {
+      syncedVersion = version;
+      teamsRef = teams;
+      teamsLen = teams.length;
+      teamsById = new Map();
+      playersById = new Map();
+      snapshots = new Array(teams.length);
+      for (let i = 0; i < teams.length; i++) {
+        const team = teams[i];
+        const playersRef = playersOf(team);
+        const players = playersRef || [];
+        snapshots[i] = { team, index: i, playersRef, playersLen: players.length };
+        if (!teamsById.has(team.id)) teamsById.set(team.id, { team, index: i });
+        if (!playersRef) continue;
+        for (let j = 0; j < players.length; j++) {
+          const player = players[j];
+          if (!playersById.has(player.id)) {
+            playersById.set(player.id, { team, teamIndex: i, player, index: j, playersRef });
+          }
+        }
+      }
+    }
+
+    function sync(teams: HS.Team[] | null | undefined): HS.Team[] {
+      const list = teams || [];
+      if (list !== teamsRef || syncedVersion !== version || list.length !== teamsLen) rebuild(list);
+      return list;
+    }
+
+    function snapshotsChanged(teams: HS.Team[]): boolean {
+      if (teams.length !== snapshots.length) return true;
+      for (let i = 0; i < teams.length; i++) {
+        const team = teams[i];
+        const snap = snapshots[i];
+        const playersRef = playersOf(team);
+        if (!snap || snap.team !== team || snap.playersRef !== playersRef ||
+          snap.playersLen !== (playersRef ? playersRef.length : 0)) return true;
+      }
+      return false;
+    }
+
+    function teamStillValid(teams: HS.Team[], entry: RosterTeamEntry): boolean {
+      return teams[entry.index] === entry.team;
+    }
+
+    function playerStillValid(teams: HS.Team[], entry: RosterPlayerEntry): boolean {
+      return teams[entry.teamIndex] === entry.team &&
+        entry.team.players === entry.playersRef &&
+        entry.playersRef[entry.index] === entry.player;
+    }
+
+    function teamOf(teams: HS.Team[], id: number | null | undefined): HS.Team | null {
+      const list = sync(teams);
+      if (notANumber(id)) return null;
+      let entry = teamsById.get(id);
+      if (entry) {
+        if (!teamStillValid(list, entry)) {
+          rebuild(list);
+          entry = teamsById.get(id);
+        }
+      } else if (snapshotsChanged(list)) {
+        rebuild(list);
+        entry = teamsById.get(id);
+      }
+      return entry ? entry.team : null;
+    }
+
+    function playerInfo(teams: HS.Team[], id: number | null | undefined): HS.PlayerInfo | null {
+      if (id == null || notANumber(id)) return null;
+      const list = sync(teams);
+      let entry = playersById.get(id);
+      if (entry) {
+        if (!playerStillValid(list, entry)) {
+          rebuild(list);
+          entry = playersById.get(id);
+        }
+      } else if (snapshotsChanged(list)) {
+        rebuild(list);
+        entry = playersById.get(id);
+      }
+      if (!entry) return null;
+      if (!entry.info) entry.info = Object.assign({}, entry.player, { team: entry.team });
+      return entry.info;
+    }
+
+    return { invalidate: () => { version += 1; }, teamOf, playerInfo };
+  }
+
+  const api: HS.Lib = { createRosterLookup, esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, fmtDate, eventLabel, reviewQueue, recentDecided, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, MANUAL_DEFS, rosterOption, lazyRosterSelectHtml };
   root.HS_LIB = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
