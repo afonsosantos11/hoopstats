@@ -361,6 +361,91 @@ def test_concurrent_claim_next_job_has_single_winner(conn, settings):
     assert [r for r in results if r is not None] == [(g["id"], "full")]
 
 
+def _traced(conn, fn, *args):
+    statements: list[str] = []
+    conn.set_trace_callback(statements.append)
+    try:
+        result = fn(conn, *args)
+    finally:
+        conn.set_trace_callback(None)
+    return result, statements
+
+
+def test_processing_state_statement_counts_and_parity(conn, settings):
+    g, *_ = _game_with_video(conn, settings)
+    gid = g["id"]
+
+    idle, stmts = _traced(conn, state.get_processing, gid)
+    assert len(stmts) == 1
+    assert idle == {
+        "game_id": gid,
+        "kind": None,
+        "stage": None,
+        "status": "idle",
+        "progress": 0.0,
+        "error": None,
+        "updated_at": None,
+    }
+
+    with pytest.raises(NotFound, match="^game 999 not found$"):
+        state.get_processing(conn, 999)
+
+    state.start_analysis(conn, gid)
+    state.claim_next_job(conn)
+    active, stmts = _traced(conn, state.get_processing, gid)
+    assert len(stmts) == 1
+    assert active == {
+        "game_id": gid,
+        "kind": "full",
+        "stage": "probe",
+        "status": "running",
+        "progress": 0.0,
+        "error": None,
+        "updated_at": active["updated_at"],
+    }
+    assert active["updated_at"] is not None
+
+    staged, stmts = _traced(conn, state.mark_stage, gid, "tracking", 0.35)
+    assert len(stmts) == 3
+    assert staged["stage"] == "tracking" and staged["progress"] == 0.35
+    assert staged["status"] == "running" and staged["game_id"] == gid
+
+    done, stmts = _traced(conn, state.finish_job, gid)
+    assert len(stmts) == 4
+    assert done["status"] == "done" and done["stage"] == "done" and done["progress"] == 1.0
+    assert done["error"] is None and games.get_game(conn, gid)["status"] == "ready"
+
+    g2, *_ = _game_with_video(conn, settings)
+    state.start_analysis(conn, g2["id"])
+    state.claim_next_job(conn)
+    failed, stmts = _traced(conn, state.fail_job, g2["id"], "  boom  ")
+    assert len(stmts) == 4
+    assert failed["status"] == "failed" and failed["error"] == "boom"
+    assert games.get_game(conn, g2["id"])["status"] == "failed"
+
+
+def test_processing_actions_validate_and_missing_row_does_not_mutate_game(conn, settings):
+    g, *_ = _game_with_video(conn, settings)
+    gid = g["id"]
+    with pytest.raises(NotFound, match=f"^processing for game {gid} not found$"):
+        state.mark_stage(conn, gid, "tracking", 0.35)
+    with pytest.raises(NotFound, match=f"^processing for game {gid} not found$"):
+        state.finish_job(conn, gid)
+    with pytest.raises(NotFound, match=f"^processing for game {gid} not found$"):
+        state.fail_job(conn, gid, "boom")
+    assert games.get_game(conn, gid)["status"] == "uploaded"
+
+    state.start_analysis(conn, gid)
+    state.claim_next_job(conn)
+    with pytest.raises(Invalid, match="unknown pipeline stage"):
+        state.mark_stage(conn, gid, "bogus", 0.35)
+    with pytest.raises(Invalid, match="finite number between 0 and 1"):
+        state.mark_stage(conn, gid, "tracking", 1.5)
+    with pytest.raises(Invalid, match="error must not be empty"):
+        state.fail_job(conn, gid, "   ")
+    assert state.get_processing(conn, gid)["stage"] == "probe"
+
+
 def test_concurrent_start_analysis_cannot_overwrite_active_job(conn, settings):
     import threading
 
