@@ -388,8 +388,15 @@ var HSApp;
         try {
             await HSApp.api('/teams/' + id, { method: 'DELETE' });
             HSApp.toast('Team deleted', 'ok');
-            HSApp.setTeams(await HSApp.api('/teams'));
-            HSApp.paint();
+            if (t) {
+                HSApp.state.teams = HSApp.state.teams.filter((x) => x.id !== id);
+                HSApp.invalidateRosterLookups();
+                HSApp.paintGamesTeamRemoved(id);
+            }
+            else {
+                HSApp.setTeams(await HSApp.api('/teams'));
+                HSApp.paint();
+            }
         }
         catch (err) {
             HSApp.toast(err.message || 'Could not delete the team', 'bad');
@@ -405,8 +412,16 @@ var HSApp;
             if (HSApp.state.rosterEditId === id)
                 HSApp.state.rosterEditId = null;
             HSApp.toast('Player removed', 'ok');
-            HSApp.setTeams(await HSApp.api('/teams'));
-            HSApp.paint();
+            const team = p ? HSApp.state.teams.find((t) => t.id === p.team.id) : null;
+            if (team) {
+                team.players = (team.players || []).filter((pl) => pl.id !== id);
+                HSApp.invalidateRosterLookups();
+                HSApp.paintGamesPlayerRemoved(team.id, id);
+            }
+            else {
+                HSApp.setTeams(await HSApp.api('/teams'));
+                HSApp.paint();
+            }
         }
         catch (err) {
             HSApp.toast(err.message || 'Could not remove the player', 'bad');
@@ -558,19 +573,33 @@ var HSApp;
                 }
                 const t = await HSApp.api('/teams', { method: 'POST', body: JSON.stringify({ name }) });
                 HSApp.toast('Team "' + t.name + '" added', 'ok');
-                HSApp.setTeams(await HSApp.api('/teams'));
-                HSApp.paint();
+                HSApp.state.teams = HSApp.state.teams.concat(t);
+                HSApp.invalidateRosterLookups();
+                HSApp.paintGamesTeamAdded(t);
                 const input = document.querySelector('form[data-form="add-team"] input[name="name"]');
-                if (input)
+                if (input) {
+                    input.value = '';
                     input.focus();
+                }
             }
             else if (kind === 'add-player') {
-                const teamId = form.dataset.team;
+                const teamId = Number(form.dataset.team);
                 const body = { name: String(fd.get('name') || '').trim(), number: String(fd.get('number') || '').trim() };
-                await HSApp.api('/teams/' + teamId + '/players', { method: 'POST', body: JSON.stringify(body) });
+                const added = await HSApp.api('/teams/' + teamId + '/players', { method: 'POST', body: JSON.stringify(body) });
                 HSApp.toast('Player added', 'ok');
-                HSApp.setTeams(await HSApp.api('/teams'));
-                HSApp.paint();
+                const team = HSApp.teamOf(teamId);
+                if (team && added && added.id != null) {
+                    team.players = (team.players || []).concat(added);
+                    HSApp.invalidateRosterLookups();
+                    HSApp.paintGamesPlayerAdded(team.id, added);
+                }
+                else {
+                    HSApp.setTeams(await HSApp.api('/teams'));
+                    HSApp.paint();
+                }
+                const addForm = document.querySelector('form[data-form="add-player"][data-team="' + teamId + '"]');
+                if (addForm)
+                    addForm.reset();
             }
             else if (kind === 'upload-video') {
                 const file = fd.get('file');
@@ -682,10 +711,27 @@ var HSApp;
                     HSApp.toast('Give the team a name.', 'bad');
                     return;
                 }
-                await HSApp.api('/teams/' + id, { method: 'PATCH', body: JSON.stringify({ name }) });
+                const updated = await HSApp.api('/teams/' + id, { method: 'PATCH', body: JSON.stringify({ name }) });
                 HSApp.toast('Team renamed', 'ok');
-                HSApp.setTeams(await HSApp.api('/teams'));
-                HSApp.paint();
+                if (updated && updated.id != null) {
+                    let found = false;
+                    HSApp.state.teams = HSApp.state.teams.map((t) => { if (t.id === updated.id) {
+                        found = true;
+                        return updated;
+                    } return t; });
+                    if (found) {
+                        HSApp.invalidateRosterLookups();
+                        HSApp.paintGamesTeamRenamed(updated);
+                    }
+                    else {
+                        HSApp.setTeams(await HSApp.api('/teams'));
+                        HSApp.paint();
+                    }
+                }
+                else {
+                    HSApp.setTeams(await HSApp.api('/teams'));
+                    HSApp.paint();
+                }
             }
             else if (kind === 'edit-player') {
                 const id = Number(form.dataset.id);
@@ -694,11 +740,29 @@ var HSApp;
                     HSApp.toast('Give the player a name.', 'bad');
                     return;
                 }
-                await HSApp.api('/players/' + id, { method: 'PATCH', body: JSON.stringify(body) });
+                const updated = await HSApp.api('/players/' + id, { method: 'PATCH', body: JSON.stringify(body) });
                 HSApp.state.rosterEditId = null;
                 HSApp.toast('Player updated', 'ok');
-                HSApp.setTeams(await HSApp.api('/teams'));
-                HSApp.paint();
+                let found = false;
+                if (updated && updated.id != null) {
+                    for (const t of HSApp.state.teams) {
+                        const idx = (t.players || []).findIndex((pl) => pl.id === updated.id);
+                        if (idx >= 0) {
+                            t.players = (t.players || []).slice();
+                            t.players[idx] = updated;
+                            found = true;
+                            break;
+                        }
+                    }
+                }
+                if (found) {
+                    HSApp.invalidateRosterLookups();
+                    HSApp.paintGamesPlayerEditor(updated.id);
+                }
+                else {
+                    HSApp.setTeams(await HSApp.api('/teams'));
+                    HSApp.paint();
+                }
             }
             else if (kind === 'save-preset') {
                 const name = String(fd.get('name') || '').trim();

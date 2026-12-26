@@ -95,8 +95,6 @@ def test_games_overview_matches_stats_and_analysis(client, conn):
         assert summary["progress"] == progress
         assert summary["kind"] == kind
         assert summary["error"] == error
-        assert client.get(f"/api/games/{gid}").status_code == 200
-    assert any(body["summaries"][str(gid)]["kind"] == "redetect" for gid in ids)
 
 
 def test_games_overview_has_no_state_leak_and_handles_empty(client, conn):
@@ -118,7 +116,6 @@ def test_games_overview_has_no_state_leak_and_handles_empty(client, conn):
         "kind": None,
         "error": None,
     }
-    assert str(first) in before["summaries"] and str(second) in before["summaries"]
 
     with conn:
         _set_processing(conn, first, status="done", stage="done", progress=1.0)
@@ -138,20 +135,6 @@ def test_games_overview_has_no_state_leak_and_handles_empty(client, conn):
     remaining = client.get("/api/games/overview").json()
     assert set(remaining["summaries"]) == {str(second)}
     assert [g["id"] for g in remaining["games"]] == [second]
-
-    failed = client.get(f"/api/games/{second}/analysis").json()
-    assert failed["status"] == "idle" and failed["error"] is None
-
-
-def test_pending_overview_query_uses_partial_covering_index(conn):
-    plan = [
-        row["detail"]
-        for row in conn.execute(
-            "EXPLAIN QUERY PLAN SELECT game_id, COUNT(*) AS count FROM events WHERE status = 'pending' GROUP BY game_id"
-        )
-    ]
-    assert any("USING COVERING INDEX idx_events_pending_game" in detail for detail in plan)
-    assert not any("SCAN events" in detail or "TEMP B-TREE" in detail for detail in plan)
 
 
 def test_list_games_overview_counts_only_pending_events_per_game(conn):

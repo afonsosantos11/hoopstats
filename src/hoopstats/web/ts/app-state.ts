@@ -3,7 +3,7 @@
 
 namespace HSApp {
   // Pure helpers live in lib.js so Node unit tests can cover them (tests/js).
-  export const { esc, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, reviewQueue, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef } = window.HS_LIB;
+  export const { esc, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, fmtDate, eventLabel, reviewQueue, recentDecided, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, rosterOption, lazyRosterSelectHtml } = window.HS_LIB;
   export type View = HS.View;
   export const $ = <T extends Element = HTMLElement>(sel: string, root?: ParentNode | null): T | null => (root || document).querySelector<T>(sel);
   export const IDENTITY_PAGE_SIZE = 50;
@@ -25,12 +25,6 @@ namespace HSApp {
   };
   export const icon = (name: string): string => '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICON_PATHS[name] || ICON_PATHS.ball) + '</svg>';
 
-  export function fmtDate(iso: string | null | undefined): string {
-    if (!iso) return '';
-    const d = new Date(String(iso).replace(' ', 'T') + (/(?:[zZ]|[+-]\d\d:?\d\d)$/.test(iso) ? '' : 'Z'));
-    if (Number.isNaN(d.getTime())) return String(iso);
-    return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
-  }
   // ---------- state ----------
   export type CalMode = 'corners' | 'custom';
   export interface CalPoint {
@@ -236,8 +230,8 @@ namespace HSApp {
   export function filteredQueue(): HS.Event[] {
     return (state.queue || []).filter(matchesFilters);
   }
-  export function currentPending(): HS.Event | null {
-    const q = filteredQueue();
+  export function currentPending(visible?: HS.Event[]): HS.Event | null {
+    const q = visible || filteredQueue();
     if (!q.length) return null;
     let cur: HS.Event | undefined = q.find((e) => e.id === state.selectedId);
     if (!cur) { cur = q[0]; state.selectedId = cur.id; }
@@ -257,9 +251,31 @@ namespace HSApp {
       const t = gameSideTeam(g, side);
       if (!t) continue;
       parts.push('<optgroup label="' + esc(t.name) + '">' + (t.players || []).map((p) =>
-        '<option value="' + p.id + '"' + (p.id === selectedId ? ' selected' : '') + '>#' + esc(p.number) + ' ' + esc(p.name) + '</option>').join('') + '</optgroup>');
+        rosterOption(p, p.id === selectedId)).join('') + '</optgroup>');
     }
     return parts.join('');
+  }
+  export function rosterPlayer(selectedId: number | null): HS.Player | null {
+    const g = currentGame();
+    if (!g || selectedId == null) return null;
+    for (const side of ['home', 'away'] as HS.Side[]) {
+      const t = gameSideTeam(g, side);
+      const p = t && (t.players || []).find((pl) => pl.id === selectedId);
+      if (p) return p;
+    }
+    return null;
+  }
+  export function lazyRosterOptions(placeholder: string, selectedId: number | null): string {
+    return lazyRosterSelectHtml(placeholder, rosterPlayer(selectedId));
+  }
+  export function hydrateRosterSelect(el: HTMLSelectElement): void {
+    if (!el.hasAttribute('data-lazy-roster')) return;
+    el.removeAttribute('data-lazy-roster');
+    const value = el.value;
+    const placeholder = el.querySelector('option[value=""]');
+    const keep = placeholder ? '<option value="">' + esc(placeholder.textContent || '') + '</option>' : '';
+    el.innerHTML = keep + rosterOptions(value === '' ? null : Number(value));
+    if (value !== '' && el.value !== value) el.value = '';
   }
   export function hoopDistance(x: number, y: number): number {
     const d = courtDims((currentGame() || {} as HS.Game).court_standard);
@@ -283,22 +299,20 @@ namespace HSApp {
   }
 
   export function decidedCalls(): HS.Event[] {
-    return (state.events || []).filter((e) => e.source === 'auto' && e.status !== 'pending')
-      .sort((a, b) => String(b.decided_at || '').localeCompare(String(a.decided_at || '')) || b.id - a.id);
+    return recentDecided(state.events, 4, true).rows;
   }
   export function lastDecidedTarget(): HS.Event | null {
     if (state.lastDecidedId != null) {
       const e = (state.events || []).find((x) => x.id === state.lastDecidedId && x.status !== 'pending');
       if (e) return e;
     }
-    return decidedCalls()[0] || null;
+    return recentDecided(state.events, 1).rows[0] || null;
   }
   export function decidedList(): string {
-    const all = decidedCalls();
-    if (!all.length) return '';
-    const list = state.showAllDecided ? all : all.slice(0, 4);
-    const head = '<div class="dd-decidedhead"><span class="dd-decidedlbl">' + (state.showAllDecided ? 'All decided calls' : 'Recently decided') + ' · ' + all.length + '</span>' +
-      (all.length > 4 ? '<button type="button" class="dd-textbtn dd-decidedtoggle" data-act="toggle-decided">' + (state.showAllDecided ? 'Show recent' : 'Show all ' + all.length) + '</button>' : '') + '</div>';
+    const { total, rows: list } = recentDecided(state.events, 4, state.showAllDecided);
+    if (!total) return '';
+    const head = '<div class="dd-decidedhead"><span class="dd-decidedlbl">' + (state.showAllDecided ? 'All decided calls' : 'Recently decided') + ' · ' + total + '</span>' +
+      (total > 4 ? '<button type="button" class="dd-textbtn dd-decidedtoggle" data-act="toggle-decided">' + (state.showAllDecided ? 'Show recent' : 'Show all ' + total) + '</button>' : '') + '</div>';
     return '<div class="dd-decided' + (state.showAllDecided ? ' all' : '') + '" aria-label="Decided calls">' + head + '<div class="dd-decidedrows">' +
       list.map((e) => {
         const p = playerInfo(e.player_id);
@@ -311,13 +325,22 @@ namespace HSApp {
   }
 
   export function manualList(): string {
-    const all = (state.events || []).filter((e) => e.source === 'manual').sort((a, b) => a.start_s - b.start_s || a.id - b.id);
-    if (!all.length) return '';
-    const head = '<div class="dd-decidedhead"><span class="dd-decidedlbl">Manual calls · ' + all.length + '</span>' +
-      '<button type="button" class="dd-textbtn dd-decidedtoggle" data-act="toggle-manual" aria-expanded="' + (state.manualShow ? 'true' : 'false') + '">' + (state.manualShow ? 'Hide' : 'Show') + '</button></div>';
-    if (!state.manualShow) return '<div class="dd-decided dd-manuallist" aria-label="Manual calls">' + head + '</div>';
+    const events = state.events || [];
+    const show = state.manualShow;
+    let all: HS.Event[] | null = null;
+    let count = 0;
+    if (show) {
+      all = events.filter((e) => e.source === 'manual').sort((a, b) => a.start_s - b.start_s || a.id - b.id);
+      count = all.length;
+    } else {
+      for (const e of events) if (e.source === 'manual') count++;
+    }
+    if (!count) return '';
+    const head = '<div class="dd-decidedhead"><span class="dd-decidedlbl">Manual calls · ' + count + '</span>' +
+      '<button type="button" class="dd-textbtn dd-decidedtoggle" data-act="toggle-manual" aria-expanded="' + (show ? 'true' : 'false') + '">' + (show ? 'Hide' : 'Show') + '</button></div>';
+    if (!show) return '<div class="dd-decided dd-manuallist" aria-label="Manual calls">' + head + '</div>';
     return '<div class="dd-decided dd-manuallist all" aria-label="Manual calls">' + head + '<div class="dd-decidedrows">' +
-      all.map((e) => {
+      (all || []).map((e) => {
         const p = playerInfo(e.player_id);
         const who = p ? p.name : teamName(eventTeamId(e));
         return '<span class="dd-decideditem"><span class="dd-decidedtxt"><span class="dd-qtime">' + fmtTime(e.start_s) + '</span> ' + esc(eventLabel(e)) + ' · ' + esc(who) + '</span>' +
