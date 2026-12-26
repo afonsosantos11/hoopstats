@@ -13,6 +13,29 @@ def test_team_and_players_roundtrip(conn):
     assert rosters.get_team(conn, team["id"])["players"] == [p]
 
 
+def test_list_teams_batches_player_lookup(conn):
+    expected = []
+    for i in range(20):
+        team = rosters.create_team(conn, f"Team {i}")
+        players = []
+        if i != 10:
+            for p in range(3):
+                players.append(rosters.add_player(conn, team["id"], f"P{i}-{p}", str(p + 1)))
+        expected.append({"id": team["id"], "name": f"Team {i}", "players": players})
+
+    statements = []
+    conn.set_trace_callback(statements.append)
+    try:
+        result = rosters.list_teams(conn)
+    finally:
+        conn.set_trace_callback(None)
+
+    selects = [s for s in statements if s.lstrip().upper().startswith("SELECT")]
+    assert len(selects) <= 2
+    assert result == expected
+    assert result[10]["players"] == []
+
+
 def test_duplicates_conflict(conn):
     t = rosters.create_team(conn, "A")
     rosters.add_player(conn, t["id"], "P1", "7")
