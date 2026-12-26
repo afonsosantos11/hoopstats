@@ -1,7 +1,13 @@
+import base64
+import math
 import mimetypes
+import subprocess
+import threading
+from collections import OrderedDict
+from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Request, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, field_validator
 
 from hoopstats import games
@@ -10,6 +16,85 @@ from hoopstats.errors import Conflict, Invalid, NotFound
 from hoopstats.pipeline import state
 
 router = APIRouter(prefix="/api")
+
+_POSTER_MAX_WIDTH = 960
+_POSTER_TIMEOUT_S = 3.0
+_POSTER_TIME_STEP_S = 0.05
+_POSTER_MAX_ENTRIES = 64
+_POSTER_MAX_BYTES = 8 * 1024 * 1024
+_POSTER_SEMAPHORE = threading.BoundedSemaphore(2)
+_POSTER_LOCK = threading.Lock()
+_POSTER_CACHE: OrderedDict[tuple[str, int, int, str], bytes] = OrderedDict()
+_POSTER_CACHE_BYTES = 0
+# 16x16 dark JPEG returned when ffmpeg cannot produce a poster in time.
+_POSTER_FALLBACK_JPEG = base64.b64decode(
+    "/9j/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzYyLjI4LjEwMwD/2wBDAAgQEBMQExYWFhYWFhoYGhsbGxoaGhobGxsdHR0iIiIdHR0bGx0dICAiIiUmJSMjIiMmJigoKDAwLi44ODpFRVP/xABLAAEBAAAAAAAAAAAAAAAAAAAABwEBAAAAAAAAAAAAAAAAAAAAABABAAAAAAAAAAAAAAAAAAAAABEBAAAAAAAAAAAAAAAAAAAAAP/AABEIABAAEAMBIgACEQADEQD/2gAMAwEAAhEDEQA/AIgAD//Z"
+)
+
+
+def _poster_cache_get(key: tuple[str, int, int, str]) -> bytes | None:
+    with _POSTER_LOCK:
+        data = _POSTER_CACHE.get(key)
+        if data is not None:
+            _POSTER_CACHE.move_to_end(key)
+        return data
+
+
+def _poster_cache_put(key: tuple[str, int, int, str], data: bytes) -> None:
+    global _POSTER_CACHE_BYTES
+    if len(data) > _POSTER_MAX_BYTES:
+        return
+    with _POSTER_LOCK:
+        old = _POSTER_CACHE.pop(key, None)
+        if old is not None:
+            _POSTER_CACHE_BYTES -= len(old)
+        _POSTER_CACHE[key] = data
+        _POSTER_CACHE_BYTES += len(data)
+        while len(_POSTER_CACHE) > _POSTER_MAX_ENTRIES or _POSTER_CACHE_BYTES > _POSTER_MAX_BYTES:
+            _, evicted = _POSTER_CACHE.popitem(last=False)
+            _POSTER_CACHE_BYTES -= len(evicted)
+
+
+def _extract_poster_jpeg(path: Path, t: float) -> bytes | None:
+    if not _POSTER_SEMAPHORE.acquire(blocking=False):
+        return None
+    try:
+        try:
+            result = subprocess.run(
+                [
+                    "ffmpeg",
+                    "-v",
+                    "error",
+                    "-ss",
+                    f"{t:.3f}",
+                    "-i",
+                    str(path),
+                    "-frames:v",
+                    "1",
+                    "-vf",
+                    f"scale='min({_POSTER_MAX_WIDTH},iw)':-2",
+                    "-q:v",
+                    "5",
+                    "-f",
+                    "image2pipe",
+                    "-vcodec",
+                    "mjpeg",
+                    "-",
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                timeout=_POSTER_TIMEOUT_S,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        data = result.stdout
+        if result.returncode != 0 or not data or not data.startswith(b"\xff\xd8") or not data.endswith(b"\xff\xd9"):
+            return None
+        return data
+    finally:
+        _POSTER_SEMAPHORE.release()
 
 
 class GameIn(BaseModel):
@@ -125,6 +210,40 @@ def get_video(game_id: int, conn=Depends(get_conn), settings=Depends(get_setting
         raise NotFound(f"video for game {game_id} is missing")
     media_type = mimetypes.guess_type(path.name)[0] or "video/mp4"
     return FileResponse(path, media_type=media_type, headers={"X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/games/{game_id}/frame.jpg")
+def get_frame(
+    game_id: int,
+    t: float = Query(...),
+    conn=Depends(get_conn),
+    settings=Depends(get_settings),
+):
+    if not math.isfinite(t) or t < 0:
+        raise Invalid("t must be a finite non-negative number")
+    if t == 0:
+        t = 0.0
+    game = games.get_game(conn, game_id)
+    if not game["video_path"]:
+        raise NotFound(f"game {game_id} has no video")
+    path = settings.data_dir / game["video_path"]
+    if not path.is_file():
+        raise NotFound(f"video for game {game_id} is missing")
+    try:
+        st = path.stat()
+    except OSError:
+        raise NotFound(f"video for game {game_id} is missing") from None
+    t_key = round(t / _POSTER_TIME_STEP_S) * _POSTER_TIME_STEP_S
+    key = (str(path), st.st_mtime_ns, st.st_size, f"{t_key:.3f}")
+    data = _poster_cache_get(key)
+    if data is None:
+        data = _extract_poster_jpeg(path, t_key)
+        if data is None:
+            data = _POSTER_FALLBACK_JPEG
+        else:
+            _poster_cache_put(key, data)
+    headers = {"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"}
+    return Response(content=data, media_type="image/jpeg", headers=headers)
 
 
 @router.delete("/games/{game_id}", status_code=204)
