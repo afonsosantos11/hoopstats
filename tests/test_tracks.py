@@ -252,8 +252,8 @@ def test_track_mutations_use_returning_few_statements(conn):
     seg = seg_track["segments"][0]["id"]
     assigned, statements = _traced(conn, lambda: tracks.assign_segment_player(conn, seg, p["id"]))
     assert assigned == tracks.get_segment(conn, seg)
-    assert len(_data_statements(statements)) <= 3, statements
-    assert len(statements) <= 5, statements
+    assert len(_data_statements(statements)) <= 2, statements
+    assert len(statements) <= 4, statements
 
     split_track = tracks.create_track(conn, g["id"], "player", 0, 600)
     split_seg = split_track["segments"][0]["id"]
@@ -265,8 +265,8 @@ def test_track_mutations_use_returning_few_statements(conn):
     assigned_track = tracks.create_track(conn, g["id"], "player", 0, 600)
     updated, statements = _traced(conn, lambda: tracks.assign_track_player(conn, assigned_track["id"], p["id"]))
     assert updated == tracks.get_track(conn, assigned_track["id"])
-    assert len(_data_statements(statements)) <= 4, statements
-    assert len(statements) <= 6, statements
+    assert len(_data_statements(statements)) <= 3, statements
+    assert len(statements) <= 5, statements
 
     team_track = tracks.create_track(conn, g["id"], "player", 0, 600)
     changed, statements = _traced(conn, lambda: tracks.set_track_team(conn, team_track["id"], a["id"]))

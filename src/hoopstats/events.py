@@ -561,7 +561,7 @@ def update_event(
                 ).fetchall()
                 cleared = []
                 if rows:
-                    context = _scoped_event_context(conn, game["id"], rows)
+                    context = _scoped_event_context(conn, game["id"], rows, game=game)
                     for child in rows:
                         if child["confidence"] is None:
                             continue
