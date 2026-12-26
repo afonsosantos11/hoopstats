@@ -74,6 +74,53 @@ test('reviewQueue selects pending events and matches backend ordering', () => {
   assert.deepEqual(lib.reviewQueue(events).map((e) => e.id), [11, 3, 2, 6, 7, 8, 4, 1, 10]);
 });
 
+test('recentDecided selects the exact sorted top-k or all decided calls', () => {
+  const events = [];
+  const stamps = [
+    undefined, null, '', '2025-01-01T12:00:00Z', '2025-01-01T12:00:00Z',
+    '2024-12-31T23:59:59Z', '2025-03-05T08:15:00Z', '2025-02-02T02:02:02Z',
+  ];
+  for (let i = 0; i < 300; i++) {
+    events.push({
+      id: 1000 + i,
+      mark: i,
+      source: i % 7 === 0 ? 'manual' : 'auto',
+      status: i % 5 === 0 ? 'pending' : i % 4 === 0 ? 'rejected' : 'confirmed',
+      decided_at: stamps[(i * 17) % stamps.length],
+    });
+  }
+  // Same timestamp and same id: stable input order decides the tie.
+  events.push({ id: 5000, mark: 'first-dup', source: 'auto', status: 'confirmed', decided_at: '2025-01-01T12:00:00Z' });
+  events.push({ id: 5000, mark: 'second-dup', source: 'auto', status: 'confirmed', decided_at: '2025-01-01T12:00:00Z' });
+  const originalOrder = events.map((e) => e.mark);
+  const full = events.filter((e) => e.source === 'auto' && e.status !== 'pending')
+    .sort((a, b) => String(b.decided_at || '').localeCompare(String(a.decided_at || '')) || b.id - a.id);
+  for (const limit of [0, 1, 2, 4, 10, 500]) {
+    const got = lib.recentDecided(events, limit);
+    assert.equal(got.total, full.length);
+    assert.deepEqual(got.rows.map((e) => e.mark), full.slice(0, limit).map((e) => e.mark));
+  }
+  const all = lib.recentDecided(events, 4, true);
+  assert.equal(all.total, full.length);
+  assert.deepEqual(all.rows.map((e) => e.mark), full.map((e) => e.mark));
+  assert.deepEqual(events.map((e) => e.mark), originalOrder);
+
+  const tie = [
+    { id: 5, mark: 'a', source: 'auto', status: 'confirmed', decided_at: '2025-01-01T00:00:00Z' },
+    { id: 7, mark: 'b', source: 'auto', status: 'confirmed', decided_at: '2025-01-01T00:00:00Z' },
+    { id: 6, mark: 'c', source: 'auto', status: 'confirmed', decided_at: undefined },
+    { id: 9, mark: 'd', source: 'auto', status: 'confirmed', decided_at: '' },
+    { id: 8, mark: 'e', source: 'auto', status: 'confirmed', decided_at: '2024-12-31T23:59:59Z' },
+    { id: 10, mark: 'f', source: 'manual', status: 'confirmed', decided_at: '2025-01-01T00:00:00Z' },
+    { id: 11, mark: 'g', source: 'auto', status: 'pending', decided_at: '2025-01-01T00:00:00Z' },
+  ];
+  assert.deepEqual(lib.recentDecided(tie, 4).rows.map((e) => e.mark), ['b', 'a', 'e', 'd']);
+  assert.equal(lib.recentDecided(tie, 4).total, 5);
+  assert.deepEqual(lib.recentDecided(tie, 4, true).rows.map((e) => e.mark), ['b', 'a', 'e', 'd', 'c']);
+  assert.deepEqual(lib.recentDecided(null, 4), { total: 0, rows: [] });
+  assert.deepEqual(lib.recentDecided(null, 4, true), { total: 0, rows: [] });
+});
+
 test('manualCallDef maps the picker values to API payloads', () => {
   assert.deepEqual(lib.manualCallDef('shot_3_made'), { type: 'shot', payload: { made: true, points: 3 } });
   assert.deepEqual(lib.manualCallDef('shot_2_miss'), { type: 'shot', payload: { made: false, points: 2 } });

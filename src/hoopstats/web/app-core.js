@@ -221,7 +221,8 @@ var HSApp;
             paint();
             return;
         }
-        const cur = HSApp.currentPending();
+        const visible = HSApp.filteredQueue();
+        const cur = HSApp.currentPending(visible);
         if (!cur) {
             paint();
             return;
@@ -238,7 +239,7 @@ var HSApp;
             paint();
             return;
         }
-        const parts = HSApp.reviewCallParts(cur, false);
+        const parts = HSApp.reviewCallParts(cur, false, visible);
         if (!HSApp.updateReviewEvidence(side, cur, parts.evidence)) {
             paint();
             return;

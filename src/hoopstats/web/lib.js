@@ -67,6 +67,32 @@
         return (events || []).filter((e) => e.status === 'pending')
             .sort((a, b) => (importance(b) - importance(a)) || (a.start_s - b.start_s) || (a.id - b.id));
     }
+    function decidedOrder(a, b) {
+        return String(b.decided_at || '').localeCompare(String(a.decided_at || '')) || b.id - a.id;
+    }
+    function recentDecided(events, limit, includeAll) {
+        const src = events || [];
+        if (includeAll) {
+            const rows = src.filter((e) => e.source === 'auto' && e.status !== 'pending').sort(decidedOrder);
+            return { total: rows.length, rows };
+        }
+        const rows = [];
+        let total = 0;
+        for (const e of src) {
+            if (e.source !== 'auto' || e.status === 'pending')
+                continue;
+            total++;
+            let i = rows.length;
+            while (i > 0 && decidedOrder(e, rows[i - 1]) < 0)
+                i--;
+            if (i < limit) {
+                rows.splice(i, 0, e);
+                if (rows.length > limit)
+                    rows.pop();
+            }
+        }
+        return { total, rows };
+    }
     function courtDims(standard) {
         return standard === 'NBA'
             ? { L: 28.65, W: 15.24, paintL: 5.79, paintW: 4.88, ftR: 1.8288, arcR: 7.24, corner: 0.91, hoopOff: 1.6 }
@@ -177,7 +203,7 @@
         const def = MANUAL_DEFS[sel];
         return def ? { type: def[0], payload: Object.assign({}, def[1]) } : null;
     }
-    const api = { esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, reviewQueue, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, MANUAL_DEFS };
+    const api = { esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, reviewQueue, recentDecided, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, MANUAL_DEFS };
     root.HS_LIB = api;
     if (typeof module !== 'undefined' && module.exports)
         module.exports = api;
