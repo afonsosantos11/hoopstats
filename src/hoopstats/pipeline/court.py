@@ -11,6 +11,11 @@ from hoopstats.games import COURT_STANDARDS
 
 AUTO_CALIBRATION_MIN_QUALITY = 0.7
 CAMERA_MOTION_MAX_SHIFT = 0.02
+_MOTION_DOWNSAMPLE_WIDTH = 480
+_MOTION_DOWNSAMPLE_MIN_WIDTH = 640
+_MOTION_RESPONSE_MIN = 0.2
+_MOTION_NEAR_SHIFT = 0.002
+_MOTION_RESPONSE_MARGIN = 0.15
 
 
 @dataclass(frozen=True)
@@ -62,18 +67,62 @@ def detect_court(frame_bgr: np.ndarray, court_standard: str = "FIBA") -> CourtDe
     return None
 
 
+def _should_downsample(frame: np.ndarray) -> bool:
+    return (
+        frame.ndim in (2, 3)
+        and frame.shape[0] > 0
+        and frame.shape[1] > _MOTION_DOWNSAMPLE_MIN_WIDTH
+        and (frame.ndim == 2 or frame.shape[2] in (3, 4))
+    )
+
+
+def _motion_gray(frame: np.ndarray, *, downscale: bool) -> np.ndarray:
+    if downscale and _should_downsample(frame):
+        height = max(1, round(frame.shape[0] * _MOTION_DOWNSAMPLE_WIDTH / frame.shape[1]))
+        frame = cv2.resize(frame, (_MOTION_DOWNSAMPLE_WIDTH, height), interpolation=cv2.INTER_AREA)
+    gray = frame if frame.ndim == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    return gray.astype(np.float32)
+
+
+def _phase_shift(prev: np.ndarray, gray: np.ndarray) -> tuple[float, float]:
+    shift, response = cv2.phaseCorrelate(prev, gray)
+    return math.hypot(shift[0], shift[1]) / gray.shape[1], float(response)
+
+
+def _near_motion_threshold(frac: float, response: float) -> bool:
+    if abs(frac - CAMERA_MOTION_MAX_SHIFT) <= _MOTION_NEAR_SHIFT:
+        return True
+    return (
+        frac >= CAMERA_MOTION_MAX_SHIFT - _MOTION_NEAR_SHIFT
+        and response <= _MOTION_RESPONSE_MIN + _MOTION_RESPONSE_MARGIN
+    )
+
+
 def estimate_camera_motion(frames: Sequence[np.ndarray]) -> float:
     max_frac = 0.0
-    prev = None
+    state: tuple[np.ndarray, np.ndarray, bool] | None = None
     for frame in frames:
-        gray = frame if frame.ndim == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        gray = gray.astype(np.float32)
-        if prev is not None:
-            shift, response = cv2.phaseCorrelate(prev, gray)
-            if response >= 0.2:
-                frac = math.hypot(shift[0], shift[1]) / gray.shape[1]
+        downscaled = _should_downsample(frame)
+        gray = _motion_gray(frame, downscale=True)
+        if state is not None:
+            prev_frame, prev_gray, prev_downscaled = state
+            if prev_frame.shape == frame.shape:
+                compare_prev, compare_gray = prev_gray, gray
+                used_downscale = prev_downscaled or downscaled
+            else:
+                compare_prev = _motion_gray(prev_frame, downscale=False)
+                compare_gray = _motion_gray(frame, downscale=False)
+                used_downscale = False
+            frac, response = _phase_shift(compare_prev, compare_gray)
+            # Downsampling can move an estimate or response across its threshold; recompute those pairs exactly.
+            if used_downscale and _near_motion_threshold(frac, response):
+                frac, response = _phase_shift(
+                    _motion_gray(prev_frame, downscale=False),
+                    _motion_gray(frame, downscale=False),
+                )
+            if response >= _MOTION_RESPONSE_MIN:
                 max_frac = max(max_frac, frac)
-        prev = gray
+        state = (frame, gray, downscaled)
     return float(max_frac)
 
 
