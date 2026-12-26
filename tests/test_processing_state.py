@@ -245,14 +245,28 @@ def test_reset_and_restart_remove_tracking_checkpoint(conn, settings):
     checkpoint.write_bytes(b"partial")
     shard = checkpoint.parent / "tracking.partial.closed.000000.npz"
     shard.write_bytes(b"closed")
+    open_log = checkpoint.parent / "tracking.partial.open.0123456789abcdef.log"
+    open_log.write_bytes(b"open")
+    temps = [
+        checkpoint.parent / ".tracking.partial.open.0123456789abcdef.log.tmp",
+        checkpoint.parent / ".tracking.partial.json.tmp",
+        checkpoint.parent / ".tracking.partial.npz.bak",
+    ]
+    for temp in temps:
+        temp.write_bytes(b"temp")
     state.reset_analysis(conn, g["id"])
-    assert checkpoint.exists() and shard.exists()
+    assert checkpoint.exists() and shard.exists() and open_log.exists() and all(temp.exists() for temp in temps)
     state.reset_analysis(conn, g["id"], settings)
-    assert not checkpoint.exists() and not shard.exists()
+    assert not checkpoint.exists() and not shard.exists() and not open_log.exists()
+    assert all(not temp.exists() for temp in temps)
     checkpoint.write_bytes(b"partial")
     shard.write_bytes(b"closed")
+    open_log.write_bytes(b"open")
+    for temp in temps:
+        temp.write_bytes(b"temp")
     started = state.restart_analysis(conn, g["id"], settings)
     assert started["status"] == "queued" and not checkpoint.exists() and not shard.exists()
+    assert not open_log.exists() and all(not temp.exists() for temp in temps)
 
 
 def test_start_analysis_retry_failed_keeps_tracking_checkpoint(conn, settings):
