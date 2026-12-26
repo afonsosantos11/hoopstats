@@ -1,4 +1,5 @@
 import json
+import logging
 import math
 import re
 import shutil
@@ -12,14 +13,16 @@ from hoopstats.config import (
     YOLO_MODEL_RE,
     Settings,
 )
-from hoopstats.errors import Invalid, NotFound
+from hoopstats.errors import Conflict, Invalid, NotFound
+
+logger = logging.getLogger(__name__)
 
 COURT_STANDARDS = {"FIBA": (28.0, 15.0), "NBA": (28.65, 15.24)}
 GAME_STATUSES = ("created", "uploaded", "processing", "ready", "failed")
 MAX_TRACK_FPS = 120.0
 TRACK_DEVICES = {"auto", "cpu", "cuda", "mps"}
 TRACK_DEVICE_RE = re.compile(r"cuda:[0-9]+")
-SUFFIX_RE = re.compile(r"\.[a-z0-9]{1,5}")
+VIDEO_SUFFIXES = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi"}
 _CLEAR_TOKENS = {"", "auto", "default"}
 _DEVICE_CLEAR_TOKENS = {"", "default"}
 
@@ -214,7 +217,6 @@ def update_game(
     tracking_model: str | None = None,
     tracking_imgsz: int | str | None = None,
     tracking_ball_conf: float | str | None = None,
-    swap_teams: bool | None = None,
 ) -> dict:
     game = get_game(conn, game_id)
     if title is not None:
@@ -230,7 +232,6 @@ def update_game(
         tracking_model,
         tracking_imgsz,
         tracking_ball_conf,
-        swap_teams,
     )
     if all(v is None for v in fields):
         return game
@@ -253,8 +254,7 @@ def update_game(
                 calibration_json = CASE WHEN ? THEN NULL ELSE calibration_json END,
                 camera_preset_id = CASE WHEN ? THEN NULL ELSE camera_preset_id END,
                 tracking_fps = ?, tracking_batch_size = ?, tracking_device = ?,
-                tracking_model = ?, tracking_imgsz = ?, tracking_ball_conf = ?,
-                swap_teams = ?
+                tracking_model = ?, tracking_imgsz = ?, tracking_ball_conf = ?
             WHERE id = ?
             """,
             (
@@ -268,7 +268,6 @@ def update_game(
                 model,
                 imgsz,
                 ball_conf,
-                game["swap_teams"] if swap_teams is None else bool(swap_teams),
                 game_id,
             ),
         )
@@ -321,9 +320,16 @@ def set_periods(conn: sqlite3.Connection, game_id: int, periods: list[dict]) -> 
     for period in periods:
         try:
             raw_label = period["label"]
-            start = float(period["start_s"])
-            end = float(period["end_s"])
-        except (KeyError, TypeError, ValueError) as exc:
+            raw_start = period["start_s"]
+            raw_end = period["end_s"]
+        except (KeyError, TypeError) as exc:
+            raise Invalid("period needs label, start_s and end_s") from exc
+        if isinstance(raw_start, bool) or isinstance(raw_end, bool):
+            raise Invalid("period times must be numbers")
+        try:
+            start = float(raw_start)
+            end = float(raw_end)
+        except (TypeError, ValueError) as exc:
             raise Invalid("period needs label, start_s and end_s") from exc
         if not isinstance(raw_label, str) or not raw_label.strip():
             raise Invalid("period label must not be empty")
@@ -360,9 +366,14 @@ def save_video(
     filename: str,
     stream: BinaryIO,
 ) -> dict:
+    from hoopstats.pipeline import state
+
     game = get_game(conn, game_id)
+    processing = conn.execute("SELECT status FROM processing WHERE game_id = ?", (game_id,)).fetchone()
+    if processing is not None and processing["status"] in state.ACTIVE_STATUSES:
+        raise Conflict("analysis already in progress")
     suffix = Path(filename).suffix.lower()
-    if not SUFFIX_RE.fullmatch(suffix):
+    if suffix not in VIDEO_SUFFIXES:
         suffix = ".mp4"
     video_path = f"games/{game_id}/source{suffix}"
     target = game_dir(settings, game_id) / f"source{suffix}"
@@ -385,16 +396,18 @@ def save_video(
             """
             UPDATE games
             SET video_path = ?, status = 'uploaded', duration_s = NULL, fps = NULL,
-                calibration_json = NULL, camera_preset_id = NULL, capabilities_json = '{}'
+                periods_json = '[]', calibration_json = NULL, camera_preset_id = NULL,
+                capabilities_json = '{}'
             WHERE id = ?
             """,
             (video_path, game_id),
         )
+        conn.execute("DELETE FROM events WHERE game_id = ?", (game_id,))
+        conn.execute("DELETE FROM tracks WHERE game_id = ?", (game_id,))
+        conn.execute("DELETE FROM processing WHERE game_id = ?", (game_id,))
     old_path = game["video_path"]
     if old_path is not None and old_path != video_path:
         (settings.data_dir / old_path).unlink(missing_ok=True)
-    from hoopstats.pipeline import state
-
     state.delete_tracking_artifacts(settings, game_id)
     state.delete_tracking_checkpoint(settings, game_id)
     return get_game(conn, game_id)
@@ -423,4 +436,9 @@ def delete_game(conn: sqlite3.Connection, settings: Settings, game_id: int) -> N
     get_game(conn, game_id)
     with conn:
         conn.execute("DELETE FROM games WHERE id = ?", (game_id,))
-    shutil.rmtree(game_dir(settings, game_id), ignore_errors=True)
+    try:
+        shutil.rmtree(game_dir(settings, game_id))
+    except FileNotFoundError:
+        pass
+    except OSError:
+        logger.warning("could not remove files for deleted game %s", game_id, exc_info=True)

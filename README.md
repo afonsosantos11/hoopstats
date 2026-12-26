@@ -35,8 +35,8 @@ project excludes that package in `pyproject.toml` so the headless
 `tesseract` is optional: it enables jersey-number reads, otherwise identity
 stays for manual review.
 
-On NixOS, `nix-shell` provides uv, ffmpeg, tesseract, the OpenCV library path
-and `/run/opengl-driver/lib` (so CUDA-enabled PyTorch can see an NVIDIA GPU):
+On NixOS, `nix-shell` provides uv, ffmpeg, tesseract, and
+`/run/opengl-driver/lib` (so CUDA-enabled PyTorch can see an NVIDIA GPU):
 
 ```bash
 nix-shell
@@ -296,7 +296,7 @@ gitignored.
 
 `.github/workflows/ci.yml` runs four jobs: `check` (pre-commit + mypy + pytest),
 `frontend` (TypeScript build + verifies the committed `lib.js`/`app*.js` are up
-to date + JS syntax checks + Node unit tests), `e2e` (Chrome for Testing via
+to date + Node unit tests), `e2e` (Chrome for Testing via
 `browser-actions/setup-chrome`, cached in the runner tool cache by version, +
 the browser suite) and `sonar`. Static `ffmpeg`/`ffprobe` come from the local
 `.github/actions/setup-ffmpeg` composite action (BtbN build, cached with

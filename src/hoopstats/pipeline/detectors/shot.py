@@ -344,6 +344,62 @@ def _lane_lineup_ready(
     )
 
 
+def _find_possession_shooter(
+    players: Players,
+    trajectory: list[tuple[float, float, float]],
+    window_start: float,
+    anchor_t: float,
+) -> tuple[ArtifactTrack, tuple[float, float, float, float]] | None:
+    window = geometry.window_samples(trajectory, window_start, anchor_t)
+    if not window:
+        return None
+    hits: dict[int, tuple[int, float, Player]] = {}
+    candidates = _active_players(players, window_start, anchor_t)
+    for t, cx, cy in window:
+        for track, times, boxes in candidates:
+            box = geometry.box_at(times, boxes, t)
+            if box is None or not geometry.point_in_box((cx, cy), box, EXPANDED_BOX_MARGIN):
+                continue
+            count, first_t, player = hits.get(track.db_track_id, (0, t, (track, times, boxes)))
+            hits[track.db_track_id] = (count + 1, min(first_t, t), player)
+    # A single box crossing can be a flying ball passing over a player; possession needs multiple samples.
+    plausible = [entry for entry in hits.values() if entry[0] >= 2]
+    if not plausible:
+        return None
+    plausible.sort(key=lambda entry: (entry[1], -entry[0]))
+    _count, first_t, (track, times, boxes) = plausible[0]
+    box = geometry.box_at(times, boxes, first_t)
+    if box is None:
+        return None
+    return track, box
+
+
+def _free_throw_candidate_is_shooter(
+    ctx: DetectorContext,
+    homography: list[list[float]],
+    players: Players,
+    trajectory: list[tuple[float, float, float]],
+    window_start: float,
+    anchor_t: float,
+    ft_track: ArtifactTrack,
+    ft_side: str,
+) -> bool:
+    possession = _find_possession_shooter(players, trajectory, window_start, anchor_t)
+    if possession is None:
+        return True
+    ball_shooter, box = possession
+    if ball_shooter.db_track_id == ft_track.db_track_id:
+        return True
+    length, width = COURT_STANDARDS[ctx.court_standard]
+    key_length = geometry.KEY_LENGTH[ctx.court_standard]
+    try:
+        bx, by = calibration.project(homography, (box[0] + box[2]) / 2.0, box[3])
+    except Invalid:
+        bx, by = key_length, width / 2.0
+    line_x = key_length if ft_side == "left" else length - key_length
+    return math.hypot(bx - line_x, by - width / 2.0) <= FREE_THROW_DWELL_RADIUS_M
+
+
 def _extrapolate_tail(
     trajectory: list[tuple[float, float, float]],
     hoop: geometry.HoopROI,
@@ -433,6 +489,10 @@ def _recover_free_throw_tail(
     ft_track, _times, _boxes, last_near, ft_side = ft
     if not _lane_lineup_ready(ctx, homography, players, enter_t, ft_side):
         return None
+    if not _free_throw_candidate_is_shooter(
+        ctx, homography, players, trajectory, enter_t - POSSESSION_WINDOW_S, enter_t, ft_track, ft_side
+    ):
+        return None
     start_t = min(enter_t, last_near)
     return DetectedEvent(
         type="free_throw",
@@ -472,7 +532,7 @@ def _process_visit(
     range_end = min(last, len(trajectory) - 2)
     for k in range(max(0, first - 1), range_end + 1):
         t_k, cx_k, cy_k = trajectory[k]
-        _t_next, cx_next, cy_next = trajectory[k + 1]
+        t_next, cx_next, cy_next = trajectory[k + 1]
         if cy_k <= hoop.v + CROSSING_EPS_PX and cy_next > hoop.v + CROSSING_EPS_PX:
             frac = (hoop.v - cy_k) / (cy_next - cy_k) if cy_next != cy_k else 0.0
             crossing_cx = cx_k + frac * (cx_next - cx_k)
@@ -487,7 +547,7 @@ def _process_visit(
                     continue
                 made = True
                 cross_cx = crossing_cx
-                cross_t = t_k
+                cross_t = t_k + frac * (t_next - t_k)
                 break
 
     if first > 0:
@@ -512,6 +572,10 @@ def _process_visit(
     if ft_shooter is not None:
         ft_track, _ft_times, _ft_boxes, last_near, ft_side = ft_shooter
         if not _lane_lineup_ready(ctx, homography, players, visit_start_t, ft_side):
+            ft_shooter = None
+        elif not _free_throw_candidate_is_shooter(
+            ctx, homography, players, attribution_trajectory, window_start, visit_start_t, ft_track, ft_side
+        ):
             ft_shooter = None
     if ft_shooter is not None:
         ft_track, _ft_times, _ft_boxes, last_near, _ft_side = ft_shooter
