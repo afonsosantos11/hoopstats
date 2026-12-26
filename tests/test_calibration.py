@@ -1,3 +1,4 @@
+import numpy as np
 import pytest
 
 from hoopstats import calibration, games, rosters
@@ -11,6 +12,35 @@ SQUARE = [
 ]
 
 
+def _reference_homography(points):
+    rows = []
+    for p in points:
+        u, v, x, y = p["u"], p["v"], p["x"], p["y"]
+        rows.append([u, v, 1.0, 0.0, 0.0, 0.0, -x * u, -x * v, -x])
+        rows.append([0.0, 0.0, 0.0, u, v, 1.0, -y * u, -y * v, -y])
+    A = np.array(rows, dtype=float)
+    if np.linalg.matrix_rank(A) < 8:
+        raise Invalid("degenerate calibration points")
+    h = np.linalg.svd(A)[2][-1]
+    H = h.reshape(3, 3)
+    if abs(H[2, 2]) > 1e-12:
+        H = H / H[2, 2]
+    return H.tolist()
+
+
+def _grid_points(n):
+    H = np.array([[0.03, 0.001, 0.5], [0.0005, 0.02, 0.25], [2e-5, 3e-5, 1.0]])
+    points = []
+    for i in range(n):
+        u = 100.0 + (i % 5) * 160.0 + (i // 5) * 0.37
+        v = 100.0 + (i % 3) * 140.0 + (i // 3) * 0.53
+        d = H[2, 0] * u + H[2, 1] * v + H[2, 2]
+        x = (H[0, 0] * u + H[0, 1] * v + H[0, 2]) / d
+        y = (H[1, 0] * u + H[1, 1] * v + H[1, 2]) / d
+        points.append({"u": float(u), "v": float(v), "x": float(x), "y": float(y)})
+    return points
+
+
 def test_homography_roundtrip():
     H = calibration.compute_homography(SQUARE)
     for p in SQUARE:
@@ -19,12 +49,42 @@ def test_homography_roundtrip():
     assert calibration.project(H, 500, 300) == pytest.approx((14.0, 7.5), abs=1e-6)
 
 
+@pytest.mark.parametrize(
+    "points", [SQUARE, _grid_points(5), _grid_points(8), _grid_points(1000)], ids=["4", "5", "8", "1000"]
+)
+def test_homography_matches_full_svd_reference(points):
+    assert calibration.compute_homography(points) == _reference_homography(points)
+
+
+def test_homography_large_point_count_projects_accurately():
+    points = _grid_points(1000)
+    homography = calibration.compute_homography(points)
+    for point in points:
+        x, y = calibration.project(homography, point["u"], point["v"])
+        assert x == pytest.approx(point["x"], abs=1e-6)
+        assert y == pytest.approx(point["y"], abs=1e-6)
+
+
 def test_homography_rejects_bad_points():
     with pytest.raises(Invalid):
         calibration.compute_homography(SQUARE[:3])
     collinear = [{"u": i * 10, "v": i * 10, "x": i, "y": i} for i in range(4)]
     with pytest.raises(Invalid):
         calibration.compute_homography(collinear)
+
+
+@pytest.mark.parametrize(
+    "points",
+    [
+        [SQUARE[0]] * 4,
+        [{**SQUARE[0], "u": True}, *SQUARE[1:]],
+        [{**SQUARE[0], "u": float("nan")}, *SQUARE[1:]],
+        [{k: v for k, v in SQUARE[0].items() if k != "x"}, *SQUARE[1:]],
+    ],
+)
+def test_homography_rejects_invalid_or_degenerate_points(points):
+    with pytest.raises(Invalid):
+        calibration.compute_homography(points)
 
 
 def test_presets_and_game_calibration(conn):
