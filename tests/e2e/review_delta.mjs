@@ -252,15 +252,18 @@ await ev(`window.fetch = window.__lostOrig; const b = document.querySelector('.d
 await waitFor(`HSApp.state.queue.length === 6 && document.querySelector('.dd-snavbadge') && document.querySelector('.dd-snavbadge').textContent === '6' && window.__hsNet().active === 0 && !HSApp.state.busy`);
 
 console.log('=== Navigation-in-flight write ===');
-const navTeams = await apiGet('/teams');
-const navGame = await (await fetch(BASE + '/api/games', {
-  method: 'POST', headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ title: 'Navigation Race Game', home_team_id: navTeams[0].id, away_team_id: navTeams[1].id, court_standard: 'FIBA' }),
-})).json();
-const navEvent = await (await fetch(BASE + '/api/games/' + navGame.id + '/events', {
-  method: 'POST', headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ type: 'rebound', start_s: 5, player_id: navTeams[0].players[0].id, payload: {} }),
-})).json();
+const { game: navGame, event: navEvent } = await ev(`
+  const teams = await (await fetch('/api/teams')).json();
+  const game = await (await fetch('/api/games', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: 'Navigation Race Game', home_team_id: teams[0].id, away_team_id: teams[1].id, court_standard: 'FIBA' }),
+  })).json();
+  const event = await (await fetch('/api/games/' + game.id + '/events', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ type: 'rebound', start_s: 5, player_id: teams[0].players[0].id, payload: {} }),
+  })).json();
+  return { game, event };
+`);
 await goReview();
 await ev(`
   window.__navOrig = window.fetch;
@@ -339,7 +342,7 @@ s = await ev(`return { gameId: HSApp.state.gameId, count: HSApp.state.events.len
 check(s.gameId === navGame.id && s.count === 1 && s.eventGame === navGame.id && s.pending === 0 && s.flag === false && s.pendingGame === null,
   'Old game A full refresh resolving during game B does not overwrite B or leave a pending marker', s);
 await ev(`window.fetch = window.__oldRefOrig; return true;`);
-await fetch(BASE + '/api/games/' + navGame.id, { method: 'DELETE' });
+await ev(`await fetch('/api/games/' + ${navGame.id}, { method: 'DELETE' }); return true;`);
 await goReview();
 
 console.log('=== Navigate away and back to same Review while write held ===');
