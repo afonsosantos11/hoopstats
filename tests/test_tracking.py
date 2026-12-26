@@ -1288,6 +1288,71 @@ def test_v6_checkpoint_rejects_corrupt_or_missing_log_and_manifest(tmp_path):
         assert load(path) is None, name
 
 
+@pytest.mark.parametrize("corruption", ["log_magic", "manifest_records", "manifest_shorter_length"])
+def test_corrupt_v6_checkpoint_is_rebuilt_instead_of_poisoning_future_saves(tmp_path, corruption):
+    script = _script(16)
+    signature = {"video": "game.avi"}
+    reference = tracking.track_video(_frames(16), ScriptDetector(script), fps=10.0, width=320, height=240, batch_size=4)
+    checkpoint = tmp_path / "tracking.partial.json"
+    with pytest.raises(RuntimeError, match="interrupted"):
+        tracking.track_video(
+            _frames(16),
+            ScriptDetector(script, fail_at=9),
+            fps=10.0,
+            width=320,
+            height=240,
+            batch_size=4,
+            checkpoint_path=checkpoint,
+            checkpoint_signature=signature,
+            checkpoint_interval_s=0,
+        )
+    assert tracking._load_checkpoint(checkpoint, signature=signature, fps=10.0, width=320, height=240) is not None
+    raw = json.loads(checkpoint.read_text())
+    old_log = tracking._checkpoint_open_log_path(checkpoint, raw["open_log"]["generation"])
+    if corruption == "log_magic":
+        old_log.write_bytes(b"BADMAGIC" + old_log.read_bytes()[8:])
+    elif corruption == "manifest_records":
+        raw["open_log"]["records"] += 1
+        checkpoint.write_text(json.dumps(raw))
+    else:
+        assert raw["open_log"]["length"] > 16
+        raw["open_log"]["length"] -= 1
+        checkpoint.write_text(json.dumps(raw))
+    assert tracking._load_checkpoint(checkpoint, signature=signature, fps=10.0, width=320, height=240) is None
+
+    with pytest.raises(RuntimeError, match="interrupted"):
+        tracking.track_video(
+            _frames(16),
+            ScriptDetector(script, fail_at=5),
+            fps=10.0,
+            width=320,
+            height=240,
+            batch_size=4,
+            checkpoint_path=checkpoint,
+            checkpoint_signature=signature,
+            checkpoint_interval_s=0,
+        )
+    recovered = tracking._load_checkpoint(checkpoint, signature=signature, fps=10.0, width=320, height=240)
+    assert recovered is not None
+    new_raw = json.loads(checkpoint.read_text())
+    new_log = tracking._checkpoint_open_log_path(checkpoint, new_raw["open_log"]["generation"])
+    assert new_log != old_log and _open_log_files(checkpoint) == [new_log]
+    assert not old_log.exists()
+    resumed = tracking.track_video(
+        _frames(16),
+        ScriptDetector(script, start=4),
+        fps=10.0,
+        width=320,
+        height=240,
+        batch_size=4,
+        checkpoint_path=checkpoint,
+        checkpoint_signature=signature,
+        checkpoint_interval_s=0,
+    )
+    assert _track_summary(resumed) == _track_summary(reference)
+    assert not checkpoint.exists() and not _open_log_files(checkpoint)
+
+
 def test_v6_checkpoint_cleans_orphans_temps_and_legacy_files(tmp_path):
     path = tmp_path / "tracking.partial.json"
     signature = {"video": "game.avi"}
@@ -1323,7 +1388,10 @@ def test_v6_checkpoint_cleans_orphans_temps_and_legacy_files(tmp_path):
 
     orphan_log.write_bytes(b"orphan")
     temps[0].write_text("{truncated")
+    cache_key = tracking._checkpoint_cache_key(path)
+    assert cache_key in tracking._CHECKPOINT_CACHE and cache_key in tracking._CHECKPOINT_VALIDATED
     tracking._remove_checkpoint(path)
+    assert cache_key not in tracking._CHECKPOINT_CACHE and cache_key not in tracking._CHECKPOINT_VALIDATED
     assert not list(tmp_path.iterdir())
 
 

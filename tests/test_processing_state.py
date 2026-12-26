@@ -269,6 +269,48 @@ def test_reset_and_restart_remove_tracking_checkpoint(conn, settings):
     assert not open_log.exists() and all(not temp.exists() for temp in temps)
 
 
+def test_delete_tracking_checkpoint_clears_tracking_writer_cache(conn, settings):
+    g, *_ = _game_with_video(conn, settings)
+    from hoopstats.pipeline import tracking
+
+    checkpoint = state.tracking_checkpoint_path(settings, g["id"])
+    checkpoint.parent.mkdir(parents=True, exist_ok=True)
+    tracking._save_checkpoint(
+        checkpoint,
+        {
+            "signature": {"video": "game.avi"},
+            "fps": 10.0,
+            "width": 320,
+            "height": 240,
+            "batch_size": 4,
+            "frames_done": 4,
+            "frames_count": 4,
+            "open_states": {
+                "player": [
+                    {
+                        "kind": "player",
+                        "boxes": [(0.0, 1.0, 2.0, 3.0, 4.0)],
+                        "misses": 0,
+                        "last_color_t": None,
+                        "last_crop_t": None,
+                        "color_samples": [],
+                        "crops": [],
+                    }
+                ],
+                "ball": [],
+            },
+            "closed": [],
+        },
+        closed_shards=[],
+        persisted_closed=0,
+    )
+    cache_key = tracking._checkpoint_cache_key(checkpoint)
+    assert cache_key in tracking._CHECKPOINT_CACHE and cache_key in tracking._CHECKPOINT_VALIDATED
+    state.delete_tracking_checkpoint(settings, g["id"])
+    assert cache_key not in tracking._CHECKPOINT_CACHE and cache_key not in tracking._CHECKPOINT_VALIDATED
+    assert not list(checkpoint.parent.glob("tracking.partial*"))
+
+
 def test_start_analysis_retry_failed_keeps_tracking_checkpoint(conn, settings):
     g, h, a, p = _game_with_video(conn, settings)
     state.start_analysis(conn, g["id"])

@@ -1,6 +1,7 @@
 import json
 import math
 import sqlite3
+import sys
 from pathlib import Path
 
 from hoopstats.config import Settings
@@ -65,6 +66,11 @@ def delete_tracking_checkpoint(settings: Settings, game_id: int) -> None:
     ):
         for path in folder.glob(pattern):
             path.unlink(missing_ok=True)
+    tracking_module = sys.modules.get("hoopstats.pipeline.tracking")
+    if tracking_module is not None:
+        forget = getattr(tracking_module, "_forget_checkpoint", None)
+        if callable(forget):
+            forget(tracking_checkpoint_path(settings, game_id))
 
 
 def _row_dict(row: sqlite3.Row) -> dict:

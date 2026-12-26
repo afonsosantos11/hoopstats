@@ -103,6 +103,8 @@ _ARTIFACT_CACHE_LOCK = threading.Lock()
 _ARTIFACT_CACHE: OrderedDict[tuple[Path, int, int, int, int], _ArtifactCacheEntry] = OrderedDict()
 # open state dict identity for v6 delta saves, keyed by checkpoint path; cleared on load/remove.
 _CHECKPOINT_CACHE: dict[str, dict[int, tuple[dict, int]]] = {}
+# last manifest generation/metadata validated by this process; reuse requires an exact match.
+_CHECKPOINT_VALIDATED: dict[str, tuple[str, int, int, int, tuple]] = {}
 
 
 def artifact_path(settings: Settings, game_id: int) -> Path:
@@ -191,7 +193,36 @@ def _checkpoint_cache_key(path: Path) -> str:
 
 
 def _forget_checkpoint(path: Path) -> None:
-    _CHECKPOINT_CACHE.pop(_checkpoint_cache_key(path), None)
+    key = _checkpoint_cache_key(path)
+    _CHECKPOINT_CACHE.pop(key, None)
+    _CHECKPOINT_VALIDATED.pop(key, None)
+
+
+def _manifest_states_snapshot(states: dict[int, dict]) -> tuple:
+    return tuple(
+        sorted(
+            (state_id, meta["kind"], meta["boxes"], meta["colors"], meta["crops"]) for state_id, meta in states.items()
+        )
+    )
+
+
+def _remember_checkpoint_manifest(path: Path, open_log: dict, open_meta: dict) -> None:
+    states: dict[int, dict] = {}
+    for kind in ("player", "ball"):
+        for meta in open_meta[kind]:
+            states[meta["id"]] = {
+                "kind": kind,
+                "boxes": meta["box_count"],
+                "colors": meta["color_count"],
+                "crops": meta["crop_count"],
+            }
+    _CHECKPOINT_VALIDATED[_checkpoint_cache_key(path)] = (
+        open_log["generation"],
+        open_log["length"],
+        open_log["records"],
+        open_log["next_id"],
+        _manifest_states_snapshot(states),
+    )
 
 
 def _seed_checkpoint_cache(path: Path, states: list[tuple[dict, int]]) -> None:
@@ -816,6 +847,9 @@ def _read_open_log_manifest(path: Path, payload: dict) -> dict | None:
         log_path = _checkpoint_open_log_path(path, generation)
         if not log_path.is_file() or log_path.stat().st_size < length:
             return None
+        validated = _CHECKPOINT_VALIDATED.get(_checkpoint_cache_key(path))
+        if validated != (generation, length, records, next_id, _manifest_states_snapshot(states)):
+            return None
         return {
             "generation": generation,
             "length": length,
@@ -1043,6 +1077,7 @@ def _load_checkpoint_files(
     payload["closed"] = closed
     if version == CHECKPOINT_VERSION:
         _seed_checkpoint_cache(path, state_pairs)
+        _remember_checkpoint_manifest(path, payload["open_log"], open_meta)
     else:
         _forget_checkpoint(path)
     return payload
@@ -1200,6 +1235,7 @@ def _save_checkpoint(
     _remove_unreferenced_open_logs(path, generation)
     _checkpoint_arrays_path(path).unlink(missing_ok=True)
     _seed_checkpoint_cache(path, state_pairs)
+    _remember_checkpoint_manifest(path, meta["open_log"], open_meta)
     return shards, persisted_closed
 
 
@@ -1235,6 +1271,7 @@ def _save_checkpoint_v5(
     _write_checkpoint_files(path, meta, arrays, compressed=False)
     _remove_unreferenced_shards(path, shards)
     _remove_unreferenced_open_logs(path, None)
+    _forget_checkpoint(path)
     return shards, persisted_closed
 
 
@@ -1273,6 +1310,7 @@ def _save_checkpoint_v4(
     _write_checkpoint_files(path, meta, arrays, compressed=True)
     _remove_unreferenced_shards(path, shards)
     _remove_unreferenced_open_logs(path, None)
+    _forget_checkpoint(path)
     return shards, persisted_closed
 
 
