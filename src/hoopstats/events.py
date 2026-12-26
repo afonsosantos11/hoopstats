@@ -421,7 +421,7 @@ def update_event(
     if "payload" in changes:
         payload = validate_payload(row["type"], changes["payload"])
     became_made = (
-        row["type"] == "shot"
+        row["type"] in ("shot", "free_throw")
         and "payload" in changes
         and old_payload.get("made") is False
         and payload.get("made") is True
@@ -494,7 +494,7 @@ def update_event(
     if status == "confirmed" and row["related_event_id"] is not None:
         linked = conn.execute("SELECT status FROM events WHERE id = ?", (row["related_event_id"],)).fetchone()
         if linked is None or linked["status"] != "confirmed":
-            raise Invalid("cannot confirm a call linked to an unconfirmed shot")
+            raise Invalid("cannot confirm a call linked to an unconfirmed event")
     pending_edit = (
         row["source"] == "auto"
         and status == "pending"
@@ -551,9 +551,19 @@ def update_event(
                 """,
                 (event_id,),
             )
+        if became_made:
+            conn.execute(
+                """
+                UPDATE events
+                SET status = 'rejected', decided_at = datetime('now'), reopened_at = datetime('now')
+                WHERE related_event_id = ? AND source = 'auto' AND type = 'rebound'
+                    AND status IN ('pending', 'confirmed')
+                """,
+                (event_id,),
+            )
         if status_changed and row["type"] in ("shot", "free_throw"):
             if status == "pending" and row["status"] != "pending":
-                rows = _linked_auto_events(conn, event_id, "status = ?", (row["status"],))
+                rows = _linked_auto_events(conn, event_id, "status IN ('pending', 'confirmed', 'rejected')")
                 _set_linked_status(conn, [r["id"] for r in rows], "pending")
             elif status == "rejected":
                 rows = _linked_auto_events(conn, event_id, "status IN ('pending', 'confirmed')")
@@ -698,7 +708,7 @@ def replace_pending_auto_events(
             if candidate.type not in ("assist", "rebound"):
                 raise Invalid("only assist and rebound candidates can reference another event")
             if not _valid_related_parent(candidate.type, validated[idx][0].type):
-                raise Invalid("assist/rebound candidates must reference a shot")
+                raise Invalid("assist/rebound candidates must reference a valid parent event")
         related_id = candidate.related_event_id
         if related_id is not None:
             if isinstance(related_id, bool) or not isinstance(related_id, int):
@@ -713,7 +723,7 @@ def replace_pending_auto_events(
             if target is None or target[0] != game_id:
                 raise Invalid(f"event {related_id} does not belong to game {game_id}")
             if not _valid_related_parent(candidate.type, target[1]):
-                raise Invalid("assist/rebound candidates must reference a shot")
+                raise Invalid("assist/rebound candidates must reference a valid parent event")
             if target[2] not in ("confirmed", "rejected"):
                 raise Invalid(f"event {related_id} is not decided")
 
