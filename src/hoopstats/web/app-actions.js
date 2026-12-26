@@ -17,6 +17,14 @@ var HSApp;
         HSApp.state.game = game;
         return true;
     }
+    async function applyIdentityPatch(patch) {
+        const pending = HSApp.runtime.identityPending > 0;
+        HSApp.runtime.identitySeq += 1;
+        const applied = patch();
+        if (pending && applied)
+            await HSApp.refreshIdentity();
+        return applied;
+    }
     async function refreshGameAndAnalysis() {
         const id = HSApp.state.gameId;
         if (!id)
@@ -118,10 +126,18 @@ var HSApp;
         if (!playerId)
             return;
         try {
-            await HSApp.api('/tracks/' + trackId + '/player', { method: 'PUT', body: JSON.stringify({ player_id: Number(playerId) }) });
+            const updated = await HSApp.api('/tracks/' + trackId + '/player', { method: 'PUT', body: JSON.stringify({ player_id: Number(playerId) }) });
+            const applied = await applyIdentityPatch(() => {
+                const i = HSApp.state.tracks.findIndex((t) => t.id === trackId);
+                if (i < 0 || !updated || updated.id !== trackId || !Array.isArray(updated.segments))
+                    return false;
+                HSApp.state.tracks[i] = updated;
+                return true;
+            });
+            if (!applied)
+                await HSApp.refreshIdentity();
             const p = HSApp.playerInfo(Number(playerId));
             HSApp.toast('Track assigned to ' + (p ? p.name : 'player'), 'ok');
-            await refreshAfterWrite(HSApp.refreshIdentity);
             HSApp.paint();
         }
         catch (err) {
@@ -134,10 +150,23 @@ var HSApp;
             return;
         }
         try {
-            await HSApp.api('/segments/' + segmentId, { method: 'PUT', body: JSON.stringify({ player_id: Number(playerId) }) });
+            const updated = await HSApp.api('/segments/' + segmentId, { method: 'PUT', body: JSON.stringify({ player_id: Number(playerId) }) });
+            const applied = await applyIdentityPatch(() => {
+                if (!updated || updated.id == null || updated.track_id == null)
+                    return false;
+                const tr = HSApp.state.tracks.find((t) => t.id === updated.track_id);
+                if (!tr || !Array.isArray(tr.segments))
+                    return false;
+                const i = tr.segments.findIndex((s) => s.id === updated.id);
+                if (i < 0)
+                    return false;
+                tr.segments[i] = updated;
+                return true;
+            });
+            if (!applied)
+                await HSApp.refreshIdentity();
             const p = HSApp.playerInfo(Number(playerId));
             HSApp.toast('Track segment assigned to ' + (p ? p.name : 'player'), 'ok');
-            await refreshAfterWrite(HSApp.refreshIdentity);
             HSApp.paint();
         }
         catch (err) {
@@ -154,9 +183,17 @@ var HSApp;
         if (sel)
             sel.disabled = true;
         try {
-            await HSApp.api('/tracks/' + trackId, { method: 'PUT', body: JSON.stringify({ team_id: teamId }) });
+            const updated = await HSApp.api('/tracks/' + trackId, { method: 'PUT', body: JSON.stringify({ team_id: teamId }) });
+            const applied = await applyIdentityPatch(() => {
+                const i = HSApp.state.tracks.findIndex((t) => t.id === trackId);
+                if (i < 0 || !updated || updated.id !== trackId || !Array.isArray(updated.segments))
+                    return false;
+                HSApp.state.tracks[i] = updated;
+                return true;
+            });
+            if (!applied)
+                await HSApp.refreshIdentity();
             HSApp.toast('Track team set to ' + (teamId == null ? 'unknown' : HSApp.teamName(teamId)), 'ok');
-            await refreshAfterWrite(HSApp.refreshIdentity);
         }
         catch (err) {
             HSApp.toast(err.message || 'Could not set the track team', 'bad');
@@ -275,10 +312,12 @@ var HSApp;
             return;
         if (restart && !window.confirm('Run the analysis again? Automatic calls, tracks and identity reads are cleared and regenerated. Manual calls, rosters and calibration are kept.'))
             return;
+        const prev = HSApp.state.analysis;
         try {
             HSApp.state.analysis = await HSApp.api('/games/' + HSApp.state.gameId + (restart ? '/analysis/restart' : '/analysis'), { method: 'POST' });
             HSApp.toast(restart ? 'Restarting analysis' : 'Analysis queued', 'ok');
-            await refreshAfterWrite(HSApp.refreshGame);
+            if (restart || !prev || prev.status !== 'idle')
+                await refreshAfterWrite(HSApp.refreshGame);
             HSApp.paint();
         }
         catch (err) {
@@ -328,10 +367,11 @@ var HSApp;
             }
             HSApp.state.gamesFormOpen = false;
             HSApp.state.view = 'games';
-            if (location.hash !== '#/games')
-                location.hash = '#/games';
             HSApp.toast('Game deleted', 'ok');
-            await HSApp.render();
+            if (location.hash === '#/games')
+                await HSApp.render();
+            else
+                location.hash = '#/games';
         }
         catch (err) {
             HSApp.toast(err.message || 'Could not delete the game', 'bad');
@@ -561,10 +601,12 @@ var HSApp;
                 if (HSApp.state.upload)
                     return;
                 const gid = HSApp.state.gameId;
+                const seq = HSApp.runtime.renderSeq;
                 HSApp.state.upload = { pct: 0, name: file.name || 'video' };
-                await HSApp.render();
+                HSApp.paint();
+                let updated;
                 try {
-                    await HSApp.uploadVideo(gid, file, HSApp.updateUploadProgress);
+                    updated = await HSApp.uploadVideo(gid, file, HSApp.updateUploadProgress);
                 }
                 catch (err) {
                     HSApp.state.upload = null;
@@ -574,8 +616,22 @@ var HSApp;
                 }
                 HSApp.state.upload = null;
                 HSApp.toast('Video uploaded', 'ok');
-                if (HSApp.state.gameId === gid)
+                if (HSApp.state.gameId === gid && HSApp.runtime.renderSeq === seq && HSApp.state.view === 'setup') {
+                    HSApp.state.game = updated;
+                    HSApp.state.stats = { pending_count: 0 };
+                    HSApp.state.events = [];
+                    HSApp.state.queue = [];
+                    HSApp.state.analysis = null;
+                    HSApp.state.tracks = [];
+                    HSApp.state.reads = [];
+                    HSApp.state.identityTotal = 0;
+                    HSApp.state.identityError = null;
+                    HSApp.state.identityPage = 0;
+                    HSApp.runtime.identitySeq += 1;
+                }
+                else if (HSApp.state.gameId === gid) {
                     await refreshAfterWrite(HSApp.refreshGame);
+                }
                 HSApp.paint();
             }
             else if (kind === 'court-standard') {
@@ -885,10 +941,31 @@ var HSApp;
                 if (input)
                     input.disabled = true;
                 try {
-                    await HSApp.api('/segments/' + id + '/split', { method: 'POST', body: JSON.stringify({ at_s: at }) });
+                    const res = await HSApp.api('/segments/' + id + '/split', { method: 'POST', body: JSON.stringify({ at_s: at }) });
+                    const applied = await applyIdentityPatch(() => {
+                        const parts = res && res.segments;
+                        if (!Array.isArray(parts) || parts.length !== 2)
+                            return false;
+                        const trackId = parts[0] && parts[0].track_id;
+                        if (trackId == null || !parts.every((p) => p && p.id != null && p.track_id === trackId))
+                            return false;
+                        const tr = HSApp.state.tracks.find((t) => t.id === trackId);
+                        if (!tr || !Array.isArray(tr.segments))
+                            return false;
+                        for (const part of parts) {
+                            const i = tr.segments.findIndex((s) => s.id === part.id);
+                            if (i >= 0)
+                                tr.segments[i] = part;
+                            else
+                                tr.segments.push(part);
+                        }
+                        tr.segments.sort((a, b) => a.start_s - b.start_s || a.id - b.id);
+                        return true;
+                    });
+                    if (!applied)
+                        await HSApp.refreshIdentity();
                     delete HSApp.state.inflight[key];
                     HSApp.toast('Segment split at ' + HSApp.fmtTimeExact(at), 'ok');
-                    await refreshAfterWrite(HSApp.refreshIdentity);
                     HSApp.paint();
                 }
                 catch (err) {

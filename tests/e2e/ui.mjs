@@ -290,8 +290,10 @@ await ev(`
   document.getElementById('toast-root').innerHTML = '';
   window.__confirms = [];
   window.__splitPosts = 0;
+  window.__splitUrls = [];
   window.__origFetch = window.fetch;
   window.fetch = function (url, opts) {
+    window.__splitUrls.push({ path: String(url).replace(location.origin, ''), method: (opts && opts.method) || 'GET' });
     if (String(url).endsWith('/api/segments/2/split') && opts && opts.method === 'POST') {
       window.__splitPosts++;
       return new Promise((resolve) => setTimeout(() => resolve(window.__origFetch.call(window, url, opts)), 250));
@@ -309,8 +311,9 @@ await ev(`
 `);
 await waitFor(`window.__splitPosts === 1 && document.querySelectorAll('.dd-segrow').length === 4 && [...document.querySelectorAll('.toast')].some(t => /Segment split at 08:50/.test(t.textContent))`);
 const trk2 = (await apiGet('/games/1/tracks')).find(t => t.id === 2);
-s = await ev(`const n = window.__splitPosts; window.fetch = window.__origFetch; return { rows: document.querySelectorAll('.dd-segrow').length, splitForms: document.querySelectorAll('form[data-form="split-segment"]').length, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | '), disabled: window.__splitDisabled, posts: n, confirms: window.__confirms.slice() };`);
+s = await ev(`const n = window.__splitPosts; window.fetch = window.__origFetch; const t2 = [...document.querySelectorAll('[data-change="segment-player"]')].filter(x => /^Player for track 2 /.test(x.getAttribute('aria-label') || '')).map(x => Number(x.dataset.segment)); return { rows: document.querySelectorAll('.dd-segrow').length, splitForms: document.querySelectorAll('form[data-form="split-segment"]').length, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | '), disabled: window.__splitDisabled, posts: n, confirms: window.__confirms.slice(), splitUrls: window.__splitUrls.slice(), t2 };`);
 check(trk2.segments.length === 2 && trk2.segments[0].end_s === 530 && trk2.segments[1].start_s === 530 && s.rows === 4 && s.splitForms === 4 && s.disabled && s.posts === 1 && s.confirms.length === 1 && /Split this segment at 08:50/.test(s.confirms[0]) && /Segment split at 08:50/.test(s.toast) && !/strictly inside/.test(s.toast), 'Split disables while pending, ignores double submits, confirms first, and shows only the success toast', { segs: trk2.segments, rows: s.rows, toast: s.toast, disabled: s.disabled, posts: s.posts, confirms: s.confirms });
+check(s.splitUrls.length === 1 && s.splitUrls[0].method === 'POST' && s.splitUrls[0].path === '/api/segments/2/split' && s.t2.join('|') === trk2.segments.map(x => x.id).join('|'), 'Split applies the POST response locally with ordered segments and no identity GET', { urls: s.splitUrls, domSegments: s.t2, apiSegments: trk2.segments.map(x => x.id) });
 
 // add a period row via DOM button then save
 await ev(`document.querySelector('[data-act="period-add"]').click(); return true;`);
@@ -463,10 +466,35 @@ teamsNow = await apiGet('/teams');
 s = await ev(`return [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ')`);
 check(teamsNow.length === 2 && /used by a game/.test(s), 'Deleting a team used by a game is refused with a toast', s);
 
+// deleting a game from another view lets the hashchange render once instead of double-loading the shell
+const offGameId = await ev(`const teams = await (await fetch('/api/teams')).json(); const g = await (await fetch('/api/games', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'Off Games Temp', home_team_id: teams[0].id, away_team_id: teams[1].id }) })).json(); return g.id;`);
+await go(BASE + '/#/g/' + offGameId + '/setup');
+await waitFor(`location.hash === '#/g/${offGameId}/setup' && !!document.querySelector('form[data-form="upload-video"]') && window.__hsNet().active === 0`);
+await ev(`
+  window.__offDelOrig = window.fetch;
+  window.__offDelCalls = [];
+  window.fetch = function (url, opts) {
+    window.__offDelCalls.push({ path: String(url).replace(location.origin, ''), method: (opts && opts.method) || 'GET' });
+    return window.__offDelOrig.apply(this, arguments);
+  };
+  window.confirm = () => true;
+  await HSApp.deleteGame(${offGameId});
+  return true;
+`);
+await waitFor(`location.hash === '#/games' && !!document.querySelector('.dd-gamesside') && !document.querySelector('[aria-label="Delete game Off Games Temp"]') && window.__hsNet().active === 0`);
+const offCalls = await ev(`const calls = window.__offDelCalls.slice(); window.fetch = window.__offDelOrig; delete window.__offDelOrig; return calls;`);
+check(offCalls.length === 4 && offCalls.some(x => x.method === 'DELETE' && x.path === '/api/games/' + offGameId) && offCalls.filter(x => x.method === 'GET' && x.path === '/api/games/overview').length === 1 && offCalls.filter(x => x.method === 'GET' && x.path === '/api/teams').length === 1 && offCalls.filter(x => x.method === 'GET' && x.path === '/api/config').length === 1, 'Delete game off Games triggers one shell render (no double loadShell)', offCalls);
+
 // video upload through the UI: XHR progress bar, disabled Upload button, then refresh
 const uploadGameId = await ev(`const teams = await (await fetch('/api/teams')).json(); const g = await (await fetch('/api/games', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'Upload Test', home_team_id: teams[0].id, away_team_id: teams[1].id }) })).json(); return g.id;`);
 await go(BASE + '/#/g/' + uploadGameId + '/setup');
 await ev(`
+  window.__uploadFetch = [];
+  window.__uploadFetchOrig = window.fetch;
+  window.fetch = function (url, opts) {
+    window.__uploadFetch.push({ path: String(url).replace(location.origin, ''), method: (opts && opts.method) || 'GET' });
+    return window.__uploadFetchOrig.apply(this, arguments);
+  };
   const orig = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.send = function (body) { window.__usedXHR = true; const xhr = this; setTimeout(() => orig.call(xhr, body), 400); };
   const dt = new DataTransfer();
@@ -477,12 +505,39 @@ await ev(`
   return true;
 `);
 await waitFor(`!!document.querySelector('.dd-upload') && document.querySelector('form[data-form="upload-video"] button[type="submit"]').disabled && !!window.__usedXHR`);
-const upMid = await ev(`const box = document.querySelector('.dd-upload'); const btn = document.querySelector('form[data-form="upload-video"] button[type="submit"]'); return { bar: !!box, role: box && box.getAttribute('role'), pct: box && box.textContent, disabled: btn && btn.disabled, label: btn && btn.textContent, used: !!window.__usedXHR };`);
-check(upMid.bar && upMid.role === 'progressbar' && upMid.disabled && /Uploading/.test(upMid.label || '') && /Uploading tiny\.mp4/.test(upMid.pct || '') && upMid.used, 'Video upload shows progress bar, disables Upload while the XHR is in flight', upMid);
+const upMid = await ev(`const box = document.querySelector('.dd-upload'); const btn = document.querySelector('form[data-form="upload-video"] button[type="submit"]'); return { bar: !!box, role: box && box.getAttribute('role'), pct: box && box.textContent, disabled: btn && btn.disabled, label: btn && btn.textContent, used: !!window.__usedXHR, fetches: window.__uploadFetch.slice() };`);
+check(upMid.bar && upMid.role === 'progressbar' && upMid.disabled && /Uploading/.test(upMid.label || '') && /Uploading tiny\.mp4/.test(upMid.pct || '') && upMid.used && upMid.fetches.length === 0, 'Video upload paints progress bar and disables Upload without refetching', upMid);
 await waitFor(`!document.querySelector('.dd-upload') && !document.querySelector('form[data-form="upload-video"] button[type="submit"]').disabled && [...document.querySelectorAll('.toast')].some(t => /Video uploaded/.test(t.textContent))`);
-const upDone = await ev(`return { bar: !!document.querySelector('.dd-upload'), disabled: document.querySelector('form[data-form="upload-video"] button[type="submit"]').disabled, file: document.querySelector('[aria-label="Video and periods"] strong') && document.querySelector('[aria-label="Video and periods"] strong').textContent, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };`);
+const upDone = await ev(`return { bar: !!document.querySelector('.dd-upload'), disabled: document.querySelector('form[data-form="upload-video"] button[type="submit"]').disabled, file: document.querySelector('[aria-label="Video and periods"] strong') && document.querySelector('[aria-label="Video and periods"] strong').textContent, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | '), fetches: window.__uploadFetch.slice(), videoPath: HSApp.state.game && HSApp.state.game.video_path, calibration: HSApp.state.game && HSApp.state.game.calibration, analysis: HSApp.state.analysis, pending: HSApp.state.stats && HSApp.state.stats.pending_count, tracks: HSApp.state.tracks.length, reads: HSApp.state.reads.length, identityTotal: HSApp.state.identityTotal, identityError: HSApp.state.identityError };`);
 const upGame = await apiGet('/games/' + uploadGameId);
-check(upGame.video_path && /source\.mp4$/.test(upGame.video_path) && !upDone.bar && !upDone.disabled && upDone.file === 'source.mp4' && /Video uploaded/.test(upDone.toast), 'Video upload completes via XHR, refreshes game and clears progress', { path: upGame.video_path, ...upDone });
+check(upGame.video_path && /source\.mp4$/.test(upGame.video_path) && !upDone.bar && !upDone.disabled && upDone.file === 'source.mp4' && /Video uploaded/.test(upDone.toast) && upDone.fetches.length === 0 && upDone.videoPath === upGame.video_path && upDone.calibration === null && upDone.analysis === null && upDone.pending === 0 && upDone.tracks === 0 && upDone.reads === 0 && upDone.identityTotal === 0 && upDone.identityError === null, 'Video upload applies the XHR response locally and clears progress with zero extra GETs', { path: upGame.video_path, ...upDone });
+
+// idle first analysis start uses the POST response alone (navigate away before asserting to clear the poll timer)
+await ev(`window.fetch = window.__uploadFetchOrig; delete window.__uploadFetchOrig; return true;`);
+await go(BASE + '/#/g/' + uploadGameId + '/setup');
+await waitFor(`!!document.querySelector('[data-act="analysis-start"]') && HSApp.state.analysis && HSApp.state.analysis.status === 'idle' && window.__hsNet().active === 0`);
+s = await ev(`
+  document.getElementById('toast-root').innerHTML = '';
+  const urls = [];
+  const orig = window.fetch;
+  window.fetch = function (url, opts) {
+    const path = String(url).replace(location.origin, '');
+    const method = (opts && opts.method) || 'GET';
+    urls.push({ path, method });
+    if (method === 'POST' && path === '/api/games/${uploadGameId}/analysis') {
+      return Promise.resolve(new Response(JSON.stringify({ game_id: ${uploadGameId}, kind: 'full', stage: null, status: 'queued', progress: 0, error: null, updated_at: null }), { status: 202, headers: { 'Content-Type': 'application/json' } }));
+    }
+    return orig.apply(this, arguments);
+  };
+  await HSApp.startAnalysis(false);
+  window.fetch = orig;
+  const toast = [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ');
+  const analysis = HSApp.state.analysis && HSApp.state.analysis.status;
+  location.hash = '#/games';
+  return { urls, toast, analysis };
+`);
+check(s.urls.length === 1 && s.urls[0].method === 'POST' && s.urls[0].path === '/api/games/' + uploadGameId + '/analysis' && /Analysis queued/.test(s.toast) && s.analysis === 'queued', 'Idle first analysis start uses only the POST response', s);
+await waitFor(`location.hash === '#/games' && !!document.querySelector('.dd-gamesside') && !!document.querySelector('[aria-label="Delete game Upload Test"]') && window.__hsNet().active === 0`);
 await ev(`await fetch('/api/games/${uploadGameId}', { method: 'DELETE' }); return true;`);
 
 // review: manual tag undo, add manual call, edit a decided call
@@ -891,7 +946,7 @@ s = await ev(`
 `);
 await waitFor(`!!document.querySelector('[data-change="track-team"][data-track="2"]') && document.querySelector('[data-change="track-team"][data-track="2"]').value === '2' && !document.querySelector('[data-change="track-team"][data-track="2"]').disabled && window.__hsNet().active === 0`);
 s = await ev(`return { identityEditUrls: window.__trimUrls.slice().map(u => u.replace(location.origin, '')) };`);
-check(s.identityEditUrls.length === 2 && s.identityEditUrls.some(u => u === '/api/tracks/2') && s.identityEditUrls.filter(u => /^\/api\/games\/1\/identity\?/.test(u)).length === 1 && !s.identityEditUrls.some(u => /^\/api\/games\/1$/.test(u) || u.endsWith('/analysis') || u.endsWith('/pending') || u.endsWith('/stats') || u.endsWith('/review-state') || u.endsWith('/events') || u.endsWith('/presets')), 'Setup identity edit refreshes only identity after the track update', s.identityEditUrls);
+check(s.identityEditUrls.length === 1 && s.identityEditUrls[0] === '/api/tracks/2', 'Setup identity edit applies the PUT response without extra GETs', s.identityEditUrls);
 s = await ev(`
   window.__trimUrls = [];
   const sel = document.querySelector('[data-change="track-team"][data-track="2"]');
@@ -902,7 +957,7 @@ s = await ev(`
 await waitFor(`!!document.querySelector('[data-change="track-team"][data-track="2"]') && document.querySelector('[data-change="track-team"][data-track="2"]').value === '1' && !document.querySelector('[data-change="track-team"][data-track="2"]').disabled && window.__hsNet().active === 0`);
 s = await ev(`return { identityRestoreUrls: window.__trimUrls.slice().map(u => u.replace(location.origin, '')) };`);
 const restoredTrack = (await apiGet('/games/1/tracks')).find(t => t.id === 2);
-check(restoredTrack && restoredTrack.team_id === 1 && s.identityRestoreUrls.length === 2 && s.identityRestoreUrls.some(u => u === '/api/tracks/2') && s.identityRestoreUrls.filter(u => /^\/api\/games\/1\/identity\?/.test(u)).length === 1, 'Setup identity edit restores track team with only identity refresh', { team: restoredTrack && restoredTrack.team_id, urls: s.identityRestoreUrls });
+check(restoredTrack && restoredTrack.team_id === 1 && s.identityRestoreUrls.length === 1 && s.identityRestoreUrls[0] === '/api/tracks/2', 'Setup identity edit restores track team with only the PUT', { team: restoredTrack && restoredTrack.team_id, urls: s.identityRestoreUrls });
 s = await ev(`window.__trimUrls = []; const tr = document.getElementById('toast-root'); if (tr) tr.innerHTML = ''; return true;`);
 await ev(`document.querySelector('.dd-snavlink[href="#/g/1/stats"]').click(); return true;`);
 await waitFor(`location.hash === '#/g/1/stats' && !!document.querySelector('.dd-bs') && window.__hsNet().active === 0`);

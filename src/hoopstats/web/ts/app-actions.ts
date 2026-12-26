@@ -13,6 +13,14 @@ namespace HSApp {
     return true;
   }
 
+  async function applyIdentityPatch(patch: () => boolean): Promise<boolean> {
+    const pending = runtime.identityPending > 0;
+    runtime.identitySeq += 1;
+    const applied = patch();
+    if (pending && applied) await refreshIdentity();
+    return applied;
+  }
+
   async function refreshGameAndAnalysis(): Promise<void> {
     const id = state.gameId;
     if (!id) return;
@@ -89,10 +97,16 @@ namespace HSApp {
   export async function assignTrackPlayer(trackId: number, playerId: string): Promise<void> {
     if (!playerId) return;
     try {
-      await api('/tracks/' + trackId + '/player', { method: 'PUT', body: JSON.stringify({ player_id: Number(playerId) }) });
+      const updated = await api('/tracks/' + trackId + '/player', { method: 'PUT', body: JSON.stringify({ player_id: Number(playerId) }) });
+      const applied = await applyIdentityPatch(() => {
+        const i = state.tracks.findIndex((t) => t.id === trackId);
+        if (i < 0 || !updated || updated.id !== trackId || !Array.isArray(updated.segments)) return false;
+        state.tracks[i] = updated;
+        return true;
+      });
+      if (!applied) await refreshIdentity();
       const p = playerInfo(Number(playerId));
       toast('Track assigned to ' + (p ? p.name : 'player'), 'ok');
-      await refreshAfterWrite(refreshIdentity);
       paint();
     } catch (err) { toast(err.message || 'Could not assign the track', 'bad'); }
   }
@@ -100,10 +114,19 @@ namespace HSApp {
   export async function assignSegment(segmentId: string | undefined, playerId: string): Promise<void> {
     if (!playerId) { return; }
     try {
-      await api('/segments/' + segmentId, { method: 'PUT', body: JSON.stringify({ player_id: Number(playerId) }) });
+      const updated = await api('/segments/' + segmentId, { method: 'PUT', body: JSON.stringify({ player_id: Number(playerId) }) });
+      const applied = await applyIdentityPatch(() => {
+        if (!updated || updated.id == null || updated.track_id == null) return false;
+        const tr = state.tracks.find((t) => t.id === updated.track_id);
+        if (!tr || !Array.isArray(tr.segments)) return false;
+        const i = tr.segments.findIndex((s) => s.id === updated.id);
+        if (i < 0) return false;
+        tr.segments[i] = updated;
+        return true;
+      });
+      if (!applied) await refreshIdentity();
       const p = playerInfo(Number(playerId));
       toast('Track segment assigned to ' + (p ? p.name : 'player'), 'ok');
-      await refreshAfterWrite(refreshIdentity);
       paint();
     } catch (err) { toast(err.message || 'Could not assign the segment', 'bad'); }
   }
@@ -115,9 +138,15 @@ namespace HSApp {
     const sel = document.querySelector<HTMLSelectElement>('[data-change="track-team"][data-track="' + trackId + '"]');
     if (sel) sel.disabled = true;
     try {
-      await api('/tracks/' + trackId, { method: 'PUT', body: JSON.stringify({ team_id: teamId }) });
+      const updated = await api('/tracks/' + trackId, { method: 'PUT', body: JSON.stringify({ team_id: teamId }) });
+      const applied = await applyIdentityPatch(() => {
+        const i = state.tracks.findIndex((t) => t.id === trackId);
+        if (i < 0 || !updated || updated.id !== trackId || !Array.isArray(updated.segments)) return false;
+        state.tracks[i] = updated;
+        return true;
+      });
+      if (!applied) await refreshIdentity();
       toast('Track team set to ' + (teamId == null ? 'unknown' : teamName(teamId)), 'ok');
-      await refreshAfterWrite(refreshIdentity);
     } catch (err) {
       toast(err.message || 'Could not set the track team', 'bad');
     }
@@ -201,10 +230,11 @@ namespace HSApp {
   export async function startAnalysis(restart: boolean): Promise<void> {
     if (!state.gameId) return;
     if (restart && !window.confirm('Run the analysis again? Automatic calls, tracks and identity reads are cleared and regenerated. Manual calls, rosters and calibration are kept.')) return;
+    const prev = state.analysis;
     try {
       state.analysis = await api('/games/' + state.gameId + (restart ? '/analysis/restart' : '/analysis'), { method: 'POST' });
       toast(restart ? 'Restarting analysis' : 'Analysis queued', 'ok');
-      await refreshAfterWrite(refreshGame);
+      if (restart || !prev || prev.status !== 'idle') await refreshAfterWrite(refreshGame);
       paint();
     } catch (err) { toast(err.message || 'Could not start the analysis', 'bad'); }
   }
@@ -233,9 +263,9 @@ namespace HSApp {
       if (state.gameId === id) { state.gameId = null; state.game = null; state.stats = null; state.queue = []; state.events = []; state.analysis = null; state.selectedId = null; state.lastDecidedId = null; state.editId = null; }
       state.gamesFormOpen = false;
       state.view = 'games';
-      if (location.hash !== '#/games') location.hash = '#/games';
       toast('Game deleted', 'ok');
-      await render();
+      if (location.hash === '#/games') await render();
+      else location.hash = '#/games';
     } catch (err) { toast(err.message || 'Could not delete the game', 'bad'); }
   }
 
@@ -400,10 +430,12 @@ namespace HSApp {
         if (!file || !file.size) { toast('Choose a video file first.', 'bad'); return; }
         if (state.upload) return;
         const gid = state.gameId;
+        const seq = runtime.renderSeq;
         state.upload = { pct: 0, name: file.name || 'video' };
-        await render();
+        paint();
+        let updated: HS.Game;
         try {
-          await uploadVideo(gid, file, updateUploadProgress);
+          updated = await uploadVideo(gid, file, updateUploadProgress);
         } catch (err) {
           state.upload = null;
           toast(err.message || 'Could not upload the video', 'bad');
@@ -412,7 +444,21 @@ namespace HSApp {
         }
         state.upload = null;
         toast('Video uploaded', 'ok');
-        if (state.gameId === gid) await refreshAfterWrite(refreshGame);
+        if (state.gameId === gid && runtime.renderSeq === seq && state.view === 'setup') {
+          state.game = updated;
+          state.stats = { pending_count: 0 } as HS.Stats;
+          state.events = [];
+          state.queue = [];
+          state.analysis = null;
+          state.tracks = [];
+          state.reads = [];
+          state.identityTotal = 0;
+          state.identityError = null;
+          state.identityPage = 0;
+          runtime.identitySeq += 1;
+        } else if (state.gameId === gid) {
+          await refreshAfterWrite(refreshGame);
+        }
         paint();
       } else if (kind === 'court-standard') {
         const standard = String(fd.get('court_standard'));
@@ -611,10 +657,25 @@ namespace HSApp {
         if (btn) btn.disabled = true;
         if (input) input.disabled = true;
         try {
-          await api('/segments/' + id + '/split', { method: 'POST', body: JSON.stringify({ at_s: at }) });
+          const res = await api('/segments/' + id + '/split', { method: 'POST', body: JSON.stringify({ at_s: at }) });
+          const applied = await applyIdentityPatch(() => {
+            const parts = res && res.segments;
+            if (!Array.isArray(parts) || parts.length !== 2) return false;
+            const trackId = parts[0] && parts[0].track_id;
+            if (trackId == null || !parts.every((p: HS.Segment) => p && p.id != null && p.track_id === trackId)) return false;
+            const tr = state.tracks.find((t) => t.id === trackId);
+            if (!tr || !Array.isArray(tr.segments)) return false;
+            for (const part of parts as HS.Segment[]) {
+              const i = tr.segments.findIndex((s) => s.id === part.id);
+              if (i >= 0) tr.segments[i] = part;
+              else tr.segments.push(part);
+            }
+            tr.segments.sort((a, b) => a.start_s - b.start_s || a.id - b.id);
+            return true;
+          });
+          if (!applied) await refreshIdentity();
           delete state.inflight[key];
           toast('Segment split at ' + fmtTimeExact(at), 'ok');
-          await refreshAfterWrite(refreshIdentity);
           paint();
         } catch (err) {
           delete state.inflight[key];

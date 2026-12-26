@@ -44,6 +44,7 @@ namespace HSApp {
     const id = state.gameId;
     if (!id) return;
     const seq = ++runtime.identitySeq;
+    runtime.identityPending += 1;
     try {
       const data = await fetchIdentityPage(id, state.identityPage);
       if (state.gameId !== id || seq !== runtime.identitySeq) return;
@@ -51,6 +52,8 @@ namespace HSApp {
     } catch (err) {
       if (state.gameId !== id || seq !== runtime.identitySeq) return;
       applyIdentityError(err && err.message);
+    } finally {
+      runtime.identityPending -= 1;
     }
   }
   export async function loadGame(id: number, includeIdentity = false, seq?: number, reviewView = true): Promise<void> {
