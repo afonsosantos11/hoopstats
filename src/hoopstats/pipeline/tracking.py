@@ -1,7 +1,9 @@
 import gc
 import json
 import math
+import os
 import secrets
+import shutil
 import sqlite3
 import time
 from collections.abc import Callable, Iterable
@@ -36,6 +38,7 @@ REFEREE_MIN_DISTANCE = 35.0
 CHECKPOINT_VERSION = 5
 LEGACY_CHECKPOINT_VERSION = 4
 CHECKPOINT_INTERVAL_S = 5.0
+CHECKPOINT_SHARD_COMPACT_THRESHOLD = 8
 
 _MIN_HITS = {"player": MIN_PLAYER_HITS, "ball": MIN_BALL_HITS}
 _MAX_MISSES = {"player": MAX_PLAYER_MISSES, "ball": MAX_BALL_MISSES}
@@ -136,11 +139,23 @@ def _checkpoint_shard_paths(path: Path) -> list[Path]:
     return sorted(path.parent.glob(f"{path.stem}.closed.*.npz"))
 
 
+def _checkpoint_temp_paths(path: Path) -> list[Path]:
+    arrays_path = _checkpoint_arrays_path(path)
+    return [
+        path.with_name(f".{path.name}.tmp"),
+        arrays_path.with_name(f".{arrays_path.name}.tmp"),
+        arrays_path.with_name(f".{arrays_path.name}.bak"),
+        *path.parent.glob(f".{path.stem}.closed.*.npz.tmp"),
+    ]
+
+
 def _remove_checkpoint(path: Path) -> None:
     path.unlink(missing_ok=True)
     _checkpoint_arrays_path(path).unlink(missing_ok=True)
     for shard in _checkpoint_shard_paths(path):
         shard.unlink(missing_ok=True)
+    for tmp in _checkpoint_temp_paths(path):
+        tmp.unlink(missing_ok=True)
 
 
 def _write_npz(fh, arrays: dict[str, np.ndarray], *, compressed: bool) -> None:
@@ -166,16 +181,78 @@ def _write_checkpoint_files(path: Path, meta: dict, arrays: dict[str, np.ndarray
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_json = path.with_name(f".{path.name}.tmp")
     tmp_npz = arrays_path.with_name(f".{arrays_path.name}.tmp")
+    backup_npz = arrays_path.with_name(f".{arrays_path.name}.bak")
+    meta_text = json.dumps(meta, allow_nan=False)
+    old_stat = path.stat() if path.exists() else None
+    backed_up = False
     try:
         with tmp_npz.open("wb") as fh:
             _write_npz(fh, arrays, compressed=compressed)
-        tmp_json.write_text(json.dumps(meta, allow_nan=False))
+        tmp_json.write_text(meta_text)
+        if arrays_path.exists():
+            shutil.copyfile(arrays_path, backup_npz)
+            backed_up = True
         tmp_npz.replace(arrays_path)
-        tmp_json.replace(path)
+        try:
+            tmp_json.replace(path)
+        except BaseException:
+            try:
+                new_stat = path.stat()
+                committed = path.read_text() == meta_text and (
+                    old_stat is None
+                    or (new_stat.st_ino, new_stat.st_mtime_ns) != (old_stat.st_ino, old_stat.st_mtime_ns)
+                )
+            except OSError:
+                committed = False
+            if not committed:
+                if backed_up:
+                    os.replace(backup_npz, arrays_path)
+                else:
+                    arrays_path.unlink(missing_ok=True)
+            raise
     except BaseException:
         tmp_json.unlink(missing_ok=True)
         tmp_npz.unlink(missing_ok=True)
+        backup_npz.unlink(missing_ok=True)
         raise
+    backup_npz.unlink(missing_ok=True)
+
+
+def _remove_unreferenced_shards(path: Path, shards: list[dict]) -> None:
+    referenced = {_checkpoint_shard_path(path, shard["index"]) for shard in shards}
+    for shard_path in _checkpoint_shard_paths(path):
+        if shard_path in referenced:
+            continue
+        try:
+            shard_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+    for tmp in _checkpoint_temp_paths(path):
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _save_closed_shards(
+    path: Path,
+    closed: list[dict],
+    new_closed: list[dict],
+    shards: list[dict],
+    persisted_closed: int,
+    *,
+    write_shard: Callable[[Path, int, list[dict]], dict],
+) -> tuple[list[dict], int]:
+    shards = list(shards)
+    persisted_closed += len(new_closed)
+    resulting_shards = len(shards) + int(bool(new_closed))
+    if resulting_shards >= CHECKPOINT_SHARD_COMPACT_THRESHOLD and resulting_shards > 1:
+        next_index = max((shard["index"] for shard in shards), default=-1) + 1
+        shards = [write_shard(path, next_index, closed[:persisted_closed])]
+    elif new_closed:
+        next_index = max((shard["index"] for shard in shards), default=-1) + 1
+        shards.append(write_shard(path, next_index, new_closed))
+    return shards, persisted_closed
 
 
 def _flatten_checkpoint_states(states: list[dict]) -> tuple[list[dict], dict[str, np.ndarray]]:
@@ -596,11 +673,9 @@ def _save_checkpoint(
         raise ValueError
     closed = payload["closed"]
     new_closed = closed[persisted_closed:]
-    shards = list(closed_shards)
-    if new_closed:
-        next_index = max((shard["index"] for shard in shards), default=-1) + 1
-        shards.append(_write_closed_shard(path, next_index, new_closed))
-        persisted_closed += len(new_closed)
+    shards, persisted_closed = _save_closed_shards(
+        path, closed, new_closed, closed_shards, persisted_closed, write_shard=_write_closed_shard
+    )
     flat_states = [st for kind in ("player", "ball") for st in payload["open_states"][kind]]
     state_metas, arrays = _flatten_checkpoint_states(flat_states)
     split = len(payload["open_states"]["player"])
@@ -619,6 +694,7 @@ def _save_checkpoint(
         "closed_count": persisted_closed,
     }
     _write_checkpoint_files(path, meta, arrays, compressed=False)
+    _remove_unreferenced_shards(path, shards)
     return shards, persisted_closed
 
 
@@ -631,11 +707,9 @@ def _save_checkpoint_v4(
 ) -> tuple[list[dict], int]:
     closed = payload["closed"]
     new_closed = closed[persisted_closed:]
-    shards = list(closed_shards)
-    if new_closed:
-        next_index = max((shard["index"] for shard in shards), default=-1) + 1
-        shards.append(_write_closed_shard_v4(path, next_index, new_closed))
-        persisted_closed += len(new_closed)
+    shards, persisted_closed = _save_closed_shards(
+        path, closed, new_closed, closed_shards, persisted_closed, write_shard=_write_closed_shard_v4
+    )
     arrays: dict[str, np.ndarray] = {}
     open_meta: dict[str, list[dict]] = {"player": [], "ball": []}
     index = 0
@@ -657,6 +731,7 @@ def _save_checkpoint_v4(
         "closed_count": persisted_closed,
     }
     _write_checkpoint_files(path, meta, arrays, compressed=True)
+    _remove_unreferenced_shards(path, shards)
     return shards, persisted_closed
 
 
