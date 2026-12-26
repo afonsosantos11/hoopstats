@@ -279,9 +279,10 @@ namespace HSApp {
       toast('Team deleted', 'ok');
       if (t) {
         state.teams = state.teams.filter((x) => x.id !== id);
+        invalidateRosterLookups();
         paintGamesTeamRemoved(id);
       } else {
-        state.teams = await api('/teams');
+        setTeams(await api('/teams'));
         paint();
       }
     } catch (err) { toast(err.message || 'Could not delete the team', 'bad'); }
@@ -297,9 +298,10 @@ namespace HSApp {
       const team = p ? state.teams.find((t) => t.id === p.team.id) : null;
       if (team) {
         team.players = (team.players || []).filter((pl) => pl.id !== id);
+        invalidateRosterLookups();
         paintGamesPlayerRemoved(team.id, id);
       } else {
-        state.teams = await api('/teams');
+        setTeams(await api('/teams'));
         paint();
       }
     } catch (err) { toast(err.message || 'Could not remove the player', 'bad'); }
@@ -411,6 +413,7 @@ namespace HSApp {
         const t = await api('/teams', { method: 'POST', body: JSON.stringify({ name }) });
         toast('Team "' + t.name + '" added', 'ok');
         state.teams = state.teams.concat(t);
+        invalidateRosterLookups();
         paintGamesTeamAdded(t);
         const input = document.querySelector<HTMLInputElement>('form[data-form="add-team"] input[name="name"]');
         if (input) { input.value = ''; input.focus(); }
@@ -422,9 +425,10 @@ namespace HSApp {
         const team = teamOf(teamId);
         if (team && added && added.id != null) {
           team.players = (team.players || []).concat(added);
+          invalidateRosterLookups();
           paintGamesPlayerAdded(team.id, added);
         } else {
-          state.teams = await api('/teams');
+          setTeams(await api('/teams'));
           paint();
         }
         const addForm = document.querySelector<HTMLFormElement>('form[data-form="add-player"][data-team="' + teamId + '"]');
@@ -517,10 +521,10 @@ namespace HSApp {
         if (updated && updated.id != null) {
           let found = false;
           state.teams = state.teams.map((t) => { if (t.id === updated.id) { found = true; return updated; } return t; });
-          if (found) paintGamesTeamRenamed(updated);
-          else { state.teams = await api('/teams'); paint(); }
+          if (found) { invalidateRosterLookups(); paintGamesTeamRenamed(updated); }
+          else { setTeams(await api('/teams')); paint(); }
         } else {
-          state.teams = await api('/teams');
+          setTeams(await api('/teams'));
           paint();
         }
       } else if (kind === 'edit-player') {
@@ -537,8 +541,8 @@ namespace HSApp {
             if (idx >= 0) { t.players = (t.players || []).slice(); t.players[idx] = updated; found = true; break; }
           }
         }
-        if (found) paintGamesPlayerEditor(updated.id);
-        else { state.teams = await api('/teams'); paint(); }
+        if (found) { invalidateRosterLookups(); paintGamesPlayerEditor(updated.id); }
+        else { setTeams(await api('/teams')); paint(); }
       } else if (kind === 'save-preset') {
         const name = String(fd.get('name') || '').trim();
         const cal = state.game!.calibration;

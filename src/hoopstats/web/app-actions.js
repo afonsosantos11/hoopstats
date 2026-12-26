@@ -390,10 +390,11 @@ var HSApp;
             HSApp.toast('Team deleted', 'ok');
             if (t) {
                 HSApp.state.teams = HSApp.state.teams.filter((x) => x.id !== id);
+                HSApp.invalidateRosterLookups();
                 HSApp.paintGamesTeamRemoved(id);
             }
             else {
-                HSApp.state.teams = await HSApp.api('/teams');
+                HSApp.setTeams(await HSApp.api('/teams'));
                 HSApp.paint();
             }
         }
@@ -414,10 +415,11 @@ var HSApp;
             const team = p ? HSApp.state.teams.find((t) => t.id === p.team.id) : null;
             if (team) {
                 team.players = (team.players || []).filter((pl) => pl.id !== id);
+                HSApp.invalidateRosterLookups();
                 HSApp.paintGamesPlayerRemoved(team.id, id);
             }
             else {
-                HSApp.state.teams = await HSApp.api('/teams');
+                HSApp.setTeams(await HSApp.api('/teams'));
                 HSApp.paint();
             }
         }
@@ -572,6 +574,7 @@ var HSApp;
                 const t = await HSApp.api('/teams', { method: 'POST', body: JSON.stringify({ name }) });
                 HSApp.toast('Team "' + t.name + '" added', 'ok');
                 HSApp.state.teams = HSApp.state.teams.concat(t);
+                HSApp.invalidateRosterLookups();
                 HSApp.paintGamesTeamAdded(t);
                 const input = document.querySelector('form[data-form="add-team"] input[name="name"]');
                 if (input) {
@@ -587,10 +590,11 @@ var HSApp;
                 const team = HSApp.teamOf(teamId);
                 if (team && added && added.id != null) {
                     team.players = (team.players || []).concat(added);
+                    HSApp.invalidateRosterLookups();
                     HSApp.paintGamesPlayerAdded(team.id, added);
                 }
                 else {
-                    HSApp.state.teams = await HSApp.api('/teams');
+                    HSApp.setTeams(await HSApp.api('/teams'));
                     HSApp.paint();
                 }
                 const addForm = document.querySelector('form[data-form="add-player"][data-team="' + teamId + '"]');
@@ -715,15 +719,17 @@ var HSApp;
                         found = true;
                         return updated;
                     } return t; });
-                    if (found)
+                    if (found) {
+                        HSApp.invalidateRosterLookups();
                         HSApp.paintGamesTeamRenamed(updated);
+                    }
                     else {
-                        HSApp.state.teams = await HSApp.api('/teams');
+                        HSApp.setTeams(await HSApp.api('/teams'));
                         HSApp.paint();
                     }
                 }
                 else {
-                    HSApp.state.teams = await HSApp.api('/teams');
+                    HSApp.setTeams(await HSApp.api('/teams'));
                     HSApp.paint();
                 }
             }
@@ -749,10 +755,12 @@ var HSApp;
                         }
                     }
                 }
-                if (found)
+                if (found) {
+                    HSApp.invalidateRosterLookups();
                     HSApp.paintGamesPlayerEditor(updated.id);
+                }
                 else {
-                    HSApp.state.teams = await HSApp.api('/teams');
+                    HSApp.setTeams(await HSApp.api('/teams'));
                     HSApp.paint();
                 }
             }

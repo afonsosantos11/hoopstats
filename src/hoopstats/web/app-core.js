@@ -5,7 +5,7 @@ var HSApp;
     // ---------- data loading ----------
     async function loadShell() {
         const [teams, overview, config] = await Promise.all([HSApp.api('/teams'), HSApp.api('/games/overview'), HSApp.api('/config')]);
-        HSApp.state.teams = teams || [];
+        HSApp.setTeams(teams);
         HSApp.state.games = (overview && overview.games) || [];
         HSApp.state.summaries = (overview && overview.summaries) || {};
         HSApp.state.thresholds = (config && config.thresholds) || {};
