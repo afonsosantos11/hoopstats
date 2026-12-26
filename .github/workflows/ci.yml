@@ -32,7 +32,7 @@ jobs:
           path: ~/.cache/pre-commit
           key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml') }}
           restore-keys: pre-commit-${{ runner.os }}-
-      - name: Lint, type check, Python and frontend coverage
+      - name: Lint, type check and Python tests with coverage
         env:
           PYTHONPATH: src
         run: |
@@ -43,23 +43,20 @@ jobs:
           mypy_pid=$!
           uv run --locked --no-build --no-sync pytest -q -n auto --cov=hoopstats --cov-report=xml:coverage.xml > /tmp/pytest.log 2>&1 &
           pytest_pid=$!
-          (
-            npm ci --ignore-scripts &&
-            npm run build &&
-            git diff --exit-code -- src/hoopstats/web/lib.js src/hoopstats/web/app-*.js src/hoopstats/web/app.js &&
-            npm run build -- --sourceMap &&
-            node --enable-source-maps --test --experimental-test-coverage --test-reporter=lcov --test-reporter-destination=lcov.info tests/js/*.test.mjs
-          ) > /tmp/frontend.log 2>&1 &
-          frontend_pid=$!
           wait "$lint_pid"; lint_rc=$?
           wait "$mypy_pid"; mypy_rc=$?
           wait "$pytest_pid"; pytest_rc=$?
-          wait "$frontend_pid"; frontend_rc=$?
           cat /tmp/lint.log
           cat /tmp/mypy.log
           cat /tmp/pytest.log
-          cat /tmp/frontend.log
-          test "$lint_rc" -eq 0 && test "$mypy_rc" -eq 0 && test "$pytest_rc" -eq 0 && test "$frontend_rc" -eq 0
+          test "$lint_rc" -eq 0 && test "$mypy_rc" -eq 0 && test "$pytest_rc" -eq 0
+      - name: Frontend build and coverage
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+          git diff --exit-code -- src/hoopstats/web/lib.js src/hoopstats/web/app-*.js src/hoopstats/web/app.js
+          npm run build -- --sourceMap
+          node --enable-source-maps --test --experimental-test-coverage --test-reporter=lcov --test-reporter-destination=lcov.info tests/js/*.test.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: python-coverage
