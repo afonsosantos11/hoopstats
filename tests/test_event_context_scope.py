@@ -175,3 +175,56 @@ def test_update_event_keeps_linked_auto_status_logic(conn):
     assert events.get_event(conn, assist["id"])["status"] == "rejected"
     events.update_event(conn, shot["id"], {"status": "pending"})
     assert events.get_event(conn, assist["id"])["status"] == "pending"
+
+
+def test_unresolved_auto_events_use_one_bulk_segment_query(conn):
+    g, p1, p2 = setup_game(conn)
+    clean = tracks.create_track(conn, g["id"], "player", 0, 120, team_id=p1["team_id"])
+    malformed = tracks.create_track(conn, g["id"], "player", 0, 120, team_id=p2["team_id"])
+    with conn:
+        conn.execute("DELETE FROM track_segments WHERE track_id = ?", (clean["id"],))
+        clean_segments = []
+        cursor = 0.0
+        for i in range(12):
+            end = cursor + 8.0 + (i % 3)
+            clean_segments.append((clean["id"], cursor, end, p1["id"] if i % 2 else p2["id"]))
+            cursor = end + (1.0 if i % 4 == 0 else 0.0)
+        conn.executemany(
+            "INSERT INTO track_segments (track_id, start_s, end_s, player_id) VALUES (?, ?, ?, ?)",
+            clean_segments,
+        )
+        conn.execute("DELETE FROM track_segments WHERE track_id = ?", (malformed["id"],))
+        conn.executemany(
+            "INSERT INTO track_segments (track_id, start_s, end_s, player_id) VALUES (?, ?, ?, ?)",
+            [
+                (malformed["id"], 20.0, 40.0, p1["id"]),
+                (malformed["id"], 0.0, 25.0, p2["id"]),
+                (malformed["id"], 10.0, 15.0, p1["id"]),
+                (malformed["id"], 12.0, 35.0, p2["id"]),
+                (malformed["id"], 50.0, 30.0, p1["id"]),
+                (malformed["id"], 70.0, 80.0, None),
+                (malformed["id"], 65.0, 75.0, p2["id"]),
+                (malformed["id"], 60.0, 60.0, p1["id"]),
+                (malformed["id"], 80.0, 90.0, p2["id"]),
+            ],
+        )
+    clean_times = [0.0, 5.0, 10.0, 29.9, 30.0, 50.0, 65.0, 80.0, 99.0, 120.0]
+    malformed_times = [0.0, 5.0, 10.0, 12.0, 20.0, 25.0, 30.0, 40.0, 60.0, 70.0]
+    events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [make_candidate(track_id=clean["id"], confidence=0.2, start_s=t) for t in clean_times]
+        + [make_candidate(track_id=malformed["id"], confidence=0.2, start_s=t) for t in malformed_times],
+        {"shot": 0.85},
+    )
+
+    rows = conn.execute("SELECT * FROM events WHERE game_id = ? ORDER BY start_s, id", (g["id"],)).fetchall()
+    full_context = events._event_context(conn, g["id"])
+    expected = [events.effective_event(conn, row, full_context) for row in rows]
+
+    got, statements = _trace(conn, lambda: events.list_events(conn, g["id"]))
+    assert got == expected
+    assert any(e["player_id"] is not None for e in got) and any(e["player_id"] is None for e in got)
+    segment_queries = [sql for sql in statements if "track_segments" in sql]
+    assert len(segment_queries) == 1, statements
+    assert len(statements) <= 6, statements
