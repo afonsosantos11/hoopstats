@@ -728,6 +728,32 @@ const restored14 = (await apiGet('/games/1/review')).some(e => e.id === 14);
 s = await ev(`return { badge: document.querySelector('.dd-snavbadge') && document.querySelector('.dd-snavbadge').textContent, q: document.querySelectorAll('.dd-qcard').length };`);
 check(restored14 && s.badge === '4' && s.q === 2, 'Undo restores event 14 to pending under the active filter', { restored14, ...s });
 
+// ---------- redundant fetch trimming ----------
+console.log('=== Redundant fetch trimming ===');
+await go(BASE + '/#/g/1/review');
+await ev(`
+  window.__trimOrigFetch = window.fetch;
+  window.__trimUrls = [];
+  window.fetch = function (url, opts) {
+    window.__trimUrls.push(String(url).replace(location.origin, ''));
+    return window.__trimOrigFetch.apply(this, arguments);
+  };
+  return true;
+`);
+await ev(`document.querySelector('.dd-snavlink[href="#/g/1/setup"]').click(); return true;`);
+await waitFor(`location.hash === '#/g/1/setup' && !!document.querySelector('form[data-form="tracking"]') && window.__hsNet().active === 0`);
+s = await ev(`return { setupUrls: window.__trimUrls.slice().map(u => u.replace(location.origin, '')) };`);
+check(s.setupUrls.some(u => u.endsWith('/api/games/1/events')) && s.setupUrls.some(u => u.includes('/api/games/1/identity')) && s.setupUrls.some(u => u.endsWith('/api/presets')) && !s.setupUrls.some(u => /\/api\/games\/1$/.test(u)), 'Setup navigation uses overview game data and loads presets and identity', s.setupUrls);
+s = await ev(`window.__trimUrls = []; return true;`);
+await ev(`document.querySelector('.dd-snavlink[href="#/g/1/review"]').click(); return true;`);
+await waitFor(`location.hash === '#/g/1/review' && document.querySelectorAll('.dd-qcard').length === 6 && window.__hsNet().active === 0`);
+s = await ev(`
+  const reviewUrls = window.__trimUrls.map(u => u.replace(location.origin, ''));
+  window.fetch = window.__trimOrigFetch;
+  return { reviewUrls };
+`);
+check(s.reviewUrls.some(u => u.endsWith('/api/games/1/events')) && s.reviewUrls.some(u => u.endsWith('/api/games/1/stats')) && !s.reviewUrls.some(u => /\/api\/games\/1$/.test(u)) && !s.reviewUrls.some(u => u.endsWith('/api/presets')), 'Review navigation uses overview game data and skips presets', s.reviewUrls);
+
 // ---------- identity lazy-page hardening ----------
 console.log('=== Identity lazy-page hardening ===');
 await go(BASE + '/#/g/1/review');
@@ -741,7 +767,7 @@ await ev(`
       window.__timeline.push(rec);
       return window.__hardeningOrigFetch.apply(this, arguments).then((r) => { rec.end = performance.now(); return r; });
     }
-    if (u.endsWith('/api/games/1')) {
+    if (u.endsWith('/api/games/1/events')) {
       window.__timeline.push(rec);
       const self = this, args = arguments;
       return new Promise((resolve, reject) => setTimeout(() => window.__hardeningOrigFetch.apply(self, args).then((r) => { rec.end = performance.now(); resolve(r); }, reject), 350));
@@ -753,9 +779,9 @@ await ev(`
 await ev(`document.querySelector('.dd-snavlink[href="#/g/1/setup"]').click(); return true;`);
 await waitFor(`location.hash === '#/g/1/setup' && !!document.querySelector('[aria-label="Player identity"] .dd-segrow') && window.__timeline.length >= 2`);
 const tl = await ev(`window.fetch = window.__hardeningOrigFetch; return window.__timeline.map(x => ({ url: x.url.replace(location.origin, ''), start: x.start, end: x.end }))`);
-const tlGame = tl.find((x) => /\/api\/games\/1$/.test(x.url));
+const tlBase = tl.find((x) => /\/api\/games\/1\/events$/.test(x.url));
 const tlId = tl.find((x) => /\/identity/.test(x.url));
-check(tlGame && tlId && tlId.start < tlGame.end && tlId.start - tlGame.start < 150, 'Setup initial load fetches identity page in parallel with base game requests', tl);
+check(tlBase && tlId && tlId.start < tlBase.end && tlId.start - tlBase.start < 150, 'Setup initial load fetches identity page in parallel with base game requests', tl);
 
 await go(BASE + '/#/g/1/review');
 await ev(`
