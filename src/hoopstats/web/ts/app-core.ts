@@ -54,7 +54,7 @@ namespace HSApp {
     }
   }
   export async function loadGame(id: number, includeIdentity = false, seq?: number): Promise<void> {
-    runtime.identitySeq += 1;
+    const identitySeq = ++runtime.identitySeq;
     const changed = state.gameId !== id;
     const identityPage = changed ? 0 : Math.max(0, state.identityPage);
     const identityPromise = includeIdentity
@@ -76,26 +76,40 @@ namespace HSApp {
     state.gameId = id;
     state.game = game; state.stats = stats; state.queue = queue || []; state.events = events || [];
     state.analysis = analysis; state.presets = presets || [];
-    state.tracks = []; state.reads = []; state.identityTotal = 0; state.identityError = null;
-    if (identity) {
-      if (identity.ok) applyIdentityPage(identity.data);
-      else applyIdentityError(identity.error);
+    if (includeIdentity) {
+      if (identitySeq === runtime.identitySeq) {
+        if (identity) {
+          if (identity.ok) applyIdentityPage(identity.data);
+          else applyIdentityError(identity.error);
+        }
+      } else if (changed) {
+        await refreshIdentity();
+      }
+    } else {
+      state.tracks = []; state.reads = []; state.identityTotal = 0; state.identityError = null;
     }
   }
   export async function refreshGame(): Promise<void> {
     const id = state.gameId;
     if (!id) return;
+    const seq = runtime.renderSeq;
     const includeIdentity = state.view === 'setup';
     const identity = includeIdentity ? refreshIdentity() : Promise.resolve();
     const [game, stats, queue, events, analysis, presets] = await Promise.all([
       api('/games/' + id), api('/games/' + id + '/stats'), api('/games/' + id + '/review'), api('/games/' + id + '/events'),
       api('/games/' + id + '/analysis'), api('/presets'),
     ]);
-    if (state.gameId !== id) return;
+    if (state.gameId !== id || seq !== runtime.renderSeq) return;
     state.game = game; state.stats = stats; state.queue = queue || []; state.events = events || [];
     state.analysis = analysis; state.presets = presets || [];
-    if (includeIdentity && state.view === 'setup') await identity;
-    else { state.tracks = []; state.reads = []; state.identityTotal = 0; state.identityError = null; }
+    if (state.view !== 'setup') {
+      runtime.identitySeq += 1;
+      state.tracks = []; state.reads = []; state.identityTotal = 0; state.identityError = null;
+    } else if (includeIdentity) {
+      await identity;
+    } else {
+      await refreshIdentity();
+    }
   }
   export async function refreshEventState(): Promise<void> {
     const id = state.gameId;

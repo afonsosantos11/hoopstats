@@ -869,6 +869,77 @@ s = await ev(`window.fetch = window.__hardeningOrigFetch4; return { toast: [...d
 const fallbackEvent = (await apiGet('/games/1/events')).find(e => e.id === assignEventId);
 check(fallbackEvent.player_id === 3 && /Assigned to/.test(s.toast), 'Track with no segments keeps event-level fallback when assigning player', { eventPlayer: fallbackEvent.player_id, toast: s.toast });
 
+// ---------- stale response hardening ----------
+console.log('=== Stale response hardening ===');
+await go(BASE + '/#/g/1/review');
+await ev(`
+  window.__staleRefreshState = { started: false, release: null };
+  window.__staleRefreshOrig = window.fetch;
+  window.fetch = function (url, opts) {
+    const u = String(url);
+    if (u.endsWith('/api/games/1/stats') && !window.__staleRefreshState.started) {
+      window.__staleRefreshState.started = true;
+      const self = this, args = arguments, orig = window.__staleRefreshOrig;
+      return new Promise((resolve, reject) => {
+        window.__staleRefreshState.release = () => orig.apply(self, args).then(resolve, reject);
+      });
+    }
+    return window.__staleRefreshOrig.apply(this, arguments);
+  };
+  window.__staleRefresh = HSApp.refreshGame();
+  return true;
+`);
+await waitFor(`window.__staleRefreshState.started && !!window.__staleRefreshState.release`);
+await ev(`document.querySelector('.dd-snavlink[href="#/g/1/setup"]').click(); return true;`);
+await waitFor(`location.hash === '#/g/1/setup' && HSApp.state.view === 'setup' && !!document.querySelector('[aria-label="Player identity"] .dd-segrow') && HSApp.state.tracks.length > 0`);
+s = await ev(`
+  const before = { tracks: HSApp.state.tracks.length, total: HSApp.state.identityTotal, error: HSApp.state.identityError };
+  window.__staleRefreshState.release();
+  await window.__staleRefresh.catch(() => {});
+  window.fetch = window.__staleRefreshOrig;
+  HSApp.paint();
+  return { before, view: HSApp.state.view, tracks: HSApp.state.tracks.length, reads: HSApp.state.reads.length, total: HSApp.state.identityTotal, error: HSApp.state.identityError, segs: document.querySelectorAll('.dd-segrow').length, head: document.querySelector('[aria-label="Player identity"] .dd-cardhead span') && document.querySelector('[aria-label="Player identity"] .dd-cardhead span').textContent };
+`);
+check(s.before.tracks > 0 && s.view === 'setup' && s.tracks === s.before.tracks && s.total === s.before.total && s.error === null && s.segs > 0 && /player track/.test(s.head || ''), 'Stale Review refresh does not overwrite or clear Setup identity state after navigation', s);
+
+await go(BASE + '/#/g/1/review');
+await ev(`
+  window.__staleId = { count: 0, started: false, release: null };
+  window.__staleIdOrig = window.fetch;
+  window.fetch = function (url, opts) {
+    const u = String(url);
+    if (u.includes('/api/games/1/identity')) {
+      window.__staleId.count += 1;
+      if (window.__staleId.count === 1) {
+        window.__staleId.started = true;
+        const self = this, args = arguments, orig = window.__staleIdOrig;
+        return new Promise((resolve, reject) => {
+          window.__staleId.release = () => orig.apply(self, args).then(resolve, reject);
+        });
+      }
+      return window.__staleIdOrig.apply(this, arguments).then(async (res) => {
+        const data = await res.clone().json();
+        data.tracks = data.tracks.slice(0, 1);
+        return new Response(JSON.stringify(data), { status: res.status, headers: { 'Content-Type': 'application/json' } });
+      });
+    }
+    return window.__staleIdOrig.apply(this, arguments);
+  };
+  return true;
+`);
+await ev(`document.querySelector('.dd-snavlink[href="#/g/1/setup"]').click(); return true;`);
+await waitFor(`window.__staleId.started && !!window.__staleId.release`);
+s = await ev(`
+  window.__newerIdentity = HSApp.refreshIdentity();
+  await window.__newerIdentity;
+  return { tracks: HSApp.state.tracks.length, total: HSApp.state.identityTotal, page: HSApp.state.identityPage, error: HSApp.state.identityError };
+`);
+check(s.tracks === 1 && s.total > 1 && s.error === null, 'Newer identity refresh applies before stale loadGame identity response', s);
+await ev(`window.__staleId.release(); return true;`);
+await waitFor(`location.hash === '#/g/1/setup' && HSApp.state.view === 'setup' && !!document.querySelector('#app .dd[data-view="setup"]') && document.querySelectorAll('.dd-segrow').length > 0`);
+s = await ev(`window.fetch = window.__staleIdOrig; return { view: HSApp.state.view, tracks: HSApp.state.tracks.length, total: HSApp.state.identityTotal, page: HSApp.state.identityPage, error: HSApp.state.identityError, segs: document.querySelectorAll('.dd-segrow').length, head: document.querySelector('[aria-label="Player identity"] .dd-cardhead span') && document.querySelector('[aria-label="Player identity"] .dd-cardhead span').textContent };`);
+check(s.view === 'setup' && s.tracks === 1 && s.total > 1 && s.error === null && s.segs > 0 && /player track/.test(s.head || ''), 'Stale loadGame identity response does not overwrite a newer identity refresh', s);
+
 // ---------- deep link + a11y + mobile ----------
 console.log('=== Deep links, a11y, mobile ===');
 for (const [path, h1] of [['/#/g/1/review', /./], ['/#/g/1/stats', /Box score/], ['/#/g/1/setup', /Setup/], ['/#/games', /Games/]]) {
