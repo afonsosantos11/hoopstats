@@ -287,6 +287,33 @@ def test_camera_motion_near_threshold_matches_full_resolution(width, height, kin
         assert court.detect_camera_motion(frames) is (expected > court.CAMERA_MOTION_MAX_SHIFT)
 
 
+@pytest.mark.parametrize(("contrast", "sigma", "shift"), [(0.25, 16, 28), (0.5, 24, 36), (0.8, 40, 52)])
+def test_camera_motion_noisy_response_gate_matches_full_resolution(contrast, sigma, shift):
+    base = _motion_pattern("court", 1280, 720)
+    low = np.clip(base.astype(np.float32) * contrast, 0, 255).astype(np.uint8)
+    rng = np.random.default_rng(7)
+    frames = []
+    for _ in range(2):
+        noisy = np.clip(low.astype(np.float32) + rng.normal(0, sigma, low.shape), 0, 255).astype(np.uint8)
+        frames.append(noisy)
+    frames[1] = _shift_horizontal(frames[1], shift)
+    expected = _full_res_camera_motion(frames)
+    assert court.estimate_camera_motion(frames) == pytest.approx(expected, abs=1e-9)
+    assert court.detect_camera_motion(frames) is (expected > court.CAMERA_MOTION_MAX_SHIFT)
+
+
+def test_camera_motion_mixed_shape_frames_match_full_resolution():
+    import cv2
+
+    base = _motion_pattern("court", 1280, 720)
+    gray = cv2.cvtColor(base, cv2.COLOR_BGR2GRAY)
+    rgba = cv2.cvtColor(base, cv2.COLOR_BGR2BGRA)
+    frames = [gray, _shift_horizontal(rgba, 20)]
+    expected = _full_res_camera_motion(frames)
+    assert court.estimate_camera_motion(frames) == pytest.approx(expected, abs=1e-9)
+    assert court.detect_camera_motion(frames) is (expected > court.CAMERA_MOTION_MAX_SHIFT)
+
+
 def test_store_auto_calibration(conn):
     h = rosters.create_team(conn, "H")
     a = rosters.create_team(conn, "A")

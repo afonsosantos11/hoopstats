@@ -15,7 +15,7 @@ _MOTION_DOWNSAMPLE_WIDTH = 480
 _MOTION_DOWNSAMPLE_MIN_WIDTH = 640
 _MOTION_RESPONSE_MIN = 0.2
 _MOTION_NEAR_SHIFT = 0.002
-_MOTION_RESPONSE_MARGIN = 0.15
+_MOTION_SAFE_RESPONSE = 0.85
 
 
 @dataclass(frozen=True)
@@ -89,13 +89,10 @@ def _phase_shift(prev: np.ndarray, gray: np.ndarray) -> tuple[float, float]:
     return math.hypot(shift[0], shift[1]) / gray.shape[1], float(response)
 
 
-def _near_motion_threshold(frac: float, response: float) -> bool:
-    if abs(frac - CAMERA_MOTION_MAX_SHIFT) <= _MOTION_NEAR_SHIFT:
-        return True
-    return (
-        frac >= CAMERA_MOTION_MAX_SHIFT - _MOTION_NEAR_SHIFT
-        and response <= _MOTION_RESPONSE_MIN + _MOTION_RESPONSE_MARGIN
-    )
+def _needs_full_resolution_motion(frac: float, response: float) -> bool:
+    # Smoothing noise can raise the downsampled response well above the 0.2 gate;
+    # only trust the fast path when both shift and response are clearly safe.
+    return abs(frac - CAMERA_MOTION_MAX_SHIFT) <= _MOTION_NEAR_SHIFT or response < _MOTION_SAFE_RESPONSE
 
 
 def estimate_camera_motion(frames: Sequence[np.ndarray]) -> float:
@@ -115,7 +112,7 @@ def estimate_camera_motion(frames: Sequence[np.ndarray]) -> float:
                 used_downscale = False
             frac, response = _phase_shift(compare_prev, compare_gray)
             # Downsampling can move an estimate or response across its threshold; recompute those pairs exactly.
-            if used_downscale and _near_motion_threshold(frac, response):
+            if used_downscale and _needs_full_resolution_motion(frac, response):
                 frac, response = _phase_shift(
                     _motion_gray(prev_frame, downscale=False),
                     _motion_gray(frame, downscale=False),
