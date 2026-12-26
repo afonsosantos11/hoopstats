@@ -85,27 +85,33 @@ def test_iter_frames_early_close_does_not_wait_for_ffmpeg(clip):
     assert time.monotonic() - started < 1.0
 
 
-@pytest.mark.parametrize(("rate", "duration"), [("30", "4"), ("60000/1001", "2.5")])
+def _make_rate_video(path, rate, duration, *, output_ts_offset=None):
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        f"testsrc2=size=80x60:rate={rate}:duration={duration}",
+        "-c:v",
+        "mpeg4",
+        "-q:v",
+        "2",
+    ]
+    if output_ts_offset is not None:
+        cmd += ["-output_ts_offset", str(output_ts_offset)]
+    subprocess.run([*cmd, str(path)], check=True)
+    return path
+
+
+@pytest.mark.parametrize(
+    ("rate", "duration"),
+    [("30", "4"), ("30000/1001", "2.5"), ("60000/1001", "2.5"), ("24000/1001", "2.5"), ("1/3", "20")],
+)
 def test_iter_frames_start_frame_matches_sequential(tmp_path, rate, duration):
-    clip = tmp_path / "rate.avi"
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-y",
-            "-v",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            f"testsrc2=size=80x60:rate={rate}:duration={duration}",
-            "-c:v",
-            "mpeg4",
-            "-q:v",
-            "2",
-            str(clip),
-        ],
-        check=True,
-    )
+    clip = _make_rate_video(tmp_path / "rate.avi", rate, duration)
     full = list(video.iter_frames(clip, 10.0, 80, 60))
     assert len(full) > 10
     starts = [0, 1, 2, 5, len(full) // 2, len(full) - 1, len(full)]
@@ -125,10 +131,48 @@ def test_iter_frames_start_frame_matches_sequential(tmp_path, rate, duration):
     assert list(video.iter_frames(clip, 10.0, 80, 60, start_frame=len(full) + 50)) == []
 
 
+def test_iter_frames_low_source_fps_preroll_covers_boundary(tmp_path):
+    clip = _make_rate_video(tmp_path / "slow.avi", "1/3", "20")
+    full = list(video.iter_frames(clip, 10.0, 80, 60))
+    assert len(full) == 210
+    # These target offsets follow low-fps source frames by more than the old fixed 1s preroll.
+    for start in (25, 55, 85, 115, 145, 175, 205):
+        idx, t, frame = next(video.iter_frames(clip, 10.0, 80, 60, start_frame=start))
+        assert idx == start and t == pytest.approx(start / 10.0)
+        assert np.array_equal(frame, full[start][2])
+
+
+@pytest.mark.parametrize("target_fps", [7.0, 29.97, 12.345])
+def test_iter_frames_fractional_target_fps_matches_sequential(tmp_path, target_fps):
+    clip = _make_rate_video(tmp_path / "fractional.avi", "30", "4")
+    full = list(video.iter_frames(clip, target_fps, 80, 60))
+    assert len(full) > 10
+    for start in (0, 1, 5, len(full) // 2, len(full) - 1):
+        got = list(video.iter_frames(clip, target_fps, 80, 60, start_frame=start))
+        assert [idx for idx, _, _ in got] == list(range(start, len(full)))
+        assert [t for _, t, _ in got] == pytest.approx([idx / target_fps for idx in range(start, len(full))])
+        for (_, _, frame), (_, _, expected_frame) in zip(got, full[start:], strict=True):
+            assert np.array_equal(frame, expected_frame)
+
+
+def test_iter_frames_start_frame_handles_nonzero_start_time(tmp_path):
+    clip = _make_rate_video(tmp_path / "shifted.mp4", "30", "4", output_ts_offset=10)
+    full = list(video.iter_frames(clip, 10.0, 80, 60))
+    assert len(full) > 10
+    for start in (0, 1, 5, len(full) // 2, len(full) - 1):
+        got = list(video.iter_frames(clip, 10.0, 80, 60, start_frame=start))
+        assert [idx for idx, _, _ in got] == list(range(start, len(full)))
+        for (_, _, frame), (_, _, expected_frame) in zip(got, full[start:], strict=True):
+            assert np.array_equal(frame, expected_frame)
+
+
 def test_iter_frames_rejects_bad_start_frame(clip):
     for bad in (-1, True, False, 1.5, "2"):
         with pytest.raises(Invalid):
             next(video.iter_frames(clip, 5.0, 160, 120, start_frame=bad))
+    for bad_fps in (0, -1, float("nan"), float("inf"), True, "10"):
+        with pytest.raises(Invalid):
+            next(video.iter_frames(clip, 5.0, 160, 120, start_frame=1, source_fps=bad_fps))
 
 
 def test_iter_frames_offset_early_close_does_not_wait_for_ffmpeg(clip):
