@@ -238,7 +238,8 @@ namespace HSApp {
   }
   export function paintReviewPanels(panels: ReviewPanel[]): void {
     const root = document.getElementById('app');
-    if (!root || state.view !== 'review' || root.dataset.paintedView !== 'review' || root.dataset.paintedGame !== String(state.gameId) || !currentGame()) {
+    const game = currentGame();
+    if (!root || state.view !== 'review' || root.dataset.paintedView !== 'review' || root.dataset.paintedGame !== String(state.gameId) || !game) {
       paint();
       return;
     }
@@ -249,12 +250,18 @@ namespace HSApp {
       const desk = root.querySelector<HTMLElement>('.dd-desk');
       const left = desk ? desk.querySelector<HTMLElement>(':scope > .dd-left') : null;
       const keyrow = left ? left.querySelector<HTMLElement>(':scope > .dd-keys') : null;
-      if (!desk || !left || !keyrow || !desk.querySelector(':scope > .dd-evidence') || !left.querySelector(':scope > .dd-queue')) { paint(); return; }
+      const frame = left ? left.querySelector<HTMLElement>(':scope > .dd-frame') : null;
+      const complete = !!desk && !!left && !!keyrow && !!frame && !!desk.querySelector(':scope > .dd-evidence') &&
+        !!left.querySelector(':scope > .dd-meta') && !!left.querySelector(':scope > .dd-title') &&
+        !!left.querySelector(':scope > .dd-sub') && !!left.querySelector(':scope > .dd-callrow') &&
+        !!left.querySelector(':scope > .dd-filters') && !!left.querySelector(':scope > .dd-queue') &&
+        (!game.video_path || frame.hasAttribute('data-video-host'));
+      if (!complete || !left) { paint(); return; }
       host = left;
       keys = keyrow;
     } else {
       const flow = root.querySelector<HTMLElement>('.dd-flow');
-      if (!flow || !flow.querySelector(':scope > .dd-empty')) { paint(); return; }
+      if (!flow || !flow.querySelector(':scope > .dd-empty') || (state.queue.length && !flow.querySelector(':scope > .dd-filters'))) { paint(); return; }
       host = flow;
     }
     const nodeFor = (panel: ReviewPanel): HTMLElement | null => host.querySelector<HTMLElement>(':scope > ' + REVIEW_PANEL_SELECTOR[panel]);

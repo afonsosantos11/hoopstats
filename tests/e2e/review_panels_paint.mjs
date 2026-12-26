@@ -406,9 +406,11 @@ check(p.equal && p.snapshot.flow && !p.snapshot.addcallOpen && allPreserved(p, [
 console.log('=== Fallback to full paint ===');
 const fallbackCases = [
   ['missing .dd-left', `document.querySelector('.dd-left').remove();`, 'showAllDecided = true', `HSApp.paintReviewPanels(['decided'])`, { decidedItems: 14, decidedAll: true, manualItems: 0, manualAll: false, addcallOpen: false }],
+  ['missing .dd-meta', `document.querySelector('.dd-meta').remove();`, 'showAllDecided = true', `HSApp.paintReviewPanels(['decided'])`, { decidedItems: 14, decidedAll: true, manualItems: 0, manualAll: false, addcallOpen: false }],
   ['missing .dd-keys', `document.querySelector('.dd-keys').remove();`, 'manualOpen = true', `HSApp.paintReviewPanels(['addcall', 'edit'])`, { decidedItems: 4, decidedAll: false, manualItems: 0, manualAll: false, addcallOpen: true }],
   ['missing .dd-evidence', `document.querySelector('.dd-evidence').remove();`, 'manualShow = true', `HSApp.paintReviewPanels(['manual'])`, { decidedItems: 4, decidedAll: false, manualItems: 16, manualAll: true, addcallOpen: false }],
   ['missing .dd-queue', `document.querySelector('.dd-queue').remove();`, 'showAllDecided = true', `HSApp.paintReviewPanels(['decided'])`, { decidedItems: 14, decidedAll: true, manualItems: 0, manualAll: false, addcallOpen: false }],
+  ['missing .dd-filters', `document.querySelector('.dd-filters').remove();`, 'showAllDecided = true', `HSApp.paintReviewPanels(['decided'])`, { decidedItems: 14, decidedAll: true, manualItems: 0, manualAll: false, addcallOpen: false }],
   ['missing decided panel', `document.querySelector('.dd-decided[aria-label="Decided calls"]').remove();`, 'showAllDecided = true', `HSApp.paintReviewPanels(['decided'])`, { decidedItems: 14, decidedAll: true, manualItems: 0, manualAll: false, addcallOpen: false }],
   ['stale painted view', `delete document.getElementById('app').dataset.paintedView;`, 'showAllDecided = true', `HSApp.paintReviewPanels(['decided'])`, { decidedItems: 14, decidedAll: true, manualItems: 0, manualAll: false, addcallOpen: false }],
   ['stale painted game', `document.getElementById('app').dataset.paintedGame = '999';`, 'manualShow = true', `HSApp.paintReviewPanels(['manual'])`, { decidedItems: 4, decidedAll: false, manualItems: 16, manualAll: true, addcallOpen: false }],
@@ -439,11 +441,12 @@ for (const [label, mutate, stateChange, call, expected] of fallbackCases) {
 const flowFallbackCases = [
   ['missing .dd-flow', `document.querySelector('.dd-flow').remove();`, 'showAllDecided = true', `HSApp.paintReviewPanels(['decided'])`, { decidedItems: 14, manualItems: 0 }],
   ['missing .dd-empty', `document.querySelector('.dd-empty').remove();`, 'manualShow = true', `HSApp.paintReviewPanels(['manual'])`, { decidedItems: 4, manualItems: 16 }],
+  ['missing .dd-filters in filtered flow', `document.querySelector('.dd-filters').remove();`, 'manualShow = true', `HSApp.paintReviewPanels(['manual'])`, { decidedItems: 4, manualItems: 16 }, true],
   ['missing manual list in flow', `document.querySelector('.dd-manuallist').remove();`, 'manualShow = true', `HSApp.paintReviewPanels(['manual'])`, { decidedItems: 4, manualItems: 16 }],
 ];
-for (const [label, mutate, stateChange, call, expected] of flowFallbackCases) {
+for (const [label, mutate, stateChange, call, expected, filtered] of flowFallbackCases) {
   const res = await ev(`
-    window.__stress.apply({ queueEmpty: true });
+    window.__stress.apply({ ${filtered ? 'filteredEmpty: true' : 'queueEmpty: true'} });
     const oldShell = document.querySelector('.dd');
     ${mutate}
     HSApp.state.${stateChange};
@@ -456,7 +459,7 @@ for (const [label, mutate, stateChange, call, expected] of flowFallbackCases) {
     snap.equal = inc === full;
     return snap;
   `);
-  const ok = res.equal && res.shellReplaced && res.flow && res.emptyText === 'All caught up.' &&
+  const ok = res.equal && res.shellReplaced && res.flow && res.emptyText === (filtered ? 'No calls match these filters' : 'All caught up.') &&
     res.decidedItems === expected.decidedItems && res.manualItems === expected.manualItems &&
     res.manualAll === (expected.manualItems > 0) &&
     res.paintedView === 'review' && res.paintedGame === '1';

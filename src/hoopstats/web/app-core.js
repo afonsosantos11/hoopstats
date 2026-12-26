@@ -302,7 +302,8 @@ var HSApp;
     }
     function paintReviewPanels(panels) {
         const root = document.getElementById('app');
-        if (!root || HSApp.state.view !== 'review' || root.dataset.paintedView !== 'review' || root.dataset.paintedGame !== String(HSApp.state.gameId) || !HSApp.currentGame()) {
+        const game = HSApp.currentGame();
+        if (!root || HSApp.state.view !== 'review' || root.dataset.paintedView !== 'review' || root.dataset.paintedGame !== String(HSApp.state.gameId) || !game) {
             paint();
             return;
         }
@@ -313,7 +314,13 @@ var HSApp;
             const desk = root.querySelector('.dd-desk');
             const left = desk ? desk.querySelector(':scope > .dd-left') : null;
             const keyrow = left ? left.querySelector(':scope > .dd-keys') : null;
-            if (!desk || !left || !keyrow || !desk.querySelector(':scope > .dd-evidence') || !left.querySelector(':scope > .dd-queue')) {
+            const frame = left ? left.querySelector(':scope > .dd-frame') : null;
+            const complete = !!desk && !!left && !!keyrow && !!frame && !!desk.querySelector(':scope > .dd-evidence') &&
+                !!left.querySelector(':scope > .dd-meta') && !!left.querySelector(':scope > .dd-title') &&
+                !!left.querySelector(':scope > .dd-sub') && !!left.querySelector(':scope > .dd-callrow') &&
+                !!left.querySelector(':scope > .dd-filters') && !!left.querySelector(':scope > .dd-queue') &&
+                (!game.video_path || frame.hasAttribute('data-video-host'));
+            if (!complete || !left) {
                 paint();
                 return;
             }
@@ -322,7 +329,7 @@ var HSApp;
         }
         else {
             const flow = root.querySelector('.dd-flow');
-            if (!flow || !flow.querySelector(':scope > .dd-empty')) {
+            if (!flow || !flow.querySelector(':scope > .dd-empty') || (HSApp.state.queue.length && !flow.querySelector(':scope > .dd-filters'))) {
                 paint();
                 return;
             }
