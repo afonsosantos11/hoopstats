@@ -21,6 +21,7 @@ console.log('=== Incremental Games summary polling ===');
 dbState('running');
 setProgress(0.42);
 await go(BASE + '/#/games');
+await ev(`while (document.querySelector('[data-act="games-show-more"]')) document.querySelector('[data-act="games-show-more"]').click(); return true;`);
 await waitFor(`location.hash === '#/games' && document.getElementById('app').dataset.paintedView === 'games' && document.querySelectorAll('.dd-grow').length >= 500 && (document.querySelector('.dd-glist li.dd-growwrap[data-game-id="1"] .dd-badge')?.textContent || '') === 'Analyzing · 42%'`, 30000);
 
 await ev(`
@@ -91,7 +92,9 @@ check(urls.length >= 1 && urls.every((u) => u.method === 'GET' && u.path === '/a
 await waitFor(`window.__hsGamesPollTimers() === 1`);
 await ev(`window.__pollOldShell = document.querySelector('.dd'); window.__pollOldRow = document.querySelector('.dd-glist li.dd-growwrap[data-game-id="1"]'); window.__pollOldRow.remove(); return true;`);
 setProgress(0.65);
-const fellBack = await waitFor(`document.querySelector('.dd') !== window.__pollOldShell && (document.querySelector('.dd-glist li.dd-growwrap[data-game-id="1"] .dd-badge')?.textContent || '') === 'Analyzing · 65%' && window.__hsNet().active === 0`, 10000);
+const fellBack = await waitFor(`document.querySelector('.dd') !== window.__pollOldShell && document.getElementById('app').dataset.paintedView === 'games' && window.__hsNet().active === 0`, 10000);
+if (fellBack) await ev(`while (document.querySelector('[data-act="games-show-more"]')) document.querySelector('[data-act="games-show-more"]').click(); return true;`);
+const restored = await waitFor(`(document.querySelector('.dd-glist li.dd-growwrap[data-game-id="1"] .dd-badge')?.textContent || '') === 'Analyzing · 65%' && window.__hsNet().active === 0`, 10000);
 s = await ev(`
   const row = document.querySelector('.dd-glist li.dd-growwrap[data-game-id="1"]');
   return {
@@ -106,7 +109,7 @@ s = await ev(`
     timers: window.__hsGamesPollTimers(),
   };
 `);
-check(fellBack && s.row && s.badge === 'Analyzing · 65%' && s.cls === 'dd-badge processing' && s.href === '#/g/1/review' && s.rows >= 500 && s.roster && s.player && s.published === 'games' && s.timers === 1, 'Missing expected game row falls back to a full paint and restores the Games view', s);
+check(fellBack && restored && s.row && s.badge === 'Analyzing · 65%' && s.cls === 'dd-badge processing' && s.href === '#/g/1/review' && s.rows >= 500 && s.roster && s.player && s.published === 'games' && s.timers === 1, 'Missing expected game row falls back to a full paint and restores the Games view', s);
 
 await ev(`window.fetch = window.__pollOrigFetch; return true;`);
 dbState('clear');
