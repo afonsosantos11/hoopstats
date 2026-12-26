@@ -866,7 +866,10 @@ def replace_pending_auto_events(
                 segments.setdefault(segment["track_id"], []).append(
                     (segment["start_s"], segment["end_s"], segment["player_id"])
                 )
-        segment_context = {"segments": segments}
+        segment_context: dict[str, object] = {"segments": segments}
+        segment_index = _build_segment_index(segments)
+        if segment_index:
+            segment_context["_segment_index"] = segment_index
         resolved_players: list[int | None] = []
         for candidate, _ in validated:
             if candidate.track_id is not None:
