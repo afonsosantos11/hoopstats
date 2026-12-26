@@ -268,7 +268,14 @@ declare namespace HS {
     focus?: CourtFocus | null;
   }
 
+  interface RosterLookup {
+    invalidate(): void;
+    teamOf(teams: Team[], id: number | null | undefined): Team | null;
+    playerInfo(teams: Team[], id: number | null | undefined): PlayerInfo | null;
+  }
+
   interface Lib {
+    createRosterLookup(): RosterLookup;
     esc(s: unknown): string;
     pad2(n: number): string;
     fmtTime(sec: unknown): string;
@@ -277,8 +284,10 @@ declare namespace HS {
     fmtMin(mins: unknown): string;
     pct(made: number, att: number): number;
     gameClock(startS: unknown, period: string | null | undefined, periods: Period[] | null | undefined): string;
+    fmtDate(iso: string | null | undefined): string;
     eventLabel(ev: { type?: string; payload?: EventPayload } | null | undefined): string;
     reviewQueue(events: Event[]): Event[];
+    recentDecided(events: Event[] | null | undefined, limit: number, includeAll?: boolean): { total: number; rows: Event[] };
     courtDims(standard?: string): CourtDims;
     courtFocusSVG(focus?: CourtFocus | null): string;
     courtSVG(opts?: CourtSVGOptions): string;
@@ -287,6 +296,8 @@ declare namespace HS {
     calPreviewStatus(c: CalPreviewStatusInput): string;
     manualCallDef(sel: string): ManualCallDef | null;
     MANUAL_DEFS: Record<string, [string, Record<string, unknown>]>;
+    rosterOption(player: Player, selected?: boolean): string;
+    lazyRosterSelectHtml(placeholder: string, selected?: Player | null): string;
   }
 }
 
