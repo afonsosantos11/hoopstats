@@ -351,8 +351,9 @@ class MotionBallDetector:
                 track.misses += 1
             else:
                 cand = candidates[matched_ci]
-                dx = cand.center[0] - track.center[0]
-                dy = cand.center[1] - track.center[1]
+                elapsed = track.misses + 1
+                dx = (cand.center[0] - track.center[0]) / elapsed
+                dy = (cand.center[1] - track.center[1]) / elapsed
                 track.last_step = math.hypot(dx, dy)
                 if track.hits == 1:
                     track.velocity = (dx, dy)
@@ -368,20 +369,17 @@ class MotionBallDetector:
                 disp = math.hypot(cand.center[0] - track.origin[0], cand.center[1] - track.origin[1])
                 track.max_displacement = max(track.max_displacement, disp)
                 speed = math.hypot(track.velocity[0], track.velocity[1])
-                if track.source == "dark":
-                    ready = (
-                        track.hits >= _MIN_HITS
-                        and track.max_displacement >= dark_min_disp
-                        and track.last_step >= dark_min_step
-                        and speed >= dark_min_speed
-                    )
-                else:
-                    ready = (
-                        track.hits >= _MIN_HITS
-                        and track.max_displacement >= min_disp
-                        and track.last_step >= min_step
-                        and speed >= min_speed
-                    )
+                want_disp, want_step, want_speed = (
+                    (dark_min_disp, dark_min_step, dark_min_speed)
+                    if track.source == "dark"
+                    else (min_disp, min_step, min_speed)
+                )
+                ready = (
+                    track.hits >= _MIN_HITS
+                    and track.max_displacement >= want_disp
+                    and track.last_step >= want_step
+                    and speed >= want_speed
+                )
                 if ready:
                     confidence = min(_CONF_MAX, _CONF_BASE + _CONF_STEP * (track.hits - _MIN_HITS))
                     detections.append(Detection(label="ball", bbox=cand.bbox, confidence=confidence))

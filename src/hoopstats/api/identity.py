@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from hoopstats import tracks
 from hoopstats.api.deps import get_conn
@@ -14,6 +14,13 @@ class SegmentPut(BaseModel):
 
 class SplitIn(BaseModel):
     at_s: float
+
+    @field_validator("at_s", mode="before")
+    @classmethod
+    def _reject_booleans(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("must not be a boolean")
+        return value
 
 
 class TrackPut(BaseModel):

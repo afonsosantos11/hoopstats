@@ -19,8 +19,9 @@ BOX_TIME_TOLERANCE_S = 0.05
 RIM_HEIGHT_M = 3.05
 STATIC_BALL_MIN_BOXES = 8
 STATIC_BALL_MAX_RANGE_PX = 25.0
-CENTER_CIRCLE_RADIUS = 1.80
-FREE_THROW_CIRCLE_RADIUS = 1.80
+CIRCLE_RADIUS = {"FIBA": 1.80, "NBA": 1.8288}
+CENTER_CIRCLE_RADIUS = CIRCLE_RADIUS["FIBA"]
+FREE_THROW_CIRCLE_RADIUS = CIRCLE_RADIUS["FIBA"]
 KEY_LENGTH = {"FIBA": 5.8, "NBA": 5.79}
 KEY_WIDTH = {"FIBA": 4.9, "NBA": 4.88}
 COURT_GUIDE_MARGIN = 0.25
@@ -141,9 +142,13 @@ def project_hoops(
                 continue
         if not all(np.isfinite(val) for val in (u, v, rim_u, rim_v)):
             continue
+        radius_px = float(np.hypot(rim_u - u, rim_v - v))
+        offset = hoop_offsets.get(side) if hoop_offsets else None
+        if offset is not None:
+            u += float(offset[0])
+            v += float(offset[1])
         if not (0 <= u <= width and 0 <= v <= height):
             continue
-        radius_px = float(np.hypot(rim_u - u, rim_v - v))
         ball_diameter_px = 0.0
         if camera is not None:
             focal, _cx, _cy, r1, r2, r3, t = camera
@@ -156,10 +161,6 @@ def project_hoops(
                     ball_diameter_px = float(focal * 0.24 / distance)
             except np.linalg.LinAlgError:
                 ball_diameter_px = 0.0
-        offset = hoop_offsets.get(side) if hoop_offsets else None
-        if offset is not None:
-            u += float(offset[0])
-            v += float(offset[1])
         hoops.append(HoopROI(side, court_x, court_y, float(u), float(v), radius_px, ball_diameter_px))
     return hoops
 
@@ -210,23 +211,52 @@ def court_markings(court_standard: str) -> list[tuple[str, list[tuple[float, flo
     key_length = KEY_LENGTH[court_standard]
     key_width = KEY_WIDTH[court_standard]
     key_y0, key_y1 = center_y - key_width / 2, center_y + key_width / 2
+    circle_radius = CIRCLE_RADIUS[court_standard]
     return [
         ("boundary", _rectangle_points(0.0, 0.0, length, width)),
         ("center_line", [(center_x, 0.0), (center_x, width)]),
-        ("center_circle", _circle_points(center_x, center_y, CENTER_CIRCLE_RADIUS)),
+        ("center_circle", _circle_points(center_x, center_y, circle_radius)),
         ("left_key", _rectangle_points(0.0, key_y0, key_length, key_y1)),
         ("right_key", _rectangle_points(length - key_length, key_y0, length, key_y1)),
         (
             "left_free_throw_circle",
-            _circle_points(key_length, center_y, FREE_THROW_CIRCLE_RADIUS),
+            _circle_points(key_length, center_y, circle_radius),
         ),
         (
             "right_free_throw_circle",
-            _circle_points(length - key_length, center_y, FREE_THROW_CIRCLE_RADIUS),
+            _circle_points(length - key_length, center_y, circle_radius),
         ),
         ("left_three_point", _three_point_points(court_standard, "left")),
         ("right_three_point", _three_point_points(court_standard, "right")),
     ]
+
+
+def _clip_segment(
+    p0: tuple[float, float],
+    p1: tuple[float, float],
+    min_u: float,
+    max_u: float,
+    min_v: float,
+    max_v: float,
+) -> tuple[tuple[float, float], tuple[float, float]] | None:
+    u0, v0 = p0
+    du, dv = p1[0] - u0, p1[1] - v0
+    t0, t1 = 0.0, 1.0
+    for p, q in ((-du, u0 - min_u), (du, max_u - u0), (-dv, v0 - min_v), (dv, max_v - v0)):
+        if p == 0:
+            if q < 0:
+                return None
+            continue
+        r = q / p
+        if p < 0:
+            if r > t1:
+                return None
+            t0 = max(t0, r)
+        else:
+            if r < t0:
+                return None
+            t1 = min(t1, r)
+    return (u0 + t0 * du, v0 + t0 * dv), (u0 + t1 * du, v0 + t1 * dv)
 
 
 def project_guides(
@@ -243,18 +273,29 @@ def project_guides(
     min_v, max_v = -margin_y, height + margin_y
     guides: list[dict[str, object]] = []
     for name, court_points in markings:
-        projected: list[list[float]] = []
+        projected: list[tuple[float, float]] = []
         try:
             for x, y in court_points:
                 u, v = calibration.project(inverse, x, y)
                 if not (math.isfinite(u) and math.isfinite(v)):
                     raise Invalid("point projects to infinity")
-                projected.append([u, v])
+                projected.append((u, v))
         except Invalid:
             continue
-        clipped = [point for point in projected if min_u <= point[0] <= max_u and min_v <= point[1] <= max_v]
-        if len(clipped) >= 2:
-            guides.append({"name": name, "points": clipped})
+        current: list[list[float]] = []
+        for start, end in zip(projected, projected[1:], strict=False):
+            clipped = _clip_segment(start, end, min_u, max_u, min_v, max_v)
+            if clipped is None:
+                if len(current) >= 2:
+                    guides.append({"name": name, "points": current})
+                current = []
+                continue
+            a, b = clipped
+            if not current:
+                current.append([a[0], a[1]])
+            current.append([b[0], b[1]])
+        if len(current) >= 2:
+            guides.append({"name": name, "points": current})
     return guides
 
 
