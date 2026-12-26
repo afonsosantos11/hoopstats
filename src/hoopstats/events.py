@@ -790,6 +790,12 @@ def replace_pending_auto_events(
                 returned_ids.sort()
                 ids.extend(returned_ids)
         assert len(ids) == len(validated)
+        has_triggers = bool(
+            conn.execute(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'trigger') "
+                "OR EXISTS(SELECT 1 FROM sqlite_temp_master WHERE type = 'trigger')"
+            ).fetchone()[0]
+        )
 
         related_updates: list[tuple[int | None, int]] = [
             (ids[candidate.related_index], ids[position])
@@ -810,10 +816,21 @@ def replace_pending_auto_events(
             new_related = match[1] if match is not None else None
             related_updates.append((new_related, decided_id))
         if related_updates:
-            conn.executemany(
-                "UPDATE events SET related_event_id = ? WHERE id = ?",
-                related_updates,
-            )
+            if has_triggers or sqlite3.sqlite_version_info < (3, 33, 0):
+                conn.executemany(
+                    "UPDATE events SET related_event_id = ? WHERE id = ?",
+                    related_updates,
+                )
+            else:
+                related_chunk = max(1, min(500, (variable_limit - 2) // 2))
+                for offset in range(0, len(related_updates), related_chunk):
+                    related_batch = related_updates[offset : offset + related_chunk]
+                    placeholders = ",".join(["(?, ?)"] * len(related_batch))
+                    conn.execute(
+                        f"WITH upd(value, id) AS (VALUES {placeholders}) "
+                        "UPDATE events SET related_event_id = upd.value FROM upd WHERE events.id = upd.id",
+                        [param for pair in related_batch for param in pair],
+                    )
 
         candidate_track_ids = list({candidate.track_id for candidate, _ in validated if candidate.track_id is not None})
         track_team_by_id: dict[int, int | None] = {}
@@ -859,12 +876,6 @@ def replace_pending_auto_events(
 
         related_ids = list(
             {candidate.related_event_id for candidate, _ in validated if candidate.related_event_id is not None}
-        )
-        has_triggers = bool(
-            conn.execute(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'trigger') "
-                "OR EXISTS(SELECT 1 FROM sqlite_temp_master WHERE type = 'trigger')"
-            ).fetchone()[0]
         )
         related_statuses: dict[int, str] = {}
         if not has_triggers:
@@ -918,9 +929,11 @@ def replace_pending_auto_events(
                         )
                     else:
                         confirmed_ids.append(ids[position])
-        if confirmed_ids:
-            conn.executemany(
-                "UPDATE events SET status = 'confirmed', decided_at = datetime('now') WHERE id = ?",
-                [(event_id,) for event_id in confirmed_ids],
+        for offset in range(0, len(confirmed_ids), query_chunk):
+            chunk = confirmed_ids[offset : offset + query_chunk]
+            placeholders = ",".join("?" * len(chunk))
+            conn.execute(
+                f"UPDATE events SET status = 'confirmed', decided_at = datetime('now') WHERE id IN ({placeholders})",
+                chunk,
             )
     return counts

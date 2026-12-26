@@ -277,8 +277,10 @@ declare namespace HS {
     fmtMin(mins: unknown): string;
     pct(made: number, att: number): number;
     gameClock(startS: unknown, period: string | null | undefined, periods: Period[] | null | undefined): string;
+    fmtDate(iso: string | null | undefined): string;
     eventLabel(ev: { type?: string; payload?: EventPayload } | null | undefined): string;
     reviewQueue(events: Event[]): Event[];
+    recentDecided(events: Event[] | null | undefined, limit: number, includeAll?: boolean): { total: number; rows: Event[] };
     courtDims(standard?: string): CourtDims;
     courtFocusSVG(focus?: CourtFocus | null): string;
     courtSVG(opts?: CourtSVGOptions): string;

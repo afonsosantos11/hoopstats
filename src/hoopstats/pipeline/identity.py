@@ -505,7 +505,15 @@ def _finite(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+def _variable_limit(conn) -> int:
+    try:
+        return conn.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)
+    except (AttributeError, sqlite3.Error):
+        return 999
+
+
 def store_jersey_reads(conn, game_id: int, reads: list[dict]) -> int:
+    variable_limit = _variable_limit(conn)
     track_ids = {
         track_id
         for read in reads
@@ -515,10 +523,6 @@ def store_jersey_reads(conn, game_id: int, reads: list[dict]) -> int:
     }
     track_games: dict[int, int] = {}
     if track_ids:
-        try:
-            variable_limit = conn.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)
-        except (AttributeError, sqlite3.Error):
-            variable_limit = 999
         chunk_size = max(1, min(500, variable_limit))
         ids = sorted(track_ids)
         for start in range(0, len(ids), chunk_size):
@@ -551,11 +555,17 @@ def store_jersey_reads(conn, game_id: int, reads: list[dict]) -> int:
         if not _finite(at_s) or at_s < 0:
             raise Invalid("at_s must be >= 0")
         clean.append((track_id, number, float(confidence), float(at_s)))
-    with conn:
-        conn.executemany(
-            "INSERT INTO jersey_reads (track_id, number, confidence, at_s) VALUES (?, ?, ?, ?)",
-            clean,
-        )
+    chunk_rows = max(1, min(500, variable_limit // 4))
+    if clean:
+        with conn:
+            for start in range(0, len(clean), chunk_rows):
+                rows_chunk = clean[start : start + chunk_rows]
+                placeholders = ",".join("(?, ?, ?, ?)" for _ in rows_chunk)
+                params = [value for row in rows_chunk for value in row]
+                conn.execute(
+                    f"INSERT INTO jersey_reads (track_id, number, confidence, at_s) VALUES {placeholders}",
+                    params,
+                )
     return len(clean)
 
 
@@ -620,6 +630,7 @@ def record_reads_from_tracks(
 
 
 def auto_assign_identities(conn, game_id: int) -> dict:
+    variable_limit = _variable_limit(conn)
     game = games.get_game(conn, game_id)
     team_ids = games.game_team_ids(game)
     rows = conn.execute("SELECT * FROM tracks WHERE game_id = ? AND kind = 'player' ORDER BY id", (game_id,)).fetchall()
@@ -650,8 +661,8 @@ def auto_assign_identities(conn, game_id: int) -> dict:
     players_by_number: dict[str, list] = {}
     for player in conn.execute("SELECT id, team_id, number FROM players WHERE team_id IN (?, ?) ORDER BY id", team_ids):
         players_by_number.setdefault(player["number"], []).append(player)
-    track_updates: list[tuple[int, int]] = []
-    segment_updates: list[tuple[int, int]] = []
+    track_updates: dict[int, list[int]] = {}
+    segment_updates: dict[int, list[int]] = {}
     assigned = 0
     unresolved = 0
     for track in rows:
@@ -678,14 +689,24 @@ def auto_assign_identities(conn, game_id: int) -> dict:
             unresolved += 1
             continue
         player = matches[0]
-        track_updates.append((player["team_id"], track["id"]))
-        segment_updates.extend((player["id"], segment["id"]) for segment in unassigned)
+        track_updates.setdefault(player["team_id"], []).append(track["id"])
+        segment_updates.setdefault(player["id"], []).extend(segment["id"] for segment in unassigned)
         assigned += 1
+    chunk_ids = max(1, min(500, variable_limit - 1))
     with conn:
-        if track_updates:
-            conn.executemany("UPDATE tracks SET team_id = ? WHERE id = ?", track_updates)
-        if segment_updates:
-            conn.executemany("UPDATE track_segments SET player_id = ? WHERE id = ?", segment_updates)
+        for team_id, track_ids in track_updates.items():
+            for start in range(0, len(track_ids), chunk_ids):
+                chunk = track_ids[start : start + chunk_ids]
+                placeholders = ",".join("?" for _ in chunk)
+                conn.execute(f"UPDATE tracks SET team_id = ? WHERE id IN ({placeholders})", (team_id, *chunk))
+        for player_id, segment_ids in segment_updates.items():
+            for start in range(0, len(segment_ids), chunk_ids):
+                chunk = segment_ids[start : start + chunk_ids]
+                placeholders = ",".join("?" for _ in chunk)
+                conn.execute(
+                    f"UPDATE track_segments SET player_id = ? WHERE id IN ({placeholders})",
+                    (player_id, *chunk),
+                )
     return {"assigned": assigned, "unresolved": unresolved}
 
 

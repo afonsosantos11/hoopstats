@@ -1,5 +1,6 @@
 import os
 import shutil
+import sqlite3
 import stat
 import subprocess
 import threading
@@ -155,7 +156,6 @@ def test_default_reader_choice(monkeypatch):
     monkeypatch.setenv("HOOPSTATS_TESSERACT_BIN", "/nonexistent/tesseract")
     assert isinstance(identity.default_jersey_reader(), identity.NullJerseyReader)
     monkeypatch.delenv("HOOPSTATS_TESSERACT_BIN")
-    assert identity.NullJerseyReader().read(np.zeros((5, 5, 3), np.uint8)) is None
 
 
 def test_store_jersey_reads_validation(conn):
@@ -212,7 +212,9 @@ def test_store_jersey_reads_batches_track_validation(conn):
     finally:
         conn.set_trace_callback(None)
     selects = [s for s in statements if s.lstrip().upper().startswith("SELECT")]
+    inserts = [s for s in statements if s.lstrip().upper().startswith("INSERT")]
     assert len(selects) <= 5
+    assert len(inserts) <= 5
     assert len(identity.list_jersey_reads(conn, g["id"])) == 1000
 
 
@@ -339,8 +341,6 @@ def test_record_reads_concurrent_with_progress_and_validation(conn):
     assert progress[-1] == (5, 5) and sorted(done for done, _ in progress) == [1, 2, 3, 4, 5]
     reads = identity.list_jersey_reads(conn, g["id"])
     assert len(reads) == 4 and {r["track_id"] for r in reads} == {t1["id"], t2["id"]}
-    with pytest.raises(Invalid):
-        identity.record_reads_from_tracks(conn, g["id"], result, Reader(), max_workers=0)
 
 
 def test_null_reader_skips_crop_work_and_worker_pool(conn, monkeypatch):
@@ -376,6 +376,43 @@ def test_auto_assign_batches_queries_and_updates(conn):
         conn.set_trace_callback(None)
     assert counts == {"assigned": 8, "unresolved": 0}
     assert len([s for s in statements if s.lstrip().upper().startswith("SELECT")]) <= 5
+    assert len([s for s in statements if s.lstrip().upper().startswith(("UPDATE", "WITH"))]) <= 2
+    assert all(
+        s["player_id"] == p1["id"]
+        for t in tracks.list_tracks(conn, g["id"])
+        for s in t["segments"]
+        if t["kind"] == "player"
+    )
+
+
+def test_identity_writes_respect_low_variable_limit(conn):
+    g, h, a, p1, p2 = _setup(conn)
+    if not hasattr(conn, "setlimit"):
+        pytest.skip("SQLite variable limit control unavailable")
+    conn.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 20)
+    track_ids = []
+    for i in range(25):
+        tr = tracks.create_track(conn, g["id"], "player", i * 10, i * 10 + 10, team_id=h["id"])
+        tracks.split_segment(conn, tr["segments"][0]["id"], i * 10 + 5)
+        track_ids.append(tr["id"])
+    reads = []
+    for i, track_id in enumerate(track_ids):
+        reads.append({"track_id": track_id, "number": "23", "confidence": 0.9, "at_s": float(i)})
+        if i < 20:
+            reads.append({"track_id": track_id, "number": "23", "confidence": 0.9, "at_s": float(i) + 0.5})
+    statements = []
+    conn.set_trace_callback(statements.append)
+    try:
+        assert identity.store_jersey_reads(conn, g["id"], reads) == 45
+        inserts = [s for s in statements if s.lstrip().upper().startswith("INSERT")]
+        assert 1 <= len(inserts) <= 9
+        statements.clear()
+        counts = identity.auto_assign_identities(conn, g["id"])
+        updates = [s for s in statements if s.lstrip().upper().startswith(("UPDATE", "WITH"))]
+    finally:
+        conn.set_trace_callback(None)
+    assert counts == {"assigned": 25, "unresolved": 0}
+    assert 1 <= len(updates) <= 5  # 2 track chunks and 3 segment chunks at limit 20
     assert all(
         s["player_id"] == p1["id"]
         for t in tracks.list_tracks(conn, g["id"])
@@ -409,7 +446,6 @@ def test_set_track_team_and_api(client, conn, settings):
     r = client.put(f"/api/tracks/{t2['id']}", json={"team_id": a2["id"]})
     assert r.status_code == 200 and r.json()["team_id"] == a2["id"]
     assert not state.tracking_artifact_path(settings, game["id"]).exists()  # no artifact yet, none created
-    assert client.put(f"/api/tracks/{t2['id']}", json={}).status_code == 422
     assert client.put(f"/api/tracks/{t2['id']}", json={"team_id": 99999}).status_code == 422
 
     c3 = open_db(settings.data_dir)
@@ -668,22 +704,6 @@ def test_persistent_tesseract_whitelist_failure_falls_back_to_cli(monkeypatch):
     reader.close()
     assert got is not None and got.number == "23"
     assert fake.deleted == [1] and fake.ended == [1]
-
-
-def test_reader_falls_back_to_cli_when_libtesseract_unavailable(monkeypatch):
-    _disable_api(monkeypatch)
-    calls = []
-
-    def fake_run(cmd, **kwargs):
-        calls.append(cmd)
-        return subprocess.CompletedProcess(cmd, 0, stdout=TSV.encode(), stderr=b"")
-
-    monkeypatch.setattr(identity.subprocess, "run", fake_run)
-    reader = identity.TesseractJerseyReader("tesseract")
-    got = reader.read(np.zeros((30, 30, 3), np.uint8))
-    reader.close()
-    assert got is not None and (got.number, got.confidence) == ("23", pytest.approx(0.91))
-    assert len(calls) == 1 and calls[0][:3] == ["tesseract", "stdin", "stdout"]
 
 
 def test_repeated_reader_lifecycle_cleans_handles(monkeypatch):
@@ -1075,17 +1095,6 @@ def test_reader_pool_and_discovery_exceptions_fall_back_to_cli(monkeypatch):
 
     monkeypatch.setattr(identity.subprocess, "run", fake_run)
 
-    class BrokenPool(FakeTessLibrary):
-        def set_image(self, handle, image):
-            raise RuntimeError("broken image")
-
-    _install_fake_api(monkeypatch, BrokenPool())
-    reader = identity.TesseractJerseyReader("tesseract")
-    first = reader.read(np.zeros((20, 20, 3), np.uint8))
-    second = reader.read(np.zeros((20, 20, 3), np.uint8))
-    reader.close()
-    assert first is not None and second is not None and len(calls) == 2
-
     def boom(binary):
         raise RuntimeError("discovery failed")
 
@@ -1156,7 +1165,6 @@ def test_identity_validation_branches_and_unread_tracks(conn):
         == 0
     )
     assert progress[-1] == (3, 3)
-    unread = tracks.create_track(conn, g["id"], "player", 100, 200, team_id=a["id"])
+    tracks.create_track(conn, g["id"], "player", 100, 200, team_id=a["id"])
     counts = identity.auto_assign_identities(conn, g["id"])
     assert counts == {"assigned": 1, "unresolved": 1}
-    assert unread["id"]

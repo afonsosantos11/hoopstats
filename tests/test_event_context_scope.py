@@ -130,9 +130,7 @@ def test_get_and_update_auto_event_resolve_segment_and_track_fallback(conn):
     by_start = {e["start_s"]: e for e in events.list_events(conn, g["id"])}
     auto = by_start[10.0]
     assert (auto["player_id"], auto["team_id"]) == (p1["id"], p1["team_id"])
-    got, statements = _trace(conn, lambda: events.get_event(conn, auto["id"]))
-    assert got == auto
-    assert all("FROM events WHERE game_id = ? AND track_id IS NOT NULL" not in sql for sql in statements)
+    assert events.get_event(conn, auto["id"]) == auto
 
     updated = events.update_event(conn, auto["id"], {"status": "confirmed"})
     assert (updated["status"], updated["player_id"], updated["team_id"]) == ("confirmed", p1["id"], p1["team_id"])

@@ -64,7 +64,7 @@ var HSApp;
     }
     HSApp.shell = shell;
     // ---------- review view ----------
-    function filterBar(cur) {
+    function filterBar(cur, visible) {
         const g = HSApp.currentGame();
         if (!g)
             return '';
@@ -81,9 +81,9 @@ var HSApp;
         const groupOpts = groups.map(([v, l]) => '<option value="' + v + '"' + (f.group === v ? ' selected' : '') + '>' + l + '</option>').join('');
         const home = HSApp.gameSideTeam(g, 'home'), away = HSApp.gameSideTeam(g, 'away');
         const teamOpts = '<option value="">All</option>' + [home, away].filter(Boolean).map((t) => '<option value="' + t.id + '"' + (String(f.team) === String(t.id) ? ' selected' : '') + '>' + HSApp.esc(t.name) + '</option>').join('');
-        const visible = HSApp.filteredQueue();
-        const jump = visible.length ? '<label class="dd-jump"><span>Jump to call</span><select class="dd-select" data-change="jump-call" data-focus-key="jump-call" aria-label="Jump to call">' +
-            visible.map((q) => {
+        const list = visible || HSApp.filteredQueue();
+        const jump = list.length ? '<label class="dd-jump"><span>Jump to call</span><select class="dd-select" data-change="jump-call" data-focus-key="jump-call" aria-label="Jump to call">' +
+            list.map((q) => {
                 const p = HSApp.playerInfo(q.player_id);
                 const who = p ? p.name : HSApp.teamName(HSApp.eventTeamId(q));
                 return '<option value="' + q.id + '"' + (cur && q.id === cur.id ? ' selected' : '') + '>' +
@@ -96,11 +96,11 @@ var HSApp;
             jump + '</div>';
     }
     HSApp.filterBar = filterBar;
-    function queueRow(cur) {
-        const visible = HSApp.filteredQueue();
-        if (!visible.length)
+    function queueRow(cur, visible) {
+        const list = visible || HSApp.filteredQueue();
+        if (!list.length)
             return '';
-        return '<div class="dd-queue" aria-label="Open calls">' + visible.map((q) => {
+        return '<div class="dd-queue" aria-label="Open calls">' + list.map((q) => {
             const on = cur && q.id === cur.id;
             const p = HSApp.playerInfo(q.player_id);
             const who = p ? p.name : HSApp.teamName(HSApp.eventTeamId(q));
@@ -112,7 +112,7 @@ var HSApp;
         }).join('') + '</div>';
     }
     HSApp.queueRow = queueRow;
-    function reviewEvidenceModel(cur) {
+    function reviewEvidenceModel(cur, visible) {
         const g = HSApp.currentGame();
         const p = HSApp.playerInfo(cur.player_id);
         const conf = typeof cur.confidence === 'number' ? cur.confidence : null;
@@ -145,8 +145,8 @@ var HSApp;
             note = 'Waiting in the review queue.';
         }
         const factsHtml = facts.map((f) => '<li>' + HSApp.icon('check') + '<span>' + HSApp.esc(f) + '</span></li>').join('');
-        const visible = HSApp.filteredQueue();
-        const idx = visible.findIndex((q) => q.id === cur.id) + 1;
+        const list = visible || HSApp.filteredQueue();
+        const idx = list.findIndex((q) => q.id === cur.id) + 1;
         let gauge = '';
         if (conf != null) {
             const pctV = Math.round(conf * 100), th = Math.round(threshold * 100), gap = Math.max(0, th - pctV);
@@ -195,7 +195,7 @@ var HSApp;
         const manualKinds = [['ft_made', 'FT made'], ['ft_miss', 'FT miss'], ['rebound', 'Rebound'], ['steal', 'Steal'], ['block', 'Block'], ['turnover', 'Turnover'], ['foul', 'Foul']];
         const canManual = !!p || (HSApp.eventTeamId(cur) != null);
         const tags = manualKinds.map(([k, label]) => '<button type="button" class="dd-tag" data-act="manual" data-kind="' + k + '"' + (canManual ? '' : ' disabled') + ' aria-label="Add ' + HSApp.esc(label) + (p ? ' for ' + HSApp.esc(p.name) : '') + '">' + HSApp.esc(label) + '<span aria-hidden="true">+</span></button>').join('');
-        const head = '<div class="dd-sidehead"><h2><i class="dd-sdot" aria-hidden="true"></i>Details</h2><span>Call ' + idx + ' of ' + visible.length + '</span></div>';
+        const head = '<div class="dd-sidehead"><h2><i class="dd-sdot" aria-hidden="true"></i>Details</h2><span>Call ' + idx + ' of ' + list.length + '</span></div>';
         const why = '<div class="dd-sidesec"><div class="dd-sechead"><h3>Why it surfaced</h3><span>' + (cur.detector ? HSApp.esc(cur.detector + (cur.detector_version ? ' v' + cur.detector_version : '')) : 'review queue') + '</span></div>' +
             '<ul class="dd-facts">' + factsHtml + '</ul><p class="dd-note">' + note + '</p>' + linked + '</div>';
         const add = '<div class="dd-sidesec"><div class="dd-sechead"><h3>Add by hand' + (p ? ' <span>for ' + HSApp.esc(p.name) + '</span>' : '') + '</h3></div>' +
@@ -266,25 +266,25 @@ var HSApp;
         return true;
     }
     HSApp.updateReviewEvidence = updateReviewEvidence;
-    function reviewCallParts(cur, includeSide) {
+    function reviewCallParts(cur, includeSide, visible) {
         const g = HSApp.currentGame();
         const an = HSApp.state.analysis;
         const anActive = an && (an.status === 'queued' || an.status === 'running');
-        const visible = HSApp.filteredQueue();
+        const list = visible || HSApp.filteredQueue();
         const p = HSApp.playerInfo(cur.player_id);
         const team = HSApp.teamOf(HSApp.eventTeamId(cur));
-        const idx = visible.findIndex((q) => q.id === cur.id) + 1;
+        const idx = list.findIndex((q) => q.id === cur.id) + 1;
         const stats = HSApp.state.stats || { pending_count: HSApp.state.queue.length, teams: {} };
         const scoreHome = stats.teams && stats.teams.home ? stats.teams.home.pts : 0;
         const scoreAway = stats.teams && stats.teams.away ? stats.teams.away.pts : 0;
         const home = HSApp.gameSideTeam(g, 'home'), away = HSApp.gameSideTeam(g, 'away');
-        const evidence = reviewEvidenceModel(cur);
+        const evidence = reviewEvidenceModel(cur, list);
         const title = HSApp.eventLabel(cur) + (p ? ' <span>by ' + HSApp.esc(p.name) + '</span>' : (team ? ' <span>· ' + HSApp.esc(team.name) + '</span>' : ' <span>· player needed</span>'));
         const sub = p ? HSApp.esc(team ? team.name : '') + ' · #' + HSApp.esc(p.number) : (team ? HSApp.esc(team.name) + ' · player unassigned' : 'Team not assigned yet');
         const clock = HSApp.fmtTime(cur.start_s);
         const gclock = HSApp.gameClock(cur.start_s, cur.period, g.periods);
         const gclockHtml = gclock ? '<span class="dd-metasep" aria-hidden="true"></span><span class="dd-gclock" aria-label="Game clock ' + HSApp.esc(gclock) + '">' + HSApp.esc(gclock) + '</span>' : '';
-        const meta = '<span class="dd-metaplain"><span>' + clock + '</span>' + gclockHtml + '<span class="dd-metasep" aria-hidden="true"></span><span>Call ' + idx + ' of ' + visible.length + '</span></span>' +
+        const meta = '<span class="dd-metaplain"><span>' + clock + '</span>' + gclockHtml + '<span class="dd-metasep" aria-hidden="true"></span><span>Call ' + idx + ' of ' + list.length + '</span></span>' +
             (anActive ? '<span class="dd-pill warn">Analyzing' + (an.stage ? ' · ' + HSApp.esc(an.stage) : '') + ' · ' + Math.round((an.progress || 0) * 100) + '%</span>' : '') +
             '<span class="dd-metascore" aria-label="Score: ' + HSApp.esc(home ? home.name : 'Home') + ' ' + scoreHome + ', ' + HSApp.esc(away ? away.name : 'Away') + ' ' + scoreAway + '">' + HSApp.esc(teamAbbr(home ? home.name : 'Home')) + ' <b>' + scoreHome + '</b><i>–</i><b>' + scoreAway + '</b> ' + HSApp.esc(teamAbbr(away ? away.name : 'Away')) + '</span>';
         const callrow = evidence.gauge +
@@ -302,10 +302,11 @@ var HSApp;
         const an = HSApp.state.analysis;
         const anActive = an && (an.status === 'queued' || an.status === 'running');
         const anNote = anActive ? '<p class="dd-empty-note"><span class="dd-pill warn">Analyzing' + (an.stage ? ' · ' + HSApp.esc(an.stage) : '') + ' · ' + Math.round((an.progress || 0) * 100) + '%</span> New calls will appear here as the detectors finish.</p>' : '';
-        const cur = HSApp.currentPending();
+        const visible = HSApp.filteredQueue();
+        const cur = HSApp.currentPending(visible);
         if (!cur) {
             if (HSApp.state.queue.length) {
-                return '<div class="dd-flow">' + filterBar(null) +
+                return '<div class="dd-flow">' + filterBar(null, visible) +
                     '<section class="dd-empty"><h1>No calls match these filters</h1><p>Try another period, type or team, or clear the filters to see every pending call.</p>' +
                     '<div class="dd-emptybtns"><button type="button" class="dd-btn ink" data-act="clear-filters">Clear filters</button></div>' + anNote + '</section>' +
                     HSApp.manualAddForm() + HSApp.editPanel() + HSApp.decidedList() + HSApp.manualList() +
@@ -320,7 +321,7 @@ var HSApp;
                 HSApp.manualAddForm() + HSApp.editPanel() + HSApp.decidedList() + HSApp.manualList() +
                 '</div>';
         }
-        const parts = reviewCallParts(cur);
+        const parts = reviewCallParts(cur, true, visible);
         let frame;
         if (g.video_path) {
             frame = '<span class="dd-fchip">' + parts.clock + '</span>';
@@ -335,7 +336,7 @@ var HSApp;
             '<p class="dd-sub">' + parts.sub + '</p>' +
             '<div class="dd-frame"' + (g.video_path ? ' data-video-host' : '') + '>' + frame + '</div>' +
             '<div class="dd-callrow">' + parts.callrow + '</div>' +
-            filterBar(cur) + queueRow(cur) +
+            filterBar(cur, visible) + queueRow(cur, visible) +
             HSApp.decidedList() + HSApp.manualList() +
             '<p class="dd-keys"><kbd>C</kbd> confirm · <kbd>R</kbd> reject · <kbd>N</kbd>/<kbd>P</kbd> step · <kbd>Z</kbd> undo<button type="button" class="dd-textbtn dd-addcallbtn" data-act="manual-toggle">' + HSApp.icon('plus') + 'Add a call by hand</button></p>' +
             HSApp.manualAddForm() + HSApp.editPanel() +
@@ -710,8 +711,11 @@ var HSApp;
         return map[g.status] || ['setup', g.status];
     }
     HSApp.gameBadge = gameBadge;
+    function newGameSelectOptions(away) {
+        return HSApp.state.teams.map((t, i) => '<option value="' + t.id + '"' + (away && i === 1 ? ' selected' : '') + '>' + HSApp.esc(t.name) + '</option>').join('');
+    }
+    HSApp.newGameSelectOptions = newGameSelectOptions;
     function newGameForm() {
-        const opts = HSApp.state.teams.map((t) => '<option value="' + t.id + '">' + HSApp.esc(t.name) + '</option>').join('');
         if (HSApp.state.teams.length < 2) {
             return '<form class="dd-form dd-newgame" data-form="new-game"><p class="dd-formnote">Add at least two teams first, then create a game here.</p>' +
                 '<div><button class="dd-btn line small" type="button" data-act="new-game-toggle">Close</button></div></form>';
@@ -719,8 +723,8 @@ var HSApp;
         return '<form class="dd-form dd-newgame" data-form="new-game">' +
             '<label class="dd-field"><span>Game title</span><input name="title" required placeholder="e.g. Harbor City vs Northside" autocomplete="off"></label>' +
             '<div class="dd-formrow">' +
-            '<label class="dd-field"><span>Home team</span><select name="home" required>' + opts + '</select></label>' +
-            '<label class="dd-field"><span>Away team</span><select name="away" required>' + HSApp.state.teams.map((t, i) => '<option value="' + t.id + '"' + (i === 1 ? ' selected' : '') + '>' + HSApp.esc(t.name) + '</option>').join('') + '</select></label>' +
+            '<label class="dd-field"><span>Home team</span><select name="home" required>' + newGameSelectOptions(false) + '</select></label>' +
+            '<label class="dd-field"><span>Away team</span><select name="away" required>' + newGameSelectOptions(true) + '</select></label>' +
             '<label class="dd-field"><span>Court</span><select name="court"><option value="FIBA">FIBA · 28 × 15 m</option><option value="NBA">NBA · 28.65 × 15.24 m</option></select></label>' +
             '</div>' +
             '<div class="dd-checkrow"><button class="dd-btn ink small" type="submit">' + HSApp.icon('plus') + 'Create game</button>' +
@@ -729,49 +733,73 @@ var HSApp;
             '</form>';
     }
     HSApp.newGameForm = newGameForm;
+    function gameRowLine(g) {
+        const home = HSApp.teamOf(g.home_team_id), away = HSApp.teamOf(g.away_team_id);
+        return '<p>' + HSApp.esc(home ? home.name : 'Home') + ' vs ' + HSApp.esc(away ? away.name : 'Away') + ' · ' + HSApp.esc(HSApp.fmtDate(g.created_at)) + ' · ' + HSApp.esc(g.court_standard) + '</p>';
+    }
+    HSApp.gameRowLine = gameRowLine;
+    function gameRow(g) {
+        const [cls, label] = gameBadge(g);
+        const sm = HSApp.state.summaries[g.id];
+        const ready = (sm && (sm.status === 'done' || sm.pending > 0)) || g.status === 'ready' || g.status === 'processing';
+        const href = '#/g/' + g.id + (ready ? '/review' : '/setup');
+        return '<li class="dd-growwrap" data-game-id="' + g.id + '"><a class="dd-grow" href="' + href + '">' +
+            '<span class="dd-gthumb ph" aria-hidden="true">' + HSApp.icon('film') + '</span>' +
+            '<span class="dd-gmain"><h3>' + HSApp.esc(g.title) + '</h3>' + gameRowLine(g) +
+            '<span class="dd-badge ' + cls + '"><i></i>' + label + '</span></span>' +
+            '<span class="dd-arrow" aria-hidden="true">' + HSApp.icon('right') + '</span></a>' +
+            '<button type="button" class="dd-iconbtn dd-del" data-act="delete-game" data-id="' + g.id + '" aria-label="Delete game ' + HSApp.esc(g.title) + '">' + HSApp.icon('x') + '</button></li>';
+    }
+    HSApp.gameRow = gameRow;
+    function playerChipHtml(p, t) {
+        return '<span data-player-id="' + p.id + '"><b>#' + HSApp.esc(p.number) + '</b> ' + HSApp.esc(p.name) +
+            '<button type="button" class="dd-chipx dd-chipedit" data-act="edit-player" data-id="' + p.id + '" aria-label="Edit ' + HSApp.esc(p.name) + '">Edit</button>' +
+            '<button type="button" class="dd-chipx" data-act="delete-player" data-id="' + p.id + '" aria-label="Remove ' + HSApp.esc(p.name) + ' from ' + HSApp.esc(t.name) + '">×</button></span>';
+    }
+    HSApp.playerChipHtml = playerChipHtml;
+    function playerEditFormHtml(p) {
+        return '<form class="dd-inline dd-playeredit" data-form="edit-player" data-id="' + p.id + '">' +
+            '<input type="text" name="number" value="' + HSApp.esc(p.number) + '" aria-label="Jersey number for ' + HSApp.esc(p.name) + '" required style="flex:0 0 54px;width:54px">' +
+            '<input type="text" name="name" value="' + HSApp.esc(p.name) + '" aria-label="Player name for ' + HSApp.esc(p.name) + '" required>' +
+            '<button class="dd-btn line small" type="submit">Save</button>' +
+            '<button class="dd-btn line small" type="button" data-act="edit-player-cancel">Cancel</button>' +
+            '</form>';
+    }
+    HSApp.playerEditFormHtml = playerEditFormHtml;
+    function teamPlayersLabel(t) {
+        const n = (t.players || []).length;
+        return n + ' player' + (n === 1 ? '' : 's');
+    }
+    HSApp.teamPlayersLabel = teamPlayersLabel;
+    function teamBlockHtml(t) {
+        const players = (t.players || []).map((p) => {
+            if (HSApp.state.rosterEditId === p.id)
+                return playerEditFormHtml(p);
+            return playerChipHtml(p, t);
+        }).join('');
+        return '<div class="dd-teamblock" data-team-id="' + t.id + '">' +
+            '<div class="dd-teamname"><i aria-hidden="true"></i>' + HSApp.esc(t.name) + '<small>' + teamPlayersLabel(t) + '</small>' +
+            '<button type="button" class="dd-iconbtn dd-del" data-act="delete-team" data-id="' + t.id + '" aria-label="Delete team ' + HSApp.esc(t.name) + '">' + HSApp.icon('x') + '</button></div>' +
+            '<form class="dd-inline dd-teamrename" data-form="rename-team" data-id="' + t.id + '">' +
+            '<input type="text" name="name" value="' + HSApp.esc(t.name) + '" aria-label="Rename team ' + HSApp.esc(t.name) + '" required>' +
+            '<button class="dd-btn line small" type="submit">Rename</button>' +
+            '</form>' +
+            '<div class="dd-rosterc">' + (players || '<span class="none">No players yet</span>') + '</div>' +
+            '<form class="dd-inline" data-form="add-player" data-team="' + t.id + '">' +
+            '<input type="text" name="name" placeholder="Player name" aria-label="Player name for ' + HSApp.esc(t.name) + '" required>' +
+            '<input type="text" name="number" placeholder="#" aria-label="Jersey number for ' + HSApp.esc(t.name) + '" required style="flex:0 0 64px;width:64px">' +
+            '<button class="dd-btn line small" type="submit">Add player</button>' +
+            '</form></div>';
+    }
+    HSApp.teamBlockHtml = teamBlockHtml;
+    function teamsEmptyHtml() {
+        return '<p class="dd-emptyline" style="padding:6px 16px 4px">No teams yet. Add one below to get started.</p>';
+    }
+    HSApp.teamsEmptyHtml = teamsEmptyHtml;
     function gamesView() {
         const games = HSApp.state.games.slice().sort((a, b) => b.id - a.id);
-        const list = games.length ? games.map((g) => {
-            const home = HSApp.teamOf(g.home_team_id), away = HSApp.teamOf(g.away_team_id);
-            const [cls, label] = gameBadge(g);
-            const sm = HSApp.state.summaries[g.id];
-            const ready = (sm && (sm.status === 'done' || sm.pending > 0)) || g.status === 'ready' || g.status === 'processing';
-            const href = '#/g/' + g.id + (ready ? '/review' : '/setup');
-            return '<li class="dd-growwrap"><a class="dd-grow" href="' + href + '">' +
-                '<span class="dd-gthumb ph" aria-hidden="true">' + HSApp.icon('film') + '</span>' +
-                '<span class="dd-gmain"><h3>' + HSApp.esc(g.title) + '</h3><p>' + HSApp.esc(home ? home.name : 'Home') + ' vs ' + HSApp.esc(away ? away.name : 'Away') + ' · ' + HSApp.esc(HSApp.fmtDate(g.created_at)) + ' · ' + HSApp.esc(g.court_standard) + '</p>' +
-                '<span class="dd-badge ' + cls + '"><i></i>' + label + '</span></span>' +
-                '<span class="dd-arrow" aria-hidden="true">' + HSApp.icon('right') + '</span></a>' +
-                '<button type="button" class="dd-iconbtn dd-del" data-act="delete-game" data-id="' + g.id + '" aria-label="Delete game ' + HSApp.esc(g.title) + '">' + HSApp.icon('x') + '</button></li>';
-        }).join('') : '<li><div class="dd-gempty"><b>No games yet.</b><span>Add two teams and their rosters on the right, then create a game and upload your footage.</span></div></li>';
-        const teams = HSApp.state.teams.map((t) => {
-            const players = (t.players || []).map((p) => {
-                if (HSApp.state.rosterEditId === p.id) {
-                    return '<form class="dd-inline dd-playeredit" data-form="edit-player" data-id="' + p.id + '">' +
-                        '<input type="text" name="number" value="' + HSApp.esc(p.number) + '" aria-label="Jersey number for ' + HSApp.esc(p.name) + '" required style="flex:0 0 54px;width:54px">' +
-                        '<input type="text" name="name" value="' + HSApp.esc(p.name) + '" aria-label="Player name for ' + HSApp.esc(p.name) + '" required>' +
-                        '<button class="dd-btn line small" type="submit">Save</button>' +
-                        '<button class="dd-btn line small" type="button" data-act="edit-player-cancel">Cancel</button>' +
-                        '</form>';
-                }
-                return '<span><b>#' + HSApp.esc(p.number) + '</b> ' + HSApp.esc(p.name) +
-                    '<button type="button" class="dd-chipx dd-chipedit" data-act="edit-player" data-id="' + p.id + '" aria-label="Edit ' + HSApp.esc(p.name) + '">Edit</button>' +
-                    '<button type="button" class="dd-chipx" data-act="delete-player" data-id="' + p.id + '" aria-label="Remove ' + HSApp.esc(p.name) + ' from ' + HSApp.esc(t.name) + '">×</button></span>';
-            }).join('');
-            return '<div class="dd-teamblock">' +
-                '<div class="dd-teamname"><i aria-hidden="true"></i>' + HSApp.esc(t.name) + '<small>' + (t.players || []).length + ' player' + ((t.players || []).length === 1 ? '' : 's') + '</small>' +
-                '<button type="button" class="dd-iconbtn dd-del" data-act="delete-team" data-id="' + t.id + '" aria-label="Delete team ' + HSApp.esc(t.name) + '">' + HSApp.icon('x') + '</button></div>' +
-                '<form class="dd-inline dd-teamrename" data-form="rename-team" data-id="' + t.id + '">' +
-                '<input type="text" name="name" value="' + HSApp.esc(t.name) + '" aria-label="Rename team ' + HSApp.esc(t.name) + '" required>' +
-                '<button class="dd-btn line small" type="submit">Rename</button>' +
-                '</form>' +
-                '<div class="dd-rosterc">' + (players || '<span class="none">No players yet</span>') + '</div>' +
-                '<form class="dd-inline" data-form="add-player" data-team="' + t.id + '">' +
-                '<input type="text" name="name" placeholder="Player name" aria-label="Player name for ' + HSApp.esc(t.name) + '" required>' +
-                '<input type="text" name="number" placeholder="#" aria-label="Jersey number for ' + HSApp.esc(t.name) + '" required style="flex:0 0 64px;width:64px">' +
-                '<button class="dd-btn line small" type="submit">Add player</button>' +
-                '</form></div>';
-        }).join('');
+        const list = games.length ? games.map(gameRow).join('') : '<li><div class="dd-gempty"><b>No games yet.</b><span>Add two teams and their rosters on the right, then create a game and upload your footage.</span></div></li>';
+        const teams = HSApp.state.teams.map(teamBlockHtml).join('');
         return '<div class="dd-page">' +
             '<div class="dd-pagehead"><div><h1>Games</h1><p>Upload a game, let HoopStats propose the calls, then review the ones it wasn\'t sure about.</p></div>' +
             '<button type="button" class="dd-btn ink small" data-act="new-game-toggle">' + HSApp.icon('plus') + 'Add a game</button></div>' +
@@ -780,7 +808,7 @@ var HSApp;
             (HSApp.state.gamesFormOpen ? newGameForm() : '') +
             '<ul class="dd-glist">' + list + '</ul></section>' +
             '<div class="dd-gamesside"><section class="dd-card" aria-label="Teams and rosters"><div class="dd-cardhead"><h2>Teams &amp; rosters</h2><span>' + HSApp.state.teams.length + ' team' + (HSApp.state.teams.length === 1 ? '' : 's') + '</span></div>' +
-            (teams || '<p class="dd-emptyline" style="padding:6px 16px 4px">No teams yet. Add one below to get started.</p>') +
+            (teams || teamsEmptyHtml()) +
             '<form class="dd-form" data-form="add-team">' +
             '<label class="dd-field"><span>New team</span><input name="name" placeholder="Team name" required autocomplete="off"></label>' +
             '<div><button class="dd-btn line small" type="submit">Add team</button></div>' +
