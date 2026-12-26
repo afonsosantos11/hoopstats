@@ -106,7 +106,9 @@ CREATE INDEX IF NOT EXISTS idx_tracks_game ON tracks(game_id);
 CREATE INDEX IF NOT EXISTS idx_tracks_team ON tracks(team_id);
 CREATE INDEX IF NOT EXISTS idx_track_segments_track ON track_segments(track_id, start_s, end_s);
 CREATE INDEX IF NOT EXISTS idx_track_segments_player ON track_segments(player_id);
-CREATE INDEX IF NOT EXISTS idx_jersey_reads_track ON jersey_reads(track_id);
+CREATE INDEX IF NOT EXISTS idx_jersey_reads_track_at ON jersey_reads(track_id, at_s, id);
+-- idx_jersey_reads_track_at supersedes idx_jersey_reads_track (same leading track_id).
+DROP INDEX IF EXISTS idx_jersey_reads_track;
 """
 
 
