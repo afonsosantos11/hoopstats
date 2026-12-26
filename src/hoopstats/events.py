@@ -171,8 +171,15 @@ def _resolve_segment(context: dict, track_id: int, t: float) -> int | None:
     return None
 
 
-def _scoped_event_context(conn: sqlite3.Connection, game_id: int, rows: list[sqlite3.Row]) -> dict:
-    game = get_game(conn, game_id)
+def _scoped_event_context(
+    conn: sqlite3.Connection,
+    game_id: int,
+    rows: list[sqlite3.Row],
+    *,
+    game: dict | None = None,
+) -> dict:
+    if game is None:
+        game = get_game(conn, game_id)
     team_ids = game_team_ids(game)
     player_ids: set[int] = set()
     unresolved: list[tuple[int, float, bool]] = []
@@ -304,6 +311,7 @@ def list_events(
     *,
     status: str | None = None,
     type: str | None = None,
+    game: dict | None = None,
 ) -> list[dict]:
     sql = "SELECT * FROM events WHERE game_id = ?"
     params: list[object] = [game_id]
@@ -316,9 +324,10 @@ def list_events(
     sql += " ORDER BY start_s, id"
     rows = conn.execute(sql, params).fetchall()
     if not rows:
-        get_game(conn, game_id)
+        if game is None:
+            get_game(conn, game_id)
         return []
-    context = _scoped_event_context(conn, game_id, rows)
+    context = _scoped_event_context(conn, game_id, rows, game=game)
     return [effective_event(conn, row, context) for row in rows]
 
 

@@ -6,7 +6,7 @@ import unicodedata
 
 from hoopstats.events import list_events
 from hoopstats.games import get_game
-from hoopstats.rosters import get_team
+from hoopstats.rosters import get_team, get_teams
 
 STAT_FIELDS = ("pts", "fgm", "fga", "tpm", "tpa", "ftm", "fta", "reb", "ast", "stl", "blk", "tov", "pf")
 EXPORT_COLUMNS = (
@@ -163,9 +163,10 @@ def _build_stats(
 
 def game_stats(conn: sqlite3.Connection, game_id: int) -> dict:
     game = get_game(conn, game_id)
-    home = get_team(conn, game["home_team_id"])
-    away = get_team(conn, game["away_team_id"])
-    confirmed = list_events(conn, game_id, status="confirmed")
+    teams = get_teams(conn, (game["home_team_id"], game["away_team_id"]))
+    home = teams[game["home_team_id"]]
+    away = teams[game["away_team_id"]]
+    confirmed = list_events(conn, game_id, status="confirmed", game=game)
     pending_count = conn.execute(
         "SELECT COUNT(*) FROM events WHERE game_id = ? AND status = 'pending'",
         (game_id,),

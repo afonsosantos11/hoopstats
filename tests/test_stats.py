@@ -3,7 +3,7 @@ import pytest
 from hoopstats import events, games, rosters, tracks
 from hoopstats.errors import Invalid
 from hoopstats.events import CandidateEvent
-from hoopstats.stats import STAT_FIELDS, game_stats
+from hoopstats.stats import STAT_FIELDS, game_export_json, game_stats
 
 
 def _setup(conn):
@@ -108,6 +108,84 @@ def test_box_score_team_totals_and_shots(conn):
     assert {k: away[k] for k in STAT_FIELDS} == {**zero, "pts": 2, "fgm": 1, "fga": 1, "stl": 1, "pf": 1}
     assert [(s["points"], s["made"], s["x"]) for s in stats["shots"]] == [(3, True, 5.0), (2, True, 7.0)]
     assert stats["pending_count"] == 1
+
+
+def _traced_game_stats(conn, game_id):
+    statements = []
+    conn.set_trace_callback(statements.append)
+    try:
+        result = game_stats(conn, game_id)
+    finally:
+        conn.set_trace_callback(None)
+    return result, [" ".join(s.split()).upper() for s in statements]
+
+
+def _unresolved_auto(conn, game, team_id):
+    track = tracks.create_track(conn, game["id"], "player", 0, 600, team_id=team_id)
+    payload = {"made": True, "points": 3}
+    events.replace_pending_auto_events(
+        conn,
+        game["id"],
+        [
+            CandidateEvent(
+                type="shot",
+                start_s=20,
+                confidence=0.9,
+                detector="d",
+                detector_version="1",
+                payload=payload,
+                track_id=track["id"],
+            )
+        ],
+        {"shot": 0.85},
+    )
+
+
+def test_game_stats_batches_game_and_roster_reads(conn):
+    g, p1, p2 = _setup(conn)
+    stats, statements = _traced_game_stats(conn, g["id"])
+    assert len(statements) == 6
+    assert sum("FROM GAMES" in s for s in statements) == 1
+    assert sum("FROM TEAMS" in s for s in statements) == 1
+    players_reads = [s for s in statements if "FROM PLAYERS" in s]
+    assert len(players_reads) == 1 and "NAME, NUMBER" in players_reads[0]
+    assert stats == game_export_json(conn, g["id"])["stats"]
+    assert stats["pending_count"] == 0 and len(stats["players"]) == 2
+
+
+def test_game_stats_manual_shot_parity(conn):
+    g, p1, p2 = _setup(conn)
+    events.create_manual_event(
+        conn, g["id"], "shot", 10, {"made": True, "points": 3, "x": 5, "y": 6}, player_id=p1["id"]
+    )
+    stats, statements = _traced_game_stats(conn, g["id"])
+    assert len(statements) == 7
+    assert stats == game_export_json(conn, g["id"])["stats"]
+    assert stats["teams"]["home"]["pts"] == 3 and stats["pending_count"] == 0
+    assert [(s["points"], s["made"], s["x"]) for s in stats["shots"]] == [(3, True, 5.0)]
+    ana = [r for r in stats["players"] if r["player_id"] == p1["id"]][0]
+    assert ana["pts"] == 3 and ana["fgm"] == 1 and ana["fga"] == 1
+
+
+def test_game_stats_unresolved_auto_parity(conn):
+    g, p1, p2 = _setup(conn)
+    _unresolved_auto(conn, g, p1["team_id"])
+    stats, statements = _traced_game_stats(conn, g["id"])
+    assert len(statements) == 8
+    assert stats == game_export_json(conn, g["id"])["stats"]
+    assert stats["teams"]["home"]["pts"] == 3 and stats["teams"]["away"]["pts"] == 0
+    assert stats["pending_count"] == 0 and stats["shots"] == []
+    assert all(r["pts"] == 0 for r in stats["players"])
+
+
+def test_game_stats_mixed_parity(conn):
+    g, p1, p2 = _setup(conn)
+    events.create_manual_event(conn, g["id"], "shot", 10, {"made": True, "points": 2}, player_id=p1["id"])
+    _unresolved_auto(conn, g, p2["team_id"])
+    stats, statements = _traced_game_stats(conn, g["id"])
+    assert len(statements) == 9
+    assert stats == game_export_json(conn, g["id"])["stats"]
+    assert stats["teams"]["home"]["pts"] == 2 and stats["teams"]["away"]["pts"] == 3
 
 
 def test_minutes_union(conn):

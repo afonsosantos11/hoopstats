@@ -60,6 +60,28 @@ def get_team(conn: sqlite3.Connection, team_id: int) -> dict:
     return {"id": row["id"], "name": row["name"], "players": _team_players(conn, team_id)}
 
 
+def get_teams(conn: sqlite3.Connection, team_ids: tuple[int, int]) -> dict[int, dict]:
+    rows = conn.execute(
+        "SELECT id, name FROM teams WHERE id IN (?, ?)",
+        team_ids,
+    ).fetchall()
+    by_id = {row["id"]: row for row in rows}
+    for team_id in team_ids:
+        if team_id not in by_id:
+            raise NotFound(f"team {team_id} not found")
+    player_rows = conn.execute(
+        "SELECT id, team_id, name, number FROM players WHERE team_id IN (?, ?) ORDER BY id",
+        team_ids,
+    ).fetchall()
+    players: dict[int, list[dict]] = {}
+    for row in player_rows:
+        players.setdefault(row["team_id"], []).append(_player_dict(row))
+    return {
+        team_id: {"id": by_id[team_id]["id"], "name": by_id[team_id]["name"], "players": players.get(team_id, [])}
+        for team_id in team_ids
+    }
+
+
 def list_teams(conn: sqlite3.Connection) -> list[dict]:
     teams = conn.execute("SELECT id, name FROM teams ORDER BY id").fetchall()
     rows = conn.execute("SELECT id, team_id, name, number FROM players ORDER BY id").fetchall()
