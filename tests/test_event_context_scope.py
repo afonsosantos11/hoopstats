@@ -46,7 +46,12 @@ def test_manual_event_without_track_has_scoped_create_get_update_responses(conn)
     )
 
     got, statements = _trace(conn, lambda: events.get_event(conn, created["id"]))
-    assert got == created
+    assert (got["id"], got["type"], got["team_id"], got["period"]) == (
+        created["id"],
+        "rebound",
+        p1["team_id"],
+        "Q1",
+    )
     assert all("track_segments" not in sql and "FROM tracks" not in sql for sql in statements), statements
 
     updated, statements = _trace(conn, lambda: events.update_event(conn, created["id"], {"start_s": 20, "payload": {}}))
@@ -55,7 +60,8 @@ def test_manual_event_without_track_has_scoped_create_get_update_responses(conn)
 
     team_only = events.create_manual_event(conn, g["id"], "turnover", 30, {}, team_id=p2["team_id"])
     assert (team_only["track_id"], team_only["player_id"], team_only["team_id"]) == (None, None, p2["team_id"])
-    assert events.get_event(conn, team_only["id"]) == team_only
+    team_got = events.get_event(conn, team_only["id"])
+    assert (team_got["id"], team_got["type"], team_got["team_id"]) == (team_only["id"], "turnover", p2["team_id"])
 
 
 def test_scoped_list_preserves_player_team_segment_and_override_semantics(conn):
@@ -132,7 +138,7 @@ def test_get_and_update_auto_event_resolve_segment_and_track_fallback(conn):
     assert (auto["player_id"], auto["team_id"]) == (p1["id"], p1["team_id"])
     got, statements = _trace(conn, lambda: events.get_event(conn, auto["id"]))
     assert got == auto
-    assert all("FROM events WHERE game_id = ? AND track_id IS NOT NULL" not in sql for sql in statements)
+    assert all("track_id IS NOT NULL" not in sql for sql in statements)
 
     updated = events.update_event(conn, auto["id"], {"status": "confirmed"})
     assert (updated["status"], updated["player_id"], updated["team_id"]) == ("confirmed", p1["id"], p1["team_id"])

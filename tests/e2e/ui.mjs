@@ -211,11 +211,11 @@ await ev(`document.querySelector('.dd-qcard[data-id="14"]').click(); return true
 await idle();
 pv2 = await ev(`const v = document.querySelector('video.dd-video'); return { same: v === window.__vid, t: v && v.currentTime, h1: document.querySelector('h1').textContent };`);
 check(pv2.same && /3PT missed/.test(pv2.h1) && pv2.t > 6.5, 'Switching calls reuses the video element and seeks to the new call', pv2);
-await ev(`const v = document.querySelector('video.dd-video'); v.muted = true; await v.play().catch(() => {}); await new Promise(r => setTimeout(r, 100)); return true;`);
+const pvPlay = await ev(`const v = document.querySelector('video.dd-video'); v.muted = true; if (v.duration > 2) { v.currentTime = 1.2; await new Promise(r => { v.addEventListener('seeked', r, { once: true }); setTimeout(r, 400); }); } await v.play().catch(() => {}); await new Promise(r => { if (!v.paused) r(); else { v.addEventListener('playing', r, { once: true }); setTimeout(r, 400); } }); window.__vidWasPlaying = !v.paused; return { playing: !v.paused, t: v.currentTime };`);
 await ev(`document.querySelector('.dd-snavlink[href="#/g/1/stats"]').click(); return true;`);
-await waitFor(`location.hash === '#/g/1/stats' && !!document.querySelector('.dd-bs')`);
-const pvPaused = await ev(`return window.__vid.paused === true`);
-check(pvPaused, 'Leaving Review pauses the persistent video');
+await waitFor(`location.hash === '#/g/1/stats' && !!document.querySelector('.dd-bs') && window.__vid.paused === true`);
+const pvPaused = await ev(`return { paused: window.__vid.paused, wasPlaying: window.__vidWasPlaying, t: window.__vid.currentTime }`);
+check(pvPlay.playing && pvPaused.wasPlaying && pvPaused.paused, 'Leaving Review pauses the persistent video', { before: pvPlay, after: pvPaused });
 await ev(`document.querySelector('.dd-snavlink[href="#/g/1/review"]').click(); return true;`);
 await waitFor(`location.hash === '#/g/1/review' && document.querySelector('video.dd-video') === window.__vid && !!document.querySelector('h1')`);
 pv2 = await ev(`return { same: document.querySelector('video.dd-video') === window.__vid, h1: document.querySelector('h1') && document.querySelector('h1').textContent };`);
@@ -412,15 +412,15 @@ const trk2 = (await apiGet('/games/1/tracks')).find(t => t.id === 2);
 s = await ev(`const n = window.__splitPosts; window.fetch = window.__origFetch; return { rows: document.querySelectorAll('.dd-segrow').length, splitForms: document.querySelectorAll('form[data-form="split-segment"]').length, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | '), disabled: window.__splitDisabled, posts: n, confirms: window.__confirms.slice() };`);
 check(trk2.segments.length === 2 && trk2.segments[0].end_s === 530 && trk2.segments[1].start_s === 530 && s.rows === 4 && s.splitForms === 4 && s.disabled && s.posts === 1 && s.confirms.length === 1 && /Split this segment at 08:50/.test(s.confirms[0]) && /Segment split at 08:50/.test(s.toast) && !/strictly inside/.test(s.toast), 'Split disables while pending, ignores double submits, confirms first, and shows only the success toast', { segs: trk2.segments, rows: s.rows, toast: s.toast, disabled: s.disabled, posts: s.posts, confirms: s.confirms });
 
-// add a period row via DOM button then save
+// add a period row via DOM button then save an edited label
 await ev(`document.querySelector('[data-act="period-add"]').click(); return true;`);
 await waitFor(`document.querySelectorAll('.dd-prow').length === 5`);
 s = await ev(`return document.querySelectorAll('.dd-prow').length`);
 check(s === 5, 'Add period appends a row', s);
-await ev(`const rows = [...document.querySelectorAll('.dd-prow')]; const last = rows[rows.length - 1]; last.remove(); document.querySelector('form[data-form="periods"] button[type="submit"]').click(); return true;`);
-await idle();
+await ev(`const rows = [...document.querySelectorAll('.dd-prow')]; const last = rows[rows.length - 1]; last.remove(); const lastKept = document.querySelectorAll('.dd-prow')[3]; lastKept.querySelector('[data-p="label"]').value = 'Q4-final'; document.querySelector('form[data-form="periods"] button[type="submit"]').click(); return true;`);
+await waitFor(`(async () => { const g = await (await fetch('/api/games/1')).json(); return g.periods.length === 4 && g.periods[3].label === 'Q4-final'; })()`);
 const game1 = await apiGet('/games/1');
-check(game1.periods.length === 4, 'Periods save round-trips', game1.periods.length);
+check(game1.periods.length === 4 && game1.periods[3].label === 'Q4-final', 'Periods save round-trips edited values', game1.periods);
 
 // save per-game tracking overrides then clear them back to the server defaults
 await ev(`const f = document.querySelector('form[data-form="tracking"]'); f.querySelector('[name="tracking_fps"]').value = '0.05'; f.querySelector('[name="tracking_batch_size"]').value = '12'; f.querySelector('[name="tracking_device"]').value = 'cpu'; f.querySelector('[name="tracking_model"]').value = 'yolo11m.pt'; f.querySelector('[name="tracking_imgsz"]').value = '1920'; f.querySelector('[name="tracking_ball_conf"]').value = '0.07'; f.querySelector('button[type="submit"]').click(); return true;`);

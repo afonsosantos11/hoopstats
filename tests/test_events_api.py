@@ -87,8 +87,8 @@ def test_events_api_rejects_non_finite_values_and_stays_healthy(client, settings
         )
         r = client.post(f"/api/games/{gid}/events", content=body, headers={"content-type": "application/json"})
         assert r.status_code == 422
-        assert client.get(f"/api/games/{gid}/events").status_code == 200
-        assert client.get(f"/api/games/{gid}/events").json() == []
+        rows = client.get(f"/api/games/{gid}/events")
+        assert rows.status_code == 200 and rows.json() == []
         assert client.get(f"/api/games/{gid}/stats").status_code == 200
     ok = client.post(
         f"/api/games/{gid}/events",

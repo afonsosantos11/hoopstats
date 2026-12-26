@@ -589,7 +589,7 @@ def test_checkpoint_signature_includes_detector_and_ball_tuning(tmp_path):
     video = tmp_path / "video.mp4"
     video.write_bytes(b"x")
     plain = tracking.checkpoint_signature(video, fps=10.0, width=320, height=240)
-    assert "model" not in plain and "imgsz" not in plain
+    assert set(plain) == {"video_path", "video_mtime_ns", "video_size", "fps", "width", "height"}
     tuned = tracking.checkpoint_signature(
         video,
         fps=10.0,
@@ -666,11 +666,11 @@ def test_color_samples_and_crops_collected():
         frames.append((i, i / 10.0, frame))
     result = tracking.track_video(frames, FakeDetector(script), fps=10.0, width=320, height=240)
     tr = result.tracks[0]
-    assert len(tr.color_samples) >= 8
+    assert len(tr.color_samples) == 12
     assert len(tr.crops) == 3  # sampled at t=0, 2.0, 4.0 with a 2 s interval over 6 s
     assert tr.crops[0][1].shape[2] == 3
     sample = tr.color_samples[0]
-    assert sample[1] > sample[2]  # Lab 'a' high for red
+    assert sample[1] > 128 and sample[1] > sample[2]  # Lab 'a' high for red
 
 
 def test_classify_teams_and_referee():
@@ -778,7 +778,9 @@ def test_store_tracks_and_artifact_roundtrip(conn, settings):
     tracking.store_tracks(conn, g["id"], result)
     listed = tracks.list_tracks(conn, g["id"])
     assert [(t["kind"], t["team_id"]) for t in listed] == [("player", h["id"]), ("ball", None), ("referee", None)]
-    assert all(t["segments"][0]["end_s"] > t["segments"][0]["start_s"] for t in listed)
+    assert [
+        value for t in listed for value in (t["segments"][0]["start_s"], t["segments"][0]["end_s"])
+    ] == pytest.approx([0.0, 0.3, 0.1, 0.2, 0.0, 0.3])
     assert result.tracks[0].db_track_id == listed[0]["id"]
 
     path = tracking.write_artifact(settings, g["id"], result)

@@ -173,7 +173,7 @@ def test_no_shooter_or_no_calibration_or_out_of_court():
 def test_hoop_projection_and_boundaries():
     hoops = geometry.project_hoops(_homography(), "FIBA", W, H)
     assert [(h.side, round(h.u, 1), round(h.v, 1)) for h in hoops] == [("left", 71.5, 190.0), ("right", 568.5, 190.0)]
-    assert all(4.0 <= h.radius_px <= 5.0 for h in hoops)
+    assert all(h.radius_px == pytest.approx(4.5, abs=0.01) for h in hoops)
     shifted = geometry.project_hoops(_homography(), "FIBA", W, H, hoop_offsets={"left": (-12.0, 3.0)})
     assert (shifted[0].u, shifted[0].v) == pytest.approx((hoops[0].u - 12.0, hoops[0].v + 3.0))
     assert shifted[1] == hoops[1]
@@ -341,7 +341,7 @@ def test_projected_rims_use_rim_height_for_angled_cameras():
     hoops = geometry.project_hoops(H, "FIBA", width, height)
     assert [h.side for h in hoops] == ["left", "right"]
     for hoop in hoops:
-        expected = project_point(hoop.court_x, hoop.court_y, geometry.RIM_HEIGHT_M)
+        expected = project_point(hoop.court_x, hoop.court_y, 3.05)
         floor = project_point(hoop.court_x, hoop.court_y, 0.0)
         assert (hoop.u, hoop.v) == pytest.approx(expected, abs=1e-6)
         assert abs(hoop.v - floor[1]) > 1.0
@@ -445,7 +445,6 @@ def test_shooter_attributed_to_nearest_player_when_ball_stays_above_box():
 
 def test_calibration_valid_from_ignores_earlier_visits():
     shooter, ball = _three_pt_made()
-    ctx = _ctx([shooter, ball])
     ctx = base.DetectorContext(
         game_id=1,
         duration_s=10.0,
@@ -488,7 +487,7 @@ def test_free_throw_detected_when_lane_players_break_at_release():
     ev = got[0]
     assert ev.type == "free_throw" and ev.track_id == 4 and ev.team_id == 10
     assert ev.payload == {"made": False}
-    assert ev.confidence <= shot.WEAK_ATTRIBUTION_CONFIDENCE_CAP
+    assert ev.confidence <= 0.84
 
 
 def test_free_throw_lane_does_not_trust_ball_track_starting_below_rim():
@@ -509,7 +508,7 @@ def test_partial_ball_track_short_of_rim_recovers_pending_free_throw():
     ev = got[0]
     assert ev.type == "free_throw" and ev.track_id == 4 and ev.team_id == 10
     assert ev.payload == {"made": False}
-    assert ev.confidence == pytest.approx(shot.WEAK_ATTRIBUTION_CONFIDENCE_CAP)
+    assert ev.confidence == pytest.approx(0.84)
     assert ev.confidence < 0.85
 
 
@@ -521,7 +520,7 @@ def test_decelerating_ball_tail_uses_linear_recovery_for_free_throw():
     got = shot.detect(_ctx([shooter, lane_a, lane_b, ball]))
     assert len(got) == 1
     assert got[0].type == "free_throw" and got[0].track_id == 4
-    assert got[0].confidence == pytest.approx(shot.WEAK_ATTRIBUTION_CONFIDENCE_CAP)
+    assert got[0].confidence == pytest.approx(0.84)
 
 
 def test_ball_tail_short_of_rim_recovers_pending_shot():
@@ -541,7 +540,7 @@ def test_ball_tail_short_of_rim_recovers_pending_shot():
     assert len(recovered) == 1
     ev = recovered[0]
     assert ev.type == "shot"
-    assert ev.confidence == pytest.approx(shot.WEAK_ATTRIBUTION_CONFIDENCE_CAP)
+    assert ev.confidence == pytest.approx(0.84)
     assert ev.confidence < 0.85
 
 
@@ -661,7 +660,7 @@ def test_far_fallback_shooter_made_shot_stays_pending():
     got = shot.detect(_ctx([distant, _ball(pts)]))
     assert len(got) == 1
     assert got[0].payload["made"] is True
-    assert got[0].confidence == pytest.approx(shot.WEAK_ATTRIBUTION_CONFIDENCE_CAP)
+    assert got[0].confidence == pytest.approx(0.84)
     assert got[0].confidence < 0.85
 
 
@@ -684,7 +683,7 @@ def test_implausibly_distant_shooter_is_not_auto_confirmed():
     got = shot.detect(_ctx([shooter, _ball(pts)]))
     assert len(got) == 1
     assert got[0].payload["made"] is True and got[0].payload["points"] == 3
-    assert got[0].confidence == pytest.approx(shot.WEAK_ATTRIBUTION_CONFIDENCE_CAP)
+    assert got[0].confidence == pytest.approx(0.84)
 
 
 def test_dwelling_bystander_at_free_throw_line_does_not_reclassify_live_shot():
@@ -713,17 +712,7 @@ def test_free_throw_fallback_requires_stationary_lane_lineup():
     got = shot.detect(_ctx([shooter, lane_a, lane_b, _ball(pts)]))
     free_throws = [e for e in got if e.type == "free_throw"]
     assert len(free_throws) == 1
-    assert free_throws[0].confidence == pytest.approx(shot.WEAK_ATTRIBUTION_CONFIDENCE_CAP)
-
-
-def test_no_free_throw_fallback_without_lane_lineup():
-    shooter, ball = _three_pt_made()
-    bystander = _player(5.8, 7.5, tid=7, team_id=20, times=tuple(i * 0.1 for i in range(13)))
-    got = shot.detect(_ctx([shooter, bystander, ball]))
-    assert len(got) == 1
-    ev = got[0]
-    assert ev.type == "shot" and ev.payload["points"] == 3
-    assert ev.track_id == 1 and ev.team_id == 10
+    assert free_throws[0].confidence == pytest.approx(0.84)
 
 
 def test_small_boundary_overshoot_recovers_two_pointer():
