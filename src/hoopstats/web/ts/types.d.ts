@@ -212,6 +212,8 @@ declare namespace HS {
     status: string;
     stage?: string | null;
     progress?: number;
+    kind?: string | null;
+    error?: string | null;
   }
 
   interface ManualCallDef {

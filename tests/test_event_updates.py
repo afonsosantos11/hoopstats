@@ -331,6 +331,16 @@ def test_update_event_confirm_assigned_auto_statement_count(conn):
     assert player_reads == []
 
 
+def test_update_event_confirm_unassigned_auto_with_linked_child_statement_count(conn):
+    g, p1, p2, _ = _auto_fixture(conn, linked_child=True)
+    shot = [e for e in events.list_events(conn, g["id"]) if e["type"] == "shot"][0]
+    confirmed, statements = _trace(conn, lambda: events.update_event(conn, shot["id"], {"status": "confirmed"}))
+    assert confirmed["status"] == "confirmed"
+    assert len(statements) == 13
+    game_reads = [sql for sql in statements if "FROM games WHERE id =" in sql]
+    assert len(game_reads) == 1
+
+
 def test_update_event_reject_assigned_auto_with_linked_child_statement_count(conn):
     g, p1, p2, _ = _auto_fixture(conn, assign_player=True, linked_child=True)
     shot = [e for e in events.list_events(conn, g["id"]) if e["type"] == "shot"][0]
