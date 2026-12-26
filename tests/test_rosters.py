@@ -36,6 +36,25 @@ def test_list_teams_batches_player_lookup(conn):
     assert result[10]["players"] == []
 
 
+def test_get_teams_matches_get_team(conn):
+    a = rosters.create_team(conn, "A")
+    b = rosters.create_team(conn, "B")
+    rosters.add_player(conn, a["id"], "A2", "2")
+    rosters.add_player(conn, b["id"], "B1", "1")
+    p = rosters.add_player(conn, a["id"], "A1", "1")
+    got = rosters.get_teams(conn, (b["id"], a["id"]))
+    assert list(got) == [b["id"], a["id"]]
+    assert got == {b["id"]: rosters.get_team(conn, b["id"]), a["id"]: rosters.get_team(conn, a["id"])}
+    assert got[a["id"]]["players"][-1] == p
+
+    with pytest.raises(NotFound, match="team 999 not found"):
+        rosters.get_teams(conn, (999, a["id"]))
+    with pytest.raises(NotFound, match="team 999 not found"):
+        rosters.get_teams(conn, (a["id"], 999))
+    with pytest.raises(NotFound, match="team 999 not found"):
+        rosters.get_teams(conn, (999, 998))
+
+
 def test_duplicates_conflict(conn):
     t = rosters.create_team(conn, "A")
     rosters.add_player(conn, t["id"], "P1", "7")
