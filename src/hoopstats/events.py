@@ -612,14 +612,18 @@ def replace_pending_auto_events(
         pending_by_id = {row["id"]: row for row in pending_rows}
         links_to_repair: list[tuple[int, str, int | None, float]] = []
         if pending_by_id:
-            decided_rows = conn.execute(
+            linked_rows = conn.execute(
                 """
                 SELECT id, type, track_id, start_s, related_event_id FROM events
-                WHERE game_id = ? AND status IN ('confirmed', 'rejected') AND related_event_id IS NOT NULL
+                WHERE game_id = ? AND related_event_id IS NOT NULL
+                  AND (
+                    status IN ('confirmed', 'rejected')
+                    OR (status = 'pending' AND source = 'auto' AND reopened_at IS NOT NULL)
+                  )
                 """,
                 (game_id,),
             ).fetchall()
-            for row in decided_rows:
+            for row in linked_rows:
                 old = pending_by_id.get(row["related_event_id"])
                 if old is not None:
                     links_to_repair.append((row["id"], old["type"], old["track_id"], old["start_s"]))

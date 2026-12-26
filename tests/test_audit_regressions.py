@@ -102,6 +102,46 @@ def test_pending_auto_edit_survives_redetect_replacement(conn):
     assert still["payload"]["made"] is False
 
 
+def test_pending_auto_edit_keeps_link_to_regenerated_shot(conn):
+    g, p1, p2, tid = _ready(conn)
+    events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [
+            make_candidate(confidence=0.4, track_id=tid),
+            events.CandidateEvent(
+                type="assist",
+                start_s=10.0,
+                confidence=0.4,
+                detector="d",
+                detector_version="1",
+                payload={},
+                track_id=tid,
+                related_index=0,
+            ),
+        ],
+        {"shot": 0.85, "assist": 0.8},
+    )
+    shot = [e for e in events.list_events(conn, g["id"]) if e["type"] == "shot"][0]
+    assist = [e for e in events.list_events(conn, g["id"]) if e["type"] == "assist"][0]
+    assert assist["related_event_id"] == shot["id"]
+
+    edited = events.update_event(conn, assist["id"], {"player_id": p1["id"]})
+    assert edited["reopened_at"] is not None
+
+    events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [make_candidate(confidence=0.4, track_id=tid)],
+        {"shot": 0.85},
+    )
+    new_shot = [e for e in events.list_events(conn, g["id"]) if e["type"] == "shot"][0]
+    repaired = events.get_event(conn, assist["id"])
+    assert new_shot["id"] != shot["id"]
+    assert repaired["related_event_id"] == new_shot["id"]
+    assert repaired["player_id"] == p1["id"]
+
+
 def test_confirming_shot_does_not_promote_unresolved_linked_child(conn):
     g, p1, p2, tid = _ready(conn)
     teamless = tracks.create_track(conn, g["id"], "player", 0, 100)

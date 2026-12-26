@@ -48,12 +48,14 @@ var HSApp;
         }
     }
     HSApp.refreshIdentity = refreshIdentity;
-    async function loadGame(id, includeIdentity = false) {
+    async function loadGame(id, includeIdentity = false, seq = HSApp.runtime.renderSeq) {
         const game = await HSApp.api('/games/' + id);
         const [stats, queue, events, analysis, presets] = await Promise.all([
             HSApp.api('/games/' + id + '/stats'), HSApp.api('/games/' + id + '/review'), HSApp.api('/games/' + id + '/events'),
             HSApp.api('/games/' + id + '/analysis'), HSApp.api('/presets'),
         ]);
+        if (seq !== HSApp.runtime.renderSeq)
+            return;
         if (HSApp.state.gameId !== id) {
             HSApp.state.selectedId = null;
             HSApp.state.lastDecidedId = null;
@@ -389,7 +391,7 @@ var HSApp;
                     gid = null;
                 }
                 else {
-                    await loadGame(gid, view === 'setup');
+                    await loadGame(gid, view === 'setup', seq);
                     if (seq !== HSApp.runtime.renderSeq)
                         return;
                 }

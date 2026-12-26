@@ -450,7 +450,7 @@ check(s.rows === 1 && s.applyDisabled === false, 'Saved preset appears as a row 
 // rename the preset inline through the UI
 await ev(`const f = document.querySelector('form[data-form="rename-preset"]'); f.querySelector('input[name="name"]').value = 'Tripod Main'; f.querySelector('button[type="submit"]').click(); return true;`);
 await idle();
-await waitFor(`document.querySelector('form[data-form="rename-preset"] input[name="name"]')?.value === 'Tripod Main'`);
+await waitFor(`document.querySelector('form[data-form="rename-preset"] input[name="name"]')?.getAttribute('aria-label') === 'Rename preset Tripod Main'`);
 const renamedPresets = await apiGet('/presets');
 s = await ev(`return { rows: document.querySelectorAll('.dd-presetrow').length, val: document.querySelector('form[data-form="rename-preset"] input[name="name"]').value, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };`);
 check(renamedPresets.length === 1 && renamedPresets[0].name === 'Tripod Main' && s.rows === 1 && s.val === 'Tripod Main' && /Preset renamed/.test(s.toast), 'Preset rename updates API and inline list', { names: renamedPresets.map(p => p.name), ...s });

@@ -38,12 +38,13 @@ namespace HSApp {
       state.tracks = []; state.reads = []; state.identityTotal = 0;
     }
   }
-  export async function loadGame(id: number, includeIdentity = false): Promise<void> {
+  export async function loadGame(id: number, includeIdentity = false, seq = runtime.renderSeq): Promise<void> {
     const game = await api('/games/' + id);
     const [stats, queue, events, analysis, presets] = await Promise.all([
       api('/games/' + id + '/stats'), api('/games/' + id + '/review'), api('/games/' + id + '/events'),
       api('/games/' + id + '/analysis'), api('/presets'),
     ]);
+    if (seq !== runtime.renderSeq) return;
     if (state.gameId !== id) {
       state.selectedId = null; state.lastDecidedId = null;
       state.identityPage = 0;
@@ -275,7 +276,7 @@ namespace HSApp {
         if (!gid || !state.games.some((g) => g.id === gid)) {
           view = 'games'; gid = null;
         } else {
-          await loadGame(gid, view === 'setup');
+          await loadGame(gid, view === 'setup', seq);
           if (seq !== runtime.renderSeq) return;
         }
       }
