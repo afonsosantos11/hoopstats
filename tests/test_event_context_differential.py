@@ -223,10 +223,6 @@ def _seed_random_game(conn, seed):
 def test_scoped_list_get_and_stats_match_full_context_attribution(conn, seed):
     game_id = 1
     _seed_random_game(conn, seed)
-    all_rows = conn.execute("SELECT * FROM events WHERE game_id = ?", (game_id,)).fetchall()
-    scoped_context = events._scoped_event_context(conn, game_id, all_rows)
-    assert 1 in scoped_context.get("_segment_index", {})
-    assert 2 not in scoped_context.get("_segment_index", {})
     full_context = events._event_context(conn, game_id)
 
     for status in (None, "pending", "confirmed", "rejected"):

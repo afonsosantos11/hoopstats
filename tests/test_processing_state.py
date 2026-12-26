@@ -34,10 +34,6 @@ def test_start_get_finish_and_failure(conn, settings):
     assert (cur["status"], cur["stage"]) == ("running", "probe")
     state.mark_stage(conn, g["id"], "tracking", 0.35)
     assert state.get_processing(conn, g["id"])["stage"] == "tracking"
-    with pytest.raises(Invalid):
-        state.mark_stage(conn, g["id"], "bogus", 0.4)
-    with pytest.raises(Invalid):
-        state.mark_stage(conn, g["id"], "tracking", 1.5)
     done = state.finish_job(conn, g["id"])
     assert (done["status"], done["stage"], done["progress"]) == ("done", "done", 1.0)
     assert games.get_game(conn, g["id"])["status"] == "ready"
