@@ -4,7 +4,7 @@ var HSApp;
 (function (HSApp) {
     var _a;
     // Pure helpers live in lib.js so Node unit tests can cover them (tests/js).
-    _a = window.HS_LIB, HSApp.esc = _a.esc, HSApp.fmtTime = _a.fmtTime, HSApp.fmtTimeExact = _a.fmtTimeExact, HSApp.parseClock = _a.parseClock, HSApp.fmtMin = _a.fmtMin, HSApp.pct = _a.pct, HSApp.gameClock = _a.gameClock, HSApp.eventLabel = _a.eventLabel, HSApp.reviewQueue = _a.reviewQueue, HSApp.courtDims = _a.courtDims, HSApp.courtFocusSVG = _a.courtFocusSVG, HSApp.courtSVG = _a.courtSVG, HSApp.calLandmarks = _a.calLandmarks, HSApp.calPreviewReady = _a.calPreviewReady, HSApp.calPreviewStatus = _a.calPreviewStatus, HSApp.manualCallDef = _a.manualCallDef;
+    _a = window.HS_LIB, HSApp.esc = _a.esc, HSApp.fmtTime = _a.fmtTime, HSApp.fmtTimeExact = _a.fmtTimeExact, HSApp.parseClock = _a.parseClock, HSApp.fmtMin = _a.fmtMin, HSApp.pct = _a.pct, HSApp.gameClock = _a.gameClock, HSApp.fmtDate = _a.fmtDate, HSApp.eventLabel = _a.eventLabel, HSApp.reviewQueue = _a.reviewQueue, HSApp.courtDims = _a.courtDims, HSApp.courtFocusSVG = _a.courtFocusSVG, HSApp.courtSVG = _a.courtSVG, HSApp.calLandmarks = _a.calLandmarks, HSApp.calPreviewReady = _a.calPreviewReady, HSApp.calPreviewStatus = _a.calPreviewStatus, HSApp.manualCallDef = _a.manualCallDef;
     HSApp.$ = (sel, root) => (root || document).querySelector(sel);
     HSApp.IDENTITY_PAGE_SIZE = 50;
     HSApp.ICON_PATHS = {
@@ -23,15 +23,6 @@ var HSApp;
         ball: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5v17M6 5.7c3 2 3 10.6 0 12.6M18 5.7c-3 2-3 10.6 0 12.6"/>',
     };
     HSApp.icon = (name) => '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (HSApp.ICON_PATHS[name] || HSApp.ICON_PATHS.ball) + '</svg>';
-    function fmtDate(iso) {
-        if (!iso)
-            return '';
-        const d = new Date(String(iso).replace(' ', 'T') + (/(?:[zZ]|[+-]\d\d:?\d\d)$/.test(iso) ? '' : 'Z'));
-        if (Number.isNaN(d.getTime()))
-            return String(iso);
-        return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
-    }
-    HSApp.fmtDate = fmtDate;
     function blankCal(open, mode) {
         return {
             open: !!open, mode: mode || 'corners', dataUrl: null, width: 0, height: 0,

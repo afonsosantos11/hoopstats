@@ -384,13 +384,13 @@ await ev(`window.__rosterUrls = []; document.querySelector('[data-form="add-team
 await idle();
 const tb = await ev(`return { blocks: document.querySelectorAll('.dd-teamblock').length, focus: !!(document.activeElement && document.activeElement.matches && document.activeElement.matches('form[data-form="add-team"] input[name="name"]')), urls: window.__rosterUrls.slice() };`);
 check((await apiGet('/teams')).length === 3 && tb.blocks === 3 && tb.focus, 'Add team form adds a team and keeps focus in its name input', { api: (await apiGet('/teams')).length, blocks: tb.blocks, focus: tb.focus });
-check(tb.urls.length === 2 && tb.urls.some(x => x.method === 'POST' && x.path === '/api/teams') && tb.urls.some(x => x.method === 'GET' && x.path === '/api/teams') && !tb.urls.some(x => x.path.endsWith('/games/overview') || x.path.endsWith('/config')), 'Add team refreshes teams only (no overview/config)', tb.urls);
+check(tb.urls.length === 1 && tb.urls[0].method === 'POST' && tb.urls[0].path === '/api/teams', 'Add team uses the POST response only (no teams/overview/config refetch)', tb.urls);
 await ev(`window.__rosterUrls = []; const f = document.querySelector('form[data-form="add-player"][data-team="3"]'); f.querySelector('[name="name"]').value = 'Test Player'; f.querySelector('[name="number"]').value = '9'; f.querySelector('button[type="submit"]').click(); return true;`);
 await idle();
 const teams3 = await apiGet('/teams');
 const addPlayerUrls = await ev(`return window.__rosterUrls.slice()`);
 check(teams3.find(t => t.id === 3).players.length === 1, 'Add player form adds a player to a team');
-check(addPlayerUrls.length === 2 && addPlayerUrls.some(x => x.method === 'POST' && x.path === '/api/teams/3/players') && addPlayerUrls.some(x => x.method === 'GET' && x.path === '/api/teams') && !addPlayerUrls.some(x => x.path.endsWith('/games/overview') || x.path.endsWith('/config')), 'Add player refreshes teams only (no overview/config)', addPlayerUrls);
+check(addPlayerUrls.length === 1 && addPlayerUrls[0].method === 'POST' && addPlayerUrls[0].path === '/api/teams/3/players', 'Add player uses the POST response only (no teams/overview/config refetch)', addPlayerUrls);
 
 // rename team via inline form
 await ev(`window.__rosterUrls = []; const f = document.querySelector('form[data-form="rename-team"][data-id="3"]'); f.querySelector('input[name="name"]').value = 'Riverside B'; f.querySelector('button[type="submit"]').click(); return true;`);
@@ -398,7 +398,7 @@ await idle();
 let renamedTeams = await apiGet('/teams');
 s = await ev(`return { input: document.querySelector('form[data-form="rename-team"][data-id="3"] input').value, aria: document.querySelector('form[data-form="add-player"][data-team="3"] input[name="name"]').getAttribute('aria-label'), toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | '), urls: window.__rosterUrls.slice() };`);
 check(renamedTeams.some(t => t.id === 3 && t.name === 'Riverside B') && s.input === 'Riverside B' && s.aria === 'Player name for Riverside B' && /Team renamed/.test(s.toast), 'Rename team form updates the team and roster controls', { teams: renamedTeams.map(t => t.name), ...s });
-check(s.urls.length === 2 && s.urls.some(x => x.method === 'PATCH' && x.path === '/api/teams/3') && s.urls.some(x => x.method === 'GET' && x.path === '/api/teams') && !s.urls.some(x => x.path.endsWith('/games/overview') || x.path.endsWith('/config')), 'Rename team refreshes teams only (no overview/config)', s.urls);
+check(s.urls.length === 1 && s.urls[0].method === 'PATCH' && s.urls[0].path === '/api/teams/3', 'Rename team uses the PATCH response only (no teams/overview/config refetch)', s.urls);
 
 // edit a player inline (name + number via PATCH /api/players/{id})
 await ev(`document.querySelector('[aria-label="Edit Test Player"]').click(); return true;`);
@@ -411,7 +411,7 @@ renamedTeams = await apiGet('/teams');
 const editedPlayer = renamedTeams.find(t => t.id === 3).players[0];
 s = await ev(`return { form: !!document.querySelector('form[data-form="edit-player"]'), chip: [...document.querySelectorAll('.dd-rosterc span')].map(x => x.textContent.trim()).join(' | '), toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | '), urls: window.__rosterUrls.slice() };`);
 check(editedPlayer && editedPlayer.name === 'Test Player Two' && editedPlayer.number === '10' && !s.form && /#10 Test Player Two/.test(s.chip) && /Player updated/.test(s.toast), 'Player edit saves name and number and updates the roster chip', { player: editedPlayer, ...s });
-check(s.urls.length === 2 && s.urls.some(x => x.method === 'PATCH' && /^\/api\/players\/\d+$/.test(x.path)) && s.urls.some(x => x.method === 'GET' && x.path === '/api/teams') && !s.urls.some(x => x.path.endsWith('/games/overview') || x.path.endsWith('/config')), 'Edit player refreshes teams only (no overview/config)', s.urls);
+check(s.urls.length === 1 && s.urls[0].method === 'PATCH' && /^\/api\/players\/\d+$/.test(s.urls[0].path), 'Edit player uses the PATCH response only (no teams/overview/config refetch)', s.urls);
 
 // open new game form
 await ev(`document.querySelector('[data-act="new-game-toggle"]').click(); return true;`);
@@ -450,13 +450,13 @@ await idle();
 let teamsNow = await apiGet('/teams');
 const delPlayerUrls = await ev(`return window.__rosterUrls.slice()`);
 check(teamsNow.find(t => t.name === 'Riverside B').players.length === 0, 'Player delete button removes a player');
-check(delPlayerUrls.length === 2 && delPlayerUrls.some(x => x.method === 'DELETE' && /^\/api\/players\/\d+$/.test(x.path)) && delPlayerUrls.some(x => x.method === 'GET' && x.path === '/api/teams') && !delPlayerUrls.some(x => x.path.endsWith('/games/overview') || x.path.endsWith('/config')), 'Player delete refreshes teams only (no overview/config)', delPlayerUrls);
+check(delPlayerUrls.length === 1 && delPlayerUrls[0].method === 'DELETE' && /^\/api\/players\/\d+$/.test(delPlayerUrls[0].path), 'Player delete removes locally after DELETE (no teams/overview/config refetch)', delPlayerUrls);
 await ev(`window.__rosterUrls = []; document.querySelector('[aria-label="Delete team Riverside B"]').click(); return true;`);
 await idle();
 teamsNow = await apiGet('/teams');
 const delTeamUrls = await ev(`return window.__rosterUrls.slice()`);
 check(teamsNow.length === 2 && !teamsNow.some(t => t.name === 'Riverside B'), 'Team delete button removes an unused team', teamsNow.map(t => t.name));
-check(delTeamUrls.length === 2 && delTeamUrls.some(x => x.method === 'DELETE' && x.path === '/api/teams/3') && delTeamUrls.some(x => x.method === 'GET' && x.path === '/api/teams') && !delTeamUrls.some(x => x.path.endsWith('/games/overview') || x.path.endsWith('/config')), 'Team delete refreshes teams only (no overview/config)', delTeamUrls);
+check(delTeamUrls.length === 1 && delTeamUrls[0].method === 'DELETE' && delTeamUrls[0].path === '/api/teams/3', 'Team delete removes locally after DELETE (no teams/overview/config refetch)', delTeamUrls);
 await ev(`document.querySelector('[aria-label="Delete team Harbor City"]').click(); return true;`);
 await idle();
 teamsNow = await apiGet('/teams');

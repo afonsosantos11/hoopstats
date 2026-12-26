@@ -4,6 +4,26 @@
     'use strict';
     const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const pad2 = (n) => String(n).padStart(2, '0');
+    const DATE_OPTS = { day: 'numeric', month: 'short', year: 'numeric' };
+    const dateCache = new Map();
+    function fmtDate(iso) {
+        if (!iso)
+            return '';
+        const key = String(iso);
+        const cached = dateCache.get(key);
+        if (cached !== undefined)
+            return cached;
+        const d = new Date(key.replace(' ', 'T') + (/(?:[zZ]|[+-]\d\d:?\d\d)$/.test(key) ? '' : 'Z'));
+        let out;
+        if (Number.isNaN(d.getTime()))
+            out = key;
+        else
+            out = d.toLocaleDateString(undefined, DATE_OPTS);
+        if (dateCache.size >= 1000)
+            dateCache.clear();
+        dateCache.set(key, out);
+        return out;
+    }
     function fmtTime(sec) {
         if (sec == null || sec === '' || !isFinite(Number(sec)))
             return '—';
@@ -177,7 +197,7 @@
         const def = MANUAL_DEFS[sel];
         return def ? { type: def[0], payload: Object.assign({}, def[1]) } : null;
     }
-    const api = { esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, reviewQueue, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, MANUAL_DEFS };
+    const api = { esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, fmtDate, eventLabel, reviewQueue, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, MANUAL_DEFS };
     root.HS_LIB = api;
     if (typeof module !== 'undefined' && module.exports)
         module.exports = api;

@@ -44,11 +44,16 @@ namespace HSApp {
     } else if (act === 'delete-player') {
       await deletePlayer(Number(el.dataset.id));
     } else if (act === 'edit-player') {
-      state.rosterEditId = Number(el.dataset.id);
-      paint();
+      const id = Number(el.dataset.id);
+      const prev = state.rosterEditId;
+      state.rosterEditId = id;
+      if (prev != null && prev !== id) paintGamesPlayerEditor(prev);
+      paintGamesPlayerEditor(id);
     } else if (act === 'edit-player-cancel') {
+      const id = state.rosterEditId;
       state.rosterEditId = null;
-      paint();
+      if (id != null) paintGamesPlayerEditor(id);
+      else paint();
     } else if (act === 'delete-preset') {
       await deletePreset(Number(el.dataset.id));
     } else if (act === 'cal-open') {
@@ -104,7 +109,7 @@ namespace HSApp {
       if ((state.identityPage + 1) * IDENTITY_PAGE_SIZE < state.identityTotal) { state.identityPage += 1; await refreshIdentity(); paint(); }
     } else if (act === 'new-game-toggle') {
       state.gamesFormOpen = !state.gamesFormOpen;
-      paint();
+      paintGamesFormState();
     } else if (act === 'swap-teams') {
       await swapTeams();
     } else if (act === 'analysis-start') {

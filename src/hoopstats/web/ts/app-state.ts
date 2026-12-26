@@ -3,7 +3,7 @@
 
 namespace HSApp {
   // Pure helpers live in lib.js so Node unit tests can cover them (tests/js).
-  export const { esc, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, reviewQueue, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef } = window.HS_LIB;
+  export const { esc, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, fmtDate, eventLabel, reviewQueue, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef } = window.HS_LIB;
   export type View = HS.View;
   export const $ = <T extends Element = HTMLElement>(sel: string, root?: ParentNode | null): T | null => (root || document).querySelector<T>(sel);
   export const IDENTITY_PAGE_SIZE = 50;
@@ -25,12 +25,6 @@ namespace HSApp {
   };
   export const icon = (name: string): string => '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICON_PATHS[name] || ICON_PATHS.ball) + '</svg>';
 
-  export function fmtDate(iso: string | null | undefined): string {
-    if (!iso) return '';
-    const d = new Date(String(iso).replace(' ', 'T') + (/(?:[zZ]|[+-]\d\d:?\d\d)$/.test(iso) ? '' : 'Z'));
-    if (Number.isNaN(d.getTime())) return String(iso);
-    return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
-  }
   // ---------- state ----------
   export type CalMode = 'corners' | 'custom';
   export interface CalPoint {

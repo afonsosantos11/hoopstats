@@ -50,3 +50,4 @@ fi
 PYTHON_JSON="$(node -e 'console.log(JSON.stringify(process.argv.slice(1)))' -- "${PY[@]}")"
 BASE_URL="http://127.0.0.1:$PORT" DB_PATH="$TMP/data/hoopstats.db" PYTHON_JSON="$PYTHON_JSON" CHROME_BIN="$CHROME_BIN" SHOTS_DIR="${SHOTS_DIR:-$TMP/shots}" node tests/e2e/selection_paint.mjs
 BASE_URL="http://127.0.0.1:$PORT" DB_PATH="$TMP/data/hoopstats.db" PYTHON_JSON="$PYTHON_JSON" CHROME_BIN="$CHROME_BIN" SHOTS_DIR="${SHOTS_DIR:-$TMP/shots}" node tests/e2e/ui.mjs
+BASE_URL="http://127.0.0.1:$PORT" DB_PATH="$TMP/data/hoopstats.db" PYTHON_JSON="$PYTHON_JSON" CHROME_BIN="$CHROME_BIN" SHOTS_DIR="${SHOTS_DIR:-$TMP/shots}" node tests/e2e/roster_incremental.mjs

@@ -267,6 +267,263 @@ var HSApp;
         afterPaint();
     }
     HSApp.paintSelection = paintSelection;
+    function gamesIncrementalRoot() {
+        const root = document.getElementById('app');
+        if (!root || HSApp.state.view !== 'games' || root.dataset.paintedView !== 'games' || root.dataset.paintedGame !== '')
+            return null;
+        const gamesCard = root.querySelector('.dd-games .dd-card[aria-label="Your games"]');
+        const glist = gamesCard ? gamesCard.querySelector('.dd-glist') : null;
+        const rosterCard = root.querySelector('.dd-gamesside .dd-card[aria-label="Teams and rosters"]');
+        if (!gamesCard || !glist || !rosterCard)
+            return null;
+        if (!rosterCard.querySelector('form[data-form="add-team"]') || !rosterCard.querySelector('.dd-cardhead > span'))
+            return null;
+        return { root, gamesCard, glist, rosterCard };
+    }
+    function teamBlockIn(rosterCard, teamId) {
+        return rosterCard.querySelector('.dd-teamblock[data-team-id="' + teamId + '"]');
+    }
+    function findPlayerNode(roster, playerId) {
+        let found = null;
+        for (const child of Array.from(roster.children)) {
+            const isChip = child.matches('[data-player-id]') && child.getAttribute('data-player-id') === String(playerId);
+            const isForm = child.matches('form[data-form="edit-player"]') && child.getAttribute('data-id') === String(playerId);
+            if (isChip || isForm) {
+                if (found)
+                    return null;
+                found = child;
+            }
+        }
+        return found;
+    }
+    function rosterHasPlayers(roster) {
+        return Array.from(roster.children).some((el) => el.matches('[data-player-id]') || el.matches('form[data-form="edit-player"]'));
+    }
+    function syncRosterCardCount(rosterCard) {
+        const span = rosterCard.querySelector('.dd-cardhead > span');
+        if (span)
+            span.textContent = HSApp.state.teams.length + ' team' + (HSApp.state.teams.length === 1 ? '' : 's');
+    }
+    function syncTeamPlayerCount(block, team) {
+        const small = block.querySelector('.dd-teamname small');
+        if (small)
+            small.textContent = HSApp.teamPlayersLabel(team);
+    }
+    function syncGamesNewGameForm(root) {
+        const gamesCard = root.querySelector('.dd-games .dd-card[aria-label="Your games"]');
+        const glist = gamesCard ? gamesCard.querySelector('.dd-glist') : null;
+        if (!gamesCard || !glist)
+            return false;
+        const form = gamesCard.querySelector('form[data-form="new-game"]');
+        if (!HSApp.state.gamesFormOpen) {
+            if (form)
+                form.remove();
+            return true;
+        }
+        if (HSApp.state.teams.length < 2) {
+            if (form)
+                form.outerHTML = HSApp.newGameForm();
+            else
+                glist.insertAdjacentHTML('beforebegin', HSApp.newGameForm());
+            return true;
+        }
+        if (!form) {
+            glist.insertAdjacentHTML('beforebegin', HSApp.newGameForm());
+            return true;
+        }
+        const home = form.querySelector('select[name="home"]');
+        const away = form.querySelector('select[name="away"]');
+        if (!home || !away) {
+            form.outerHTML = HSApp.newGameForm();
+            return true;
+        }
+        home.innerHTML = HSApp.newGameSelectOptions(false);
+        away.innerHTML = HSApp.newGameSelectOptions(true);
+        return true;
+    }
+    function paintGamesFormState() {
+        const ctx = gamesIncrementalRoot();
+        if (!ctx) {
+            paint();
+            return;
+        }
+        const form = ctx.gamesCard.querySelector('form[data-form="new-game"]');
+        if (HSApp.state.gamesFormOpen) {
+            if (!form)
+                ctx.glist.insertAdjacentHTML('beforebegin', HSApp.newGameForm());
+            else if (!syncGamesNewGameForm(ctx.root)) {
+                paint();
+                return;
+            }
+        }
+        else if (form) {
+            form.remove();
+        }
+        afterPaint();
+    }
+    HSApp.paintGamesFormState = paintGamesFormState;
+    function paintGamesTeamAdded(team) {
+        const ctx = gamesIncrementalRoot();
+        if (!ctx) {
+            paint();
+            return;
+        }
+        if (teamBlockIn(ctx.rosterCard, team.id)) {
+            paint();
+            return;
+        }
+        const empty = ctx.rosterCard.querySelector('.dd-emptyline');
+        if (empty)
+            empty.remove();
+        const addForm = ctx.rosterCard.querySelector('form[data-form="add-team"]');
+        addForm.insertAdjacentHTML('beforebegin', HSApp.teamBlockHtml(team));
+        syncRosterCardCount(ctx.rosterCard);
+        if (!syncGamesNewGameForm(ctx.root)) {
+            paint();
+            return;
+        }
+        afterPaint();
+    }
+    HSApp.paintGamesTeamAdded = paintGamesTeamAdded;
+    function paintGamesTeamRemoved(teamId) {
+        const ctx = gamesIncrementalRoot();
+        if (!ctx) {
+            paint();
+            return;
+        }
+        const block = teamBlockIn(ctx.rosterCard, teamId);
+        if (!block) {
+            paint();
+            return;
+        }
+        block.remove();
+        if (!HSApp.state.teams.length) {
+            const addForm = ctx.rosterCard.querySelector('form[data-form="add-team"]');
+            if (!ctx.rosterCard.querySelector('.dd-emptyline'))
+                addForm.insertAdjacentHTML('beforebegin', HSApp.teamsEmptyHtml());
+        }
+        syncRosterCardCount(ctx.rosterCard);
+        if (!syncGamesNewGameForm(ctx.root)) {
+            paint();
+            return;
+        }
+        afterPaint();
+    }
+    HSApp.paintGamesTeamRemoved = paintGamesTeamRemoved;
+    function paintGamesTeamRenamed(team) {
+        const ctx = gamesIncrementalRoot();
+        if (!ctx) {
+            paint();
+            return;
+        }
+        const block = teamBlockIn(ctx.rosterCard, team.id);
+        if (!block) {
+            paint();
+            return;
+        }
+        const affected = HSApp.state.games.filter((g) => g.home_team_id === team.id || g.away_team_id === team.id);
+        const lines = [];
+        for (const g of affected) {
+            const li = ctx.root.querySelector('.dd-games .dd-glist li.dd-growwrap[data-game-id="' + g.id + '"]');
+            const p = li ? li.querySelector('.dd-gmain > p') : null;
+            if (!p) {
+                paint();
+                return;
+            }
+            lines.push(p);
+        }
+        block.outerHTML = HSApp.teamBlockHtml(team);
+        for (let i = 0; i < affected.length; i++)
+            lines[i].outerHTML = HSApp.gameRowLine(affected[i]);
+        if (!syncGamesNewGameForm(ctx.root)) {
+            paint();
+            return;
+        }
+        afterPaint();
+    }
+    HSApp.paintGamesTeamRenamed = paintGamesTeamRenamed;
+    function paintGamesPlayerAdded(teamId, player) {
+        const ctx = gamesIncrementalRoot();
+        if (!ctx) {
+            paint();
+            return;
+        }
+        const team = HSApp.teamOf(teamId);
+        const block = teamBlockIn(ctx.rosterCard, teamId);
+        const roster = block ? block.querySelector('.dd-rosterc') : null;
+        if (!team || !block || !roster) {
+            paint();
+            return;
+        }
+        if (findPlayerNode(roster, player.id)) {
+            paint();
+            return;
+        }
+        const none = roster.querySelector('.none');
+        if (none)
+            none.remove();
+        roster.insertAdjacentHTML('beforeend', HSApp.playerChipHtml(player, team));
+        syncTeamPlayerCount(block, team);
+        afterPaint();
+    }
+    HSApp.paintGamesPlayerAdded = paintGamesPlayerAdded;
+    function paintGamesPlayerRemoved(teamId, playerId) {
+        const ctx = gamesIncrementalRoot();
+        if (!ctx) {
+            paint();
+            return;
+        }
+        const team = HSApp.teamOf(teamId);
+        const block = teamBlockIn(ctx.rosterCard, teamId);
+        const roster = block ? block.querySelector('.dd-rosterc') : null;
+        if (!team || !block || !roster) {
+            paint();
+            return;
+        }
+        const node = findPlayerNode(roster, playerId);
+        if (!node) {
+            paint();
+            return;
+        }
+        node.remove();
+        if (!rosterHasPlayers(roster)) {
+            if (!roster.querySelector('.none'))
+                roster.insertAdjacentHTML('beforeend', '<span class="none">No players yet</span>');
+        }
+        syncTeamPlayerCount(block, team);
+        afterPaint();
+    }
+    HSApp.paintGamesPlayerRemoved = paintGamesPlayerRemoved;
+    function paintGamesPlayerEditor(playerId) {
+        const ctx = gamesIncrementalRoot();
+        if (!ctx) {
+            paint();
+            return;
+        }
+        const player = HSApp.playerInfo(playerId);
+        if (!player) {
+            paint();
+            return;
+        }
+        const team = HSApp.teamOf(player.team.id);
+        const block = team ? teamBlockIn(ctx.rosterCard, team.id) : null;
+        const roster = block ? block.querySelector('.dd-rosterc') : null;
+        if (!team || !block || !roster) {
+            paint();
+            return;
+        }
+        const node = findPlayerNode(roster, playerId);
+        if (!node) {
+            paint();
+            return;
+        }
+        const editing = HSApp.state.rosterEditId === playerId;
+        if (editing !== node.matches('form[data-form="edit-player"]')) {
+            node.outerHTML = editing ? HSApp.playerEditFormHtml(player) : HSApp.playerChipHtml(player, team);
+        }
+        afterPaint();
+    }
+    HSApp.paintGamesPlayerEditor = paintGamesPlayerEditor;
     const calHtmlCache = new WeakMap();
     function syncCalHtml(el, html) {
         if (calHtmlCache.get(el) === html)
