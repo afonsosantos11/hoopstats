@@ -277,7 +277,7 @@ namespace HSApp {
     try {
       await api('/teams/' + id, { method: 'DELETE' });
       toast('Team deleted', 'ok');
-      state.teams = await api('/teams');
+      setTeams(await api('/teams'));
       paint();
     } catch (err) { toast(err.message || 'Could not delete the team', 'bad'); }
   }
@@ -289,7 +289,7 @@ namespace HSApp {
       await api('/players/' + id, { method: 'DELETE' });
       if (state.rosterEditId === id) state.rosterEditId = null;
       toast('Player removed', 'ok');
-      state.teams = await api('/teams');
+      setTeams(await api('/teams'));
       paint();
     } catch (err) { toast(err.message || 'Could not remove the player', 'bad'); }
   }
@@ -399,7 +399,7 @@ namespace HSApp {
         if (!name) { toast('Give the team a name.', 'bad'); return; }
         const t = await api('/teams', { method: 'POST', body: JSON.stringify({ name }) });
         toast('Team "' + t.name + '" added', 'ok');
-        state.teams = await api('/teams');
+        setTeams(await api('/teams'));
         paint();
         const input = document.querySelector<HTMLInputElement>('form[data-form="add-team"] input[name="name"]'); if (input) input.focus();
       } else if (kind === 'add-player') {
@@ -407,7 +407,7 @@ namespace HSApp {
         const body = { name: String(fd.get('name') || '').trim(), number: String(fd.get('number') || '').trim() };
         await api('/teams/' + teamId + '/players', { method: 'POST', body: JSON.stringify(body) });
         toast('Player added', 'ok');
-        state.teams = await api('/teams');
+        setTeams(await api('/teams'));
         paint();
       } else if (kind === 'upload-video') {
         const file = fd.get('file') as File | null;
@@ -494,7 +494,7 @@ namespace HSApp {
         if (!name) { toast('Give the team a name.', 'bad'); return; }
         await api('/teams/' + id, { method: 'PATCH', body: JSON.stringify({ name }) });
         toast('Team renamed', 'ok');
-        state.teams = await api('/teams');
+        setTeams(await api('/teams'));
         paint();
       } else if (kind === 'edit-player') {
         const id = Number(form.dataset.id);
@@ -503,7 +503,7 @@ namespace HSApp {
         await api('/players/' + id, { method: 'PATCH', body: JSON.stringify(body) });
         state.rosterEditId = null;
         toast('Player updated', 'ok');
-        state.teams = await api('/teams');
+        setTeams(await api('/teams'));
         paint();
       } else if (kind === 'save-preset') {
         const name = String(fd.get('name') || '').trim();

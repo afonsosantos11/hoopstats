@@ -266,7 +266,14 @@ declare namespace HS {
     focus?: CourtFocus | null;
   }
 
+  interface RosterLookup {
+    invalidate(): void;
+    teamOf(teams: Team[], id: number | null | undefined): Team | null;
+    playerInfo(teams: Team[], id: number | null | undefined): PlayerInfo | null;
+  }
+
   interface Lib {
+    createRosterLookup(): RosterLookup;
     esc(s: unknown): string;
     pad2(n: number): string;
     fmtTime(sec: unknown): string;

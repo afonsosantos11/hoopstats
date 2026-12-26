@@ -211,6 +211,83 @@ test('calPreviewReady requires at least four known points', () => {
   assert.equal(lib.calPreviewReady([1, 2, 3, 4, 5]), true);
 });
 
+test('createRosterLookup preserves first-match order, shapes and missing-id behavior', () => {
+  const lookup = lib.createRosterLookup();
+  const t1 = { id: 1, name: 'One', players: [{ id: 10, team_id: 1, name: 'A', number: '1', extra: 'kept' }] };
+  const t2 = { id: 2, name: 'Two', players: [{ id: 10, team_id: 2, name: 'B', number: '2' }, { id: 20, team_id: 2, name: 'C', number: '3' }] };
+  const t1dup = { id: 1, name: 'Duplicate one', players: [{ id: 10, team_id: 1, name: 'Dup', number: '9' }] };
+  const empty = { id: 3, name: 'No roster' };
+  const teams = [t1, t2, t1dup, empty];
+  assert.equal(lookup.teamOf(teams, 1), t1);
+  assert.equal(lookup.teamOf(teams, 2), t2);
+  assert.equal(lookup.teamOf(teams, 3), empty);
+  assert.equal(lookup.teamOf(teams, 999), null);
+  assert.equal(lookup.teamOf(teams, null), null);
+  assert.equal(lookup.teamOf(teams, undefined), null);
+  assert.equal(lookup.teamOf(teams, NaN), null);
+  const p = lookup.playerInfo(teams, 10);
+  assert.equal(p.team, t1);
+  assert.equal(p.name, 'A');
+  assert.equal(p.number, '1');
+  assert.equal(p.extra, 'kept');
+  assert.notEqual(p, t1.players[0]);
+  assert.equal(lookup.playerInfo(teams, 20).team, t2);
+  assert.equal(lookup.playerInfo(teams, 999), null);
+  assert.equal(lookup.playerInfo(teams, null), null);
+  assert.equal(lookup.playerInfo(teams, undefined), null);
+  assert.equal(lookup.playerInfo(teams, NaN), null);
+  assert.equal(lookup.playerInfo([empty], 10), null);
+  assert.equal(lib.createRosterLookup().teamOf([{ id: null, name: 'Null id', players: [] }], null).name, 'Null id');
+});
+
+test('createRosterLookup invalidates on roster replacement, in-place mutation and explicit bump', () => {
+  const lookup = lib.createRosterLookup();
+  const teams = [
+    { id: 1, name: 'One', players: [{ id: 10, team_id: 1, name: 'A', number: '1' }] },
+    { id: 2, name: 'Two', players: [{ id: 20, team_id: 2, name: 'B', number: '2' }] },
+  ];
+  assert.equal(lookup.teamOf(teams, 1).name, 'One');
+  assert.equal(lookup.playerInfo(teams, 10).name, 'A');
+
+  // Replacing state.teams with a new array (filter/reload path) invalidates.
+  const next = teams.map((t) => ({ ...t, name: t.name + ' B', players: t.players.map((p) => ({ ...p, name: p.name + ' B' })) }));
+  assert.equal(lookup.teamOf(next, 1).name, 'One B');
+  assert.equal(lookup.playerInfo(next, 10).name, 'A B');
+
+  // In-place push of a team.
+  next.push({ id: 3, name: 'Three', players: [{ id: 30, team_id: 3, name: 'D', number: '3' }] });
+  assert.equal(lookup.teamOf(next, 3).name, 'Three');
+  assert.equal(lookup.playerInfo(next, 30).name, 'D');
+
+  // Replacing one team's players array (incremental Games roster path).
+  next[0].players = [{ id: 10, team_id: 1, name: 'A C', number: '4' }];
+  assert.equal(lookup.playerInfo(next, 10).name, 'A C');
+  assert.equal(lookup.playerInfo(next, 10).number, '4');
+
+  // In-place push and splice on a players array.
+  next[0].players.push({ id: 11, team_id: 1, name: 'New', number: '5' });
+  assert.equal(lookup.playerInfo(next, 11).name, 'New');
+  next[0].players.splice(1, 1);
+  assert.equal(lookup.playerInfo(next, 11), null);
+  assert.equal(lookup.teamOf(next, 1).name, 'One B');
+
+  // Same-length replacement of a team entry.
+  next[1] = { id: 2, name: 'Two C', players: [{ id: 20, team_id: 2, name: 'B C', number: '2' }] };
+  assert.equal(lookup.teamOf(next, 2).name, 'Two C');
+  assert.equal(lookup.playerInfo(next, 20).name, 'B C');
+  next.splice(0, 1, { id: 4, name: 'Four', players: [] });
+  assert.equal(lookup.teamOf(next, 4).name, 'Four');
+  assert.equal(lookup.teamOf(next, 1), null);
+  assert.equal(lookup.playerInfo(next, 10), null);
+
+  // In-place field edits require the explicit bump used by mutation handlers.
+  next[1].players[0].name = 'B D';
+  next[1].name = 'Two D';
+  lookup.invalidate();
+  assert.equal(lookup.playerInfo(next, 20).name, 'B D');
+  assert.equal(lookup.teamOf(next, 2).name, 'Two D');
+});
+
 test('calPreviewStatus reports prompt, loading, result and error states', () => {
   const base = { points: [], preview: null, previewError: null, previewLoading: false };
   assert.equal(lib.calPreviewStatus({ ...base, points: [1] }), 'Preview: place 3 more points to project the court.');
