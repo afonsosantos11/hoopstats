@@ -57,11 +57,11 @@ namespace HSApp {
       openCal('custom');
     } else if (act === 'cal-close') {
       closeCal();
-      paint();
+      paintCalibrationEditor();
     } else if (act === 'cal-retake') {
       const mode = state.cal.mode;
       state.cal = blankCal(true, mode);
-      paint();
+      paintCalibrationEditor();
     } else if (act === 'cal-capture') {
       const v = $<HTMLVideoElement>('.dd-calvid');
       if (!v || !v.videoWidth) { toast('Wait for the video to load (or press play briefly), then capture again.', 'bad'); return; }
@@ -73,7 +73,7 @@ namespace HSApp {
       c.width = v.videoWidth; c.height = v.videoHeight;
       c.clicks = []; c.points = []; c.landmarkId = '';
       c.preview = null; c.previewError = null; c.previewLoading = false; c.previewSeq++;
-      paint();
+      paintCalibrationEditor();
     } else if (act === 'cal-click') {
       const c = state.cal;
       const img = el.querySelector<HTMLImageElement>('img');
@@ -85,7 +85,7 @@ namespace HSApp {
       if (u < 0 || v < 0 || u > c.width || v > c.height) return;
       if (c.mode === 'custom') { addCustomCalPoint(u, v); return; }
       c.clicks.push({ u, v });
-      paint();
+      paintCalibrationIncremental();
     } else if (act === 'cal-undo') {
       const c = state.cal;
       if (c.mode === 'custom') {
@@ -94,7 +94,7 @@ namespace HSApp {
         void requestCalPreview();
       } else {
         if (c.clicks.length) c.clicks.pop();
-        paint();
+        paintCalibrationIncremental();
       }
     } else if (act === 'cal-save') {
       await saveManualCalibration();
@@ -144,7 +144,7 @@ namespace HSApp {
     else if (kind === 'filter-group') { state.filters.group = el.value; paint(); }
     else if (kind === 'filter-team') { state.filters.team = el.value; paint(); }
     else if (kind === 'jump-call') { state.selectedId = Number(el.value); paintSelection(); }
-    else if (kind === 'cal-landmark') { state.cal.landmarkId = el.value; paint(); }
+    else if (kind === 'cal-landmark') { state.cal.landmarkId = el.value; }
     else if (kind === 'track-team') await setTrackTeam(Number(el.dataset.track), el.value === '' ? null : Number(el.value));
     else if (kind === 'event-made') await updateCallResult(Number(el.dataset.event), 'made', el.value);
     else if (kind === 'event-points') await updateCallResult(Number(el.dataset.event), 'points', el.value);
@@ -168,7 +168,7 @@ namespace HSApp {
         else if (key === 'ArrowUp') cursor.v = Math.max(0, cursor.v - step);
         else cursor.v = Math.min(1, cursor.v + step);
         c.cursor = cursor;
-        paint();
+        paintCalibrationIncremental();
         return;
       }
       if (key === 'Enter' || key === ' ') {
@@ -177,7 +177,7 @@ namespace HSApp {
         if (c.mode === 'custom') { addCustomCalPoint(cursor.u * c.width, cursor.v * c.height); return; }
         if (c.clicks.length >= 4) return;
         c.clicks.push({ u: cursor.u * c.width, v: cursor.v * c.height });
-        paint();
+        paintCalibrationIncremental();
         return;
       }
       return;
@@ -188,6 +188,7 @@ namespace HSApp {
     if (tag === 'INPUT' || tag === 'TEXTAREA' || (tag === 'SELECT' && !onCallControl) || (target && target.isContentEditable)) return;
     if (state.view !== 'review' || !state.gameId) return;
     const key = e.key;
+    if (onCallControl && /^[cCrRzZ]$/.test(key)) return;
     if (key === 'z' || key === 'Z') {
       e.preventDefault();
       const target = lastDecidedTarget();

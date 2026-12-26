@@ -10,39 +10,64 @@ namespace HSApp {
     state.summaries = (overview && overview.summaries) || {};
     state.thresholds = (config && config.thresholds) || {};
   }
-  export async function loadIdentityPage(): Promise<void> {
-    const id = state.gameId;
-    if (!id) return;
-    const fetchPage = (page: number) => api('/games/' + id + '/identity?offset=' + (page * IDENTITY_PAGE_SIZE) + '&limit=' + IDENTITY_PAGE_SIZE);
-    let page = Math.max(0, state.identityPage);
-    let data = await fetchPage(page);
-    if (state.gameId !== id) return;
-    const total = Number(data && data.total) || 0;
+  interface IdentityPageData {
+    page: number;
+    total: number;
+    tracks: HS.Track[];
+    reads: HS.JerseyRead[];
+  }
+  async function fetchIdentityPage(id: number, page: number): Promise<IdentityPageData> {
+    const fetchPage = (p: number) => api('/games/' + id + '/identity?offset=' + (p * IDENTITY_PAGE_SIZE) + '&limit=' + IDENTITY_PAGE_SIZE);
+    let wanted = Math.max(0, page);
+    let data = await fetchPage(wanted);
+    let total = Number(data && data.total) || 0;
     const pages = Math.max(1, Math.ceil(total / IDENTITY_PAGE_SIZE));
-    if (page > pages - 1) {
-      page = pages - 1;
-      state.identityPage = page;
-      data = await fetchPage(page);
-      if (state.gameId !== id) return;
+    if (wanted > pages - 1) {
+      wanted = pages - 1;
+      data = await fetchPage(wanted);
+      total = Number(data && data.total) || 0;
     }
-    state.identityTotal = total;
-    state.tracks = (data && data.tracks) || [];
-    state.reads = (data && data.reads) || [];
+    return { page: wanted, total, tracks: (data && data.tracks) || [], reads: (data && data.reads) || [] };
+  }
+  function applyIdentityPage(data: IdentityPageData): void {
+    state.identityPage = data.page;
+    state.identityTotal = data.total;
+    state.tracks = data.tracks;
+    state.reads = data.reads;
     state.identityError = null;
   }
+  function applyIdentityError(message?: string): void {
+    state.identityError = message || 'Could not load player tracks.';
+    state.tracks = []; state.reads = []; state.identityTotal = 0;
+  }
   export async function refreshIdentity(): Promise<void> {
-    try { await loadIdentityPage(); }
-    catch (err) {
-      state.identityError = err.message || 'Could not load player tracks.';
-      state.tracks = []; state.reads = []; state.identityTotal = 0;
+    const id = state.gameId;
+    if (!id) return;
+    const seq = ++runtime.identitySeq;
+    try {
+      const data = await fetchIdentityPage(id, state.identityPage);
+      if (state.gameId !== id || seq !== runtime.identitySeq) return;
+      applyIdentityPage(data);
+    } catch (err) {
+      if (state.gameId !== id || seq !== runtime.identitySeq) return;
+      applyIdentityError(err && err.message);
     }
   }
-  export async function loadGame(id: number, includeIdentity = false): Promise<void> {
-    const game = await api('/games/' + id);
-    const [stats, queue, events, analysis, presets] = await Promise.all([
-      api('/games/' + id + '/stats'), api('/games/' + id + '/review'), api('/games/' + id + '/events'),
-      api('/games/' + id + '/analysis'), api('/presets'),
+  export async function loadGame(id: number, includeIdentity = false, seq?: number): Promise<void> {
+    const identitySeq = ++runtime.identitySeq;
+    const changed = state.gameId !== id;
+    const identityPage = changed ? 0 : Math.max(0, state.identityPage);
+    const identityPromise = includeIdentity
+      ? fetchIdentityPage(id, identityPage).then(
+          (data) => ({ ok: true as const, data }),
+          (err) => ({ ok: false as const, error: (err && err.message) || 'Could not load player tracks.' }),
+        )
+      : Promise.resolve(null);
+    const [game, stats, queue, events, analysis, presets, identity] = await Promise.all([
+      api('/games/' + id), api('/games/' + id + '/stats'), api('/games/' + id + '/review'),
+      api('/games/' + id + '/events'), api('/games/' + id + '/analysis'), api('/presets'), identityPromise,
     ]);
+    if (seq !== undefined && seq !== runtime.renderSeq) return;
     if (state.gameId !== id) {
       state.selectedId = null; state.lastDecidedId = null;
       state.identityPage = 0;
@@ -51,21 +76,40 @@ namespace HSApp {
     state.gameId = id;
     state.game = game; state.stats = stats; state.queue = queue || []; state.events = events || [];
     state.analysis = analysis; state.presets = presets || [];
-    state.tracks = []; state.reads = []; state.identityTotal = 0; state.identityError = null;
-    if (includeIdentity) await refreshIdentity();
+    if (includeIdentity) {
+      if (identitySeq === runtime.identitySeq) {
+        if (identity) {
+          if (identity.ok) applyIdentityPage(identity.data);
+          else applyIdentityError(identity.error);
+        }
+      } else if (changed) {
+        await refreshIdentity();
+      }
+    } else {
+      state.tracks = []; state.reads = []; state.identityTotal = 0; state.identityError = null;
+    }
   }
   export async function refreshGame(): Promise<void> {
     const id = state.gameId;
     if (!id) return;
-    const identity = state.view === 'setup' ? refreshIdentity() : Promise.resolve();
+    const seq = runtime.renderSeq;
+    const includeIdentity = state.view === 'setup';
+    const identity = includeIdentity ? refreshIdentity() : Promise.resolve();
     const [game, stats, queue, events, analysis, presets] = await Promise.all([
       api('/games/' + id), api('/games/' + id + '/stats'), api('/games/' + id + '/review'), api('/games/' + id + '/events'),
       api('/games/' + id + '/analysis'), api('/presets'),
     ]);
+    if (state.gameId !== id || seq !== runtime.renderSeq) return;
     state.game = game; state.stats = stats; state.queue = queue || []; state.events = events || [];
     state.analysis = analysis; state.presets = presets || [];
-    if (state.view === 'setup') await identity;
-    else { state.tracks = []; state.reads = []; state.identityTotal = 0; state.identityError = null; }
+    if (state.view !== 'setup') {
+      runtime.identitySeq += 1;
+      state.tracks = []; state.reads = []; state.identityTotal = 0; state.identityError = null;
+    } else if (includeIdentity) {
+      await identity;
+    } else {
+      await refreshIdentity();
+    }
   }
   export async function refreshEventState(): Promise<void> {
     const id = state.gameId;
@@ -73,6 +117,7 @@ namespace HSApp {
     const [stats, queue, events] = await Promise.all([
       api('/games/' + id + '/stats'), api('/games/' + id + '/review'), api('/games/' + id + '/events'),
     ]);
+    if (state.gameId !== id) return;
     state.stats = stats; state.queue = queue || []; state.events = events || [];
   }
 
@@ -125,7 +170,8 @@ namespace HSApp {
     const queue = root.querySelector<HTMLElement>('.dd-queue');
     const card = queue ? queue.querySelector<HTMLElement>('.dd-qcard[data-id="' + cur.id + '"]') : null;
     if (!desk || !meta || !title || !sub || !callrow || !side || !queue || !card) { paint(); return; }
-    const parts = reviewCallParts(cur);
+    const parts = reviewCallParts(cur, false);
+    if (!updateReviewEvidence(side, cur, parts.evidence)) { paint(); return; }
     meta.innerHTML = parts.meta;
     title.innerHTML = parts.title;
     sub.innerHTML = parts.sub;
@@ -134,18 +180,161 @@ namespace HSApp {
     queue.querySelectorAll<HTMLElement>('.dd-qcard[aria-current]').forEach((el) => el.removeAttribute('aria-current'));
     card.classList.add('on');
     card.setAttribute('aria-current', 'true');
-    side.outerHTML = parts.side;
     const jump = root.querySelector<HTMLSelectElement>('[data-change="jump-call"]');
-    if (jump) jump.value = String(cur.id);
+    if (jump) {
+      const prevOpt = jump.options[jump.selectedIndex];
+      jump.value = String(cur.id);
+      const nextOpt = jump.options[jump.selectedIndex];
+      if (prevOpt && prevOpt !== nextOpt) prevOpt.removeAttribute('selected');
+      if (nextOpt && !nextOpt.hasAttribute('selected')) nextOpt.setAttribute('selected', '');
+    }
     const chip = root.querySelector<HTMLElement>('.dd-frame .dd-fchip');
     if (chip) chip.textContent = parts.clock;
     afterPaint();
   }
 
+  const calHtmlCache = new WeakMap<Element, string>();
+  function syncCalHtml(el: Element, html: string): void {
+    if (calHtmlCache.get(el) === html) return;
+    calHtmlCache.set(el, html);
+    el.innerHTML = html;
+  }
+  function syncCalText(el: Element, text: string): void {
+    if (el.textContent !== text) el.textContent = text;
+  }
+  function syncCalCursor(stage: HTMLElement, c: CalState): void {
+    let cur = stage.querySelector<HTMLElement>('.dd-calcur');
+    if (!c.cursor) {
+      if (cur) cur.remove();
+      return;
+    }
+    if (!cur) {
+      cur = document.createElement('span');
+      cur.className = 'dd-calcur';
+      cur.setAttribute('aria-hidden', 'true');
+      stage.appendChild(cur);
+    }
+    const left = (c.cursor.u * 100).toFixed(2) + '%';
+    const top = (c.cursor.v * 100).toFixed(2) + '%';
+    if (cur.style.left !== left) cur.style.left = left;
+    if (cur.style.top !== top) cur.style.top = top;
+  }
+  function syncCornerMarks(stage: HTMLElement, c: CalState): void {
+    const marks = Array.from(stage.querySelectorAll<HTMLElement>('.dd-calpt'));
+    const cursor = stage.querySelector<HTMLElement>('.dd-calcur');
+    for (let i = 0; i < c.clicks.length; i++) {
+      const pt = c.clicks[i];
+      let mark = marks[i];
+      if (!mark) {
+        mark = document.createElement('span');
+        mark.className = 'dd-calpt';
+        const b = document.createElement('b');
+        b.textContent = String(i + 1);
+        mark.appendChild(b);
+        stage.insertBefore(mark, cursor);
+      } else {
+        let b = mark.querySelector('b');
+        if (!b) { b = document.createElement('b'); mark.appendChild(b); }
+        const num = String(i + 1);
+        if (b.textContent !== num) b.textContent = num;
+      }
+      const left = ((pt.u / c.width) * 100).toFixed(2) + '%';
+      const top = ((pt.v / c.height) * 100).toFixed(2) + '%';
+      if (mark.style.left !== left) mark.style.left = left;
+      if (mark.style.top !== top) mark.style.top = top;
+    }
+    for (let i = c.clicks.length; i < marks.length; i++) marks[i].remove();
+  }
+
+  function calibrationSetupRoot(): HTMLElement | null {
+    const root = document.getElementById('app');
+    if (!root || state.view !== 'setup' || root.dataset.paintedView !== 'setup' || root.dataset.paintedGame !== String(state.gameId) || !currentGame()) return null;
+    return root;
+  }
+
+  // Calibration-only repaint: replace one card, keep Identity and the rest of Setup alive.
+  export function paintCalibrationCard(): void {
+    const root = calibrationSetupRoot();
+    if (!root) { paint(); return; }
+    const card = root.querySelector<HTMLElement>('.dd-card[aria-label="Camera calibration"]');
+    if (!card) { paint(); return; }
+    card.outerHTML = calibrationCard();
+    afterPaint();
+  }
+
+  // Calibration editor transition (open/capture/retake/close): keep the card, video and identity DOM.
+  export function paintCalibrationEditor(): void {
+    const root = calibrationSetupRoot();
+    if (!root) { paint(); return; }
+    const slot = root.querySelector<HTMLElement>('[data-cal-editor]');
+    if (!slot) { paintCalibrationCard(); return; }
+    slot.innerHTML = calibrationEditor();
+    afterPaint();
+  }
+
+  // Calibration interaction (click/keyboard/undo/landmark/preview): patch only changed calibration nodes.
+  export function paintCalibrationIncremental(): void {
+    const root = calibrationSetupRoot();
+    if (!root) { paint(); return; }
+    const c = state.cal;
+    if (!c.open || !c.dataUrl) { paintCalibrationEditor(); return; }
+    const editor = root.querySelector<HTMLElement>('.dd-caleditor');
+    if (!editor) { paint(); return; }
+    const stage = editor.querySelector<HTMLElement>('.dd-calstage');
+    const hint = editor.querySelector<HTMLElement>('.dd-calhint');
+    const saveBtn = editor.querySelector<HTMLButtonElement>('[data-act="cal-save"]');
+    const undoBtn = editor.querySelector<HTMLButtonElement>('[data-act="cal-undo"]');
+    if (!stage || !stage.querySelector('img') || !hint || !saveBtn || !undoBtn) { paint(); return; }
+    if (c.mode === 'custom') {
+      const overlay = stage.querySelector<SVGSVGElement>('svg.dd-caloverlay');
+      const guides = overlay ? overlay.querySelector<SVGGElement>('[data-cal-guides]') : null;
+      const hoops = overlay ? overlay.querySelector<SVGGElement>('[data-cal-hoops]') : null;
+      const marks = overlay ? overlay.querySelector<SVGGElement>('[data-cal-marks]') : null;
+      const status = editor.querySelector<HTMLElement>('[data-cal-preview]');
+      const select = editor.querySelector<HTMLSelectElement>('[data-change="cal-landmark"]');
+      if (!overlay || !guides || !hoops || !marks || !status || !select) { paint(); return; }
+      syncCalText(hint, calCustomHint(c));
+      const geom = calCustomGeometry(c);
+      syncCalHtml(guides, calCustomGuidesHtml(c));
+      syncCalHtml(hoops, calCustomHoopsHtml(c, geom));
+      syncCalHtml(marks, calCustomMarksHtml(c, geom));
+      syncCalCursor(stage, c);
+      const cur = calCurrentLandmark(c);
+      if (select.value !== cur.id) select.value = cur.id;
+      syncCalText(status, calPreviewStatus(c));
+      const bad = !!(c.previewError && calPreviewReady(c.points));
+      if (status.classList.contains('bad') !== bad) status.classList.toggle('bad', bad);
+      saveBtn.disabled = !calPreviewCanSave(c);
+      undoBtn.disabled = !c.points.length;
+    } else {
+      const list = editor.querySelector<HTMLOListElement>('.dd-calcornerlist');
+      if (!list) { paint(); return; }
+      syncCalHtml(hint, calCornerHint(c));
+      syncCornerMarks(stage, c);
+      syncCalCursor(stage, c);
+      const items = list.querySelectorAll<HTMLElement>('li');
+      for (let i = 0; i < items.length; i++) {
+        const done = i < c.clicks.length;
+        if (items[i].classList.contains('done') !== done) items[i].classList.toggle('done', done);
+      }
+      saveBtn.disabled = c.clicks.length !== 4;
+      undoBtn.disabled = !c.clicks.length;
+    }
+    afterPaint();
+  }
+
   export function afterPaint() {
+    clearTimeout(runtime.pollTimer!);
+    runtime.pollTimer = null;
     if (state.view === 'games') {
+      clearTimeout(runtime.pollTimer!);
       const running = state.games.some((g) => { const sm = state.summaries[g.id]; return sm && (sm.status === 'queued' || sm.status === 'running'); });
-      if (running) runtime.pollTimer = setTimeout(async () => { if (state.view !== 'games') return; await refreshActiveSummaries(); if (state.view === 'games') paint(); }, 2000);
+      if (running) runtime.pollTimer = setTimeout(async () => {
+        runtime.pollTimer = null;
+        if (state.view !== 'games') return;
+        await refreshActiveSummaries();
+        if (state.view === 'games') paint();
+      }, 2000);
       return;
     }
     if (state.view === 'setup') { schedulePoll(); return; }
@@ -182,10 +371,12 @@ namespace HSApp {
 
   export function schedulePoll() {
     clearTimeout(runtime.pollTimer!);
+    runtime.pollTimer = null;
     const a = state.analysis;
     const view = state.view;
     if ((view !== 'setup' && view !== 'review') || !a || (a.status !== 'queued' && a.status !== 'running')) return;
     runtime.pollTimer = setTimeout(async () => {
+      runtime.pollTimer = null;
       const gid = state.gameId;
       try {
         const analysis = await api('/games/' + gid + '/analysis');
@@ -202,9 +393,10 @@ namespace HSApp {
         }
         if (analysis.status === 'done') toast('Analysis complete', 'ok');
         else toast('Analysis failed' + (analysis.error ? ': ' + analysis.error : ''), 'bad');
-        await refreshGame();
+        try { await refreshGame(); } catch (err) { toast(err.message || 'Could not refresh the game', 'bad'); }
+        if (state.gameId !== gid || state.view !== view) return;
         paint();
-      } catch (err) { schedulePoll(); }
+      } catch (err) { if (state.gameId === gid && state.view === view) schedulePoll(); }
     }, 1400);
   }
 
@@ -251,7 +443,9 @@ namespace HSApp {
 
   export async function render(): Promise<void> {
     const seq = ++runtime.renderSeq;
+    runtime.identitySeq += 1;
     clearTimeout(runtime.pollTimer!);
+    runtime.pollTimer = null;
     let view: View = state.view || 'games';
     let gid: number | null = null;
     try {
@@ -269,7 +463,8 @@ namespace HSApp {
         if (!gid || !state.games.some((g) => g.id === gid)) {
           view = 'games'; gid = null;
         } else {
-          await loadGame(gid, view === 'setup');
+          await loadGame(gid, view === 'setup', seq);
+          if (seq !== runtime.renderSeq) return;
         }
       }
       state.view = view; state.gameId = gid;

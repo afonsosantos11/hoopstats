@@ -3,6 +3,10 @@
 
 namespace HSApp {
   // ---------- actions ----------
+  async function refreshAfterWrite(refresh: () => Promise<void>): Promise<void> {
+    try { await refresh(); } catch (err) { toast((err && err.message) || 'Could not refresh the game.', 'bad'); }
+  }
+
   export async function decide(decision?: string): Promise<void> {
     const cur = currentPending();
     if (!cur || state.busy) return;
@@ -15,7 +19,7 @@ namespace HSApp {
       state.lastDecidedId = cur.id;
       toast((decision === 'confirm' ? 'Posted ' : 'Scratched ') + eventLabel(cur) + (who ? ' — ' + who.name : ''), decision === 'confirm' ? 'ok' : 'bad', { label: 'Undo', act: 'undo-event', id: cur.id });
       state.selectedId = null;
-      await refreshEventState();
+      await refreshAfterWrite(refreshEventState);
       const nextList = filteredQueue();
       const next = nextList[Math.min(idx, nextList.length - 1)];
       state.selectedId = next ? next.id : null;
@@ -34,7 +38,7 @@ namespace HSApp {
       if (state.lastDecidedId === ev.id) state.lastDecidedId = null;
       state.selectedId = ev.id;
       toast('Restored ' + eventLabel(ev) + ' to the queue');
-      await refreshEventState();
+      await refreshAfterWrite(refreshEventState);
       paint();
     } catch (err) {
       toast(err.message || 'Could not undo the decision', 'bad');
@@ -49,17 +53,21 @@ namespace HSApp {
       try {
         const tr = await api('/tracks/' + cur.track_id);
         const segs = (tr && tr.segments) || [];
-        seg = segs.find((s: HS.Segment) => s.start_s <= cur.start_s && cur.start_s < s.end_s) || segs[segs.length - 1] || null;
-      } catch (err) { seg = null; }
+        seg = segs.find((s: HS.Segment) => s.start_s <= cur.start_s && cur.start_s < s.end_s) || null;
+      } catch (err) {
+        toast('Could not load track #' + cur.track_id + '. Nothing was assigned — try again.', 'bad');
+        paint();
+        return;
+      }
     }
     try {
       if (seg) await api('/segments/' + seg.id, { method: 'PUT', body: JSON.stringify({ player_id: Number(playerId) }) });
       else await api('/events/' + cur.id, { method: 'PATCH', body: JSON.stringify({ player_id: Number(playerId) }) });
       const p = playerInfo(Number(playerId));
       toast('Assigned to ' + (p ? p.name : 'player'), 'ok');
-      await refreshGame();
+      await refreshAfterWrite(refreshGame);
       paint();
-    } catch (err) { toast(err.message || 'Could not assign the player', 'bad'); }
+    } catch (err) { toast(err.message || 'Could not assign the player', 'bad'); paint(); }
   }
 
   export async function assignTrackPlayer(trackId: number, playerId: string): Promise<void> {
@@ -68,7 +76,7 @@ namespace HSApp {
       await api('/tracks/' + trackId + '/player', { method: 'PUT', body: JSON.stringify({ player_id: Number(playerId) }) });
       const p = playerInfo(Number(playerId));
       toast('Track assigned to ' + (p ? p.name : 'player'), 'ok');
-      await refreshGame();
+      await refreshAfterWrite(refreshGame);
       paint();
     } catch (err) { toast(err.message || 'Could not assign the track', 'bad'); }
   }
@@ -79,7 +87,7 @@ namespace HSApp {
       await api('/segments/' + segmentId, { method: 'PUT', body: JSON.stringify({ player_id: Number(playerId) }) });
       const p = playerInfo(Number(playerId));
       toast('Track segment assigned to ' + (p ? p.name : 'player'), 'ok');
-      await refreshGame();
+      await refreshAfterWrite(refreshGame);
       paint();
     } catch (err) { toast(err.message || 'Could not assign the segment', 'bad'); }
   }
@@ -93,7 +101,7 @@ namespace HSApp {
     try {
       await api('/tracks/' + trackId, { method: 'PUT', body: JSON.stringify({ team_id: teamId }) });
       toast('Track team set to ' + (teamId == null ? 'unknown' : teamName(teamId)), 'ok');
-      await refreshGame();
+      await refreshAfterWrite(refreshGame);
     } catch (err) {
       toast(err.message || 'Could not set the track team', 'bad');
     }
@@ -109,7 +117,7 @@ namespace HSApp {
     try {
       await api('/games/' + g.id + '/swap-teams', { method: 'POST' });
       toast('Home and away team labels swapped', 'ok');
-      await refreshGame();
+      await refreshAfterWrite(refreshGame);
     } catch (err) {
       toast(err.message || 'Could not swap team labels', 'bad');
     }
@@ -128,7 +136,7 @@ namespace HSApp {
     try {
       await api('/events/' + eventId, { method: 'PATCH', body: JSON.stringify({ payload }) });
       toast('Updated ' + eventLabel(Object.assign({}, ev, { payload })), 'ok');
-      await refreshEventState();
+      await refreshAfterWrite(refreshEventState);
       paint();
     } catch (err) { toast(err.message || 'Could not update the call', 'bad'); }
     finally { state.busy = false; }
@@ -143,7 +151,7 @@ namespace HSApp {
     try {
       await api('/events/' + eventId, { method: 'PATCH', body: JSON.stringify({ team_id: id }) });
       toast('Call team set to ' + (id == null ? 'unknown' : teamName(id)), 'ok');
-      await refreshEventState();
+      await refreshAfterWrite(refreshEventState);
       paint();
     } catch (err) { toast(err.message || 'Could not set the call team', 'bad'); }
     finally { state.busy = false; }
@@ -165,7 +173,7 @@ namespace HSApp {
       const created = await api('/games/' + state.gameId + '/events', { method: 'POST', body: JSON.stringify(body) });
       const p = playerInfo(playerId);
       toast('Logged ' + eventLabel({ type: def.type, payload }) + ' for ' + (p ? p.name : teamName(teamId)) + ' (manual)', 'ok', { label: 'Undo', act: 'delete-event', id: created.id });
-      await refreshEventState();
+      await refreshAfterWrite(refreshEventState);
       paint();
     } catch (err) { toast(err.message || 'Could not add the event', 'bad'); }
     finally { state.busy = false; }
@@ -177,7 +185,7 @@ namespace HSApp {
     try {
       state.analysis = await api('/games/' + state.gameId + (restart ? '/analysis/restart' : '/analysis'), { method: 'POST' });
       toast(restart ? 'Restarting analysis' : 'Analysis queued', 'ok');
-      await refreshGame();
+      await refreshAfterWrite(refreshGame);
       paint();
     } catch (err) { toast(err.message || 'Could not start the analysis', 'bad'); }
   }
@@ -192,7 +200,7 @@ namespace HSApp {
     try {
       await api('/events/' + id, { method: 'DELETE' });
       toast('Manual event removed', 'ok');
-      await refreshEventState();
+      await refreshAfterWrite(refreshEventState);
       paint();
     } catch (err) { toast(err.message || 'Could not remove the event', 'bad'); }
     finally { state.busy = false; }
@@ -239,14 +247,14 @@ namespace HSApp {
     try {
       await api('/presets/' + id, { method: 'DELETE' });
       toast('Preset deleted', 'ok');
-      await refreshGame();
+      await refreshAfterWrite(refreshGame);
       paint();
     } catch (err) { toast(err.message || 'Could not delete the preset', 'bad'); }
   }
 
   export function closeCal(): void { state.cal = blankCal(); }
 
-  export function openCal(mode: CalMode): void { state.cal = blankCal(true, mode); paint(); }
+  export function openCal(mode: CalMode): void { state.cal = blankCal(true, mode); paintCalibrationEditor(); }
 
   export async function requestCalPreview(): Promise<void> {
     const c = state.cal;
@@ -254,9 +262,9 @@ namespace HSApp {
     const seq = ++c.previewSeq;
     c.preview = null;
     c.previewError = null;
-    if (!c.points.length) { c.previewLoading = false; paint(); return; }
+    if (!calPreviewReady(c.points)) { c.previewLoading = false; paintCalibrationIncremental(); return; }
     c.previewLoading = true;
-    paint();
+    paintCalibrationIncremental();
     const g = currentGame();
     try {
       const res = await api('/calibration/preview', {
@@ -276,7 +284,7 @@ namespace HSApp {
       c.preview = null;
       c.previewError = err.message || 'Preview failed';
     } finally {
-      if (state.cal === c && c.previewSeq === seq) { c.previewLoading = false; paint(); }
+      if (state.cal === c && c.previewSeq === seq) { c.previewLoading = false; paintCalibrationIncremental(); }
     }
   }
 
@@ -293,7 +301,6 @@ namespace HSApp {
 
   export async function saveManualCalibration(): Promise<void> {
     const c = state.cal;
-    if (!c) { toast('Open the calibration editor first.', 'bad'); return; }
     let points: { u: number; v: number; x: number; y: number }[];
     if (c.mode === 'custom') {
       if (c.points.length < 4) { toast('Place at least four known points first.', 'bad'); return; }
@@ -309,8 +316,8 @@ namespace HSApp {
       await api('/games/' + state.gameId + '/calibration', { method: 'PUT', body: JSON.stringify({ points }) });
       closeCal();
       toast('Manual calibration saved', 'ok');
-      await refreshGame();
-      paint();
+      await refreshAfterWrite(refreshGame);
+      paintCalibrationCard();
     } catch (err) { toast(err.message || 'Could not save the calibration', 'bad'); }
   }
 
@@ -329,7 +336,7 @@ namespace HSApp {
         location.hash = '#/g/' + g.id + '/setup';
       } else if (kind === 'add-team') {
         const name = String(fd.get('name') || '').trim();
-        if (!name) return;
+        if (!name) { toast('Give the team a name.', 'bad'); return; }
         const t = await api('/teams', { method: 'POST', body: JSON.stringify({ name }) });
         toast('Team "' + t.name + '" added', 'ok');
         await render();
@@ -357,7 +364,7 @@ namespace HSApp {
         }
         state.upload = null;
         toast('Video uploaded', 'ok');
-        if (state.gameId === gid) await refreshGame();
+        if (state.gameId === gid) await refreshAfterWrite(refreshGame);
         paint();
       } else if (kind === 'court-standard') {
         const standard = String(fd.get('court_standard'));
@@ -365,7 +372,7 @@ namespace HSApp {
         await api('/games/' + state.gameId, { method: 'PATCH', body: JSON.stringify({ court_standard: standard }) });
         state.cal = blankCal();
         toast('Court standard set to ' + standard + '. Calibration cleared.', 'ok');
-        await refreshGame();
+        await refreshAfterWrite(refreshGame);
         paint();
       } else if (kind === 'periods') {
         const rows = Array.from(form.querySelectorAll<HTMLElement>('.dd-prow'));
@@ -380,12 +387,12 @@ namespace HSApp {
         }
         await api('/games/' + state.gameId + '/periods', { method: 'PUT', body: JSON.stringify({ periods }) });
         toast('Periods saved', 'ok');
-        await refreshGame();
+        await refreshAfterWrite(refreshGame);
         paint();
       } else if (kind === 'apply-preset') {
         await api('/games/' + state.gameId + '/calibration', { method: 'PUT', body: JSON.stringify({ preset_id: Number(fd.get('preset_id')) }) });
         toast('Camera preset applied', 'ok');
-        await refreshGame();
+        await refreshAfterWrite(refreshGame);
         paint();
       } else if (kind === 'rename-preset') {
         const id = Number(form.dataset.id);
@@ -393,7 +400,7 @@ namespace HSApp {
         if (!name) { toast('Give the preset a name.', 'bad'); return; }
         await api('/presets/' + id, { method: 'PATCH', body: JSON.stringify({ name }) });
         toast('Preset renamed', 'ok');
-        await refreshGame();
+        await refreshAfterWrite(refreshGame);
         paint();
       } else if (kind === 'rename-team') {
         const id = Number(form.dataset.id);
@@ -417,14 +424,14 @@ namespace HSApp {
         if (!cal || !cal.points || cal.points.length < 4) { toast('No calibration points to save yet.', 'bad'); return; }
         await api('/presets', { method: 'POST', body: JSON.stringify({ name, court_standard: state.game!.court_standard, points: cal.points }) });
         toast('Preset "' + name + '" saved', 'ok');
-        await refreshGame();
+        await refreshAfterWrite(refreshGame);
         paint();
       } else if (kind === 'edit-title') {
         const title = String(fd.get('title') || '').trim();
         if (!title) { toast('Give the game a title.', 'bad'); return; }
         await api('/games/' + state.gameId, { method: 'PATCH', body: JSON.stringify({ title }) });
         toast('Title saved', 'ok');
-        await refreshGame();
+        await refreshAfterWrite(refreshGame);
         paint();
       } else if (kind === 'tracking') {
         const g = state.game!;
@@ -477,7 +484,7 @@ namespace HSApp {
         if (!Object.keys(body).length) { toast('Tracking settings unchanged'); return; }
         await api('/games/' + state.gameId, { method: 'PATCH', body: JSON.stringify(body) });
         toast('Tracking settings saved', 'ok');
-        await refreshGame();
+        await refreshAfterWrite(refreshGame);
         paint();
       } else if (kind === 'edit-event') {
         const id = Number(form.dataset.id);
@@ -503,7 +510,7 @@ namespace HSApp {
         await api('/events/' + id, { method: 'PATCH', body: JSON.stringify(body) });
         state.editId = null;
         toast('Call updated', 'ok');
-        await refreshEventState();
+        await refreshAfterWrite(refreshEventState);
         paint();
       } else if (kind === 'add-call') {
         const sel = String(fd.get('kind') || '');
@@ -515,7 +522,7 @@ namespace HSApp {
         const created = await api('/games/' + state.gameId + '/events', { method: 'POST', body: JSON.stringify({ type: def.type, start_s: start, player_id: playerId, payload: def.payload }) });
         state.manualOpen = false;
         toast('Added ' + eventLabel(created) + ' by hand', 'ok', { label: 'Undo', act: 'delete-event', id: created.id });
-        await refreshEventState();
+        await refreshAfterWrite(refreshEventState);
         paint();
       } else if (kind === 'split-segment') {
         const id = Number(form.dataset.id);
@@ -533,7 +540,7 @@ namespace HSApp {
           await api('/segments/' + id + '/split', { method: 'POST', body: JSON.stringify({ at_s: at }) });
           delete state.inflight[key];
           toast('Segment split at ' + fmtTimeExact(at), 'ok');
-          await refreshGame();
+          await refreshAfterWrite(refreshGame);
           paint();
         } catch (err) {
           delete state.inflight[key];

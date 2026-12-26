@@ -78,12 +78,12 @@ var HSApp;
         }
         else if (act === 'cal-close') {
             HSApp.closeCal();
-            HSApp.paint();
+            HSApp.paintCalibrationEditor();
         }
         else if (act === 'cal-retake') {
             const mode = HSApp.state.cal.mode;
             HSApp.state.cal = HSApp.blankCal(true, mode);
-            HSApp.paint();
+            HSApp.paintCalibrationEditor();
         }
         else if (act === 'cal-capture') {
             const v = HSApp.$('.dd-calvid');
@@ -112,7 +112,7 @@ var HSApp;
             c.previewError = null;
             c.previewLoading = false;
             c.previewSeq++;
-            HSApp.paint();
+            HSApp.paintCalibrationEditor();
         }
         else if (act === 'cal-click') {
             const c = HSApp.state.cal;
@@ -131,7 +131,7 @@ var HSApp;
                 return;
             }
             c.clicks.push({ u, v });
-            HSApp.paint();
+            HSApp.paintCalibrationIncremental();
         }
         else if (act === 'cal-undo') {
             const c = HSApp.state.cal;
@@ -144,7 +144,7 @@ var HSApp;
             else {
                 if (c.clicks.length)
                     c.clicks.pop();
-                HSApp.paint();
+                HSApp.paintCalibrationIncremental();
             }
         }
         else if (act === 'cal-save') {
@@ -231,7 +231,6 @@ var HSApp;
         }
         else if (kind === 'cal-landmark') {
             HSApp.state.cal.landmarkId = el.value;
-            HSApp.paint();
         }
         else if (kind === 'track-team')
             await HSApp.setTrackTeam(Number(el.dataset.track), el.value === '' ? null : Number(el.value));
@@ -265,7 +264,7 @@ var HSApp;
                 else
                     cursor.v = Math.min(1, cursor.v + step);
                 c.cursor = cursor;
-                HSApp.paint();
+                HSApp.paintCalibrationIncremental();
                 return;
             }
             if (key === 'Enter' || key === ' ') {
@@ -278,7 +277,7 @@ var HSApp;
                 if (c.clicks.length >= 4)
                     return;
                 c.clicks.push({ u: cursor.u * c.width, v: cursor.v * c.height });
-                HSApp.paint();
+                HSApp.paintCalibrationIncremental();
                 return;
             }
             return;
@@ -291,6 +290,8 @@ var HSApp;
         if (HSApp.state.view !== 'review' || !HSApp.state.gameId)
             return;
         const key = e.key;
+        if (onCallControl && /^[cCrRzZ]$/.test(key))
+            return;
         if (key === 'z' || key === 'Z') {
             e.preventDefault();
             const target = HSApp.lastDecidedTarget();

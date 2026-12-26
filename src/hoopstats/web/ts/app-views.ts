@@ -10,6 +10,10 @@ namespace HSApp {
     return null;
   }
 
+  function teamAbbr(name: string): string {
+    return name.replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || 'TM';
+  }
+
   // ---------- shell ----------
   export const NAV: [View, string, string][] = [
     ['review', 'Review', 'film'],
@@ -101,7 +105,20 @@ namespace HSApp {
     }).join('') + '</div>';
   }
 
-  export function reviewEvidence(cur: HS.Event): { side: string; gauge: string } {
+  export interface ReviewEvidenceModel {
+    head: string;
+    why: string;
+    shotTitle: string;
+    shotCap: string;
+    chartLabel: string;
+    focus: HS.CourtFocus | null;
+    adjust: string;
+    identity: string;
+    add: string;
+    gauge: string;
+  }
+
+  function reviewEvidenceModel(cur: HS.Event): ReviewEvidenceModel {
     const g = currentGame()!;
     const p = playerInfo(cur.player_id);
     const conf = typeof cur.confidence === 'number' ? cur.confidence : null;
@@ -136,7 +153,7 @@ namespace HSApp {
     if (conf != null) {
       const pctV = Math.round(conf * 100), th = Math.round(threshold! * 100), gap = Math.max(0, th - pctV);
       gauge = '<div class="dd-gaugebox">' +
-        '<div class="dd-gaugelabels"><span class="dd-gaugelabel">Confidence</span><b>' + conf.toFixed(2) + '</b><span class="dd-gaugesub">' + (below ? 'below the ' + threshold!.toFixed(2) + ' auto line' : 'above the ' + threshold!.toFixed(2) + ' auto line') + '</span></div>' +
+        '<div class="dd-gaugelabels"><span class="dd-gaugelabel">Confidence</span><b>' + conf.toFixed(2) + '</b><span class="dd-gaugesub">' + (below ? 'below the ' + threshold!.toFixed(2) + ' auto line' : 'at or above the ' + threshold!.toFixed(2) + ' auto line') + '</span></div>' +
         '<div class="dd-gauge" role="img" aria-label="Confidence ' + conf.toFixed(2) + ' out of 1. Auto-confirm line at ' + threshold!.toFixed(2) + '">' +
           '<div class="dd-gaugetrack">' +
             '<span class="dd-gaugefill" style="width:' + pctV + '%"></span>' +
@@ -153,6 +170,7 @@ namespace HSApp {
       const homeT = gameSideTeam(g, 'home'), awayT = gameSideTeam(g, 'away');
       const currentTeam = eventTeamId(cur);
       const teamSel = '<label class="dd-field"><span>Team</span><select class="dd-select" data-change="event-team" data-event="' + cur.id + '" aria-label="Team for this call">' +
+        '<option value=""' + (currentTeam == null ? ' selected' : '') + '>Team unknown</option>' +
         [homeT, awayT].filter(Boolean).map((t) => '<option value="' + t!.id + '"' + (currentTeam === t!.id ? ' selected' : '') + '>' + esc(t!.name) + '</option>').join('') + '</select></label>';
       let resultFields = '';
       if (cur.type === 'shot') {
@@ -183,23 +201,76 @@ namespace HSApp {
     const tags = manualKinds.map(([k, label]) =>
       '<button type="button" class="dd-tag" data-act="manual" data-kind="' + k + '"' + (canManual ? '' : ' disabled') + ' aria-label="Add ' + esc(label) + (p ? ' for ' + esc(p.name) : '') + '">' + esc(label) + '<span aria-hidden="true">+</span></button>').join('');
 
-    const side = '<aside class="dd-evidence" aria-label="Call details">' +
-      '<div class="dd-sidehead"><h2><i class="dd-sdot" aria-hidden="true"></i>Details</h2><span>Call ' + idx + ' of ' + visible.length + '</span></div>' +
-      '<div class="dd-sidesec"><div class="dd-sechead"><h3>Why it surfaced</h3><span>' + (cur.detector ? esc(cur.detector + (cur.detector_version ? ' v' + cur.detector_version : '')) : 'review queue') + '</span></div>' +
-        '<ul class="dd-facts">' + factsHtml + '</ul><p class="dd-note">' + note + '</p>' + linked + '</div>' +
-      '<div class="dd-sidesec"><div class="dd-sechead"><h3>Shot location</h3><span>' + (focus ? 'Outlined spot is this release' : 'No release point') + '</span></div>' +
-        '<div class="dd-court">' + courtSVG({ shots: state.stats ? state.stats.shots : [], focus: focus, standard: g.court_standard, homeTeamId: g.home_team_id, label: focus ? 'Shot chart with this release outlined' : 'Shot chart of confirmed shots' }) + '</div>' +
-        '<p class="dd-courtcap">' + (focus ? 'Filled dots are makes, rings are misses. The outlined spot is where this call was projected.' : 'Confirmed shots so far. This call has no court spot.') + '</p></div>' +
-      adjust + identity +
-      '<div class="dd-sidesec"><div class="dd-sechead"><h3>Add by hand' + (p ? ' <span>for ' + esc(p.name) + '</span>' : '') + '</h3></div>' +
-        (canManual ? '' : '<p class="dd-note">Assign a player or team first.</p>') + logged +
-        '<div class="dd-tags">' + tags + '</div></div>' +
-    '</aside>';
+    const head = '<div class="dd-sidehead"><h2><i class="dd-sdot" aria-hidden="true"></i>Details</h2><span>Call ' + idx + ' of ' + visible.length + '</span></div>';
+    const why = '<div class="dd-sidesec"><div class="dd-sechead"><h3>Why it surfaced</h3><span>' + (cur.detector ? esc(cur.detector + (cur.detector_version ? ' v' + cur.detector_version : '')) : 'review queue') + '</span></div>' +
+      '<ul class="dd-facts">' + factsHtml + '</ul><p class="dd-note">' + note + '</p>' + linked + '</div>';
+    const add = '<div class="dd-sidesec"><div class="dd-sechead"><h3>Add by hand' + (p ? ' <span>for ' + esc(p.name) + '</span>' : '') + '</h3></div>' +
+      (canManual ? '' : '<p class="dd-note">Assign a player or team first.</p>') + logged +
+      '<div class="dd-tags">' + tags + '</div></div>';
 
-    return { side: side, gauge: gauge };
+    return {
+      head, why,
+      shotTitle: focus ? 'Outlined spot is this release' : 'No release point',
+      shotCap: focus ? 'Filled dots are makes, rings are misses. The outlined spot is where this call was projected.' : 'Confirmed shots so far. This call has no court spot.',
+      chartLabel: focus ? 'Shot chart with this release outlined' : 'Shot chart of confirmed shots',
+      focus, adjust, identity, add, gauge,
+    };
   }
 
-  export function reviewCallParts(cur: HS.Event): { meta: string; title: string; sub: string; callrow: string; side: string; clock: string } {
+  function reviewEvidenceHtml(m: ReviewEvidenceModel): string {
+    const g = currentGame()!;
+    const chart = courtSVG({ shots: state.stats ? state.stats.shots : [], focus: m.focus, standard: g.court_standard, homeTeamId: g.home_team_id, label: m.chartLabel });
+    return '<aside class="dd-evidence" aria-label="Call details">' + m.head + m.why +
+      '<div class="dd-sidesec"><div class="dd-sechead"><h3>Shot location</h3><span>' + m.shotTitle + '</span></div>' +
+        '<div class="dd-court">' + chart + '</div>' +
+        '<p class="dd-courtcap">' + m.shotCap + '</p></div>' +
+      m.adjust + m.identity + m.add +
+    '</aside>';
+  }
+
+  export function reviewEvidence(cur: HS.Event): { side: string; gauge: string } {
+    const m = reviewEvidenceModel(cur);
+    return { side: reviewEvidenceHtml(m), gauge: m.gauge };
+  }
+
+  // Update the existing evidence panel in place, keeping the aside and shot-chart SVG nodes.
+  export function updateReviewEvidence(side: HTMLElement, cur: HS.Event, prebuilt?: ReviewEvidenceModel): boolean {
+    const m = prebuilt || reviewEvidenceModel(cur);
+    const head = side.querySelector<HTMLElement>('.dd-sidehead');
+    const facts = side.querySelector<HTMLElement>('.dd-facts');
+    const why = facts ? facts.closest<HTMLElement>('.dd-sidesec') : null;
+    const court = side.querySelector<HTMLElement>('.dd-court');
+    const shot = court ? court.closest<HTMLElement>('.dd-sidesec') : null;
+    const svg = court ? court.querySelector<SVGSVGElement>('.court-svg') : null;
+    const identity = side.querySelector<HTMLElement>('.dd-identity');
+    const add = side.querySelector<HTMLElement>('.dd-tags');
+    const oldAdjust = side.querySelector<HTMLElement>('.dd-formrow');
+    const adjust = oldAdjust ? oldAdjust.closest<HTMLElement>('.dd-sidesec') : null;
+    const identitySec = identity ? identity.closest<HTMLElement>('.dd-sidesec') : null;
+    const addSec = add ? add.closest<HTMLElement>('.dd-sidesec') : null;
+    const shotTitle = shot ? shot.querySelector<HTMLElement>('.dd-sechead > span') : null;
+    const courtCap = shot ? shot.querySelector<HTMLElement>('.dd-courtcap') : null;
+    if (!head || !why || !court || !shot || !svg || !identitySec || !addSec || !shotTitle || !courtCap) return false;
+    head.outerHTML = m.head;
+    why.outerHTML = m.why;
+    shotTitle.textContent = m.shotTitle;
+    courtCap.textContent = m.shotCap;
+    svg.setAttribute('aria-label', m.chartLabel);
+    svg.querySelectorAll('.shot-focus').forEach((el) => el.remove());
+    const focusHtml = courtFocusSVG(m.focus);
+    if (focusHtml) svg.insertAdjacentHTML('beforeend', focusHtml);
+    if (m.adjust) {
+      if (adjust) adjust.outerHTML = m.adjust;
+      else shot.insertAdjacentHTML('afterend', m.adjust);
+    } else if (adjust) {
+      adjust.remove();
+    }
+    identitySec.outerHTML = m.identity;
+    addSec.outerHTML = m.add;
+    return true;
+  }
+
+  export function reviewCallParts(cur: HS.Event, includeSide?: boolean): { meta: string; title: string; sub: string; callrow: string; side: string; clock: string; evidence: ReviewEvidenceModel } {
     const g = currentGame()!;
     const an = state.analysis;
     const anActive = an && (an.status === 'queued' || an.status === 'running');
@@ -211,7 +282,7 @@ namespace HSApp {
     const scoreHome = stats.teams && stats.teams.home ? stats.teams.home.pts : 0;
     const scoreAway = stats.teams && stats.teams.away ? stats.teams.away.pts : 0;
     const home = gameSideTeam(g, 'home'), away = gameSideTeam(g, 'away');
-    const ev = reviewEvidence(cur);
+    const evidence = reviewEvidenceModel(cur);
     const title = eventLabel(cur) + (p ? ' <span>by ' + esc(p.name) + '</span>' : (team ? ' <span>· ' + esc(team.name) + '</span>' : ' <span>· player needed</span>'));
     const sub = p ? esc(team ? team.name : '') + ' · #' + esc(p.number) : (team ? esc(team.name) + ' · player unassigned' : 'Team not assigned yet');
     const clock = fmtTime(cur.start_s);
@@ -219,13 +290,13 @@ namespace HSApp {
     const gclockHtml = gclock ? '<span class="dd-metasep" aria-hidden="true"></span><span class="dd-gclock" aria-label="Game clock ' + esc(gclock) + '">' + esc(gclock) + '</span>' : '';
     const meta = '<span class="dd-metaplain"><span>' + clock + '</span>' + gclockHtml + '<span class="dd-metasep" aria-hidden="true"></span><span>Call ' + idx + ' of ' + visible.length + '</span></span>' +
       (anActive ? '<span class="dd-pill warn">Analyzing' + (an!.stage ? ' · ' + esc(an!.stage) : '') + ' · ' + Math.round((an!.progress || 0) * 100) + '%</span>' : '') +
-      '<span class="dd-metascore" aria-label="Score: ' + esc(home ? home.name : 'Home') + ' ' + scoreHome + ', ' + esc(away ? away.name : 'Away') + ' ' + scoreAway + '">' + esc((home ? home.name : 'Home').slice(0, 3).toUpperCase()) + ' <b>' + scoreHome + '</b><i>–</i><b>' + scoreAway + '</b> ' + esc((away ? away.name : 'Away').slice(0, 3).toUpperCase()) + '</span>';
-    const callrow = ev.gauge +
+      '<span class="dd-metascore" aria-label="Score: ' + esc(home ? home.name : 'Home') + ' ' + scoreHome + ', ' + esc(away ? away.name : 'Away') + ' ' + scoreAway + '">' + esc(teamAbbr(home ? home.name : 'Home')) + ' <b>' + scoreHome + '</b><i>–</i><b>' + scoreAway + '</b> ' + esc(teamAbbr(away ? away.name : 'Away')) + '</span>';
+    const callrow = evidence.gauge +
       '<div class="dd-actions">' +
         '<button type="button" class="dd-btn line" data-act="decide" data-decision="reject">' + icon('x') + 'Scratch</button>' +
         '<button type="button" class="dd-btn ink" data-act="decide" data-decision="confirm">' + icon('check') + 'Confirm</button>' +
       '</div>';
-    return { meta, title, sub, callrow, side: ev.side, clock };
+    return { meta, title, sub, callrow, side: includeSide === false ? '' : reviewEvidenceHtml(evidence), clock, evidence };
   }
 
   export function reviewView(): string {
@@ -281,7 +352,7 @@ namespace HSApp {
     if (!g || !st) return '<div class="dd-page"><h1 class="dd-sr">Stats</h1><p class="dd-emptyline">No stats yet.</p></div>';
     const home = gameSideTeam(g, 'home'), away = gameSideTeam(g, 'away');
     const homeName = home ? home.name : 'Home', awayName = away ? away.name : 'Away';
-    const abbr = (name: string): string => name.replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || 'TM';
+    const abbr = teamAbbr;
     const rowsFor = (teamId: number, side: HS.Side): string => {
       const rows = st.players.filter((r) => r.team_id === teamId);
       const top = rows.reduce((m, r) => Math.max(m, r.pts), 0);
@@ -317,7 +388,7 @@ namespace HSApp {
     }).join('');
     const pend = st.pending_count || 0;
     const totalShots = st.shots.length;
-    const periods = g.periods && g.periods.length ? g.periods.length + ' periods' : g.court_standard + ' court';
+    const periods = g.periods && g.periods.length ? (g.periods.length === 1 ? '1 period' : g.periods.length + ' periods') : g.court_standard + ' court';
     return '<div class="dd-page">' +
       '<div class="dd-pagehead"><div><h1>Box score</h1><p>Every number comes from confirmed events only. ' + esc(g.title) + '.</p></div>' +
         '<div class="dd-pageactions">' +
@@ -513,7 +584,7 @@ namespace HSApp {
             '<button type="button" class="dd-btn line small" data-act="cal-open-custom">' + icon('court') + 'Pick known points on a frame</button></div>' +
             '<p class="dd-formnote">Capture a video frame and click the four court corners, or mark any visible court landmarks for a least-squares fit with a live guide preview.</p>'
           : '<p class="dd-formnote">Upload a video first to calibrate from a frame.</p>') +
-        calibrationEditor() +
+        '<div data-cal-editor>' + calibrationEditor() + '</div>' +
         '<h3 class="dd-subhead">Saved presets · ' + esc(g.court_standard) + '</h3>' + presetForm +
         (presetRows ? '<div class="dd-presetlist" aria-label="Saved preset list">' + presetRows + '</div>' : '') + saveForm +
       '</div></section>';

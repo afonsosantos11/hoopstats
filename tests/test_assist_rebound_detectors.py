@@ -1,3 +1,5 @@
+import random
+
 import pytest
 
 from hoopstats.events import CandidateEvent
@@ -194,3 +196,61 @@ def test_rebound_window_starts_when_shot_reaches_rim():
     assert got[0].start_s == pytest.approx(5.8)
     only_flight = _track(3, "ball", [(5.1, 196, 198, 204, 202), (5.2, 198, 198, 202, 202)])
     assert rebound.detect(_ctx([player, only_flight]), [_shot_ev(made=False, end_s=5.5)]) == []
+
+
+def _player_timeline(tid, boxes, team=20):
+    track = _track(tid, "player", boxes, team=team)
+    return track, [box[0] for box in boxes], boxes
+
+
+def test_rebound_nearest_gain_parity_with_full_player_scan(monkeypatch):
+    monkeypatch.setattr(rebound, "NEAREST_MAX_GAP_RATIO", 0.5)
+    rng = random.Random(1234)
+    window_start, window_end = 5.0, 9.0
+    players = [
+        _player_timeline(1, []),
+        _player_timeline(2, [(t, *_box(200)) for t in (2.0, 3.0, 4.999)]),
+        _player_timeline(3, [(t, *_box(200)) for t in (9.001, 10.0)]),
+        _player_timeline(4, [(5.0, *_box(200))]),
+        _player_timeline(5, [(9.0, *_box(200))]),
+        _player_timeline(6, [(4.0, *_box(200)), (10.0, *_box(200))]),
+        _player_timeline(7, [(t, *_box(200)) for t in (4.0, 5.2, 5.8, 8.5, 10.0)]),
+    ]
+    for tid in range(8, 20):
+        boxes = []
+        for _ in range(rng.randint(0, 6)):
+            t = round(rng.uniform(0.0, 14.0), 2)
+            cx, cy = rng.uniform(0.0, 400.0), rng.uniform(0.0, 250.0)
+            size = rng.uniform(5.0, 60.0)
+            boxes.append((t, cx, cy, cx + size, cy + size * rng.uniform(0.5, 2.0)))
+        boxes.sort(key=lambda box: box[0])
+        players.append(_player_timeline(tid, boxes))
+    active = [p for p in players if p[1] and p[1][0] <= window_end and p[1][-1] >= window_start]
+    for _ in range(100):
+        window = [
+            (round(rng.uniform(window_start, window_end), 2), rng.uniform(0.0, 400.0), rng.uniform(0.0, 250.0))
+            for _ in range(rng.randint(1, 8))
+        ]
+        window.sort()
+        assert rebound._nearest_gain(active, window) == rebound._nearest_gain(players, window)
+
+
+def test_rebound_fallback_scans_only_active_players(monkeypatch):
+    players = [
+        _player_timeline(1, []),
+        _player_timeline(2, [(t, *_box(200)) for t in (1.0, 4.999)]),
+        _player_timeline(3, [(t, *_box(200)) for t in (9.001, 12.0)]),
+        _player_timeline(4, [(5.0, *_box(200))]),
+        _player_timeline(5, [(9.0, *_box(200))]),
+        _player_timeline(6, [(t, *_box(600)) for t in (4.0, 5.5, 8.0, 10.0)]),
+    ]
+    seen = []
+
+    def fake_nearest(player_list, window):
+        seen.append([p[0].db_track_id for p in player_list])
+        return None
+
+    monkeypatch.setattr(rebound, "_nearest_gain", fake_nearest)
+    ball_samples = [(5.5, 100.0, 100.0), (6.0, 100.0, 100.0)]
+    assert rebound.detect(_ctx([]), [_shot_ev(made=False)], ball_samples=ball_samples, players=players) == []
+    assert seen == [[4, 5, 6]]

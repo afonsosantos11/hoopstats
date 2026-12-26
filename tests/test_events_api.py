@@ -17,6 +17,13 @@ def test_events_api_roundtrip(client, settings):
     ev = r.json()
     assert client.get(f"/api/games/{gid}/events", params={"type": "shot"}).json()[0]["id"] == ev["id"]
     assert client.get(f"/api/games/{gid}/events", params={"status": "pending"}).json() == []
+    manual = client.post(
+        f"/api/games/{gid}/events",
+        json={"type": "rebound", "start_s": 12, "team_id": h["id"], "payload": {}},
+    )
+    assert manual.status_code == 201
+    assert [e["id"] for e in client.get(f"/api/games/{gid}/events", params={"type": "shot"}).json()] == [ev["id"]]
+    assert [e["type"] for e in client.get(f"/api/games/{gid}/events", params={"type": "rebound"}).json()] == ["rebound"]
     assert (
         client.post(
             "/api/games/999/events", json={"type": "rebound", "start_s": 1, "team_id": h["id"], "payload": {}}

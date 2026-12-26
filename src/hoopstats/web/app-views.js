@@ -12,6 +12,9 @@ var HSApp;
         return null;
     }
     HSApp.parseHash = parseHash;
+    function teamAbbr(name) {
+        return name.replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || 'TM';
+    }
     // ---------- shell ----------
     HSApp.NAV = [
         ['review', 'Review', 'film'],
@@ -109,7 +112,7 @@ var HSApp;
         }).join('') + '</div>';
     }
     HSApp.queueRow = queueRow;
-    function reviewEvidence(cur) {
+    function reviewEvidenceModel(cur) {
         const g = HSApp.currentGame();
         const p = HSApp.playerInfo(cur.player_id);
         const conf = typeof cur.confidence === 'number' ? cur.confidence : null;
@@ -148,7 +151,7 @@ var HSApp;
         if (conf != null) {
             const pctV = Math.round(conf * 100), th = Math.round(threshold * 100), gap = Math.max(0, th - pctV);
             gauge = '<div class="dd-gaugebox">' +
-                '<div class="dd-gaugelabels"><span class="dd-gaugelabel">Confidence</span><b>' + conf.toFixed(2) + '</b><span class="dd-gaugesub">' + (below ? 'below the ' + threshold.toFixed(2) + ' auto line' : 'above the ' + threshold.toFixed(2) + ' auto line') + '</span></div>' +
+                '<div class="dd-gaugelabels"><span class="dd-gaugelabel">Confidence</span><b>' + conf.toFixed(2) + '</b><span class="dd-gaugesub">' + (below ? 'below the ' + threshold.toFixed(2) + ' auto line' : 'at or above the ' + threshold.toFixed(2) + ' auto line') + '</span></div>' +
                 '<div class="dd-gauge" role="img" aria-label="Confidence ' + conf.toFixed(2) + ' out of 1. Auto-confirm line at ' + threshold.toFixed(2) + '">' +
                 '<div class="dd-gaugetrack">' +
                 '<span class="dd-gaugefill" style="width:' + pctV + '%"></span>' +
@@ -164,6 +167,7 @@ var HSApp;
             const homeT = HSApp.gameSideTeam(g, 'home'), awayT = HSApp.gameSideTeam(g, 'away');
             const currentTeam = HSApp.eventTeamId(cur);
             const teamSel = '<label class="dd-field"><span>Team</span><select class="dd-select" data-change="event-team" data-event="' + cur.id + '" aria-label="Team for this call">' +
+                '<option value=""' + (currentTeam == null ? ' selected' : '') + '>Team unknown</option>' +
                 [homeT, awayT].filter(Boolean).map((t) => '<option value="' + t.id + '"' + (currentTeam === t.id ? ' selected' : '') + '>' + HSApp.esc(t.name) + '</option>').join('') + '</select></label>';
             let resultFields = '';
             if (cur.type === 'shot') {
@@ -191,22 +195,78 @@ var HSApp;
         const manualKinds = [['ft_made', 'FT made'], ['ft_miss', 'FT miss'], ['rebound', 'Rebound'], ['steal', 'Steal'], ['block', 'Block'], ['turnover', 'Turnover'], ['foul', 'Foul']];
         const canManual = !!p || (HSApp.eventTeamId(cur) != null);
         const tags = manualKinds.map(([k, label]) => '<button type="button" class="dd-tag" data-act="manual" data-kind="' + k + '"' + (canManual ? '' : ' disabled') + ' aria-label="Add ' + HSApp.esc(label) + (p ? ' for ' + HSApp.esc(p.name) : '') + '">' + HSApp.esc(label) + '<span aria-hidden="true">+</span></button>').join('');
-        const side = '<aside class="dd-evidence" aria-label="Call details">' +
-            '<div class="dd-sidehead"><h2><i class="dd-sdot" aria-hidden="true"></i>Details</h2><span>Call ' + idx + ' of ' + visible.length + '</span></div>' +
-            '<div class="dd-sidesec"><div class="dd-sechead"><h3>Why it surfaced</h3><span>' + (cur.detector ? HSApp.esc(cur.detector + (cur.detector_version ? ' v' + cur.detector_version : '')) : 'review queue') + '</span></div>' +
-            '<ul class="dd-facts">' + factsHtml + '</ul><p class="dd-note">' + note + '</p>' + linked + '</div>' +
-            '<div class="dd-sidesec"><div class="dd-sechead"><h3>Shot location</h3><span>' + (focus ? 'Outlined spot is this release' : 'No release point') + '</span></div>' +
-            '<div class="dd-court">' + HSApp.courtSVG({ shots: HSApp.state.stats ? HSApp.state.stats.shots : [], focus: focus, standard: g.court_standard, homeTeamId: g.home_team_id, label: focus ? 'Shot chart with this release outlined' : 'Shot chart of confirmed shots' }) + '</div>' +
-            '<p class="dd-courtcap">' + (focus ? 'Filled dots are makes, rings are misses. The outlined spot is where this call was projected.' : 'Confirmed shots so far. This call has no court spot.') + '</p></div>' +
-            adjust + identity +
-            '<div class="dd-sidesec"><div class="dd-sechead"><h3>Add by hand' + (p ? ' <span>for ' + HSApp.esc(p.name) + '</span>' : '') + '</h3></div>' +
+        const head = '<div class="dd-sidehead"><h2><i class="dd-sdot" aria-hidden="true"></i>Details</h2><span>Call ' + idx + ' of ' + visible.length + '</span></div>';
+        const why = '<div class="dd-sidesec"><div class="dd-sechead"><h3>Why it surfaced</h3><span>' + (cur.detector ? HSApp.esc(cur.detector + (cur.detector_version ? ' v' + cur.detector_version : '')) : 'review queue') + '</span></div>' +
+            '<ul class="dd-facts">' + factsHtml + '</ul><p class="dd-note">' + note + '</p>' + linked + '</div>';
+        const add = '<div class="dd-sidesec"><div class="dd-sechead"><h3>Add by hand' + (p ? ' <span>for ' + HSApp.esc(p.name) + '</span>' : '') + '</h3></div>' +
             (canManual ? '' : '<p class="dd-note">Assign a player or team first.</p>') + logged +
-            '<div class="dd-tags">' + tags + '</div></div>' +
+            '<div class="dd-tags">' + tags + '</div></div>';
+        return {
+            head, why,
+            shotTitle: focus ? 'Outlined spot is this release' : 'No release point',
+            shotCap: focus ? 'Filled dots are makes, rings are misses. The outlined spot is where this call was projected.' : 'Confirmed shots so far. This call has no court spot.',
+            chartLabel: focus ? 'Shot chart with this release outlined' : 'Shot chart of confirmed shots',
+            focus, adjust, identity, add, gauge,
+        };
+    }
+    function reviewEvidenceHtml(m) {
+        const g = HSApp.currentGame();
+        const chart = HSApp.courtSVG({ shots: HSApp.state.stats ? HSApp.state.stats.shots : [], focus: m.focus, standard: g.court_standard, homeTeamId: g.home_team_id, label: m.chartLabel });
+        return '<aside class="dd-evidence" aria-label="Call details">' + m.head + m.why +
+            '<div class="dd-sidesec"><div class="dd-sechead"><h3>Shot location</h3><span>' + m.shotTitle + '</span></div>' +
+            '<div class="dd-court">' + chart + '</div>' +
+            '<p class="dd-courtcap">' + m.shotCap + '</p></div>' +
+            m.adjust + m.identity + m.add +
             '</aside>';
-        return { side: side, gauge: gauge };
+    }
+    function reviewEvidence(cur) {
+        const m = reviewEvidenceModel(cur);
+        return { side: reviewEvidenceHtml(m), gauge: m.gauge };
     }
     HSApp.reviewEvidence = reviewEvidence;
-    function reviewCallParts(cur) {
+    // Update the existing evidence panel in place, keeping the aside and shot-chart SVG nodes.
+    function updateReviewEvidence(side, cur, prebuilt) {
+        const m = prebuilt || reviewEvidenceModel(cur);
+        const head = side.querySelector('.dd-sidehead');
+        const facts = side.querySelector('.dd-facts');
+        const why = facts ? facts.closest('.dd-sidesec') : null;
+        const court = side.querySelector('.dd-court');
+        const shot = court ? court.closest('.dd-sidesec') : null;
+        const svg = court ? court.querySelector('.court-svg') : null;
+        const identity = side.querySelector('.dd-identity');
+        const add = side.querySelector('.dd-tags');
+        const oldAdjust = side.querySelector('.dd-formrow');
+        const adjust = oldAdjust ? oldAdjust.closest('.dd-sidesec') : null;
+        const identitySec = identity ? identity.closest('.dd-sidesec') : null;
+        const addSec = add ? add.closest('.dd-sidesec') : null;
+        const shotTitle = shot ? shot.querySelector('.dd-sechead > span') : null;
+        const courtCap = shot ? shot.querySelector('.dd-courtcap') : null;
+        if (!head || !why || !court || !shot || !svg || !identitySec || !addSec || !shotTitle || !courtCap)
+            return false;
+        head.outerHTML = m.head;
+        why.outerHTML = m.why;
+        shotTitle.textContent = m.shotTitle;
+        courtCap.textContent = m.shotCap;
+        svg.setAttribute('aria-label', m.chartLabel);
+        svg.querySelectorAll('.shot-focus').forEach((el) => el.remove());
+        const focusHtml = HSApp.courtFocusSVG(m.focus);
+        if (focusHtml)
+            svg.insertAdjacentHTML('beforeend', focusHtml);
+        if (m.adjust) {
+            if (adjust)
+                adjust.outerHTML = m.adjust;
+            else
+                shot.insertAdjacentHTML('afterend', m.adjust);
+        }
+        else if (adjust) {
+            adjust.remove();
+        }
+        identitySec.outerHTML = m.identity;
+        addSec.outerHTML = m.add;
+        return true;
+    }
+    HSApp.updateReviewEvidence = updateReviewEvidence;
+    function reviewCallParts(cur, includeSide) {
         const g = HSApp.currentGame();
         const an = HSApp.state.analysis;
         const anActive = an && (an.status === 'queued' || an.status === 'running');
@@ -218,7 +278,7 @@ var HSApp;
         const scoreHome = stats.teams && stats.teams.home ? stats.teams.home.pts : 0;
         const scoreAway = stats.teams && stats.teams.away ? stats.teams.away.pts : 0;
         const home = HSApp.gameSideTeam(g, 'home'), away = HSApp.gameSideTeam(g, 'away');
-        const ev = reviewEvidence(cur);
+        const evidence = reviewEvidenceModel(cur);
         const title = HSApp.eventLabel(cur) + (p ? ' <span>by ' + HSApp.esc(p.name) + '</span>' : (team ? ' <span>· ' + HSApp.esc(team.name) + '</span>' : ' <span>· player needed</span>'));
         const sub = p ? HSApp.esc(team ? team.name : '') + ' · #' + HSApp.esc(p.number) : (team ? HSApp.esc(team.name) + ' · player unassigned' : 'Team not assigned yet');
         const clock = HSApp.fmtTime(cur.start_s);
@@ -226,13 +286,13 @@ var HSApp;
         const gclockHtml = gclock ? '<span class="dd-metasep" aria-hidden="true"></span><span class="dd-gclock" aria-label="Game clock ' + HSApp.esc(gclock) + '">' + HSApp.esc(gclock) + '</span>' : '';
         const meta = '<span class="dd-metaplain"><span>' + clock + '</span>' + gclockHtml + '<span class="dd-metasep" aria-hidden="true"></span><span>Call ' + idx + ' of ' + visible.length + '</span></span>' +
             (anActive ? '<span class="dd-pill warn">Analyzing' + (an.stage ? ' · ' + HSApp.esc(an.stage) : '') + ' · ' + Math.round((an.progress || 0) * 100) + '%</span>' : '') +
-            '<span class="dd-metascore" aria-label="Score: ' + HSApp.esc(home ? home.name : 'Home') + ' ' + scoreHome + ', ' + HSApp.esc(away ? away.name : 'Away') + ' ' + scoreAway + '">' + HSApp.esc((home ? home.name : 'Home').slice(0, 3).toUpperCase()) + ' <b>' + scoreHome + '</b><i>–</i><b>' + scoreAway + '</b> ' + HSApp.esc((away ? away.name : 'Away').slice(0, 3).toUpperCase()) + '</span>';
-        const callrow = ev.gauge +
+            '<span class="dd-metascore" aria-label="Score: ' + HSApp.esc(home ? home.name : 'Home') + ' ' + scoreHome + ', ' + HSApp.esc(away ? away.name : 'Away') + ' ' + scoreAway + '">' + HSApp.esc(teamAbbr(home ? home.name : 'Home')) + ' <b>' + scoreHome + '</b><i>–</i><b>' + scoreAway + '</b> ' + HSApp.esc(teamAbbr(away ? away.name : 'Away')) + '</span>';
+        const callrow = evidence.gauge +
             '<div class="dd-actions">' +
             '<button type="button" class="dd-btn line" data-act="decide" data-decision="reject">' + HSApp.icon('x') + 'Scratch</button>' +
             '<button type="button" class="dd-btn ink" data-act="decide" data-decision="confirm">' + HSApp.icon('check') + 'Confirm</button>' +
             '</div>';
-        return { meta, title, sub, callrow, side: ev.side, clock };
+        return { meta, title, sub, callrow, side: includeSide === false ? '' : reviewEvidenceHtml(evidence), clock, evidence };
     }
     HSApp.reviewCallParts = reviewCallParts;
     function reviewView() {
@@ -291,7 +351,7 @@ var HSApp;
             return '<div class="dd-page"><h1 class="dd-sr">Stats</h1><p class="dd-emptyline">No stats yet.</p></div>';
         const home = HSApp.gameSideTeam(g, 'home'), away = HSApp.gameSideTeam(g, 'away');
         const homeName = home ? home.name : 'Home', awayName = away ? away.name : 'Away';
-        const abbr = (name) => name.replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || 'TM';
+        const abbr = teamAbbr;
         const rowsFor = (teamId, side) => {
             const rows = st.players.filter((r) => r.team_id === teamId);
             const top = rows.reduce((m, r) => Math.max(m, r.pts), 0);
@@ -328,7 +388,7 @@ var HSApp;
         }).join('');
         const pend = st.pending_count || 0;
         const totalShots = st.shots.length;
-        const periods = g.periods && g.periods.length ? g.periods.length + ' periods' : g.court_standard + ' court';
+        const periods = g.periods && g.periods.length ? (g.periods.length === 1 ? '1 period' : g.periods.length + ' periods') : g.court_standard + ' court';
         return '<div class="dd-page">' +
             '<div class="dd-pagehead"><div><h1>Box score</h1><p>Every number comes from confirmed events only. ' + HSApp.esc(g.title) + '.</p></div>' +
             '<div class="dd-pageactions">' +
@@ -542,7 +602,7 @@ var HSApp;
                     '<button type="button" class="dd-btn line small" data-act="cal-open-custom">' + HSApp.icon('court') + 'Pick known points on a frame</button></div>' +
                     '<p class="dd-formnote">Capture a video frame and click the four court corners, or mark any visible court landmarks for a least-squares fit with a live guide preview.</p>'
                 : '<p class="dd-formnote">Upload a video first to calibrate from a frame.</p>') +
-            HSApp.calibrationEditor() +
+            '<div data-cal-editor>' + HSApp.calibrationEditor() + '</div>' +
             '<h3 class="dd-subhead">Saved presets · ' + HSApp.esc(g.court_standard) + '</h3>' + presetForm +
             (presetRows ? '<div class="dd-presetlist" aria-label="Saved preset list">' + presetRows + '</div>' : '') + saveForm +
             '</div></section>';

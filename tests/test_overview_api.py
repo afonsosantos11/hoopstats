@@ -122,6 +122,32 @@ def test_games_overview_has_no_state_leak_and_handles_empty(client, conn):
     assert failed["status"] == "idle" and failed["error"] is None
 
 
+def test_pending_overview_query_uses_partial_covering_index(conn):
+    plan = [
+        row["detail"]
+        for row in conn.execute(
+            "EXPLAIN QUERY PLAN SELECT game_id, COUNT(*) AS count FROM events WHERE status = 'pending' GROUP BY game_id"
+        )
+    ]
+    assert any("USING COVERING INDEX idx_events_pending_game" in detail for detail in plan)
+    assert not any("SCAN events" in detail or "TEMP B-TREE" in detail for detail in plan)
+
+
+def test_list_games_overview_counts_only_pending_events_per_game(conn):
+    specs = {1: ["pending", "pending", "confirmed", "rejected"], 2: ["confirmed", "rejected"], 3: ["pending"]}
+    game_ids = []
+    with conn:
+        for i, statuses in specs.items():
+            home = rosters.create_team(conn, f"Home {i}")
+            away = rosters.create_team(conn, f"Away {i}")
+            game = games.create_game(conn, f"G {i}", home["id"], away["id"])
+            game_ids.append(game["id"])
+            for status in statuses:
+                _add_event(conn, game["id"], status)
+    overview = games.list_games_overview(conn)
+    assert [overview["summaries"][gid]["pending"] for gid in game_ids] == [2, 0, 1]
+
+
 def test_list_games_overview_uses_constant_number_of_queries(conn):
     ids = []
     with conn:

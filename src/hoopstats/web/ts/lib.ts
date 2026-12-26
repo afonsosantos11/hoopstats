@@ -34,9 +34,10 @@
   function pct(made: number, att: number): number { return att ? Math.round((made / att) * 100) : 0; }
   function gameClock(startS: unknown, period: string | null | undefined, periods: HS.Period[] | null | undefined): string {
     if (!period || !Array.isArray(periods)) return '';
+    if (startS == null || startS === '' || typeof startS === 'boolean') return '';
     const t = Number(startS);
-    if (!isFinite(t)) return '';
-    const p = periods.find((x) => x && x.label === period && isFinite(Number(x.start_s)) && isFinite(Number(x.end_s))
+    if (!Number.isFinite(t)) return '';
+    const p = periods.find((x) => x && x.label === period && Number.isFinite(Number(x.start_s)) && Number.isFinite(Number(x.end_s))
       && Number(x.start_s) <= t && t < Number(x.end_s));
     if (!p) return '';
     return String(p.label) + ' ' + fmtTime(t - Number(p.start_s));
@@ -56,8 +57,18 @@
 
   function courtDims(standard?: string): HS.CourtDims {
     return standard === 'NBA'
-      ? { L: 28.65, W: 15.24, paintL: 5.79, paintW: 4.88, ftR: 1.83, arcR: 7.24, corner: 0.91, hoopOff: 1.6 }
+      ? { L: 28.65, W: 15.24, paintL: 5.79, paintW: 4.88, ftR: 1.8288, arcR: 7.24, corner: 0.91, hoopOff: 1.6 }
       : { L: 28, W: 15, paintL: 5.8, paintW: 4.9, ftR: 1.8, arcR: 6.75, corner: 0.9, hoopOff: 1.575 };
+  }
+
+  function courtFocusSVG(focus?: HS.CourtFocus | null): string {
+    const S = 10;
+    if (!focus || !isFinite(focus.x) || !isFinite(focus.y)) return '';
+    const fx = (focus.x * S).toFixed(1), fy = (focus.y * S).toFixed(1);
+    return '<g class="shot-focus"><circle class="focus-halo" cx="' + fx + '" cy="' + fy + '" r="11"/>' +
+      (focus.made
+        ? '<circle class="focus-dot ' + (focus.team === 'away' ? 'away' : 'home') + '" cx="' + fx + '" cy="' + fy + '" r="4.6"/>'
+        : '<circle class="focus-miss" cx="' + fx + '" cy="' + fy + '" r="4.2"/>') + '</g>';
   }
 
   function courtSVG(opts?: HS.CourtSVGOptions): string {
@@ -79,21 +90,14 @@
       '<path d="M' + L + ' ' + ct + ' H' + (rc - dx) + ' A ' + cR + ' ' + cR + ' 0 0 0 ' + (rc - dx) + ' ' + cb + ' H' + L + '"/>' +
       '<circle cx="' + lc + '" cy="' + half + '" r="2.25" class="cl-hoop"/><path d="M' + 1.2 * S + ' ' + (half - 8.5) + ' V' + (half + 8.5) + '" class="cl-board"/>' +
       '<circle cx="' + rc + '" cy="' + half + '" r="2.25" class="cl-hoop"/><path d="M' + (L - 1.2 * S) + ' ' + (half - 8.5) + ' V' + (half + 8.5) + '" class="cl-board"/>';
-    const shots = (o.shots || []).filter((s) => s && typeof s.x === 'number' && typeof s.y === 'number' && isFinite(s.x) && isFinite(s.y)).map((s) => {
-      const team = s.team_id === o.homeTeamId ? 'home' : 'away';
+    const shots = (o.shots || []).filter((s) => s && typeof s.x === 'number' && typeof s.y === 'number' && Number.isFinite(s.x) && Number.isFinite(s.y)).map((s) => {
+      const team = s.team_id == null ? 'neutral' : s.team_id === o.homeTeamId ? 'home' : 'away';
       const cx = (s.x * S).toFixed(1), cy = (s.y * S).toFixed(1);
       return s.made
         ? '<circle class="shot made ' + team + '" cx="' + cx + '" cy="' + cy + '" r="4.2"/>'
         : '<circle class="shot miss ' + team + '" cx="' + cx + '" cy="' + cy + '" r="3.9"/>';
     }).join('');
-    let focus = '';
-    if (o.focus && isFinite(o.focus.x) && isFinite(o.focus.y)) {
-      const fx = (o.focus.x * S).toFixed(1), fy = (o.focus.y * S).toFixed(1);
-      focus = '<g class="shot-focus"><circle class="focus-halo" cx="' + fx + '" cy="' + fy + '" r="11"/>' +
-        (o.focus.made
-          ? '<circle class="focus-dot ' + (o.focus.team === 'away' ? 'away' : 'home') + '" cx="' + fx + '" cy="' + fy + '" r="4.6"/>'
-          : '<circle class="focus-miss" cx="' + fx + '" cy="' + fy + '" r="4.2"/>') + '</g>';
-    }
+    const focus = courtFocusSVG(o.focus);
     return '<svg class="court-svg" viewBox="-5 -5 ' + (L + 10) + ' ' + (W + 10) + '" role="img" aria-label="' +
       esc(o.label || 'Shot chart on a court') + '">' +
       '<rect class="cl-floor" x="-5" y="-5" width="' + (L + 10) + '" height="' + (W + 10) + '"/>' +
@@ -112,10 +116,10 @@
       pt('corner-L-W', 'Far right', 'FR', L, W),
       pt('corner-0-W', 'Far left', 'FL', 0, W),
       pt('center', 'Center circle center', 'Center', L / 2, half),
-      pt('center-circle-left', 'Center circle left edge', 'Center-L', L / 2 - 1.8, half),
-      pt('center-circle-right', 'Center circle right edge', 'Center-R', L / 2 + 1.8, half),
-      pt('center-circle-far', 'Center circle far edge', 'Center-far', L / 2, half + 1.8),
-      pt('center-circle-near', 'Center circle near edge', 'Center-near', L / 2, half - 1.8),
+      pt('center-circle-left', 'Center circle left edge', 'Center-L', L / 2 - d.ftR, half),
+      pt('center-circle-right', 'Center circle right edge', 'Center-R', L / 2 + d.ftR, half),
+      pt('center-circle-far', 'Center circle far edge', 'Center-far', L / 2, half + d.ftR),
+      pt('center-circle-near', 'Center circle near edge', 'Center-near', L / 2, half - d.ftR),
       pt('ft-left', 'Left free-throw line center', 'FT-L', pl, half),
       pt('ft-right', 'Right free-throw line center', 'FT-R', L - pl, half),
       pt('lane-left-top', 'Left lane corner, far side', 'Lane L-far', 0, half - py),
@@ -135,6 +139,26 @@
     ];
   }
 
+  function calPreviewReady(points: unknown[] | null | undefined): boolean {
+    return Array.isArray(points) && points.length >= 4;
+  }
+  function calPreviewStatus(c: HS.CalPreviewStatusInput): string {
+    const n = c.points.length;
+    const pv = c.preview;
+    if (c.previewError && calPreviewReady(c.points)) return 'Preview: ' + c.previewError;
+    if (pv) {
+      const hoops = (pv.hoops || []).length;
+      const guides = (pv.guides || []).length;
+      return 'Preview: ' + hoops + ' hoop' + (hoops === 1 ? '' : 's') + ' · ' + guides + ' guide' + (guides === 1 ? '' : 's');
+    }
+    if (c.previewLoading) return 'Preview: updating…';
+    if (!calPreviewReady(c.points)) {
+      const left = 4 - n;
+      return 'Preview: place ' + left + ' more point' + (left === 1 ? '' : 's') + ' to project the court.';
+    }
+    return 'Preview: waiting for the server.';
+  }
+
   const MANUAL_DEFS: Record<string, [string, Record<string, unknown>]> = {
     shot_2_made: ['shot', { made: true, points: 2 }], shot_2_miss: ['shot', { made: false, points: 2 }],
     shot_3_made: ['shot', { made: true, points: 3 }], shot_3_miss: ['shot', { made: false, points: 3 }],
@@ -146,7 +170,7 @@
     return def ? { type: def[0], payload: Object.assign({}, def[1]) } : null;
   }
 
-  const api: HS.Lib = { esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, courtDims, courtSVG, calLandmarks, manualCallDef, MANUAL_DEFS };
+  const api: HS.Lib = { esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, MANUAL_DEFS };
   root.HS_LIB = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -41,7 +41,7 @@ def probe_video(path: Path) -> VideoInfo:
             "-select_streams",
             "v:0",
             "-show_entries",
-            "stream=width,height,avg_frame_rate:format=duration",
+            "stream=width,height,avg_frame_rate,duration:stream_side_data=rotation:format=duration",
             "-of",
             "json",
             str(path),
@@ -53,6 +53,12 @@ def probe_video(path: Path) -> VideoInfo:
         stream = meta["streams"][0]
         width = int(stream["width"])
         height = int(stream["height"])
+        rotation = 0.0
+        for side_data in stream.get("side_data_list") or ():
+            if isinstance(side_data, dict) and side_data.get("rotation") is not None:
+                rotation = float(side_data["rotation"])
+        if round(abs(rotation)) % 180 == 90:
+            width, height = height, width
         num, den = (int(part) for part in str(stream["avg_frame_rate"]).split("/"))
         if den == 0:
             raise ValueError("zero frame rate denominator")
@@ -152,6 +158,7 @@ def _read_frame(stream, buf: bytearray) -> bool:
 
 
 _SEEK_PREROLL_S = 1.0
+_SEEK_PREROLL_FRAMES = 2.0
 
 
 def iter_frames(
@@ -162,14 +169,27 @@ def iter_frames(
     *,
     max_frames: int | None = None,
     start_frame: int = 0,
+    source_fps: float | None = None,
 ) -> Iterator[tuple[int, float, np.ndarray]]:
     if not math.isfinite(fps) or fps <= 0:
         raise Invalid("fps must be a finite positive number")
     if isinstance(start_frame, bool) or not isinstance(start_frame, int) or start_frame < 0:
         raise Invalid("start_frame must be a non-negative integer")
+    if source_fps is not None and (
+        isinstance(source_fps, bool)
+        or not isinstance(source_fps, (int, float))
+        or not math.isfinite(source_fps)
+        or source_fps <= 0
+    ):
+        raise Invalid("source_fps must be a finite positive number")
     cmd = ["ffmpeg", "-v", "error"]
     if start_frame:
-        seek_s = max(0.0, start_frame / fps - _SEEK_PREROLL_S)
+        if source_fps is None:
+            source_fps = probe_video(path).fps
+        # The fps filter can pick a source frame up to one source interval before the target grid;
+        # two source intervals of preroll include it for arbitrarily low source frame rates.
+        preroll_s = max(_SEEK_PREROLL_S, _SEEK_PREROLL_FRAMES / source_fps)
+        seek_s = max(0.0, start_frame / fps - preroll_s)
         if seek_s > 0:
             # Keep absolute timestamps so the fps sampling grid matches a full decode from frame 0.
             cmd += ["-ss", f"{seek_s:.6f}", "-copyts", "-start_at_zero"]
@@ -193,11 +213,11 @@ def iter_frames(
         proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
         )
     except FileNotFoundError:
         raise Invalid("ffmpeg/ffprobe not found on PATH") from None
-    assert proc.stdout is not None and proc.stderr is not None
+    assert proc.stdout is not None
     frame_size = width * height * 3
     idx = start_frame
     yielded = 0
@@ -216,8 +236,7 @@ def iter_frames(
         if not reached_limit:
             proc.wait()
             if proc.returncode != 0:
-                stderr = proc.stderr.read().decode(errors="replace").strip()[:300]
-                raise Invalid(f"video command failed: {stderr}")
+                raise Invalid("video command failed")
     finally:
         if proc.poll() is None:
             # Unblock ffmpeg if it is still writing frames into the pipe, then stop it promptly.
@@ -229,4 +248,3 @@ def iter_frames(
                 proc.kill()
                 proc.wait()
         proc.stdout.close()
-        proc.stderr.close()

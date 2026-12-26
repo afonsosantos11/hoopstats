@@ -7,10 +7,11 @@ from hoopstats.config import Settings
 from hoopstats.errors import Conflict, Invalid, NotFound
 from hoopstats.games import game_dir, get_game
 
-PIPELINE_STAGES = ("probe", "calibrating", "tracking", "identity", "detecting")
-JOB_KINDS = ("full", "redetect")
+PIPELINE_STAGES = ("probe", "calibrating", "tracking", "identity", "detecting", "done")
 ACTIVE_STATUSES = ("queued", "running")
 TRACKING_ARTIFACT_FILENAME = "tracking.json"
+TRACKING_BOXES_PREFIX = "tracking.boxes."
+TRACKING_BOXES_SUFFIX = ".npy"
 TRACKING_CHECKPOINT_FILENAME = "tracking.partial.json"
 TRACKING_CHECKPOINT_ARRAYS_FILENAME = "tracking.partial.npz"
 LEGACY_TRACKING_CHECKPOINT_FILENAME = "tracking.partial.pkl"
@@ -18,6 +19,27 @@ LEGACY_TRACKING_CHECKPOINT_FILENAME = "tracking.partial.pkl"
 
 def tracking_artifact_path(settings: Settings, game_id: int) -> Path:
     return game_dir(settings, game_id) / TRACKING_ARTIFACT_FILENAME
+
+
+def tracking_artifact_sidecar_paths(settings: Settings, game_id: int) -> list[Path]:
+    folder = game_dir(settings, game_id)
+    return sorted(folder.glob(f"{TRACKING_BOXES_PREFIX}*{TRACKING_BOXES_SUFFIX}"))
+
+
+def tracking_artifact_paths(settings: Settings, game_id: int) -> list[Path]:
+    return [tracking_artifact_path(settings, game_id), *tracking_artifact_sidecar_paths(settings, game_id)]
+
+
+def delete_tracking_artifacts(settings: Settings, game_id: int) -> None:
+    folder = game_dir(settings, game_id)
+    for path in tracking_artifact_paths(settings, game_id):
+        path.unlink(missing_ok=True)
+    for pattern in (
+        f".{TRACKING_ARTIFACT_FILENAME}.tmp",
+        f".{TRACKING_BOXES_PREFIX}*{TRACKING_BOXES_SUFFIX}.tmp",
+    ):
+        for path in folder.glob(pattern):
+            path.unlink(missing_ok=True)
 
 
 def tracking_checkpoint_path(settings: Settings, game_id: int) -> Path:
@@ -103,10 +125,6 @@ def _reset_analysis_rows(conn: sqlite3.Connection, game: dict, game_id: int) -> 
     calibration = game["calibration"]
     status = "uploaded" if game["video_path"] is not None else "created"
     conn.execute("DELETE FROM events WHERE game_id = ? AND source = 'auto'", (game_id,))
-    conn.execute(
-        "DELETE FROM jersey_reads WHERE track_id IN (SELECT id FROM tracks WHERE game_id = ?)",
-        (game_id,),
-    )
     conn.execute("DELETE FROM tracks WHERE game_id = ?", (game_id,))
     conn.execute("DELETE FROM processing WHERE game_id = ?", (game_id,))
     clear_auto = calibration is not None and calibration.get("source") == "auto"
@@ -129,7 +147,7 @@ def _reset_analysis_rows(conn: sqlite3.Connection, game: dict, game_id: int) -> 
 def _remove_tracking_artifacts(settings: Settings | None, game_id: int, *, keep_checkpoint: bool) -> None:
     if settings is None:
         return
-    tracking_artifact_path(settings, game_id).unlink(missing_ok=True)
+    delete_tracking_artifacts(settings, game_id)
     if not keep_checkpoint:
         delete_tracking_checkpoint(settings, game_id)
 
@@ -151,17 +169,20 @@ def start_analysis(conn: sqlite3.Connection, game_id: int, settings: Settings | 
         _queue_full_analysis(conn, game_id)
     if reset:
         _remove_tracking_artifacts(settings, game_id, keep_checkpoint=True)
+    else:
+        _remove_tracking_artifacts(settings, game_id, keep_checkpoint=False)
     return get_processing(conn, game_id)
 
 
-def reset_analysis(
-    conn: sqlite3.Connection, game_id: int, settings: Settings | None = None, *, keep_checkpoint: bool = False
-) -> dict:
+def reset_analysis(conn: sqlite3.Connection, game_id: int, settings: Settings | None = None) -> dict:
     with conn:
         _begin_immediate(conn)
         game = get_game(conn, game_id)
+        row = _processing_row(conn, game_id)
+        if row is not None and row["status"] in ACTIVE_STATUSES:
+            raise Conflict("analysis already in progress")
         _reset_analysis_rows(conn, game, game_id)
-    _remove_tracking_artifacts(settings, game_id, keep_checkpoint=keep_checkpoint)
+    _remove_tracking_artifacts(settings, game_id, keep_checkpoint=False)
     return get_game(conn, game_id)
 
 
