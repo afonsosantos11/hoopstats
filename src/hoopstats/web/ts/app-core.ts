@@ -335,9 +335,9 @@ namespace HSApp {
     if (state.view === 'games') {
       clearTimeout(runtime.pollTimer!);
       const running = state.games.some((g) => { const sm = state.summaries[g.id]; return sm && (sm.status === 'queued' || sm.status === 'running'); });
-      if (running) runtime.pollTimer = setTimeout(async () => {
+      if (running && !document.hidden) runtime.pollTimer = setTimeout(async () => {
         runtime.pollTimer = null;
-        if (state.view !== 'games') return;
+        if (state.view !== 'games' || document.hidden) return;
         await refreshActiveSummaries();
         if (state.view === 'games') paint();
       }, 2000);
@@ -378,11 +378,13 @@ namespace HSApp {
   export function schedulePoll() {
     clearTimeout(runtime.pollTimer!);
     runtime.pollTimer = null;
+    if (document.hidden) return;
     const a = state.analysis;
     const view = state.view;
     if ((view !== 'setup' && view !== 'review') || !a || (a.status !== 'queued' && a.status !== 'running')) return;
     runtime.pollTimer = setTimeout(async () => {
       runtime.pollTimer = null;
+      if (document.hidden) return;
       const gid = state.gameId;
       try {
         const analysis = await api('/games/' + gid + '/analysis');

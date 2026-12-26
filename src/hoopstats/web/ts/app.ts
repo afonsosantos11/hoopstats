@@ -210,6 +210,15 @@ namespace HSApp {
 
   window.addEventListener('hashchange', () => { void render(); });
 
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      clearTimeout(runtime.pollTimer!);
+      runtime.pollTimer = null;
+      return;
+    }
+    afterPaint();
+  });
+
   window.addEventListener('DOMContentLoaded', () => {
     const skip = document.querySelector('.skip-link');
     if (skip) skip.addEventListener('click', (e) => { e.preventDefault(); const m = document.getElementById('main'); if (m) m.focus(); });

@@ -443,10 +443,10 @@ var HSApp;
         if (HSApp.state.view === 'games') {
             clearTimeout(HSApp.runtime.pollTimer);
             const running = HSApp.state.games.some((g) => { const sm = HSApp.state.summaries[g.id]; return sm && (sm.status === 'queued' || sm.status === 'running'); });
-            if (running)
+            if (running && !document.hidden)
                 HSApp.runtime.pollTimer = setTimeout(async () => {
                     HSApp.runtime.pollTimer = null;
-                    if (HSApp.state.view !== 'games')
+                    if (HSApp.state.view !== 'games' || document.hidden)
                         return;
                     await refreshActiveSummaries();
                     if (HSApp.state.view === 'games')
@@ -504,12 +504,16 @@ var HSApp;
     function schedulePoll() {
         clearTimeout(HSApp.runtime.pollTimer);
         HSApp.runtime.pollTimer = null;
+        if (document.hidden)
+            return;
         const a = HSApp.state.analysis;
         const view = HSApp.state.view;
         if ((view !== 'setup' && view !== 'review') || !a || (a.status !== 'queued' && a.status !== 'running'))
             return;
         HSApp.runtime.pollTimer = setTimeout(async () => {
             HSApp.runtime.pollTimer = null;
+            if (document.hidden)
+                return;
             const gid = HSApp.state.gameId;
             try {
                 const analysis = await HSApp.api('/games/' + gid + '/analysis');

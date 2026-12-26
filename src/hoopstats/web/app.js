@@ -322,6 +322,14 @@ var HSApp;
         }
     });
     window.addEventListener('hashchange', () => { void HSApp.render(); });
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+            clearTimeout(HSApp.runtime.pollTimer);
+            HSApp.runtime.pollTimer = null;
+            return;
+        }
+        HSApp.afterPaint();
+    });
     window.addEventListener('DOMContentLoaded', () => {
         const skip = document.querySelector('.skip-link');
         if (skip)
