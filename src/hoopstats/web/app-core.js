@@ -1174,8 +1174,12 @@ var HSApp;
         const ctx = gamesIncrementalRoot();
         if (!ctx)
             return false;
+        const sorted = HSApp.gamesSorted();
+        const visible = new Set(sorted.slice(0, HSApp.gamesVisibleCount(sorted.length)).map((g) => g.id));
         const patches = [];
         for (const g of HSApp.state.games) {
+            if (!visible.has(g.id))
+                continue;
             const prev = before[g.id];
             const sm = HSApp.state.summaries[g.id];
             if (!prev || prev.status !== (sm ? sm.status : null))
