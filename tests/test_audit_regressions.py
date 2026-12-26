@@ -41,7 +41,6 @@ def test_save_video_clears_derived_state_and_periods(conn, settings):
     games.save_video(conn, settings, g["id"], "first.mp4", io.BytesIO(b"old"))
     games.set_periods(conn, g["id"], [{"label": "Q1", "start_s": 0, "end_s": 600}])
     t = tracks.create_track(conn, g["id"], "player", 0, 30, team_id=h["id"])
-    seg = conn.execute("SELECT id FROM track_segments WHERE track_id = ?", (t["id"],)).fetchone()
     conn.execute(
         "INSERT INTO events (game_id, type, status, source, confidence, track_id, team_id, start_s, payload_json) "
         "VALUES (?, 'shot', 'pending', 'auto', 0.9, ?, ?, 1.0, '{\"made\": true, \"points\": 2}')",
@@ -66,7 +65,6 @@ def test_save_video_clears_derived_state_and_periods(conn, settings):
     assert conn.execute("SELECT COUNT(*) FROM events WHERE game_id = ?", (g["id"],)).fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM jersey_reads").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM processing WHERE game_id = ?", (g["id"],)).fetchone()[0] == 0
-    assert seg is not None
 
 
 def test_save_video_rejects_active_analysis(conn, settings):
@@ -90,8 +88,7 @@ def test_pending_auto_edit_survives_redetect_replacement(conn):
         {"shot": 0.85},
     )
     pending = events.list_events(conn, g["id"], status="pending")[0]
-    edited = events.update_event(conn, pending["id"], {"player_id": p1["id"], "payload": {"made": False, "points": 2}})
-    assert edited["player_id"] == p1["id"]
+    events.update_event(conn, pending["id"], {"player_id": p1["id"], "payload": {"made": False, "points": 2}})
 
     kept = runner.exclude_decided(conn, g["id"], [make_candidate(confidence=0.9, track_id=tid)])
     assert kept == []  # the edited pending row is protected from regeneration

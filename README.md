@@ -294,12 +294,13 @@ gitignored.
 
 ### CI, SonarQube and branch protection
 
-`.github/workflows/ci.yml` runs four jobs: `check` (pre-commit + mypy + pytest),
-`frontend` (TypeScript build + verifies the committed `lib.js`/`app*.js` are up
-to date + Node unit tests), `e2e` (Chrome for Testing via
-`browser-actions/setup-chrome`, cached in the runner tool cache by version, +
-the browser suite) and `sonar`. Static `ffmpeg`/`ffprobe` come from the local
-`.github/actions/setup-ffmpeg` composite action (BtbN build, cached with
+`.github/workflows/ci.yml` runs four jobs: `check` (pre-commit + mypy + pytest;
+lint/mypy and tests run concurrently), `frontend` (TypeScript build + verifies
+the committed `lib.js`/`app*.js` are up to date + Node unit tests), `e2e`
+(Chrome for Testing via `browser-actions/setup-chrome`, cached in the runner
+tool cache by version, + the browser suite) and `sonar` (generates Python and
+JS coverage in parallel, then scans). Static `ffmpeg`/`ffprobe` come from the
+local `.github/actions/setup-ffmpeg` composite action (BtbN build, cached with
 `actions/cache`) instead of `apt-get`, which was slow and a third-party action
 whose download was flaky on the 26.04 runners.
 
@@ -321,11 +322,11 @@ whose download was flaky on the 26.04 runners.
 - **SonarQube Cloud, secretless** (SonarQube auth + scan actions, both
   SHA-pinned): the job exchanges the GitHub
   OIDC token (`id-token: write`) for a short-lived project-scoped Sonar token,
-  so no `SONAR_TOKEN` secret is stored. The `check` and `frontend` jobs publish
-  Python coverage (`coverage.xml`) and JS coverage (`lcov.info` from the Node
-  test reporter, with source maps) as short-lived artifacts; the `sonar` job
-  downloads those reports and scans without re-running the test suites. It
-  waits for the quality gate and fails if it does not pass. On SonarQube Cloud
+  so no `SONAR_TOKEN` secret is stored. The `sonar` job generates Python
+  coverage (`coverage.xml`) and JS coverage (`lcov.info` from the Node test
+  reporter, with source maps) in parallel and scans in the same job, avoiding
+  artifact upload/download and cross-job scheduling waits. It waits for the
+  quality gate and fails if it does not pass. On SonarQube Cloud
   the repository must be bound to a project through the GitHub integration
   and an organization admin must enable **Secretless analysis for GitHub
   Actions**. `sonar-project.properties` keeps the project key/organization for
