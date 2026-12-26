@@ -371,33 +371,47 @@ await waitFor(`location.hash === '#/games' && !!document.querySelector('.dd-game
 s = await ev(`return { h1: document.querySelector('h1').textContent, rows: document.querySelectorAll('.dd-grow').length, teams: document.querySelectorAll('.dd-teamblock').length, hash: location.hash, side: document.querySelectorAll('.dd-side').length };`);
 check(/Games/.test(s.h1) && s.rows === 1 && s.teams === 2 && s.hash === '#/games', 'Games view: 1 game, 2 teams', s);
 await shot('games');
-await ev(`document.querySelector('[data-form="add-team"] input[name="name"]').value = 'Riverside'; document.querySelector('[data-form="add-team"] button[type="submit"]').click(); return true;`);
+await ev(`
+  window.__rosterOrigFetch = window.fetch;
+  window.__rosterUrls = [];
+  window.fetch = function (url, opts) {
+    window.__rosterUrls.push({ path: String(url).replace(location.origin, ''), method: (opts && opts.method) || 'GET' });
+    return window.__rosterOrigFetch.apply(this, arguments);
+  };
+  return true;
+`);
+await ev(`window.__rosterUrls = []; document.querySelector('[data-form="add-team"] input[name="name"]').value = 'Riverside'; document.querySelector('[data-form="add-team"] button[type="submit"]').click(); return true;`);
 await idle();
-const tb = await ev(`return document.querySelectorAll('.dd-teamblock').length`);
-check((await apiGet('/teams')).length === 3 && tb === 3, 'Add team form adds a team', { api: (await apiGet('/teams')).length, dom: tb });
-await ev(`const f = document.querySelector('form[data-form="add-player"][data-team="3"]'); f.querySelector('[name="name"]').value = 'Test Player'; f.querySelector('[name="number"]').value = '9'; f.querySelector('button[type="submit"]').click(); return true;`);
+const tb = await ev(`return { blocks: document.querySelectorAll('.dd-teamblock').length, focus: !!(document.activeElement && document.activeElement.matches && document.activeElement.matches('form[data-form="add-team"] input[name="name"]')), urls: window.__rosterUrls.slice() };`);
+check((await apiGet('/teams')).length === 3 && tb.blocks === 3 && tb.focus, 'Add team form adds a team and keeps focus in its name input', { api: (await apiGet('/teams')).length, blocks: tb.blocks, focus: tb.focus });
+check(tb.urls.length === 2 && tb.urls.some(x => x.method === 'POST' && x.path === '/api/teams') && tb.urls.some(x => x.method === 'GET' && x.path === '/api/teams') && !tb.urls.some(x => x.path.endsWith('/games/overview') || x.path.endsWith('/config')), 'Add team refreshes teams only (no overview/config)', tb.urls);
+await ev(`window.__rosterUrls = []; const f = document.querySelector('form[data-form="add-player"][data-team="3"]'); f.querySelector('[name="name"]').value = 'Test Player'; f.querySelector('[name="number"]').value = '9'; f.querySelector('button[type="submit"]').click(); return true;`);
 await idle();
 const teams3 = await apiGet('/teams');
+const addPlayerUrls = await ev(`return window.__rosterUrls.slice()`);
 check(teams3.find(t => t.id === 3).players.length === 1, 'Add player form adds a player to a team');
+check(addPlayerUrls.length === 2 && addPlayerUrls.some(x => x.method === 'POST' && x.path === '/api/teams/3/players') && addPlayerUrls.some(x => x.method === 'GET' && x.path === '/api/teams') && !addPlayerUrls.some(x => x.path.endsWith('/games/overview') || x.path.endsWith('/config')), 'Add player refreshes teams only (no overview/config)', addPlayerUrls);
 
 // rename team via inline form
-await ev(`const f = document.querySelector('form[data-form="rename-team"][data-id="3"]'); f.querySelector('input[name="name"]').value = 'Riverside B'; f.querySelector('button[type="submit"]').click(); return true;`);
+await ev(`window.__rosterUrls = []; const f = document.querySelector('form[data-form="rename-team"][data-id="3"]'); f.querySelector('input[name="name"]').value = 'Riverside B'; f.querySelector('button[type="submit"]').click(); return true;`);
 await idle();
 let renamedTeams = await apiGet('/teams');
-s = await ev(`return { input: document.querySelector('form[data-form="rename-team"][data-id="3"] input').value, aria: document.querySelector('form[data-form="add-player"][data-team="3"] input[name="name"]').getAttribute('aria-label'), toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };`);
+s = await ev(`return { input: document.querySelector('form[data-form="rename-team"][data-id="3"] input').value, aria: document.querySelector('form[data-form="add-player"][data-team="3"] input[name="name"]').getAttribute('aria-label'), toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | '), urls: window.__rosterUrls.slice() };`);
 check(renamedTeams.some(t => t.id === 3 && t.name === 'Riverside B') && s.input === 'Riverside B' && s.aria === 'Player name for Riverside B' && /Team renamed/.test(s.toast), 'Rename team form updates the team and roster controls', { teams: renamedTeams.map(t => t.name), ...s });
+check(s.urls.length === 2 && s.urls.some(x => x.method === 'PATCH' && x.path === '/api/teams/3') && s.urls.some(x => x.method === 'GET' && x.path === '/api/teams') && !s.urls.some(x => x.path.endsWith('/games/overview') || x.path.endsWith('/config')), 'Rename team refreshes teams only (no overview/config)', s.urls);
 
 // edit a player inline (name + number via PATCH /api/players/{id})
 await ev(`document.querySelector('[aria-label="Edit Test Player"]').click(); return true;`);
 await idle();
 s = await ev(`const f = document.querySelector('form[data-form="edit-player"]'); return { open: !!f, name: f && f.querySelector('input[name="name"]').value, number: f && f.querySelector('input[name="number"]').value };`);
 check(s.open && s.name === 'Test Player' && s.number === '9', 'Edit player opens inline name + number inputs prefilled', s);
-await ev(`const f = document.querySelector('form[data-form="edit-player"]'); f.querySelector('input[name="name"]').value = 'Test Player Two'; f.querySelector('input[name="number"]').value = '10'; f.querySelector('button[type="submit"]').click(); return true;`);
+await ev(`window.__rosterUrls = []; const f = document.querySelector('form[data-form="edit-player"]'); f.querySelector('input[name="name"]').value = 'Test Player Two'; f.querySelector('input[name="number"]').value = '10'; f.querySelector('button[type="submit"]').click(); return true;`);
 await idle();
 renamedTeams = await apiGet('/teams');
 const editedPlayer = renamedTeams.find(t => t.id === 3).players[0];
-s = await ev(`return { form: !!document.querySelector('form[data-form="edit-player"]'), chip: [...document.querySelectorAll('.dd-rosterc span')].map(x => x.textContent.trim()).join(' | '), toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };`);
+s = await ev(`return { form: !!document.querySelector('form[data-form="edit-player"]'), chip: [...document.querySelectorAll('.dd-rosterc span')].map(x => x.textContent.trim()).join(' | '), toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | '), urls: window.__rosterUrls.slice() };`);
 check(editedPlayer && editedPlayer.name === 'Test Player Two' && editedPlayer.number === '10' && !s.form && /#10 Test Player Two/.test(s.chip) && /Player updated/.test(s.toast), 'Player edit saves name and number and updates the roster chip', { player: editedPlayer, ...s });
+check(s.urls.length === 2 && s.urls.some(x => x.method === 'PATCH' && /^\/api\/players\/\d+$/.test(x.path)) && s.urls.some(x => x.method === 'GET' && x.path === '/api/teams') && !s.urls.some(x => x.path.endsWith('/games/overview') || x.path.endsWith('/config')), 'Edit player refreshes teams only (no overview/config)', s.urls);
 
 // open new game form
 await ev(`document.querySelector('[data-act="new-game-toggle"]').click(); return true;`);
@@ -411,24 +425,38 @@ await ev(`window.confirm = () => true; return true;`);
 // temp game created via API, deleted from the Games screen
 const tempGameId = await ev(`const teams = await (await fetch('/api/teams')).json(); const g = await (await fetch('/api/games', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'Temp Game', home_team_id: teams[0].id, away_team_id: teams[1].id }) })).json(); return g.id;`);
 await go(BASE + '/#/games');
-await ev(`window.confirm = () => true; return true;`);
+await ev(`
+  window.__rosterOrigFetch = window.fetch;
+  window.__rosterUrls = [];
+  window.fetch = function (url, opts) {
+    window.__rosterUrls.push({ path: String(url).replace(location.origin, ''), method: (opts && opts.method) || 'GET' });
+    return window.__rosterOrigFetch.apply(this, arguments);
+  };
+  window.confirm = () => true;
+  return true;
+`);
 s = await ev(`return { del: !!document.querySelector('[aria-label="Delete game Temp Game"]'), rows: document.querySelectorAll('.dd-grow').length, badges: [...document.querySelectorAll('.dd-grow .dd-badge')].map(b => b.textContent) };`);
 check(s.del && s.rows === 2, 'Games list shows both games with delete buttons', s);
-await ev(`document.querySelector('[aria-label="Delete game Temp Game"]').click(); return true;`);
+await ev(`window.__rosterUrls = []; document.querySelector('[aria-label="Delete game Temp Game"]').click(); return true;`);
 await idle();
-s = await ev(`return { rows: document.querySelectorAll('.dd-grow').length, badges: [...document.querySelectorAll('.dd-grow .dd-badge')].map(b => b.textContent) };`);
+s = await ev(`return { rows: document.querySelectorAll('.dd-grow').length, badges: [...document.querySelectorAll('.dd-grow .dd-badge')].map(b => b.textContent), urls: window.__rosterUrls.slice() };`);
 const gamesNow = await apiGet('/games');
 check(s.rows === 1 && gamesNow.length === 1 && gamesNow[0].id === 1, 'Delete game removes it from list + API', { rows: s.rows, ids: gamesNow.map(g => g.id) });
 check(/Ready · 4 pending/.test(s.badges[0] || ''), 'Games badge shows per-game pending count from summaries', s.badges);
+check(s.urls.some(x => x.method === 'DELETE' && x.path === '/api/games/' + tempGameId) && s.urls.some(x => x.method === 'GET' && x.path === '/api/games/overview') && s.urls.some(x => x.method === 'GET' && x.path === '/api/config'), 'Delete game still re-renders Games (overview + config)', s.urls);
 // delete the temp player and team, and refuse deleting a team in use
-await ev(`document.querySelector('[aria-label="Remove Test Player Two from Riverside B"]').click(); return true;`);
+await ev(`window.__rosterUrls = []; document.querySelector('[aria-label="Remove Test Player Two from Riverside B"]').click(); return true;`);
 await idle();
 let teamsNow = await apiGet('/teams');
+const delPlayerUrls = await ev(`return window.__rosterUrls.slice()`);
 check(teamsNow.find(t => t.name === 'Riverside B').players.length === 0, 'Player delete button removes a player');
-await ev(`document.querySelector('[aria-label="Delete team Riverside B"]').click(); return true;`);
+check(delPlayerUrls.length === 2 && delPlayerUrls.some(x => x.method === 'DELETE' && /^\/api\/players\/\d+$/.test(x.path)) && delPlayerUrls.some(x => x.method === 'GET' && x.path === '/api/teams') && !delPlayerUrls.some(x => x.path.endsWith('/games/overview') || x.path.endsWith('/config')), 'Player delete refreshes teams only (no overview/config)', delPlayerUrls);
+await ev(`window.__rosterUrls = []; document.querySelector('[aria-label="Delete team Riverside B"]').click(); return true;`);
 await idle();
 teamsNow = await apiGet('/teams');
+const delTeamUrls = await ev(`return window.__rosterUrls.slice()`);
 check(teamsNow.length === 2 && !teamsNow.some(t => t.name === 'Riverside B'), 'Team delete button removes an unused team', teamsNow.map(t => t.name));
+check(delTeamUrls.length === 2 && delTeamUrls.some(x => x.method === 'DELETE' && x.path === '/api/teams/3') && delTeamUrls.some(x => x.method === 'GET' && x.path === '/api/teams') && !delTeamUrls.some(x => x.path.endsWith('/games/overview') || x.path.endsWith('/config')), 'Team delete refreshes teams only (no overview/config)', delTeamUrls);
 await ev(`document.querySelector('[aria-label="Delete team Harbor City"]').click(); return true;`);
 await idle();
 teamsNow = await apiGet('/teams');
@@ -745,8 +773,11 @@ await go(BASE + '/#/g/1/review');
 await ev(`
   window.__trimOrigFetch = window.fetch;
   window.__trimUrls = [];
+  window.__trimCalls = [];
   window.fetch = function (url, opts) {
-    window.__trimUrls.push(String(url).replace(location.origin, ''));
+    const path = String(url).replace(location.origin, '');
+    window.__trimUrls.push(path);
+    window.__trimCalls.push({ path, method: (opts && opts.method) || 'GET' });
     return window.__trimOrigFetch.apply(this, arguments);
   };
   return true;
@@ -755,10 +786,102 @@ await ev(`document.querySelector('.dd-snavlink[href="#/g/1/setup"]').click(); re
 await waitFor(`location.hash === '#/g/1/setup' && !!document.querySelector('form[data-form="tracking"]') && window.__hsNet().active === 0`);
 s = await ev(`return { setupUrls: window.__trimUrls.slice().map(u => u.replace(location.origin, '')) };`);
 check(!s.setupUrls.some(u => u.endsWith('/api/games/1/events')) && s.setupUrls.some(u => u.endsWith('/api/games/1/pending')) && !s.setupUrls.some(u => u.endsWith('/api/games/1/stats')) && s.setupUrls.some(u => u.includes('/api/games/1/identity')) && s.setupUrls.some(u => u.endsWith('/api/presets')) && !s.setupUrls.some(u => /\/api\/games\/1$/.test(u)), 'Setup navigation uses overview game data, loads presets and identity, and skips events', s.setupUrls);
-s = await ev(`window.__trimUrls = []; const f = document.querySelector('form[data-form="edit-title"]'); f.querySelector('button[type="submit"]').click(); return true;`);
-await waitFor(`window.__trimUrls.some(u => /\\/api\\/games\\/1\\/pending$/.test(u)) && window.__hsNet().active === 0`);
-s = await ev(`return { setupMutationUrls: window.__trimUrls.slice().map(u => u.replace(location.origin, '')) };`);
-check(s.setupMutationUrls.some(u => u.endsWith('/api/games/1/pending')) && !s.setupMutationUrls.some(u => u.endsWith('/api/games/1/events')), 'Setup mutations refresh pending count without fetching events', s.setupMutationUrls);
+
+// Setup writes apply the write response (or targeted game + analysis refresh) without full GET fan-out
+const trimWrite = async (click, done) => {
+  await ev(`window.__trimUrls = []; window.__trimCalls = []; document.getElementById('toast-root').innerHTML = ''; ${click} return true;`);
+  await waitFor(`(${done}) && window.__hsNet().active === 0`);
+  return ev(`return window.__trimCalls.slice()`);
+};
+let calls = await trimWrite(
+  `const f = document.querySelector('form[data-form="edit-title"]'); f.querySelector('[name="title"]').value = 'Harbor City vs Northside — Trim'; f.querySelector('button[type="submit"]').click();`,
+  `HSApp.state.game.title === 'Harbor City vs Northside — Trim' && [...document.querySelectorAll('.toast')].some(t => /Title saved/.test(t.textContent))`,
+);
+check(calls.length === 1 && calls[0].method === 'PATCH' && calls[0].path === '/api/games/1', 'Title save uses PATCH response without extra GETs', calls);
+await trimWrite(
+  `const f = document.querySelector('form[data-form="edit-title"]'); f.querySelector('[name="title"]').value = 'Harbor City vs Northside'; f.querySelector('button[type="submit"]').click();`,
+  `HSApp.state.game.title === 'Harbor City vs Northside' && [...document.querySelectorAll('.toast')].some(t => /Title saved/.test(t.textContent))`,
+);
+
+calls = await trimWrite(
+  `const f = document.querySelector('form[data-form="tracking"]'); f.querySelector('[name="tracking_fps"]').value = '9'; f.querySelector('button[type="submit"]').click();`,
+  `HSApp.state.game.tracking_fps === 9 && [...document.querySelectorAll('.toast')].some(t => /Tracking settings saved/.test(t.textContent))`,
+);
+check(calls.length === 1 && calls[0].method === 'PATCH' && calls[0].path === '/api/games/1', 'Tracking save uses PATCH response without extra GETs', calls);
+await trimWrite(
+  `const f = document.querySelector('form[data-form="tracking"]'); f.querySelector('[name="tracking_fps"]').value = '10'; f.querySelector('button[type="submit"]').click();`,
+  `HSApp.state.game.tracking_fps === 10 && [...document.querySelectorAll('.toast')].some(t => /Tracking settings saved/.test(t.textContent))`,
+);
+
+calls = await trimWrite(
+  `document.querySelector('form[data-form="periods"] button[type="submit"]').click();`,
+  `[...document.querySelectorAll('.toast')].some(t => /Periods saved/.test(t.textContent))`,
+);
+check(calls.length === 1 && calls[0].method === 'PUT' && calls[0].path === '/api/games/1/periods', 'Periods save uses PUT response without extra GETs', calls);
+
+calls = await trimWrite(
+  `const f = document.querySelector('form[data-form="court-standard"]'); f.querySelector('[name="court_standard"]').value = 'NBA'; f.querySelector('button[type="submit"]').click();`,
+  `HSApp.state.game.court_standard === 'NBA' && [...document.querySelectorAll('.toast')].some(t => /Court standard set to NBA/.test(t.textContent))`,
+);
+check(calls.length === 3 && calls.some(c => c.method === 'PATCH' && c.path === '/api/games/1') && calls.filter(c => c.method === 'GET' && c.path === '/api/games/1').length === 1 && calls.filter(c => c.method === 'GET' && c.path === '/api/games/1/analysis').length === 1 && !calls.some(c => /\/identity|\/pending|\/stats|\/presets/.test(c.path)), 'Court standard change refreshes game and analysis only', calls);
+await trimWrite(
+  `const f = document.querySelector('form[data-form="court-standard"]'); f.querySelector('[name="court_standard"]').value = 'FIBA'; f.querySelector('button[type="submit"]').click();`,
+  `HSApp.state.game.court_standard === 'FIBA' && [...document.querySelectorAll('.toast')].some(t => /Court standard set to FIBA/.test(t.textContent))`,
+);
+
+// calibration save / apply preset
+await ev(`document.getElementById('toast-root').innerHTML = ''; document.querySelector('[data-act="cal-open"]').click(); return true;`);
+await waitFor(`!!document.querySelector('.dd-calvid')`);
+await ev(`const v = document.querySelector('.dd-calvid'); await new Promise(r => { if (v.readyState >= 1) r(); else v.addEventListener('loadedmetadata', r, { once: true }); setTimeout(r, 2500); }); return true;`);
+await ev(`document.querySelector('[data-act="cal-capture"]').click(); return true;`);
+await waitFor(`!!document.querySelector('.dd-calstage img')`);
+const trimFracs = [[0.2, 0.3], [0.8, 0.3], [0.8, 0.9], [0.2, 0.9]];
+for (const [i, [fx, fy]] of trimFracs.entries()) {
+  await ev(`const img = document.querySelector('.dd-calstage img'); const r = img.getBoundingClientRect(); const el = document.querySelector('.dd-calstage'); el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + r.width * ${fx}, clientY: r.top + r.height * ${fy} })); return true;`);
+  await waitFor(`document.querySelectorAll('.dd-calpt').length === ${i + 1}`);
+}
+calls = await trimWrite(
+  `document.querySelector('[data-act="cal-save"]').click();`,
+  `!document.querySelector('.dd-caleditor') && HSApp.state.game.calibration && HSApp.state.game.calibration.source === 'manual' && [...document.querySelectorAll('.toast')].some(t => /Manual calibration saved/.test(t.textContent))`,
+);
+check(calls.length === 3 && calls.some(c => c.method === 'PUT' && c.path === '/api/games/1/calibration') && calls.filter(c => c.method === 'GET' && c.path === '/api/games/1').length === 1 && calls.filter(c => c.method === 'GET' && c.path === '/api/games/1/analysis').length === 1 && !calls.some(c => /\/identity|\/pending|\/stats|\/presets/.test(c.path)), 'Manual calibration save refreshes game and analysis only', calls);
+
+calls = await trimWrite(
+  `const f = document.querySelector('form[data-form="save-preset"]'); f.querySelector('input[name="name"]').value = 'Trim Preset'; f.querySelector('button[type="submit"]').click();`,
+  `document.querySelectorAll('.dd-presetrow').length === 1 && [...document.querySelectorAll('.toast')].some(t => /Preset "Trim Preset" saved/.test(t.textContent)) && !!document.querySelector('form[data-form="apply-preset"] button[type="submit"]:not(:disabled)')`,
+);
+check(calls.length === 1 && calls[0].method === 'POST' && calls[0].path === '/api/presets', 'Save preset appends write response without extra GETs', calls);
+
+calls = await trimWrite(
+  `const f = document.querySelector('form[data-form="rename-preset"]'); f.querySelector('input[name="name"]').value = 'Trim Preset B'; f.querySelector('button[type="submit"]').click();`,
+  `document.querySelector('form[data-form="rename-preset"] input[name="name"]')?.getAttribute('aria-label') === 'Rename preset Trim Preset B' && [...document.querySelectorAll('.toast')].some(t => /Preset renamed/.test(t.textContent))`,
+);
+check(calls.length === 1 && calls[0].method === 'PATCH' && /^\/api\/presets\/\d+$/.test(calls[0].path), 'Rename preset replaces row from write response without extra GETs', calls);
+
+calls = await trimWrite(
+  `document.querySelector('form[data-form="apply-preset"] button[type="submit"]').click();`,
+  `[...document.querySelectorAll('.toast')].some(t => /Camera preset applied/.test(t.textContent)) && HSApp.state.game.camera_preset_id != null && ((document.querySelector('.dd-card[aria-label="Camera calibration"]') || {}).textContent || '').includes('preset #')`,
+);
+check(calls.length === 3 && calls.some(c => c.method === 'PUT' && c.path === '/api/games/1/calibration') && calls.filter(c => c.method === 'GET' && c.path === '/api/games/1').length === 1 && calls.filter(c => c.method === 'GET' && c.path === '/api/games/1/analysis').length === 1 && !calls.some(c => /\/identity|\/pending|\/stats|\/presets/.test(c.path)), 'Apply preset refreshes game and analysis only', calls);
+
+calls = await trimWrite(
+  `window.confirm = () => true; document.querySelector('[data-act="delete-preset"]').click();`,
+  `document.querySelectorAll('.dd-presetrow').length === 0 && [...document.querySelectorAll('.dd-card button')].some(x => /Apply preset/.test(x.textContent) && x.disabled) && HSApp.state.game.camera_preset_id === null && HSApp.state.game.calibration && HSApp.state.game.calibration.source === 'preset' && [...document.querySelectorAll('.toast')].some(t => /Preset deleted/.test(t.textContent))`,
+);
+s = await ev(`return { preset: HSApp.state.game.camera_preset_id, cal: HSApp.state.game.calibration.source };`);
+check(calls.length === 1 && calls[0].method === 'DELETE' && /^\/api\/presets\/\d+$/.test(calls[0].path), 'Delete preset removes row without extra GETs', calls);
+check(s.preset === null && s.cal === 'preset', 'Deleting an applied preset clears camera_preset_id in UI state and keeps calibration', s);
+
+calls = await trimWrite(
+  `document.querySelector('[data-act="swap-teams"]').click();`,
+  `HSApp.state.game.swap_teams === true && [...document.querySelectorAll('.toast')].some(t => /Home and away team labels swapped/.test(t.textContent)) && !document.querySelector('[data-act="swap-teams"]').disabled`,
+);
+check(calls.length === 2 && calls.some(c => c.method === 'POST' && c.path === '/api/games/1/swap-teams') && calls.filter(c => c.method === 'GET' && c.path.startsWith('/api/games/1/identity?')).length === 1 && !calls.some(c => /^\/api\/games\/1$/.test(c.path) || /\/pending|\/stats|\/analysis|\/presets/.test(c.path)), 'Swap teams refreshes identity only after write', calls);
+await trimWrite(
+  `document.querySelector('[data-act="swap-teams"]').click();`,
+  `HSApp.state.game.swap_teams === false && !document.querySelector('[data-act="swap-teams"]').disabled`,
+);
+await ev(`window.__trimUrls = []; window.__trimCalls = []; return true;`);
 s = await ev(`
   window.__trimUrls = [];
   const sel = document.querySelector('[data-change="track-team"][data-track="2"]');
