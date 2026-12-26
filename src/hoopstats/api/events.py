@@ -1,10 +1,11 @@
-from fastapi import APIRouter, Depends
+from fastapi import Depends
 from pydantic import BaseModel, Field, field_validator
 
 from hoopstats import events
 from hoopstats.api.deps import get_conn, get_settings
+from hoopstats.api.responses import JSONAPIRouter
 
-router = APIRouter(prefix="/api")
+router = JSONAPIRouter(prefix="/api")
 
 
 def _reject_bool(value):

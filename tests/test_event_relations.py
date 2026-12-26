@@ -123,6 +123,20 @@ def _assist_related(tid, related_event_id, **kw):
     )
 
 
+def _rebound_related(tid, related_event_id, **kw):
+    return events.CandidateEvent(
+        type="rebound",
+        start_s=kw.pop("start_s", 11.0),
+        confidence=kw.pop("confidence", 0.9),
+        detector="d",
+        detector_version="1",
+        payload={},
+        track_id=tid,
+        related_event_id=related_event_id,
+        **kw,
+    )
+
+
 def test_related_event_id_links_to_confirmed_shot_and_stays_pending_if_target_not_confirmed(conn):
     g, p1, p2, tid = _ready(conn)
     confirmed = events.create_manual_event(conn, g["id"], "shot", 10, {"made": True, "points": 2}, player_id=p1["id"])
@@ -145,6 +159,7 @@ def test_related_event_id_validation(conn):
     g, p1, p2, tid = _ready(conn)
     shot = events.create_manual_event(conn, g["id"], "shot", 10, {"made": True, "points": 2}, player_id=p1["id"])
     rebound = events.create_manual_event(conn, g["id"], "rebound", 11, {}, player_id=p1["id"])
+    free_throw = events.create_manual_event(conn, g["id"], "free_throw", 12, {"made": False}, player_id=p1["id"])
     from hoopstats import games, rosters
 
     other_h = rosters.create_team(conn, "Other H")
@@ -163,6 +178,9 @@ def test_related_event_id_validation(conn):
         [_assist_related(tid, other_shot["id"])],  # target in another game
         [_assist_related(tid, 99999)],  # missing target
         [_assist_related(tid, rebound["id"])],  # target is not a shot
+        [_assist_related(tid, free_throw["id"])],  # assists cannot link to a free throw
+        [_rebound_related(tid, rebound["id"])],  # rebound parent must be a shot or free throw
+        [_rebound_related(tid, pending_id)],  # rebound target is still pending
         [_assist_related(tid, pending_id)],  # target is still pending
         [_assist_related(tid, True)],  # bool is not an id
         [
@@ -337,3 +355,110 @@ def test_editing_shot_to_missed_rejects_linked_auto_assist(conn):
     assert shot["status"] == assist["status"] == "confirmed"
     events.update_event(conn, shot["id"], {"payload": {"made": False, "points": 2}})
     assert events.get_event(conn, assist["id"])["status"] == "rejected"
+
+
+def _free_throw(tid, **kw):
+    defaults = dict(type="free_throw", start_s=10.0, payload={"made": False}, track_id=tid, confidence=0.9)
+    return make_candidate(**{**defaults, **kw})
+
+
+def test_rebound_links_to_missed_free_throw(conn):
+    g, p1, p2, tid = _ready(conn)
+    counts = events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [_free_throw(tid), _linked_call(tid, "rebound", 0)],
+        {"free_throw": 0.85, "rebound": 0.8},
+    )
+    assert counts == {"confirmed": 2, "pending": 0}
+    by_type = {e["type"]: e for e in events.list_events(conn, g["id"])}
+    assert by_type["rebound"]["related_event_id"] == by_type["free_throw"]["id"]
+
+
+def test_related_event_id_links_rebound_to_missed_free_throw(conn):
+    g, p1, p2, tid = _ready(conn)
+    free_throw = events.create_manual_event(conn, g["id"], "free_throw", 10, {"made": False}, player_id=p1["id"])
+    counts = events.replace_pending_auto_events(
+        conn, g["id"], [_rebound_related(tid, free_throw["id"])], {"rebound": 0.8}
+    )
+    assert counts == {"confirmed": 1, "pending": 0}
+    rebound = [e for e in events.list_events(conn, g["id"]) if e["type"] == "rebound"][0]
+    assert rebound["related_event_id"] == free_throw["id"]
+
+    events.delete_manual_event(conn, free_throw["id"])
+    assert events.get_event(conn, rebound["id"])["status"] == "rejected"
+
+
+def test_editing_free_throw_to_made_rejects_linked_auto_rebound(conn):
+    g, p1, p2, tid = _ready(conn)
+    events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [_free_throw(tid), _linked_call(tid, "rebound", 0)],
+        {"free_throw": 0.85, "rebound": 0.8},
+    )
+    by_type = {e["type"]: e for e in events.list_events(conn, g["id"])}
+    assert by_type["free_throw"]["status"] == by_type["rebound"]["status"] == "confirmed"
+    events.update_event(conn, by_type["free_throw"]["id"], {"payload": {"made": True}})
+    assert events.get_event(conn, by_type["rebound"]["id"])["status"] == "rejected"
+    events.update_event(conn, by_type["free_throw"]["id"], {"payload": {"made": False}})
+    assert events.get_event(conn, by_type["rebound"]["id"])["status"] == "pending"
+
+
+def test_reopening_confirmed_parent_does_not_resurrect_rejected_child(conn):
+    g, p1, p2, tid = _ready(conn)
+    events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [_shot(tid), _linked_call(tid, "assist", 0)],
+        {"shot": 0.85, "assist": 0.8},
+    )
+    by_type = {e["type"]: e for e in events.list_events(conn, g["id"])}
+    events.update_event(conn, by_type["assist"]["id"], {"status": "rejected"})
+    events.update_event(conn, by_type["shot"]["id"], {"status": "pending"})
+    assert events.get_event(conn, by_type["assist"]["id"])["status"] == "rejected"
+    events.update_event(conn, by_type["shot"]["id"], {"status": "confirmed"})
+    assert events.get_event(conn, by_type["assist"]["id"])["status"] == "rejected"
+
+
+def test_reopening_free_throw_reopens_pending_linked_rebound_for_redetect(conn):
+    from hoopstats.pipeline import runner
+
+    g, p1, p2, tid = _ready(conn)
+    events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [_free_throw(tid), _linked_call(tid, "rebound", 0, confidence=0.5)],
+        {"free_throw": 0.85, "rebound": 0.8},
+    )
+    free_throw = [e for e in events.list_events(conn, g["id"]) if e["type"] == "free_throw"][0]
+    rebound = [e for e in events.list_events(conn, g["id"]) if e["type"] == "rebound"][0]
+    assert free_throw["status"] == "confirmed" and rebound["status"] == "pending"
+    events.update_event(conn, free_throw["id"], {"status": "pending"})
+    reopened = events.get_event(conn, rebound["id"])
+    assert reopened["status"] == "pending" and reopened["reopened_at"] is not None
+    kept = runner.exclude_decided(
+        conn,
+        g["id"],
+        [_free_throw(tid), _linked_call(tid, "rebound", 0)],
+    )
+    assert kept == []
+
+
+def test_confirming_and_rejecting_free_throw_cascades_linked_rebound(conn):
+    g, p1, p2, tid = _ready(conn)
+    events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [_free_throw(tid, confidence=0.5), _linked_call(tid, "rebound", 0)],
+        {"free_throw": 0.85, "rebound": 0.8},
+    )
+    free_throw = [e for e in events.list_events(conn, g["id"]) if e["type"] == "free_throw"][0]
+    rebound = [e for e in events.list_events(conn, g["id"]) if e["type"] == "rebound"][0]
+    assert free_throw["status"] == rebound["status"] == "pending"
+    events.update_event(conn, free_throw["id"], {"status": "confirmed"})
+    assert events.get_event(conn, rebound["id"])["status"] == "confirmed"
+    events.update_event(conn, free_throw["id"], {"status": "rejected"})
+    assert events.get_event(conn, rebound["id"])["status"] == "rejected"
+    events.update_event(conn, free_throw["id"], {"status": "pending"})
+    assert events.get_event(conn, rebound["id"])["status"] == "pending"

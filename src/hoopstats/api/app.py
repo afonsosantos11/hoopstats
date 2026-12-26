@@ -54,11 +54,11 @@ def create_app(settings: Settings | None = None, *, worker: PipelineWorker | Non
 
     @app.get("/api/health")
     def health():
-        return {"status": "ok"}
+        return JSONResponse(content={"status": "ok"})
 
     @app.get("/api/config")
     def config():
-        return {"thresholds": dict(resolved_settings.thresholds)}
+        return JSONResponse(content={"thresholds": dict(resolved_settings.thresholds)})
 
     app.include_router(rosters.router)
     app.include_router(games.router)
