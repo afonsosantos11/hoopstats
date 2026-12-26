@@ -430,6 +430,296 @@ def test_checkpoint_appends_only_newly_closed_tracks(tmp_path):
     assert not checkpoint.exists() and not list(tmp_path.glob("*.closed.*.npz"))
 
 
+def _checkpoint_state(
+    *,
+    kind="player",
+    boxes=None,
+    colors=None,
+    crops=None,
+    misses=0,
+    last_color_t=None,
+    last_crop_t=None,
+):
+    return {
+        "kind": kind,
+        "boxes": boxes if boxes is not None else [(0.0, 1.0, 2.0, 10.0, 20.0)],
+        "misses": misses,
+        "last_color_t": last_color_t,
+        "last_crop_t": last_crop_t,
+        "color_samples": colors if colors is not None else [np.array([1.0, 2.0, 3.0])],
+        "crops": crops if crops is not None else [],
+    }
+
+
+def _assert_checkpoint_state(got, expected):
+    assert got["kind"] == expected["kind"]
+    assert got["boxes"] == expected["boxes"]
+    assert got["misses"] == expected["misses"]
+    assert got["last_color_t"] == expected["last_color_t"]
+    assert got["last_crop_t"] == expected["last_crop_t"]
+    assert len(got["color_samples"]) == len(expected["color_samples"])
+    for sample, wanted in zip(got["color_samples"], expected["color_samples"], strict=True):
+        assert np.array_equal(sample, wanted)
+    assert len(got["crops"]) == len(expected["crops"])
+    for (got_t, got_crop), (want_t, want_crop) in zip(got["crops"], expected["crops"], strict=True):
+        assert got_t == want_t
+        assert got_crop.dtype == want_crop.dtype and got_crop.shape == want_crop.shape
+        assert np.array_equal(got_crop, want_crop)
+        assert got_crop.flags.owndata
+
+
+def test_v5_checkpoint_flat_roundtrip_and_layout(tmp_path):
+    player = _checkpoint_state(
+        boxes=[(0.0, 1.0, 2.0, 10.0, 20.0), (0.1, 1.5, 2.5, 10.5, 20.5)],
+        colors=[np.array([10.0, 20.0, 30.0]), np.array([11.5, 21.5, 31.5])],
+        crops=[
+            (0.0, np.arange(18, dtype=np.uint8).reshape(2, 3, 3)),
+            (2.0, np.linspace(0, 1, 24, dtype=np.float32).reshape(2, 4, 3)),
+        ],
+        misses=2,
+        last_color_t=0.1,
+        last_crop_t=2.0,
+    )
+    ball = _checkpoint_state(kind="ball", boxes=[(0.2, 5.0, 6.0, 7.0, 8.0)], colors=[], crops=[])
+    bare = _checkpoint_state(boxes=[(0.3, 2.0, 3.0, 4.0, 5.0)], colors=[], crops=[], misses=1)
+    closed_a = _checkpoint_state(boxes=[(1.0, 10.0, 10.0, 20.0, 30.0)], colors=[np.array([0.0, 1.0, 2.0])])
+    closed_b = _checkpoint_state(kind="ball", boxes=[(1.5, 1.0, 1.0, 2.0, 2.0)], colors=[], crops=[])
+    path = tmp_path / "tracking.partial.json"
+    signature = {"video": "game.avi"}
+    payload = {
+        "signature": signature,
+        "fps": 10.0,
+        "width": 320,
+        "height": 240,
+        "batch_size": 4,
+        "frames_done": 8,
+        "frames_count": 8,
+        "open_states": {"player": [player, bare], "ball": [ball]},
+        "closed": [closed_a],
+    }
+    shards, persisted = tracking._save_checkpoint(path, payload, closed_shards=[], persisted_closed=0)
+    payload["closed"] = [closed_a, closed_b]
+    shards, persisted = tracking._save_checkpoint(path, payload, closed_shards=shards, persisted_closed=persisted)
+    assert [shard["index"] for shard in shards] == [0, 1] and persisted == 2
+    saved = json.loads(path.read_text())
+    assert saved["version"] == 5 and saved["closed_count"] == 2
+
+    loaded = tracking._load_checkpoint(path, signature=signature, fps=10.0, width=320, height=240)
+    assert loaded is not None and loaded["version"] == 5
+    for kind, expected_states in (("player", [player, bare]), ("ball", [ball])):
+        assert len(loaded["open_states"][kind]) == len(expected_states)
+        for got, expected in zip(loaded["open_states"][kind], expected_states, strict=True):
+            _assert_checkpoint_state(got, expected)
+    for got, expected in zip(loaded["closed"], [closed_a, closed_b], strict=True):
+        _assert_checkpoint_state(got, expected)
+
+    sidecar_keys = {"boxes", "colors", "crop_data", "crop_offsets", "crop_shapes"}
+    shard_paths = sorted(tmp_path.glob("*.closed.*.npz"))
+    assert len(shard_paths) == 2
+    for npz_path, expected_keys in (
+        (path.with_suffix(".npz"), sidecar_keys),
+        *((p, sidecar_keys | {"meta"}) for p in shard_paths),
+    ):
+        with np.load(npz_path, allow_pickle=False) as npz:
+            assert set(npz.files) == expected_keys
+            assert npz["boxes"].dtype == np.float64 and npz["boxes"].ndim == 2 and npz["boxes"].shape[1] == 5
+            assert npz["colors"].dtype == np.float64 and npz["colors"].ndim == 2 and npz["colors"].shape[1] == 3
+            assert npz["crop_data"].dtype == np.uint8 and npz["crop_data"].ndim == 1
+
+    tracking._remove_checkpoint(path)
+    assert not path.exists() and not path.with_suffix(".npz").exists()
+    assert not list(tmp_path.glob("*.closed.*.npz"))
+
+
+def test_v4_checkpoint_still_loads_and_saves_in_legacy_format(tmp_path):
+    path = tmp_path / "tracking.partial.json"
+    signature = {"video": "game.avi"}
+    open_state = _checkpoint_state(
+        boxes=[(0.0, 1.0, 2.0, 10.0, 20.0)],
+        colors=[np.array([1.0, 2.0, 3.0])],
+        crops=[(0.0, np.arange(18, dtype=np.uint8).reshape(2, 3, 3))],
+        last_color_t=0.0,
+        last_crop_t=0.0,
+    )
+    closed_state = _checkpoint_state(kind="ball", boxes=[(1.0, 3.0, 4.0, 5.0, 6.0)], colors=[], crops=[])
+    payload = {
+        "signature": signature,
+        "fps": 10.0,
+        "width": 320,
+        "height": 240,
+        "batch_size": 4,
+        "frames_done": 8,
+        "frames_count": 8,
+        "open_states": {"player": [open_state], "ball": []},
+        "closed": [closed_state],
+    }
+    shards, persisted = tracking._save_checkpoint(path, payload, closed_shards=[], persisted_closed=0, version=4)
+    assert json.loads(path.read_text())["version"] == 4 and len(shards) == 1 and persisted == 1
+    loaded = tracking._load_checkpoint(path, signature=signature, fps=10.0, width=320, height=240)
+    assert loaded is not None and loaded["version"] == 4
+    _assert_checkpoint_state(loaded["open_states"]["player"][0], open_state)
+    _assert_checkpoint_state(loaded["closed"][0], closed_state)
+
+    new_closed = _checkpoint_state(boxes=[(2.0, 1.0, 1.0, 2.0, 2.0)], colors=[], crops=[])
+    payload["closed"] = [closed_state, new_closed]
+    tracking._save_checkpoint(path, payload, closed_shards=shards, persisted_closed=persisted, version=4)
+    assert json.loads(path.read_text())["version"] == 4
+    reloaded = tracking._load_checkpoint(path, signature=signature, fps=10.0, width=320, height=240)
+    assert reloaded is not None and reloaded["version"] == 4
+    for got, expected in zip(reloaded["closed"], [closed_state, new_closed], strict=True):
+        _assert_checkpoint_state(got, expected)
+
+
+def test_track_video_resumes_v4_checkpoint_in_legacy_format(tmp_path):
+    script = _script(16)
+    signature = {"video": "game.avi"}
+    reference = tracking.track_video(_frames(16), ScriptDetector(script), fps=10.0, width=320, height=240, batch_size=4)
+    v5_path = tmp_path / "v5.partial.json"
+    with pytest.raises(RuntimeError, match="interrupted"):
+        tracking.track_video(
+            _frames(16),
+            ScriptDetector(script, fail_at=10),
+            fps=10.0,
+            width=320,
+            height=240,
+            batch_size=4,
+            checkpoint_path=v5_path,
+            checkpoint_signature=signature,
+            checkpoint_interval_s=0,
+        )
+    payload = tracking._load_checkpoint(v5_path, signature=signature, fps=10.0, width=320, height=240)
+    assert payload is not None
+    v4_path = tmp_path / "v4.partial.json"
+    tracking._save_checkpoint(v4_path, payload, closed_shards=[], persisted_closed=0, version=4)
+    with pytest.raises(RuntimeError, match="interrupted"):
+        tracking.track_video(
+            _frames(16),
+            ScriptDetector(script, start=8, fail_at=12),
+            fps=10.0,
+            width=320,
+            height=240,
+            batch_size=4,
+            checkpoint_path=v4_path,
+            checkpoint_signature=signature,
+            checkpoint_interval_s=0,
+        )
+    assert json.loads(v4_path.read_text())["version"] == 4
+    resumed = tracking.track_video(
+        _frames(16),
+        ScriptDetector(script, start=12),
+        fps=10.0,
+        width=320,
+        height=240,
+        batch_size=4,
+        checkpoint_path=v4_path,
+        checkpoint_signature=signature,
+        checkpoint_interval_s=0,
+    )
+    assert _track_summary(resumed) == _track_summary(reference)
+    assert not v4_path.exists() and not v4_path.with_suffix(".npz").exists()
+    assert not list(tmp_path.glob("v4.partial.closed.*.npz"))
+    tracking._remove_checkpoint(v5_path)
+
+
+def test_v5_checkpoint_rejects_corrupt_flat_arrays(tmp_path):
+    signature = {"video": "game.avi"}
+    state = _checkpoint_state(
+        boxes=[(0.0, 1.0, 2.0, 10.0, 20.0), (0.1, 1.5, 2.5, 10.5, 20.5)],
+        colors=[np.array([1.0, 2.0, 3.0]), np.array([4.0, 5.0, 6.0])],
+        crops=[(0.0, np.arange(18, dtype=np.uint8).reshape(2, 3, 3))],
+        last_color_t=0.1,
+        last_crop_t=0.0,
+    )
+
+    def write_valid(name):
+        path = tmp_path / f"{name}.partial.json"
+        payload = {
+            "signature": signature,
+            "fps": 10.0,
+            "width": 320,
+            "height": 240,
+            "batch_size": 4,
+            "frames_done": 4,
+            "frames_count": 4,
+            "open_states": {"player": [state], "ball": []},
+            "closed": [state],
+        }
+        tracking._save_checkpoint(path, payload, closed_shards=[], persisted_closed=0)
+        return path
+
+    def load(path):
+        return tracking._load_checkpoint(path, signature=signature, fps=10.0, width=320, height=240)
+
+    def arrays_of(path):
+        with np.load(path, allow_pickle=False) as npz:
+            return {key: npz[key] for key in npz.files}
+
+    def rewrite(path, arrays):
+        with path.open("wb") as fh:
+            np.savez(fh, **arrays)
+
+    for key, value in (("version", 99), ("frames_done", -1), ("closed_count", 99)):
+        path = write_valid(f"main_{key}")
+        raw = json.loads(path.read_text())
+        raw[key] = value
+        path.write_text(json.dumps(raw))
+        assert load(path) is None
+
+    path = write_valid("duplicate_shard")
+    raw = json.loads(path.read_text())
+    raw["closed_shards"].append(raw["closed_shards"][0])
+    path.write_text(json.dumps(raw))
+    assert load(path) is None
+
+    path = write_valid("missing_sidecar")
+    path.with_suffix(".npz").unlink()
+    assert load(path) is None
+
+    path = write_valid("truncated_sidecar")
+    sidecar = path.with_suffix(".npz")
+    sidecar.write_bytes(sidecar.read_bytes()[:200])
+    assert load(path) is None
+
+    path = write_valid("missing_shard")
+    next(tmp_path.glob("missing_shard.partial.closed.*.npz")).unlink()
+    assert load(path) is None
+
+    path = write_valid("truncated_shard")
+    shard = next(tmp_path.glob("truncated_shard.partial.closed.*.npz"))
+    shard.write_bytes(shard.read_bytes()[:100])
+    assert load(path) is None
+
+    path = write_valid("huge_count")
+    raw = json.loads(path.read_text())
+    raw["open_states"]["player"][0]["box_count"] = 10**12
+    path.write_text(json.dumps(raw))
+    assert load(path) is None
+
+    corruptions = {
+        "missing_array": lambda arrays: arrays.pop("boxes"),
+        "boxes_shape": lambda arrays: arrays.__setitem__("boxes", arrays["boxes"][:, :4]),
+        "colors_shape": lambda arrays: arrays.__setitem__("colors", arrays["colors"][:, :2]),
+        "crop_shape": lambda arrays: arrays["crop_shapes"].__setitem__((0, 2), 4),
+        "bad_offset": lambda arrays: arrays["crop_offsets"].__setitem__(-1, arrays["crop_offsets"][-1] + 1),
+        "nan_box": lambda arrays: arrays["boxes"].__setitem__((0, 0), np.nan),
+        "nan_color": lambda arrays: arrays["colors"].__setitem__((0, 0), np.nan),
+    }
+    for name, mutate in corruptions.items():
+        path = write_valid(name)
+        sidecar = path.with_suffix(".npz")
+        arrays = arrays_of(sidecar)
+        mutate(arrays)
+        rewrite(sidecar, arrays)
+        assert load(path) is None, name
+
+    path = write_valid("shard_missing_array")
+    shard = next(tmp_path.glob("shard_missing_array.partial.closed.*.npz"))
+    arrays = arrays_of(shard)
+    arrays.pop("crop_data")
+    rewrite(shard, arrays)
+    assert load(path) is None
+
+
 def test_resume_with_closed_tracks_from_shards(tmp_path):
     D = detect.Detection
     script = []

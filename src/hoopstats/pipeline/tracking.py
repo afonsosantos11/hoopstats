@@ -1,3 +1,4 @@
+import gc
 import json
 import math
 import secrets
@@ -32,7 +33,8 @@ JERSEY_SAMPLE_INTERVAL_S = 2.0
 JERSEY_MAX_CROPS = 5
 FAR_PLAYER_MIN_MEDIAN_PX = 40.0
 REFEREE_MIN_DISTANCE = 35.0
-CHECKPOINT_VERSION = 4
+CHECKPOINT_VERSION = 5
+LEGACY_CHECKPOINT_VERSION = 4
 CHECKPOINT_INTERVAL_S = 5.0
 
 _MIN_HITS = {"player": MIN_PLAYER_HITS, "ball": MIN_BALL_HITS}
@@ -140,19 +142,234 @@ def _remove_checkpoint(path: Path) -> None:
         shard.unlink(missing_ok=True)
 
 
-def _write_closed_shard(path: Path, index: int, states: list[dict]) -> dict:
-    arrays: dict[str, np.ndarray] = {}
-    closed_meta = [_checkpoint_state_meta(state, local_index, arrays) for local_index, state in enumerate(states)]
-    arrays["meta"] = np.array(json.dumps({"closed": closed_meta}, allow_nan=False))
-    shard_path = _checkpoint_shard_path(path, index)
+def _write_npz(fh, arrays: dict[str, np.ndarray], *, compressed: bool) -> None:
+    if compressed:
+        np.savez_compressed(fh, **arrays)  # type: ignore[arg-type]
+    else:
+        np.savez(fh, **arrays)  # type: ignore[arg-type]
+
+
+def _write_shard_file(shard_path: Path, arrays: dict[str, np.ndarray], *, compressed: bool) -> None:
     tmp = shard_path.with_name(f".{shard_path.name}.tmp")
     try:
         with tmp.open("wb") as fh:
-            np.savez_compressed(fh, **arrays)  # type: ignore[arg-type]
+            _write_npz(fh, arrays, compressed=compressed)
         tmp.replace(shard_path)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
+
+
+def _write_checkpoint_files(path: Path, meta: dict, arrays: dict[str, np.ndarray], *, compressed: bool) -> None:
+    arrays_path = _checkpoint_arrays_path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_json = path.with_name(f".{path.name}.tmp")
+    tmp_npz = arrays_path.with_name(f".{arrays_path.name}.tmp")
+    try:
+        with tmp_npz.open("wb") as fh:
+            _write_npz(fh, arrays, compressed=compressed)
+        tmp_json.write_text(json.dumps(meta, allow_nan=False))
+        tmp_npz.replace(arrays_path)
+        tmp_json.replace(path)
+    except BaseException:
+        tmp_json.unlink(missing_ok=True)
+        tmp_npz.unlink(missing_ok=True)
+        raise
+
+
+def _flatten_checkpoint_states(states: list[dict]) -> tuple[list[dict], dict[str, np.ndarray]]:
+    metas: list[dict] = []
+    box_rows: list[tuple[float, ...]] = []
+    color_rows: list[np.ndarray] = []
+    crop_data = bytearray()
+    crop_offsets = [0]
+    crop_shapes: list[tuple[int, ...]] = []
+    for st in states:
+        state_boxes = st["boxes"]
+        box_rows.extend(state_boxes)
+        samples = st["color_samples"]
+        color_rows.extend(samples)
+        crop_times = []
+        state_crop_dtypes: list[str] = []
+        custom_crop_dtype = False
+        state_crops = st["crops"]
+        for t, crop in state_crops:
+            crop_times.append(float(t))
+            arr = np.asarray(crop)
+            if arr.dtype.hasobject:
+                raise ValueError
+            if arr.dtype != np.uint8:
+                custom_crop_dtype = True
+            state_crop_dtypes.append(arr.dtype.str)
+            crop_data.extend(arr.tobytes(order="C"))
+            crop_offsets.append(len(crop_data))
+            crop_shapes.append(tuple(int(v) for v in arr.shape))
+        state_meta = {
+            "kind": st["kind"],
+            "misses": st["misses"],
+            "last_color_t": st["last_color_t"],
+            "last_crop_t": st["last_crop_t"],
+            "box_count": len(state_boxes),
+            "color_count": len(samples),
+            "crop_count": len(state_crops),
+            "crop_times": crop_times,
+        }
+        if custom_crop_dtype:
+            state_meta["crop_dtypes"] = state_crop_dtypes
+        metas.append(state_meta)
+    boxes = np.asarray(box_rows, dtype=np.float64) if box_rows else np.empty((0, 5), dtype=np.float64)
+    colors = np.asarray(color_rows, dtype=np.float64) if color_rows else np.empty((0, 3), dtype=np.float64)
+    arrays: dict[str, np.ndarray] = {
+        "boxes": boxes,
+        "colors": colors,
+        "crop_data": np.frombuffer(crop_data, dtype=np.uint8) if crop_data else np.empty(0, dtype=np.uint8),
+        "crop_offsets": np.asarray(crop_offsets, dtype=np.int64),
+        "crop_shapes": (
+            np.asarray(crop_shapes, dtype=np.int64).reshape(-1, 3) if crop_shapes else np.empty((0, 3), dtype=np.int64)
+        ),
+    }
+    return metas, arrays
+
+
+def _load_flat_states(metas: object, npz) -> list[dict]:
+    if not isinstance(metas, list):
+        raise ValueError
+    boxes = npz["boxes"]
+    colors = npz["colors"]
+    crop_data = npz["crop_data"]
+    crop_offsets = npz["crop_offsets"]
+    crop_shapes = npz["crop_shapes"]
+    if not isinstance(boxes, np.ndarray) or boxes.dtype != np.float64 or boxes.ndim != 2 or boxes.shape[1] != 5:
+        raise ValueError
+    if not isinstance(colors, np.ndarray) or colors.dtype != np.float64 or colors.ndim != 2 or colors.shape[1] != 3:
+        raise ValueError
+    if not isinstance(crop_data, np.ndarray) or crop_data.dtype != np.uint8 or crop_data.ndim != 1:
+        raise ValueError
+    if (
+        not isinstance(crop_offsets, np.ndarray)
+        or crop_offsets.dtype != np.int64
+        or crop_offsets.ndim != 1
+        or crop_offsets.shape[0] < 1
+    ):
+        raise ValueError
+    if (
+        not isinstance(crop_shapes, np.ndarray)
+        or crop_shapes.dtype != np.int64
+        or crop_shapes.ndim != 2
+        or crop_shapes.shape[1] != 3
+    ):
+        raise ValueError
+    if crop_offsets.shape[0] != crop_shapes.shape[0] + 1:
+        raise ValueError
+    if boxes.size and not np.isfinite(boxes).all():
+        raise ValueError
+    if colors.size and not np.isfinite(colors).all():
+        raise ValueError
+
+    offsets = crop_offsets.tolist()
+    shapes = crop_shapes.tolist()
+    data_size = crop_data.shape[0]
+    if offsets[0] != 0 or offsets[-1] != data_size:
+        raise ValueError
+    crop_data = np.ascontiguousarray(crop_data)
+    blob = memoryview(crop_data)
+    all_boxes = list(zip(*boxes.T.tolist(), strict=True)) if boxes.shape[0] else []
+    all_colors = list(colors)
+    total_boxes = boxes.shape[0]
+    total_colors = colors.shape[0]
+    total_crops = crop_shapes.shape[0]
+    uint8_dtype = np.dtype(np.uint8)
+    loaded: list[dict] = []
+    box_offset = 0
+    color_offset = 0
+    crop_index = 0
+    for meta in metas:
+        if not isinstance(meta, dict):
+            raise ValueError
+        kind = meta["kind"]
+        if kind not in ("player", "ball"):
+            raise ValueError
+        misses = meta["misses"]
+        if type(misses) is not int or misses < 0:
+            raise ValueError
+        box_count = meta["box_count"]
+        if type(box_count) is not int or box_count <= 0 or box_offset + box_count > total_boxes:
+            raise ValueError
+        color_count = meta["color_count"]
+        if type(color_count) is not int or color_count < 0 or color_offset + color_count > total_colors:
+            raise ValueError
+        crop_count = meta["crop_count"]
+        if type(crop_count) is not int or crop_count < 0 or crop_index + crop_count > total_crops:
+            raise ValueError
+        crop_times = meta["crop_times"]
+        if not isinstance(crop_times, list) or len(crop_times) != crop_count:
+            raise ValueError
+        last_color_t = meta["last_color_t"]
+        last_crop_t = meta["last_crop_t"]
+        for value in (last_color_t, last_crop_t):
+            if value is not None and (
+                (type(value) is not int and type(value) is not float) or not math.isfinite(value)
+            ):
+                raise ValueError
+        raw_dtypes = meta.get("crop_dtypes")
+        state_dtypes = None
+        if raw_dtypes is not None:
+            if not isinstance(raw_dtypes, list) or len(raw_dtypes) != crop_count:
+                raise ValueError
+            state_dtypes = []
+            for name in raw_dtypes:
+                if not isinstance(name, str):
+                    raise ValueError
+                try:
+                    dtype = np.dtype(name)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError from exc
+                if dtype.hasobject or dtype.itemsize <= 0:
+                    raise ValueError
+                state_dtypes.append(dtype)
+        state_boxes = all_boxes[box_offset : box_offset + box_count]
+        box_offset += box_count
+        state_colors = all_colors[color_offset : color_offset + color_count]
+        color_offset += color_count
+        crops = []
+        for local_index, t in enumerate(crop_times):
+            if (type(t) is not int and type(t) is not float) or not math.isfinite(t):
+                raise ValueError
+            start = offsets[crop_index]
+            end = offsets[crop_index + 1]
+            height, width, channels = shapes[crop_index]
+            if start < 0 or end < start or end > data_size or height < 0 or width < 0 or channels != 3:
+                raise ValueError
+            dtype = uint8_dtype if state_dtypes is None else state_dtypes[local_index]
+            count = height * width * channels
+            if end - start != count * dtype.itemsize:
+                raise ValueError
+            crop = np.frombuffer(blob[start:end], dtype=dtype, count=count).reshape((height, width, channels)).copy()
+            crops.append((float(t), crop))
+            crop_index += 1
+        loaded.append(
+            {
+                "kind": kind,
+                "boxes": state_boxes,
+                "misses": misses,
+                "last_color_t": last_color_t,
+                "last_crop_t": last_crop_t,
+                "color_samples": state_colors,
+                "crops": crops,
+            }
+        )
+    if box_offset != total_boxes or color_offset != total_colors or crop_index != total_crops:
+        raise ValueError
+    return loaded
+
+
+def _write_closed_shard(path: Path, index: int, states: list[dict]) -> dict:
+    closed_meta, arrays = _flatten_checkpoint_states(states)
+    document = json.dumps(
+        {"version": CHECKPOINT_VERSION, "closed": closed_meta}, allow_nan=False, separators=(",", ":")
+    )
+    arrays["meta"] = np.array(document.encode())
+    _write_shard_file(_checkpoint_shard_path(path, index), arrays, compressed=False)
     return {"index": index, "count": len(states)}
 
 
@@ -165,15 +382,21 @@ def _load_closed_shard(path: Path, shard: object) -> list[dict]:
         raise ValueError
     with np.load(_checkpoint_shard_path(path, index), allow_pickle=False) as npz:
         raw = npz["meta"]
-        if raw.ndim != 0:
+        if raw.ndim != 0 or raw.dtype.kind != "S":
             raise ValueError
-        closed_meta = json.loads(str(raw.item()))["closed"]
+        raw_bytes = raw.item()
+        if not isinstance(raw_bytes, bytes):
+            raise ValueError
+        document = json.loads(raw_bytes.decode("utf-8"))
+        if not isinstance(document, dict) or document.get("version") != CHECKPOINT_VERSION:
+            raise ValueError
+        closed_meta = document["closed"]
         if not isinstance(closed_meta, list) or len(closed_meta) != count:
             raise ValueError
-        return [_load_checkpoint_state(meta, local_index, npz) for local_index, meta in enumerate(closed_meta)]
+        return _load_flat_states(closed_meta, npz)
 
 
-def _checkpoint_state_meta(st: dict, index: int, arrays: dict) -> dict:
+def _checkpoint_state_meta_v4(st: dict, index: int, arrays: dict) -> dict:
     if st["color_samples"]:
         arrays[f"color_{index}"] = np.stack(st["color_samples"])
     crop_times = []
@@ -191,7 +414,7 @@ def _checkpoint_state_meta(st: dict, index: int, arrays: dict) -> dict:
     }
 
 
-def _load_checkpoint_state(meta: object, index: int, npz) -> dict:
+def _load_checkpoint_state_v4(meta: object, index: int, npz) -> dict:
     if not isinstance(meta, dict):
         raise ValueError
     kind = meta["kind"]
@@ -248,13 +471,42 @@ def _load_checkpoint_state(meta: object, index: int, npz) -> dict:
     }
 
 
-def _load_checkpoint(path: Path, *, signature: dict, fps: float, width: int, height: int) -> dict | None:
-    arrays_path = _checkpoint_arrays_path(path)
-    if not path.is_file() or not arrays_path.is_file():
-        return None
+def _write_closed_shard_v4(path: Path, index: int, states: list[dict]) -> dict:
+    arrays: dict[str, np.ndarray] = {}
+    closed_meta = [_checkpoint_state_meta_v4(state, local_index, arrays) for local_index, state in enumerate(states)]
+    arrays["meta"] = np.array(json.dumps({"closed": closed_meta}, allow_nan=False))
+    _write_shard_file(_checkpoint_shard_path(path, index), arrays, compressed=True)
+    return {"index": index, "count": len(states)}
+
+
+def _load_closed_shard_v4(path: Path, shard: object) -> list[dict]:
+    if not isinstance(shard, dict):
+        raise ValueError
+    index = shard["index"]
+    count = shard["count"]
+    if any(isinstance(v, bool) or not isinstance(v, int) or v < 0 for v in (index, count)):
+        raise ValueError
+    with np.load(_checkpoint_shard_path(path, index), allow_pickle=False) as npz:
+        raw = npz["meta"]
+        if raw.ndim != 0:
+            raise ValueError
+        closed_meta = json.loads(str(raw.item()))["closed"]
+        if not isinstance(closed_meta, list) or len(closed_meta) != count:
+            raise ValueError
+        return [_load_checkpoint_state_v4(meta, local_index, npz) for local_index, meta in enumerate(closed_meta)]
+
+
+def _load_checkpoint_files(
+    path: Path, arrays_path: Path, *, signature: dict, fps: float, width: int, height: int
+) -> dict | None:
     try:
         payload = json.loads(path.read_text())
-        if not isinstance(payload, dict) or payload.get("version") != CHECKPOINT_VERSION:
+        if not isinstance(payload, dict):
+            return None
+        version = payload.get("version")
+        if isinstance(version, bool) or not isinstance(version, int):
+            return None
+        if version not in (CHECKPOINT_VERSION, LEGACY_CHECKPOINT_VERSION):
             return None
         if payload.get("signature") != signature:
             return None
@@ -279,20 +531,32 @@ def _load_checkpoint(path: Path, *, signature: dict, fps: float, width: int, hei
             return None
         if isinstance(closed_count, bool) or not isinstance(closed_count, int) or closed_count < 0:
             return None
-        with np.load(arrays_path, allow_pickle=False) as npz:
-            open_states: dict[str, list[dict]] = {"player": [], "ball": []}
+        if version == CHECKPOINT_VERSION:
+            with np.load(arrays_path, allow_pickle=False) as npz:
+                loaded_open = _load_flat_states(open_meta["player"] + open_meta["ball"], npz)
+            split = len(open_meta["player"])
+            open_states: dict[str, list[dict]] = {
+                "player": loaded_open[:split],
+                "ball": loaded_open[split:],
+            }
+        else:
+            open_states = {"player": [], "ball": []}
             index = 0
-            for kind in ("player", "ball"):
-                for meta in open_meta[kind]:
-                    open_states[kind].append(_load_checkpoint_state(meta, index, npz))
-                    index += 1
+            with np.load(arrays_path, allow_pickle=False) as npz:
+                for kind in ("player", "ball"):
+                    for meta in open_meta[kind]:
+                        open_states[kind].append(_load_checkpoint_state_v4(meta, index, npz))
+                        index += 1
         closed = []
         shard_indexes = set()
         for shard in closed_shards:
             if not isinstance(shard, dict) or shard.get("index") in shard_indexes:
                 raise ValueError
             shard_indexes.add(shard["index"])
-            closed.extend(_load_closed_shard(path, shard))
+            if version == CHECKPOINT_VERSION:
+                closed.extend(_load_closed_shard(path, shard))
+            else:
+                closed.extend(_load_closed_shard_v4(path, shard))
         if len(closed) != closed_count:
             return None
     except Exception:
@@ -302,13 +566,33 @@ def _load_checkpoint(path: Path, *, signature: dict, fps: float, width: int, hei
     return payload
 
 
+def _load_checkpoint(path: Path, *, signature: dict, fps: float, width: int, height: int) -> dict | None:
+    arrays_path = _checkpoint_arrays_path(path)
+    if not path.is_file() or not arrays_path.is_file():
+        return None
+    # Loading builds many long-lived containers; pausing cyclic GC avoids repeated heap scans.
+    gc_enabled = gc.isenabled()
+    if gc_enabled:
+        gc.disable()
+    try:
+        return _load_checkpoint_files(path, arrays_path, signature=signature, fps=fps, width=width, height=height)
+    finally:
+        if gc_enabled:
+            gc.enable()
+
+
 def _save_checkpoint(
     path: Path,
     payload: dict,
     *,
     closed_shards: list[dict],
     persisted_closed: int,
+    version: int = CHECKPOINT_VERSION,
 ) -> tuple[list[dict], int]:
+    if version == LEGACY_CHECKPOINT_VERSION:
+        return _save_checkpoint_v4(path, payload, closed_shards=closed_shards, persisted_closed=persisted_closed)
+    if version != CHECKPOINT_VERSION:
+        raise ValueError
     closed = payload["closed"]
     new_closed = closed[persisted_closed:]
     shards = list(closed_shards)
@@ -316,13 +600,10 @@ def _save_checkpoint(
         next_index = max((shard["index"] for shard in shards), default=-1) + 1
         shards.append(_write_closed_shard(path, next_index, new_closed))
         persisted_closed += len(new_closed)
-    arrays: dict[str, np.ndarray] = {}
-    open_meta: dict[str, list[dict]] = {"player": [], "ball": []}
-    index = 0
-    for kind in ("player", "ball"):
-        for st in payload["open_states"][kind]:
-            open_meta[kind].append(_checkpoint_state_meta(st, index, arrays))
-            index += 1
+    flat_states = [st for kind in ("player", "ball") for st in payload["open_states"][kind]]
+    state_metas, arrays = _flatten_checkpoint_states(flat_states)
+    split = len(payload["open_states"]["player"])
+    open_meta = {"player": state_metas[:split], "ball": state_metas[split:]}
     meta = {
         "version": CHECKPOINT_VERSION,
         "signature": payload["signature"],
@@ -336,20 +617,45 @@ def _save_checkpoint(
         "closed_shards": shards,
         "closed_count": persisted_closed,
     }
-    arrays_path = _checkpoint_arrays_path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_json = path.with_name(f".{path.name}.tmp")
-    tmp_npz = arrays_path.with_name(f".{arrays_path.name}.tmp")
-    try:
-        with tmp_npz.open("wb") as fh:
-            np.savez_compressed(fh, **arrays)  # type: ignore[arg-type]
-        tmp_json.write_text(json.dumps(meta, allow_nan=False))
-        tmp_npz.replace(arrays_path)
-        tmp_json.replace(path)
-    except BaseException:
-        tmp_json.unlink(missing_ok=True)
-        tmp_npz.unlink(missing_ok=True)
-        raise
+    _write_checkpoint_files(path, meta, arrays, compressed=False)
+    return shards, persisted_closed
+
+
+def _save_checkpoint_v4(
+    path: Path,
+    payload: dict,
+    *,
+    closed_shards: list[dict],
+    persisted_closed: int,
+) -> tuple[list[dict], int]:
+    closed = payload["closed"]
+    new_closed = closed[persisted_closed:]
+    shards = list(closed_shards)
+    if new_closed:
+        next_index = max((shard["index"] for shard in shards), default=-1) + 1
+        shards.append(_write_closed_shard_v4(path, next_index, new_closed))
+        persisted_closed += len(new_closed)
+    arrays: dict[str, np.ndarray] = {}
+    open_meta: dict[str, list[dict]] = {"player": [], "ball": []}
+    index = 0
+    for kind in ("player", "ball"):
+        for st in payload["open_states"][kind]:
+            open_meta[kind].append(_checkpoint_state_meta_v4(st, index, arrays))
+            index += 1
+    meta = {
+        "version": LEGACY_CHECKPOINT_VERSION,
+        "signature": payload["signature"],
+        "fps": payload["fps"],
+        "width": payload["width"],
+        "height": payload["height"],
+        "batch_size": payload["batch_size"],
+        "frames_done": payload["frames_done"],
+        "frames_count": payload["frames_count"],
+        "open_states": open_meta,
+        "closed_shards": shards,
+        "closed_count": persisted_closed,
+    }
+    _write_checkpoint_files(path, meta, arrays, compressed=True)
     return shards, persisted_closed
 
 
@@ -504,6 +810,7 @@ def track_video(
     frames_count = 0
     signature = checkpoint_signature if checkpoint_signature is not None else {}
     loaded = None
+    checkpoint_version = CHECKPOINT_VERSION
     if checkpoint_path is not None:
         loaded = _load_checkpoint(checkpoint_path, signature=signature, fps=fps, width=width, height=height)
     start_frame = 0
@@ -514,6 +821,7 @@ def track_video(
         closed_shards = loaded["closed_shards"]
         persisted_closed = len(closed)
         start_frame = loaded["frames_done"]
+        checkpoint_version = loaded["version"]
         if progress is not None and frames_count > 0:
             progress(frames_count)
     if callable(frames):
@@ -612,6 +920,7 @@ def track_video(
                     },
                     closed_shards=closed_shards,
                     persisted_closed=persisted_closed,
+                    version=checkpoint_version,
                 )
                 last_checkpoint = now
     for kind in ("player", "ball"):
