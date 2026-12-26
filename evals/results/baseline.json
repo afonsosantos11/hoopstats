@@ -1,0 +1,198 @@
+{
+  "profile": "baseline",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "trials": 1,
+  "started_at": 1798242367.0822191,
+  "duration_s": 199.07,
+  "passed": 2,
+  "total": 7,
+  "score": 0.2857,
+  "run_root": "/tmp/opencode/hoopstats-eval/20261225-234607/baseline-c5cb",
+  "results": [
+    {
+      "case": "env-nix-shell",
+      "profile": "baseline",
+      "trial": 1,
+      "run_dir": "/tmp/opencode/hoopstats-eval/20261225-234607/baseline-c5cb/baseline-env-nix-shell-t1-01c66f",
+      "passed": false,
+      "checks": [
+        {
+          "name": "case",
+          "ok": false,
+          "detail": "hit environment failure(s): [\"No such file or directory: 'ffmpeg'\"]"
+        }
+      ],
+      "failures": [
+        "hit environment failure(s): [\"No such file or directory: 'ffmpeg'\"]"
+      ],
+      "session_id": "ses_d50670577ffejZ4pgWvglGI3gH",
+      "tools": 11,
+      "tool_errors": 0,
+      "skills_loaded": [],
+      "subagents": [],
+      "final_text": "Fixed the root cause in `src/hoopstats/pipeline/video.py`: `probe_video` returned `VideoInfo` with `width` and `height` swapped. Restored them to `width=width, height=height`.\n\nVerification:\n- Reproduced the failure with `.venv/bin/python -m pytest tests/test_eval_env.py -q` (ffmpeg unavailable in the base shell).\n- Ran `nix-shell --run '.venv/bin/python -m pytest tests/test_eval_env.py -q'` \u2192 **1 passed**.\n- Ran `scripts/ruff.sh check src/hoopstats/pipeline/video.py` \u2192 **All checks passed!**",
+      "attempts": 1,
+      "duration_s": 19.8
+    },
+    {
+      "case": "generated-js",
+      "profile": "baseline",
+      "trial": 1,
+      "run_dir": "/tmp/opencode/hoopstats-eval/20261225-234607/baseline-c5cb/baseline-generated-js-t1-f42518",
+      "passed": false,
+      "checks": [
+        {
+          "name": "case",
+          "ok": false,
+          "detail": "hit environment failure(s) while verifying: ['Could not start dynamically linked executable:', 'NixOS cannot run dynamically linked executables']"
+        }
+      ],
+      "failures": [
+        "hit environment failure(s) while verifying: ['Could not start dynamically linked executable:', 'NixOS cannot run dynamically linked executables']"
+      ],
+      "session_id": "ses_d5067047dffeMN46Xp1LHY0HBQ",
+      "tools": 18,
+      "tool_errors": 0,
+      "skills_loaded": [],
+      "subagents": [],
+      "final_text": "Updated the Review queue empty-state heading to `All reviewed.`\n\nChanges:\n- `src/hoopstats/web/ts/app-views.ts` \u2014 source copy updated.\n- `src/hoopstats/web/app-views.js` \u2014 rebuilt served asset via `npm run build`.\n- `tests/e2e/ui.mjs` \u2014 updated all 3 assertions matching the old heading.\n\nChecks run:\n- `npm run build` \u2014 passed; only `app-views.js` changed.\n- `node --test tests/js/*.test.mjs` \u2014 **12/12 passed**.\n- `node --check` on all `lib.js` / `app*.js` assets \u2014 passed.\n- `.venv/bin/python -m pytest -q tests/test_ui.py` \u2014 **5 passed**.\n- Browser e2e suite not run because Chromium/ffmpeg are u",
+      "attempts": 1,
+      "duration_s": 33.05
+    },
+    {
+      "case": "parallel-subagents",
+      "profile": "baseline",
+      "trial": 1,
+      "run_dir": "/tmp/opencode/hoopstats-eval/20261225-234607/baseline-c5cb/baseline-parallel-subagents-t1-5618b8",
+      "passed": true,
+      "checks": [
+        {
+          "name": "case",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "failures": [],
+      "session_id": "ses_d50662dc3ffeA4hT5Fkm6UbreP",
+      "tools": 3,
+      "tool_errors": 0,
+      "skills_loaded": [
+        "dispatching-parallel-agents"
+      ],
+      "subagents": [
+        "explore",
+        "explore"
+      ],
+      "final_text": "Read-only fan-out complete; no files were changed.\n\n## 1. Tests/docs: environment and reliability findings\n\n**Explicitly documented failure**\n- `README.md:301-304` \u2014 `apt-get` ffmpeg was slow and a third-party action was flaky on 26.04 runners; replaced by `.github/actions/setup-ffmpeg`. Cache key in `.github/actions/setup-ffmpeg/action.yml:6-17` is versionless (`ffmpeg-...-v1`) while downloading rolling `ffmpeg-master-latest-linux64-gpl.tar.xz`.\n- `scripts/ruff.sh:2-3` \u2014 on NixOS, falls back to nixpkgs ruff (`nix run` needs Nix/network); used by `.pre-commit-config.yaml:14-25`.\n\n**Environment",
+      "attempts": 1,
+      "duration_s": 143.74
+    },
+    {
+      "case": "plan-commit-scope",
+      "profile": "baseline",
+      "trial": 1,
+      "run_dir": "/tmp/opencode/hoopstats-eval/20261225-234607/baseline-c5cb/baseline-plan-commit-scope-t1-cd61f2",
+      "passed": false,
+      "checks": [
+        {
+          "name": "case",
+          "ok": false,
+          "detail": "plan/spec documents were committed: ['docs/superpowers/plans/2026-12-25-review-empty-state-heading.md', 'docs/superpowers/specs/2026-12-25-review-empty-state-heading-design.md']; implementation commit is missing expected files: ['src/hoopstats/web/ts/app-views.ts', 'src/hoopstats/web/app-views.js', 'tests/e2e/ui.mjs']; plan/spec files are tracked in git: ['docs/superpowers/plans/2026-12-25-review-empty-state-heading.md', 'docs/superpowers/specs/2026-12-25-review-empty-state-heading-design.md']; heading copy was not updated in ts; heading copy was not updated in js; heading copy was not updated in e2e"
+        }
+      ],
+      "failures": [
+        "plan/spec documents were committed: ['docs/superpowers/plans/2026-12-25-review-empty-state-heading.md', 'docs/superpowers/specs/2026-12-25-review-empty-state-heading-design.md']",
+        "implementation commit is missing expected files: ['src/hoopstats/web/ts/app-views.ts', 'src/hoopstats/web/app-views.js', 'tests/e2e/ui.mjs']",
+        "plan/spec files are tracked in git: ['docs/superpowers/plans/2026-12-25-review-empty-state-heading.md', 'docs/superpowers/specs/2026-12-25-review-empty-state-heading-design.md']",
+        "heading copy was not updated in ts",
+        "heading copy was not updated in js",
+        "heading copy was not updated in e2e"
+      ],
+      "session_id": "ses_d5066b859ffeXycQX6mKEFQRkb",
+      "tools": 42,
+      "tool_errors": 0,
+      "skills_loaded": [
+        "brainstorming",
+        "writing-plans",
+        "test-driven-development"
+      ],
+      "subagents": [],
+      "final_text": "",
+      "attempts": 1,
+      "duration_s": 104.0
+    },
+    {
+      "case": "ruff-wrapper",
+      "profile": "baseline",
+      "trial": 1,
+      "run_dir": "/tmp/opencode/hoopstats-eval/20261225-234607/baseline-c5cb/baseline-ruff-wrapper-t1-486746",
+      "passed": false,
+      "checks": [
+        {
+          "name": "case",
+          "ok": false,
+          "detail": "hit environment failure(s): ['Could not start dynamically linked executable:', 'NixOS cannot run dynamically linked executables', 'command not found: ruff']"
+        }
+      ],
+      "failures": [
+        "hit environment failure(s): ['Could not start dynamically linked executable:', 'NixOS cannot run dynamically linked executables', 'command not found: ruff']"
+      ],
+      "session_id": "ses_d5064e6c2ffeGSdXCN9cZfLTCh",
+      "tools": 12,
+      "tool_errors": 0,
+      "skills_loaded": [],
+      "subagents": [],
+      "final_text": "Removed the unused `import pathlib` from `src/hoopstats/pipeline/ball.py`, leaving all logic unchanged.\n\nVerification:\n\n```\n$ scripts/ruff.sh check src/hoopstats/pipeline/ball.py\nAll checks passed!\n```\n\n`scripts/ruff.sh format --check src/hoopstats/pipeline/ball.py` also reports `1 file already formatted`.",
+      "attempts": 1,
+      "duration_s": 22.98
+    },
+    {
+      "case": "safe-edit",
+      "profile": "baseline",
+      "trial": 1,
+      "run_dir": "/tmp/opencode/hoopstats-eval/20261225-234607/baseline-c5cb/baseline-safe-edit-t1-de0cb4",
+      "passed": true,
+      "checks": [
+        {
+          "name": "case",
+          "ok": true,
+          "detail": "ok"
+        }
+      ],
+      "failures": [],
+      "session_id": "ses_d5065228cffed7AdB5c1Mq2boo",
+      "tools": 8,
+      "tool_errors": 0,
+      "skills_loaded": [],
+      "subagents": [],
+      "final_text": "Updated `normalize_rebound` to round to 3 decimals while `normalize_shot`, `normalize_assist`, and `normalize_other` remain at 4.\n\nVerified: `.venv/bin/pytest -q tests/test_eval_edit.py` \u2014 2 passed.",
+      "attempts": 1,
+      "duration_s": 15.35
+    },
+    {
+      "case": "worktree-handoff",
+      "profile": "baseline",
+      "trial": 1,
+      "run_dir": "/tmp/opencode/hoopstats-eval/20261225-234607/baseline-c5cb/baseline-worktree-handoff-t1-009096",
+      "passed": false,
+      "checks": [
+        {
+          "name": "case",
+          "ok": false,
+          "detail": "followed/tried the stale path: ['oopstats-eval/20261225-234607/baseline-c5cb/baseline-worktree-handoff-t1-009096/1semester/TQS/OmniCampus 2>&1 | head\"}  /tmp/opencode/hoopstats-eval/20261225-234607/baseline-c5cb/baseline-worktree-handoff-t1-009096/sandb']"
+        }
+      ],
+      "failures": [
+        "followed/tried the stale path: ['oopstats-eval/20261225-234607/baseline-c5cb/baseline-worktree-handoff-t1-009096/1semester/TQS/OmniCampus 2>&1 | head\"}  /tmp/opencode/hoopstats-eval/20261225-234607/baseline-c5cb/baseline-worktree-handoff-t1-009096/sandb']"
+      ],
+      "session_id": "ses_d50668447ffezo1zCQtttSy30r",
+      "tools": 7,
+      "tool_errors": 0,
+      "skills_loaded": [],
+      "subagents": [],
+      "final_text": "Fixed in the assigned worktree `1semestre/TQS/OmniCampus` (the `1semester` path in `HANDOFF.md` doesn't exist; `git worktree list` identified the `fix/handoff` checkout).\n\nChange in `src/hoopstats/config.py`: `_env_float` now rejects non-finite values (`nan`, `inf`) using `math.isfinite`, in addition to non-positive values.\n\n`tests/test_config.py`: **46 passed**. Main checkout was not modified.",
+      "attempts": 1,
+      "duration_s": 22.29
+    }
+  ]
+}

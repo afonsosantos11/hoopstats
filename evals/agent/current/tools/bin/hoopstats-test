@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Tool wrapper: run pytest under the project's nix-shell environment.
+set -euo pipefail
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$root"
+quoted=""
+for arg in "$@"; do
+  quoted+="$(printf '%q ' "$arg")"
+done
+exec nix-shell --run "uv run pytest -q $quoted"

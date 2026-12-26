@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Tool wrapper: use the repo's NixOS-safe ruff instead of broken .venv/bin/ruff.
+# The guard prevents scripts/ruff.sh's `command -v ruff` from resolving back to us.
+if [ -n "${HOOPSTATS_RUFF_WRAPPER:-}" ]; then
+  exec nix run --quiet nixpkgs#ruff -- "$@"
+fi
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+export HOOPSTATS_RUFF_WRAPPER=1
+exec "$root/scripts/ruff.sh" "$@"
