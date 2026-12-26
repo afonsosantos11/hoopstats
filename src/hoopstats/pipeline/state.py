@@ -11,6 +11,8 @@ PIPELINE_STAGES = ("probe", "calibrating", "tracking", "identity", "detecting")
 JOB_KINDS = ("full", "redetect")
 ACTIVE_STATUSES = ("queued", "running")
 TRACKING_ARTIFACT_FILENAME = "tracking.json"
+TRACKING_BOXES_PREFIX = "tracking.boxes."
+TRACKING_BOXES_SUFFIX = ".npy"
 TRACKING_CHECKPOINT_FILENAME = "tracking.partial.json"
 TRACKING_CHECKPOINT_ARRAYS_FILENAME = "tracking.partial.npz"
 LEGACY_TRACKING_CHECKPOINT_FILENAME = "tracking.partial.pkl"
@@ -18,6 +20,27 @@ LEGACY_TRACKING_CHECKPOINT_FILENAME = "tracking.partial.pkl"
 
 def tracking_artifact_path(settings: Settings, game_id: int) -> Path:
     return game_dir(settings, game_id) / TRACKING_ARTIFACT_FILENAME
+
+
+def tracking_artifact_sidecar_paths(settings: Settings, game_id: int) -> list[Path]:
+    folder = game_dir(settings, game_id)
+    return sorted(folder.glob(f"{TRACKING_BOXES_PREFIX}*{TRACKING_BOXES_SUFFIX}"))
+
+
+def tracking_artifact_paths(settings: Settings, game_id: int) -> list[Path]:
+    return [tracking_artifact_path(settings, game_id), *tracking_artifact_sidecar_paths(settings, game_id)]
+
+
+def delete_tracking_artifacts(settings: Settings, game_id: int) -> None:
+    folder = game_dir(settings, game_id)
+    for path in tracking_artifact_paths(settings, game_id):
+        path.unlink(missing_ok=True)
+    for pattern in (
+        f".{TRACKING_ARTIFACT_FILENAME}.tmp",
+        f".{TRACKING_BOXES_PREFIX}*{TRACKING_BOXES_SUFFIX}.tmp",
+    ):
+        for path in folder.glob(pattern):
+            path.unlink(missing_ok=True)
 
 
 def tracking_checkpoint_path(settings: Settings, game_id: int) -> Path:
@@ -129,7 +152,7 @@ def _reset_analysis_rows(conn: sqlite3.Connection, game: dict, game_id: int) -> 
 def _remove_tracking_artifacts(settings: Settings | None, game_id: int, *, keep_checkpoint: bool) -> None:
     if settings is None:
         return
-    tracking_artifact_path(settings, game_id).unlink(missing_ok=True)
+    delete_tracking_artifacts(settings, game_id)
     if not keep_checkpoint:
         delete_tracking_checkpoint(settings, game_id)
 
