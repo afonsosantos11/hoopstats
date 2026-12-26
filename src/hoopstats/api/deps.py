@@ -13,7 +13,8 @@ def get_worker(request: Request):
 
 
 def get_conn(request: Request):
-    conn = open_db(request.app.state.settings.data_dir, initialize=False)
+    settings = request.app.state.settings
+    conn = open_db(settings.data_dir, initialize=False, wal_normal=settings.sqlite_wal_normal)
     try:
         yield conn
     finally:
