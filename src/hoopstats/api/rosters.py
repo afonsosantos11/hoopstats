@@ -1,11 +1,12 @@
-from fastapi import APIRouter, Depends
+from fastapi import Depends
 from pydantic import BaseModel
 
 from hoopstats import rosters
 from hoopstats.api.deps import get_conn
+from hoopstats.api.responses import JSONAPIRouter
 from hoopstats.errors import Invalid
 
-router = APIRouter(prefix="/api")
+router = JSONAPIRouter(prefix="/api")
 
 
 class TeamIn(BaseModel):

@@ -1,10 +1,11 @@
-from fastapi import APIRouter, Depends
+from fastapi import Depends
 from fastapi.responses import JSONResponse, Response
 
 from hoopstats import games, stats
 from hoopstats.api.deps import get_conn
+from hoopstats.api.responses import JSONAPIRouter
 
-router = APIRouter(prefix="/api")
+router = JSONAPIRouter(prefix="/api")
 
 
 @router.get("/games/{game_id}/pending")
