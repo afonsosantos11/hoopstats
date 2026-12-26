@@ -758,7 +758,7 @@ def _dedupe_candidates_slow(candidates: list[tuple[str, float, DetectedEvent]]) 
 
 def _dedupe_candidates(candidates: list[tuple[str, float, DetectedEvent]]) -> list[DetectedEvent]:
     # Python's sort is not ordered across NaNs, so keep the reference path for that edge case.
-    if any(visit_start != visit_start for _side, visit_start, _event in candidates):
+    if any(math.isnan(visit_start) for _side, visit_start, _event in candidates):
         return _dedupe_candidates_slow(candidates)
     kept: list[tuple[str, float, DetectedEvent]] = []
     # Candidates arrive sorted, so each newly kept entry starts at least COOLDOWN_S after the previous
