@@ -129,7 +129,7 @@ check(pick && /2PT missed/.test(s.h1) && s.fill === '72%' && s.sub.includes('bel
 // assign a player to the call through the segment
 await ev(`window.__assignUrls = []; window.__assignOrigFetch = window.fetch; window.fetch = function (url, opts) { window.__assignUrls.push(String(url).replace(location.origin, '')); return window.__assignOrigFetch.apply(this, arguments); }; return true;`);
 const asg = await ev(`const sel = document.querySelector('[data-change="assign-player"]'); sel.value = '3'; sel.dispatchEvent(new Event('change', { bubbles: true })); return true;`);
-await idle();
+await waitFor(`/Dee Santos/.test(document.querySelector('h1').textContent) && !document.querySelector('[data-change="assign-player"]') && window.__hsNet && window.__hsNet().active === 0`);
 s = await ev(`const urls = window.__assignUrls.slice(); window.fetch = window.__assignOrigFetch; const evt = await (await fetch('/api/games/1/review')).json(); const cur = evt.find(e => e.id === 15); return { player: cur && cur.player_id, h1: document.querySelector('h1').textContent, hasSelect: !!document.querySelector('[data-change="assign-player"]'), urls };`);
 check(asg && s.player === 3 && /Dee Santos/.test(s.h1) && !s.hasSelect && s.urls.length === 3 && s.urls.filter(u => u.endsWith('/api/games/1/review-state')).length === 1 && !s.urls.some(u => /^\/api\/games\/1$/.test(u) || u.endsWith('/analysis') || u.endsWith('/stats') || u.includes('/events') || u.endsWith('/pending')), 'Assigning player resolves the call through its track segment with only a review-state refresh', s);
 
