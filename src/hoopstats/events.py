@@ -1,7 +1,7 @@
 import json
 import math
 import sqlite3
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from typing import Literal, cast
 
@@ -134,7 +134,37 @@ def _event_context(conn: sqlite3.Connection, game_id: int) -> dict:
     return {"game": game, "players": players, "tracks": tracks, "segments": segments}
 
 
+def _build_segment_index(
+    segments: dict[int, list[tuple[float, float, int | None]]],
+) -> dict[int, tuple[list[float], list[tuple[float, float, int | None]]]]:
+    index: dict[int, tuple[list[float], list[tuple[float, float, int | None]]]] = {}
+    for track_id, track_segments in segments.items():
+        if len(track_segments) < 8:
+            continue
+        previous_end: float | None = None
+        for start_s, end_s, _ in track_segments:
+            if not (math.isfinite(start_s) and math.isfinite(end_s)) or start_s >= end_s:
+                break
+            if previous_end is not None and start_s < previous_end:
+                break
+            previous_end = end_s
+        else:
+            index[track_id] = ([segment[0] for segment in track_segments], track_segments)
+    return index
+
+
 def _resolve_segment(context: dict, track_id: int, t: float) -> int | None:
+    index = context.get("_segment_index")
+    if index is not None:
+        entry = index.get(track_id)
+        if entry is not None:
+            starts, segments = entry
+            position = bisect_right(starts, t) - 1
+            if position >= 0:
+                start_s, end_s, player_id = segments[position]
+                if start_s <= t < end_s:
+                    return player_id
+            return None
     for start_s, end_s, player_id in context["segments"].get(track_id, ()):
         if start_s <= t < end_s:
             return player_id
@@ -213,7 +243,10 @@ def _scoped_event_context(conn: sqlite3.Connection, game_id: int, rows: list[sql
             for segment in segment_rows:
                 segments.setdefault(segment[1], []).append((segment[2], segment[3], segment[4]))
 
-    segment_context = {"segments": segments}
+    segment_context: dict[str, object] = {"segments": segments}
+    segment_index = _build_segment_index(segments)
+    if segment_index:
+        segment_context["_segment_index"] = segment_index
     fallback_track_ids: set[int] = set()
     for track_id, start_s, overridden in unresolved:
         resolved = _resolve_segment(segment_context, track_id, start_s)
@@ -244,7 +277,7 @@ def _scoped_event_context(conn: sqlite3.Connection, game_id: int, rows: list[sql
                 (game_id, *ordered_tracks),
             )
         }
-    return {"game": game, "players": players, "tracks": tracks, "segments": segments}
+    return {"game": game, "players": players, "tracks": tracks, **segment_context}
 
 
 def effective_event(conn: sqlite3.Connection, row: sqlite3.Row, context: dict | None = None) -> dict:
