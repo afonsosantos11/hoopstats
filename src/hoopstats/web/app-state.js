@@ -7,6 +7,8 @@ var HSApp;
     _a = window.HS_LIB, HSApp.esc = _a.esc, HSApp.fmtTime = _a.fmtTime, HSApp.fmtTimeExact = _a.fmtTimeExact, HSApp.parseClock = _a.parseClock, HSApp.fmtMin = _a.fmtMin, HSApp.pct = _a.pct, HSApp.gameClock = _a.gameClock, HSApp.fmtDate = _a.fmtDate, HSApp.eventLabel = _a.eventLabel, HSApp.reviewQueue = _a.reviewQueue, HSApp.recentDecided = _a.recentDecided, HSApp.courtDims = _a.courtDims, HSApp.courtFocusSVG = _a.courtFocusSVG, HSApp.courtSVG = _a.courtSVG, HSApp.calLandmarks = _a.calLandmarks, HSApp.calPreviewReady = _a.calPreviewReady, HSApp.calPreviewStatus = _a.calPreviewStatus, HSApp.manualCallDef = _a.manualCallDef, HSApp.rosterOption = _a.rosterOption, HSApp.lazyRosterSelectHtml = _a.lazyRosterSelectHtml;
     HSApp.$ = (sel, root) => (root || document).querySelector(sel);
     HSApp.IDENTITY_PAGE_SIZE = 50;
+    HSApp.GAMES_PAGE_SIZE = 50;
+    HSApp.ROSTER_COLLAPSE_LIMIT = 20;
     HSApp.ICON_PATHS = {
         film: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4"/>',
         play: '<path d="M8 5.5v13l11-6.5z" fill="currentColor" stroke="none"/>',
@@ -34,7 +36,7 @@ var HSApp;
         teams: [], games: [], thresholds: {}, view: 'games', gameId: null,
         game: null, stats: null, queue: [], events: [], analysis: null,
         tracks: [], reads: [], presets: [], selectedId: null, lastDecidedId: null,
-        gamesFormOpen: false, busy: false, editId: null, manualOpen: false, summaries: {},
+        gamesFormOpen: false, gamesVisible: HSApp.GAMES_PAGE_SIZE, rosterExpanded: {}, busy: false, editId: null, manualOpen: false, summaries: {},
         showAllDecided: false, manualShow: false, rosterEditId: null, upload: null,
         filters: { period: '', group: 'all', team: '' },
         inflight: {},

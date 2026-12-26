@@ -96,6 +96,12 @@ var HSApp;
             else
                 HSApp.paint();
         }
+        else if (act === 'roster-toggle') {
+            HSApp.toggleTeamRoster(Number(el.dataset.team));
+        }
+        else if (act === 'games-show-more') {
+            HSApp.showMoreGames();
+        }
         else if (act === 'delete-preset') {
             await HSApp.deletePreset(Number(el.dataset.id));
         }

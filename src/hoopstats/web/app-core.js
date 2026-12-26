@@ -413,6 +413,11 @@ var HSApp;
         const small = block.querySelector('.dd-teamname small');
         if (small)
             small.textContent = HSApp.teamPlayersLabel(team);
+        const btn = block.querySelector('[data-act="roster-toggle"]');
+        if (btn) {
+            const label = HSApp.teamPlayersLabel(team);
+            btn.setAttribute('aria-label', (btn.getAttribute('aria-expanded') === 'true' ? 'Hide' : 'Show') + ' roster for ' + team.name + ' (' + label + ')');
+        }
     }
     function syncGamesNewGameForm(root) {
         const gamesCard = root.querySelector('.dd-games .dd-card[aria-label="Your games"]');
@@ -560,6 +565,14 @@ var HSApp;
             paint();
             return;
         }
+        const expanded = HSApp.isRosterExpanded(team);
+        const domExpanded = !roster.classList.contains('dd-rostercollapsed');
+        if (!expanded || !domExpanded) {
+            roster.outerHTML = HSApp.teamRosterHtml(team);
+            syncTeamPlayerCount(block, team);
+            afterPaint();
+            return;
+        }
         if (findPlayerNode(roster, player.id)) {
             paint();
             return;
@@ -583,6 +596,15 @@ var HSApp;
         const roster = block ? block.querySelector('.dd-rosterc') : null;
         if (!team || !block || !roster) {
             paint();
+            return;
+        }
+        const expanded = HSApp.isRosterExpanded(team);
+        const domExpanded = !roster.classList.contains('dd-rostercollapsed');
+        const crossedLimit = roster.hasAttribute('data-roster-expanded') && (team.players || []).length <= HSApp.ROSTER_COLLAPSE_LIMIT;
+        if (!expanded || !domExpanded || crossedLimit) {
+            roster.outerHTML = HSApp.teamRosterHtml(team);
+            syncTeamPlayerCount(block, team);
+            afterPaint();
             return;
         }
         const node = findPlayerNode(roster, playerId);
@@ -617,6 +639,20 @@ var HSApp;
             paint();
             return;
         }
+        if (roster.classList.contains('dd-rostercollapsed')) {
+            roster.outerHTML = HSApp.teamRosterHtml(team);
+            const btn = block.querySelector('[data-act="roster-toggle"][data-team="' + team.id + '"]');
+            if (btn) {
+                try {
+                    btn.focus({ preventScroll: true });
+                }
+                catch (err) {
+                    btn.focus();
+                }
+            }
+            afterPaint();
+            return;
+        }
         const node = findPlayerNode(roster, playerId);
         if (!node) {
             paint();
@@ -626,9 +662,95 @@ var HSApp;
         if (editing !== node.matches('form[data-form="edit-player"]')) {
             node.outerHTML = editing ? HSApp.playerEditFormHtml(player) : HSApp.playerChipHtml(player, team);
         }
+        if (!editing && (team.players || []).length > HSApp.ROSTER_COLLAPSE_LIMIT && !HSApp.isRosterExpanded(team) && !roster.classList.contains('dd-rostercollapsed')) {
+            roster.outerHTML = HSApp.teamRosterHtml(team);
+            const btn = block.querySelector('[data-act="roster-toggle"][data-team="' + team.id + '"]');
+            if (btn) {
+                try {
+                    btn.focus({ preventScroll: true });
+                }
+                catch (err) {
+                    btn.focus();
+                }
+            }
+        }
         afterPaint();
     }
     HSApp.paintGamesPlayerEditor = paintGamesPlayerEditor;
+    function toggleTeamRoster(teamId) {
+        const team = HSApp.state.teams.find((t) => t.id === teamId);
+        if (!team) {
+            paint();
+            return;
+        }
+        const players = team.players || [];
+        if (players.length <= HSApp.ROSTER_COLLAPSE_LIMIT)
+            return;
+        const expanded = HSApp.isRosterExpanded(team);
+        HSApp.state.rosterExpanded[teamId] = !expanded;
+        if (expanded && HSApp.state.rosterEditId != null && players.some((p) => p.id === HSApp.state.rosterEditId))
+            HSApp.state.rosterEditId = null;
+        const ctx = gamesIncrementalRoot();
+        if (!ctx) {
+            paint();
+            return;
+        }
+        const block = teamBlockIn(ctx.rosterCard, teamId);
+        const roster = block ? block.querySelector('.dd-rosterc') : null;
+        if (!block || !roster) {
+            paint();
+            return;
+        }
+        roster.outerHTML = HSApp.teamRosterHtml(team);
+        syncTeamPlayerCount(block, team);
+        const btn = block.querySelector('[data-act="roster-toggle"][data-team="' + teamId + '"]');
+        if (btn) {
+            try {
+                btn.focus({ preventScroll: true });
+            }
+            catch (err) {
+                btn.focus();
+            }
+        }
+        afterPaint();
+    }
+    HSApp.toggleTeamRoster = toggleTeamRoster;
+    function showMoreGames() {
+        const sorted = HSApp.gamesSorted();
+        const total = sorted.length;
+        if (total <= HSApp.GAMES_PAGE_SIZE)
+            return;
+        const prev = HSApp.gamesVisibleCount(total);
+        if (prev >= total)
+            return;
+        const next = Math.min(total, prev + HSApp.GAMES_PAGE_SIZE);
+        HSApp.state.gamesVisible = next;
+        const ctx = gamesIncrementalRoot();
+        if (!ctx) {
+            paint();
+            return;
+        }
+        const rows = Array.from(ctx.glist.querySelectorAll('li.dd-growwrap[data-game-id]'));
+        const matches = rows.length === prev && rows.every((row, i) => row.dataset.gameId === String(sorted[i].id));
+        const more = ctx.gamesCard.querySelector('[data-games-more]');
+        if (!matches || !more) {
+            paint();
+            return;
+        }
+        rows[rows.length - 1].insertAdjacentHTML('afterend', sorted.slice(prev, next).map(HSApp.gameRow).join(''));
+        more.outerHTML = HSApp.gamesMoreHtml(total, next);
+        const nextBtn = ctx.gamesCard.querySelector('[data-act="games-show-more"]');
+        if (nextBtn) {
+            try {
+                nextBtn.focus({ preventScroll: true });
+            }
+            catch (err) {
+                nextBtn.focus();
+            }
+        }
+        afterPaint();
+    }
+    HSApp.showMoreGames = showMoreGames;
     const calHtmlCache = new WeakMap();
     function syncCalHtml(el, html) {
         if (calHtmlCache.get(el) === html)
@@ -1014,6 +1136,8 @@ var HSApp;
             if (gameChanged || view !== 'setup')
                 HSApp.state.cal = HSApp.blankCal();
             if (view === 'games') {
+                HSApp.state.gamesVisible = HSApp.GAMES_PAGE_SIZE;
+                HSApp.state.rosterExpanded = {};
                 HSApp.state.game = null;
                 HSApp.state.stats = null;
                 HSApp.state.queue = [];

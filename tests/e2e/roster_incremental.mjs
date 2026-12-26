@@ -5,10 +5,11 @@ import { fileURLToPath } from 'node:url';
 import { BASE, ev, go, check, waitFor, idle, errors, getFails, shutdown, DB_PATH, PYTHON } from './harness.mjs';
 
 const SEED_BIG = fileURLToPath(new URL('./seed_big.py', import.meta.url));
-execFileSync(PYTHON[0], [...PYTHON.slice(1), SEED_BIG, DB_PATH]);
+const existingTeams = await (await fetch(BASE + '/api/teams')).json();
+if (!existingTeams.some((t) => t.name === 'Big Team 01')) execFileSync(PYTHON[0], [...PYTHON.slice(1), SEED_BIG, DB_PATH]);
 
 await go(BASE + '/#/games');
-await waitFor(`location.hash === '#/games' && document.getElementById('app').dataset.paintedView === 'games' && document.querySelectorAll('.dd-grow').length >= 500 && document.querySelectorAll('.dd-teamblock').length >= 30 && document.querySelectorAll('.dd-rosterc span').length >= 1000`, 30000);
+await waitFor(`location.hash === '#/games' && document.getElementById('app').dataset.paintedView === 'games' && document.querySelectorAll('.dd-grow').length === 50 && document.querySelectorAll('.dd-teamblock').length >= 30 && document.querySelectorAll('.dd-rostercollapsed').length >= 30 && document.querySelectorAll('[data-act="roster-toggle"]').length >= 30`, 30000);
 await ev(`
   window.__rosterOrigFetch = window.fetch;
   window.__rosterUrls = [];
@@ -58,16 +59,34 @@ async function takeUrls() {
 
 // ---------- local toggles: no requests, no full rebuild, exact parity ----------
 console.log('=== Local toggles ===');
+const bigTeamId = await ev(`return HSApp.state.teams.find((t) => t.name === 'Big Team 01').id;`);
+await ev(`window.__rosterUrls = []; const block = document.querySelector('.dd-teamblock[data-team-id="${bigTeamId}"]'); const btn = block.querySelector('[data-act="roster-toggle"]'); if (btn && btn.getAttribute('aria-expanded') === 'false') btn.click(); return true;`);
+let s = await ev(`
+  const block = document.querySelector('.dd-teamblock[data-team-id="${bigTeamId}"]');
+  const btn = block.querySelector('[data-act="roster-toggle"]');
+  const expected = HSApp.state.teams.find((t) => t.id === ${bigTeamId}).players.length;
+  const out = {
+    expected,
+    chips: block.querySelectorAll('.dd-rosterc [data-player-id]').length,
+    expanded: !!btn && btn.getAttribute('aria-expanded') === 'true' && btn.textContent === 'Hide roster',
+    focus: document.activeElement === btn,
+  };
+  Object.assign(out, window.__rosterParity());
+  return out;
+`);
+let urls = await takeUrls();
+check(s.chips === s.expected && s.expanded && s.focus && s.equal && urls.length === 0, 'Show roster expands a collapsed large roster locally with focus and exact parity', { ...s, urls });
+
 await ev(`window.__refs = window.__rosterRefs(); window.__rosterUrls = []; return true;`);
 await ev(`document.querySelector('[aria-label="Edit Big Player 0001"]').click(); return true;`);
-let s = await ev(`
+s = await ev(`
   const same = window.__sameRefs(window.__refs);
   const f = document.querySelector('form[data-form="edit-player"]');
   const out = { same, open: !!f, number: f && f.querySelector('[name="number"]').value, name: f && f.querySelector('[name="name"]').value };
   Object.assign(out, window.__rosterParity());
   return out;
 `);
-let urls = await takeUrls();
+urls = await takeUrls();
 check(s.same && s.open && s.number === '1' && s.name === 'Big Player 0001' && s.equal && urls.length === 0, 'Edit-player toggle opens inline form in place with no requests and exact parity', { ...s, urls });
 
 // Opening edit on a second player closes the first one's form.
@@ -209,13 +228,15 @@ const bigTeam = await ev(`const t = HSApp.state.teams.find((x) => /^Big Team 02$
 await ev(`window.__rosterUrls = []; const f = document.querySelector('form[data-form="rename-team"][data-id="${bigTeam.id}"]'); f.querySelector('input[name="name"]').value = 'Big Team Renamed'; f.querySelector('button[type="submit"]').click(); return true;`);
 await idle();
 s = await ev(`
+  const visibleIds = new Set([...document.querySelectorAll('.dd-glist li.dd-growwrap[data-game-id]')].map((li) => Number(li.dataset.gameId)));
+  const affectedVisible = HSApp.state.games.filter((g) => (g.home_team_id === ${bigTeam.id} || g.away_team_id === ${bigTeam.id}) && visibleIds.has(g.id)).length;
   const text = [...document.querySelectorAll('.dd-grow p')].filter((p) => /Big Team Renamed/.test(p.textContent)).length;
-  const out = { rows: text, refsPreserved: window.__sameRefs(window.__refs) };
+  const out = { rows: text, affectedVisible };
   Object.assign(out, window.__rosterParity());
   return out;
 `);
 urls = await takeUrls();
-check(bigTeam.games > 0 && s.rows === bigTeam.games && s.refsPreserved && s.equal, 'Renaming a big team updates every game row that references it', { expected: bigTeam.games, ...s });
+check(bigTeam.games > 0 && s.affectedVisible > 0 && s.rows === s.affectedVisible && s.equal, 'Renaming a big team updates every visible game row that references it', { expected: bigTeam.games, ...s });
 check(urls.length === 1 && urls[0].method === 'PATCH' && urls[0].path === '/api/teams/' + bigTeam.id, 'Big team rename sends only the PATCH request', urls);
 
 // ---------- delete player (small team -> empty state) and delete team ----------
@@ -251,7 +272,7 @@ await ev(`document.querySelector('[data-act="new-game-toggle"]').click(); return
 
 // ---------- delete big player from a big roster keeps card/shell intact ----------
 const bigPlayer = await ev(`const t = HSApp.state.teams.find((x) => /^Big Team 01$/.test(x.name)); const p = t.players[t.players.length - 1]; return { id: p.id, teamId: t.id, name: p.name, count: t.players.length };`);
-await ev(`window.__rosterUrls = []; document.querySelector('[aria-label="Remove ${bigPlayer.name} from Big Team 01"]').click(); return true;`);
+await ev(`const block = document.querySelector('.dd-teamblock[data-team-id="${bigPlayer.teamId}"]'); const btn = block && block.querySelector('[data-act="roster-toggle"]'); if (btn && btn.getAttribute('aria-expanded') === 'false') btn.click(); window.__rosterUrls = []; document.querySelector('[aria-label="Remove ${bigPlayer.name} from Big Team 01"]').click(); return true;`);
 await idle();
 s = await ev(`
   const block = document.querySelector('.dd-teamblock[data-team-id="${bigPlayer.teamId}"]');
@@ -270,14 +291,14 @@ check(urls.length === 1 && urls[0].method === 'DELETE' && urls[0].path === '/api
 // ---------- missing expected DOM falls back to a full paint ----------
 console.log('=== Fallback ===');
 await ev(`window.__rosterUrls = []; document.querySelector('.dd-games .dd-glist').remove(); document.querySelector('[data-act="new-game-toggle"]').click(); return true;`);
-await waitFor(`!!document.querySelector('.dd-glist') && !!document.querySelector('form[data-form="new-game"]') && document.querySelectorAll('.dd-grow').length >= 500`);
+await waitFor(`!!document.querySelector('.dd-glist') && !!document.querySelector('form[data-form="new-game"]') && document.querySelectorAll('.dd-grow').length === 50`);
 s = await ev(`
   const out = { list: document.querySelectorAll('.dd-grow').length, form: !!document.querySelector('form[data-form="new-game"]'), painted: document.getElementById('app').dataset.paintedView };
   Object.assign(out, window.__rosterParity());
   return out;
 `);
 urls = await takeUrls();
-check(s.list >= 500 && s.form && s.painted === 'games' && s.equal && urls.length === 0, 'Missing expected DOM falls back to full paint and restores the view', { ...s, urls });
+check(s.list === 50 && s.form && s.painted === 'games' && s.equal && urls.length === 0, 'Missing expected DOM falls back to full paint and restores the view', { ...s, urls });
 await ev(`document.querySelector('[data-act="new-game-toggle"]').click(); return true;`);
 
 console.log('\nRoster incremental errors: ' + errors.length);
