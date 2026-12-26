@@ -3,7 +3,7 @@
 
 namespace HSApp {
   // Pure helpers live in lib.js so Node unit tests can cover them (tests/js).
-  export const { esc, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, courtDims, courtSVG, calLandmarks, manualCallDef } = window.HS_LIB;
+  export const { esc, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, courtDims, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef } = window.HS_LIB;
   export type View = HS.View;
   export const $ = <T extends Element = HTMLElement>(sel: string, root?: ParentNode | null): T | null => (root || document).querySelector<T>(sel);
   export const IDENTITY_PAGE_SIZE = 50;
@@ -397,6 +397,58 @@ namespace HSApp {
     const list = calLandmarkList();
     return list.find((l) => l.id === c.landmarkId) || list[0];
   }
+  export function calCornerHint(c: CalState): string {
+    const names = calCornerNames();
+    const corners = calCorners();
+    if (c.clicks.length < 4) {
+      const nx = corners[c.clicks.length];
+      return 'Click corner ' + (c.clicks.length + 1) + ' of 4: <strong>' + esc(names[c.clicks.length]) + '</strong> — that is court (' + nx[0] + ' m, ' + nx[1] + ' m).';
+    }
+    return 'All four corners placed. Saving re-derives pending calls when tracking data exists; confirmed and scratched calls stay as they are.';
+  }
+  export function calCornerMarksHtml(c: CalState): string {
+    return c.clicks.map((pt, i) => '<span class="dd-calpt" style="left:' + ((pt.u / c.width) * 100).toFixed(2) + '%;top:' + ((pt.v / c.height) * 100).toFixed(2) + '%"><b>' + (i + 1) + '</b></span>').join('');
+  }
+  export interface CalGeometry { W: number; H: number; fs: number; mr: number }
+  export function calCustomGeometry(c: CalState): CalGeometry {
+    const W = c.width || 1, H = c.height || 1;
+    const fs = Math.max(10, Math.min(W, H) * 0.028);
+    return { W: W, H: H, fs: fs, mr: fs * 0.95 };
+  }
+  export function calCustomHint(c: CalState): string {
+    return c.points.length + ' known point' + (c.points.length === 1 ? '' : 's') + ' placed. Click a landmark on the frame, or use arrow keys and Enter. More than 4 points are allowed — the server fits the best homography.';
+  }
+  export function calCustomGuidesHtml(c: CalState): string {
+    const pv = c.preview;
+    return pv ? (pv.guides || []).map((g) => {
+      const pts = (g.points || []).map((p) => Number(p[0]).toFixed(1) + ',' + Number(p[1]).toFixed(1)).join(' ');
+      if (!pts) return '';
+      const cls = /boundary|outline|perimeter/i.test(g.name || '') ? 'dd-calguide bound' : 'dd-calguide';
+      return '<polyline class="' + cls + '" data-guide="' + esc(g.name || '') + '" points="' + pts + '"/>';
+    }).join('') : '';
+  }
+  export function calCustomHoopsHtml(c: CalState, geom: CalGeometry = calCustomGeometry(c)): string {
+    const pv = c.preview;
+    const fs = geom.fs, H = geom.H;
+    return pv ? (pv.hoops || []).map((h) => {
+      const r = Number.isFinite(h.radius_px) && h.radius_px > 0 ? h.radius_px : Math.max(8, H * 0.02);
+      return '<g class="dd-calhoopg"><circle class="dd-calhoop" cx="' + Number(h.u).toFixed(1) + '" cy="' + Number(h.v).toFixed(1) + '" r="' + r.toFixed(1) + '"/>' +
+        '<text class="dd-calhooplbl" x="' + Number(h.u).toFixed(1) + '" y="' + (Number(h.v) - r - fs * 0.3).toFixed(1) + '" font-size="' + (fs * 0.9).toFixed(1) + '" text-anchor="middle">' + esc(h.side || '') + '</text></g>';
+    }).join('') : '';
+  }
+  export function calCustomMarksHtml(c: CalState, geom: CalGeometry = calCustomGeometry(c)): string {
+    const fs = geom.fs, mr = geom.mr;
+    return c.points.map((pt, i) => {
+      const x = Number(pt.u).toFixed(1), y = Number(pt.v).toFixed(1);
+      return '<g class="dd-calmark" data-landmark="' + esc(pt.landmarkId) + '">' +
+        '<circle class="dd-calmarkdot" cx="' + x + '" cy="' + y + '" r="' + mr.toFixed(1) + '"/>' +
+        '<text class="dd-calmarknum" x="' + x + '" y="' + y + '" font-size="' + fs.toFixed(1) + '" text-anchor="middle" dominant-baseline="central">' + (i + 1) + '</text>' +
+        '<text class="dd-calmarklbl" x="' + x + '" y="' + (Number(pt.v) + mr + fs * 0.95).toFixed(1) + '" font-size="' + (fs * 0.82).toFixed(1) + '" text-anchor="middle">' + esc(pt.label) + '</text></g>';
+    }).join('');
+  }
+  export function calPreviewCanSave(c: CalState): boolean {
+    return calPreviewReady(c.points) && !c.previewLoading && !c.previewError && !!c.preview;
+  }
   export function calibrationEditor(): string {
     const c = state.cal;
     if (!c.open) return '';
@@ -411,20 +463,11 @@ namespace HSApp {
     }
     if (c.mode === 'custom') return customCalEditor(c);
     const names = calCornerNames();
-    const corners = calCorners();
-    const marks = c.clicks.map((pt, i) => '<span class="dd-calpt" style="left:' + ((pt.u / c.width) * 100).toFixed(2) + '%;top:' + ((pt.v / c.height) * 100).toFixed(2) + '%"><b>' + (i + 1) + '</b></span>').join('');
     const cursor = c.cursor ? '<span class="dd-calcur" style="left:' + (c.cursor.u * 100).toFixed(2) + '%;top:' + (c.cursor.v * 100).toFixed(2) + '%" aria-hidden="true"></span>' : '';
-    let hint;
-    if (c.clicks.length < 4) {
-      const nx = corners[c.clicks.length];
-      hint = 'Click corner ' + (c.clicks.length + 1) + ' of 4: <strong>' + esc(names[c.clicks.length]) + '</strong> — that is court (' + nx[0] + ' m, ' + nx[1] + ' m).';
-    } else {
-      hint = 'All four corners placed. Saving re-derives pending calls when tracking data exists; confirmed and scratched calls stay as they are.';
-    }
     return '<div class="dd-caleditor">' +
-      '<p class="dd-calhint">' + hint + '</p>' +
+      '<p class="dd-calhint">' + calCornerHint(c) + '</p>' +
       '<div class="dd-calstage" data-act="cal-click" data-focus-key="cal-stage" role="button" tabindex="0" aria-label="Captured frame. Click, or use arrow keys and Enter, to place the next court corner.">' +
-        '<img src="' + c.dataUrl + '" alt="Captured video frame for manual court calibration" draggable="false" width="' + c.width + '" height="' + c.height + '">' + marks + cursor + '</div>' +
+        '<img src="' + c.dataUrl + '" alt="Captured video frame for manual court calibration" draggable="false" width="' + c.width + '" height="' + c.height + '">' + calCornerMarksHtml(c) + cursor + '</div>' +
       '<ol class="dd-calcornerlist">' + names.map((n, i) => '<li' + (i < c.clicks.length ? ' class="done"' : '') + '><b>' + (i + 1) + '</b> ' + esc(n) + '</li>').join('') + '</ol>' +
       '<div class="dd-checkrow">' +
         '<button type="button" class="dd-btn ink small" data-act="cal-save"' + (c.clicks.length === 4 ? '' : ' disabled') + '>Save calibration</button>' +
@@ -437,43 +480,22 @@ namespace HSApp {
     const list = calLandmarkList();
     const cur = calCurrentLandmark(c);
     const opts = list.map((l) => '<option value="' + esc(l.id) + '"' + (l.id === cur.id ? ' selected' : '') + '>' + esc(l.label) + '</option>').join('');
-    const W = c.width || 1, H = c.height || 1;
-    const fs = Math.max(10, Math.min(W, H) * 0.028);
-    const mr = fs * 0.95;
-    const pv = c.preview;
-    const guides = pv ? (pv.guides || []).map((g) => {
-      const pts = (g.points || []).map((p) => Number(p[0]).toFixed(1) + ',' + Number(p[1]).toFixed(1)).join(' ');
-      if (!pts) return '';
-      const cls = /boundary|outline|perimeter/i.test(g.name || '') ? 'dd-calguide bound' : 'dd-calguide';
-      return '<polyline class="' + cls + '" data-guide="' + esc(g.name || '') + '" points="' + pts + '"/>';
-    }).join('') : '';
-    const hoops = pv ? (pv.hoops || []).map((h) => {
-      const r = Number.isFinite(h.radius_px) && h.radius_px > 0 ? h.radius_px : Math.max(8, H * 0.02);
-      return '<g class="dd-calhoopg"><circle class="dd-calhoop" cx="' + Number(h.u).toFixed(1) + '" cy="' + Number(h.v).toFixed(1) + '" r="' + r.toFixed(1) + '"/>' +
-        '<text class="dd-calhooplbl" x="' + Number(h.u).toFixed(1) + '" y="' + (Number(h.v) - r - fs * 0.3).toFixed(1) + '" font-size="' + (fs * 0.9).toFixed(1) + '" text-anchor="middle">' + esc(h.side || '') + '</text></g>';
-    }).join('') : '';
-    const marks = c.points.map((pt, i) => {
-      const x = Number(pt.u).toFixed(1), y = Number(pt.v).toFixed(1);
-      return '<g class="dd-calmark" data-landmark="' + esc(pt.landmarkId) + '">' +
-        '<circle class="dd-calmarkdot" cx="' + x + '" cy="' + y + '" r="' + mr.toFixed(1) + '"/>' +
-        '<text class="dd-calmarknum" x="' + x + '" y="' + y + '" font-size="' + fs.toFixed(1) + '" text-anchor="middle" dominant-baseline="central">' + (i + 1) + '</text>' +
-        '<text class="dd-calmarklbl" x="' + x + '" y="' + (Number(pt.v) + mr + fs * 0.95).toFixed(1) + '" font-size="' + (fs * 0.82).toFixed(1) + '" text-anchor="middle">' + esc(pt.label) + '</text></g>';
-    }).join('');
-    const svg = '<svg class="dd-caloverlay" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" aria-hidden="true">' + guides + hoops + marks + '</svg>';
+    const geom = calCustomGeometry(c);
+    const W = geom.W, H = geom.H;
+    const svg = '<svg class="dd-caloverlay" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" aria-hidden="true">' +
+      '<g data-cal-guides>' + calCustomGuidesHtml(c) + '</g>' +
+      '<g data-cal-hoops>' + calCustomHoopsHtml(c, geom) + '</g>' +
+      '<g data-cal-marks>' + calCustomMarksHtml(c, geom) + '</g>' +
+    '</svg>';
     const cursor = c.cursor ? '<span class="dd-calcur" style="left:' + (c.cursor.u * 100).toFixed(2) + '%;top:' + (c.cursor.v * 100).toFixed(2) + '%" aria-hidden="true"></span>' : '';
-    let status;
-    if (c.previewError && c.points.length >= 4) status = 'Preview: ' + c.previewError;
-    else if (pv) status = 'Preview: ' + (pv.hoops || []).length + ' hoop' + ((pv.hoops || []).length === 1 ? '' : 's') + ' · ' + (pv.guides || []).length + ' guide' + ((pv.guides || []).length === 1 ? '' : 's');
-    else if (c.previewLoading) status = 'Preview: updating…';
-    else if (c.points.length < 4) status = 'Preview: place ' + (4 - c.points.length) + ' more point' + ((4 - c.points.length) === 1 ? '' : 's') + ' to project the court.';
-    else status = 'Preview: waiting for the server.';
-    const canSave = c.points.length >= 4 && !c.previewLoading && !c.previewError && !!pv;
+    const status = calPreviewStatus(c);
+    const canSave = calPreviewCanSave(c);
     return '<div class="dd-caleditor dd-calcustom">' +
-      '<p class="dd-calhint">' + c.points.length + ' known point' + (c.points.length === 1 ? '' : 's') + ' placed. Click a landmark on the frame, or use arrow keys and Enter. More than 4 points are allowed — the server fits the best homography.</p>' +
+      '<p class="dd-calhint">' + calCustomHint(c) + '</p>' +
       '<div class="dd-callandmark"><label class="dd-field"><span>Landmark at click</span><select class="dd-select" data-change="cal-landmark" data-focus-key="cal-landmark" aria-label="Landmark at click">' + opts + '</select></label></div>' +
       '<div class="dd-calstage" data-act="cal-click" data-focus-key="cal-stage" role="button" tabindex="0" aria-label="Captured frame. Click, or use arrow keys and Enter, to place the selected landmark.">' +
         '<img src="' + c.dataUrl + '" alt="Captured video frame for manual court calibration" draggable="false" width="' + c.width + '" height="' + c.height + '">' + svg + cursor + '</div>' +
-      '<p class="dd-calpreview' + (c.previewError && c.points.length >= 4 ? ' bad' : '') + '" role="status" data-cal-preview>' + esc(status) + '</p>' +
+      '<p class="dd-calpreview' + (c.previewError && calPreviewReady(c.points) ? ' bad' : '') + '" role="status" data-cal-preview>' + esc(status) + '</p>' +
       '<div class="dd-checkrow">' +
         '<button type="button" class="dd-btn ink small" data-act="cal-save"' + (canSave ? '' : ' disabled') + '>Save calibration</button>' +
         '<button type="button" class="dd-btn line small" data-act="cal-undo"' + (c.points.length ? '' : ' disabled') + '>Undo point</button>' +

@@ -172,3 +172,32 @@ test('calLandmarks covers FIBA and NBA floor landmarks with coordinates', () => 
   assert.equal(nbaById['arc-left'].x, 8.84);
   assert.equal(new Set(fiba.map((l) => l.id)).size, fiba.length);
 });
+
+test('calPreviewReady requires at least four known points', () => {
+  assert.equal(lib.calPreviewReady(null), false);
+  assert.equal(lib.calPreviewReady([]), false);
+  assert.equal(lib.calPreviewReady([1, 2, 3]), false);
+  assert.equal(lib.calPreviewReady([1, 2, 3, 4]), true);
+  assert.equal(lib.calPreviewReady([1, 2, 3, 4, 5]), true);
+});
+
+test('calPreviewStatus reports prompt, loading, result and error states', () => {
+  const base = { points: [], preview: null, previewError: null, previewLoading: false };
+  assert.equal(lib.calPreviewStatus({ ...base, points: [1] }), 'Preview: place 3 more points to project the court.');
+  assert.equal(lib.calPreviewStatus({ ...base, points: [1, 2, 3] }), 'Preview: place 1 more point to project the court.');
+  assert.equal(lib.calPreviewStatus({ ...base, points: [1, 2, 3, 4] }), 'Preview: waiting for the server.');
+  assert.equal(lib.calPreviewStatus({ ...base, points: [1, 2, 3, 4], previewLoading: true }), 'Preview: updating…');
+  assert.equal(lib.calPreviewStatus({
+    ...base,
+    points: [1, 2, 3, 4],
+    preview: { homography: [], hoops: [{ side: 'left', u: 0, v: 0, radius_px: 1 }], guides: [{ name: 'boundary', points: [] }] },
+  }), 'Preview: 1 hoop · 1 guide');
+  assert.equal(lib.calPreviewStatus({
+    ...base,
+    points: [1, 2, 3, 4],
+    preview: { homography: [], hoops: [], guides: [] },
+  }), 'Preview: 0 hoops · 0 guides');
+  assert.equal(lib.calPreviewStatus({ ...base, points: [1, 2, 3], previewLoading: true }), 'Preview: updating…');
+  assert.equal(lib.calPreviewStatus({ ...base, points: [1, 2, 3], previewError: 'ignored below 4' }), 'Preview: place 1 more point to project the court.');
+  assert.equal(lib.calPreviewStatus({ ...base, points: [1, 2, 3, 4], previewError: 'Points are degenerate.' }), 'Preview: Points are degenerate.');
+});

@@ -135,6 +135,26 @@
     ];
   }
 
+  function calPreviewReady(points: unknown[] | null | undefined): boolean {
+    return Array.isArray(points) && points.length >= 4;
+  }
+  function calPreviewStatus(c: HS.CalPreviewStatusInput): string {
+    const n = c.points.length;
+    const pv = c.preview;
+    if (c.previewError && calPreviewReady(c.points)) return 'Preview: ' + c.previewError;
+    if (pv) {
+      const hoops = (pv.hoops || []).length;
+      const guides = (pv.guides || []).length;
+      return 'Preview: ' + hoops + ' hoop' + (hoops === 1 ? '' : 's') + ' · ' + guides + ' guide' + (guides === 1 ? '' : 's');
+    }
+    if (c.previewLoading) return 'Preview: updating…';
+    if (!calPreviewReady(c.points)) {
+      const left = 4 - n;
+      return 'Preview: place ' + left + ' more point' + (left === 1 ? '' : 's') + ' to project the court.';
+    }
+    return 'Preview: waiting for the server.';
+  }
+
   const MANUAL_DEFS: Record<string, [string, Record<string, unknown>]> = {
     shot_2_made: ['shot', { made: true, points: 2 }], shot_2_miss: ['shot', { made: false, points: 2 }],
     shot_3_made: ['shot', { made: true, points: 3 }], shot_3_miss: ['shot', { made: false, points: 3 }],
@@ -146,7 +166,7 @@
     return def ? { type: def[0], payload: Object.assign({}, def[1]) } : null;
   }
 
-  const api: HS.Lib = { esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, courtDims, courtSVG, calLandmarks, manualCallDef, MANUAL_DEFS };
+  const api: HS.Lib = { esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, courtDims, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, MANUAL_DEFS };
   root.HS_LIB = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

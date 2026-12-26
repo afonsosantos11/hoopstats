@@ -643,27 +643,45 @@ await idle();
 check((await apiGet('/games/1')).title === 'Harbor City vs Northside — Film', 'Game title can be edited in Setup');
 await ev(`const f = document.querySelector('form[data-form="edit-title"]'); f.querySelector('[name="title"]').value = 'Harbor City vs Northside'; f.querySelector('button[type="submit"]').click(); return true;`);
 await idle();
+await ev(`window.__calIdentity = document.querySelector('.dd-card[aria-label="Player identity"]');
+  window.__calPaints = 0;
+  if (!window.__calPaintOrig) { window.__calPaintOrig = HSApp.paint; HSApp.paint = function () { window.__calPaints++; return window.__calPaintOrig.apply(this, arguments); }; }
+  return true;`);
 await ev(`document.querySelector('[data-act="cal-open"]').click(); return true;`);
 await waitFor(`!!document.querySelector('.dd-calvid')`);
-const vinfo2 = await ev(`const v = document.querySelector('.dd-calvid'); await new Promise(r => { if (v.readyState >= 1) r(); else v.addEventListener('loadedmetadata', r, { once: true }); setTimeout(r, 2500); }); return { w: v.videoWidth, h: v.videoHeight };`);
+const vinfo2 = await ev(`const v = document.querySelector('.dd-calvid'); await new Promise(r => { if (v.readyState >= 1) r(); else v.addEventListener('loadedmetadata', r, { once: true }); setTimeout(r, 2500); }); return { w: v.videoWidth, h: v.videoHeight, identitySame: document.querySelector('.dd-card[aria-label="Player identity"]') === window.__calIdentity, paints: window.__calPaints };`);
 check(vinfo2.w > 0 && vinfo2.h > 0, 'Calibration editor loads the video for frame capture', vinfo2);
+check(vinfo2.identitySame && vinfo2.paints === 0, 'Opening calibration updates only the editor, keeping Identity and Setup DOM in place', vinfo2);
 await ev(`document.querySelector('[data-act="cal-capture"]').click(); return true;`);
 await idle();
-s = await ev(`return { stage: !!document.querySelector('.dd-calstage img'), list: document.querySelectorAll('.dd-calcornerlist li').length, saveDisabled: document.querySelector('[data-act="cal-save"]').disabled };`);
+s = await ev(`window.__calImg = document.querySelector('.dd-calstage img'); return { stage: !!window.__calImg, list: document.querySelectorAll('.dd-calcornerlist li').length, saveDisabled: document.querySelector('[data-act="cal-save"]').disabled, identitySame: document.querySelector('.dd-card[aria-label="Player identity"]') === window.__calIdentity, paints: window.__calPaints };`);
 check(s.stage && s.list === 4 && s.saveDisabled, 'Captured frame opens the corner picker with 4 corners armed', s);
+check(s.identitySame && s.paints === 0, 'Capture replaces only the calibration editor, keeping Identity and Setup DOM in place', s);
+await ev(`const st = document.querySelector('.dd-calstage'); st.focus(); st.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); return true;`);
+await waitFor(`!!document.querySelector('.dd-calcur')`);
+s = await ev(`return { focus: document.activeElement === document.querySelector('.dd-calstage'), cursor: document.querySelector('.dd-calcur').style.left, pts: document.querySelectorAll('.dd-calpt').length, imgSame: document.querySelector('.dd-calstage img') === window.__calImg, identitySame: document.querySelector('.dd-card[aria-label="Player identity"]') === window.__calIdentity, paints: window.__calPaints };`);
+check(s.focus && Math.abs(parseFloat(s.cursor) - 51) < 0.01 && s.pts === 0 && s.imgSame && s.identitySame && s.paints === 0, 'Arrow keys move the corner cursor in place and keep stage focus and the frame image', s);
+await ev(`const st = document.querySelector('.dd-calstage'); st.focus(); st.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return true;`);
+await waitFor(`document.querySelectorAll('.dd-calpt').length === 1`);
+s = await ev(`return { focus: document.activeElement === document.querySelector('.dd-calstage'), pts: document.querySelectorAll('.dd-calpt').length, hint: document.querySelector('.dd-calhint').textContent, done: document.querySelectorAll('.dd-calcornerlist li.done').length, undoDisabled: document.querySelector('[data-act="cal-undo"]').disabled, saveDisabled: document.querySelector('[data-act="cal-save"]').disabled, imgSame: document.querySelector('.dd-calstage img') === window.__calImg, identitySame: document.querySelector('.dd-card[aria-label="Player identity"]') === window.__calIdentity, paints: window.__calPaints };`);
+check(s.focus && s.pts === 1 && /Click corner 2 of 4/.test(s.hint) && s.done === 1 && !s.undoDisabled && s.saveDisabled && s.imgSame && s.identitySame && s.paints === 0, 'Enter places a corner in place, updates hint/list/buttons and keeps the frame image alive', s);
+await ev(`document.querySelector('[data-act="cal-undo"]').click(); return true;`);
+await waitFor(`document.querySelectorAll('.dd-calpt').length === 0`);
+s = await ev(`return { pts: document.querySelectorAll('.dd-calpt').length, hint: document.querySelector('.dd-calhint').textContent, done: document.querySelectorAll('.dd-calcornerlist li.done').length, undoDisabled: document.querySelector('[data-act="cal-undo"]').disabled, saveDisabled: document.querySelector('[data-act="cal-save"]').disabled, imgSame: document.querySelector('.dd-calstage img') === window.__calImg, identitySame: document.querySelector('.dd-card[aria-label="Player identity"]') === window.__calIdentity, paints: window.__calPaints };`);
+check(s.pts === 0 && /Click corner 1 of 4/.test(s.hint) && s.done === 0 && s.undoDisabled && s.saveDisabled && s.imgSame && s.identitySame && s.paints === 0, 'Undo removes a corner in place and restores the hint, list and buttons', s);
 const fracs = [[0.2, 0.3], [0.8, 0.3], [0.8, 0.9], [0.2, 0.9]];
 for (const [i, [fx, fy]] of fracs.entries()) {
   await ev(`const img = document.querySelector('.dd-calstage img'); const r = img.getBoundingClientRect(); const el = document.querySelector('.dd-calstage'); el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + r.width * ${fx}, clientY: r.top + r.height * ${fy} })); return true;`);
   await waitFor(`document.querySelectorAll('.dd-calpt').length === ${i + 1}`);
 }
-s = await ev(`return { pts: document.querySelectorAll('.dd-calpt').length, saveDisabled: document.querySelector('[data-act="cal-save"]').disabled, hint: document.querySelector('.dd-calhint').textContent };`);
-check(s.pts === 4 && !s.saveDisabled && /All four corners placed/.test(s.hint), 'Four corner clicks are recorded and Save is enabled', s);
+s = await ev(`return { pts: document.querySelectorAll('.dd-calpt').length, saveDisabled: document.querySelector('[data-act="cal-save"]').disabled, hint: document.querySelector('.dd-calhint').textContent, imgSame: document.querySelector('.dd-calstage img') === window.__calImg, identitySame: document.querySelector('.dd-card[aria-label="Player identity"]') === window.__calIdentity, paints: window.__calPaints };`);
+check(s.pts === 4 && !s.saveDisabled && /All four corners placed/.test(s.hint) && s.imgSame && s.identitySame && s.paints === 0, 'Four corner clicks update markers/hint/buttons in place and keep the frame image alive', s);
 await ev(`document.querySelector('[data-act="cal-save"]').click(); return true;`);
 await waitFor(`!document.querySelector('.dd-caleditor')`);
 await idle();
 const gcal = await apiGet('/games/1');
-s = await ev(`return { editor: !!document.querySelector('.dd-caleditor'), calPill: [...document.querySelectorAll('.dd-pill')].map(p => p.textContent) };`);
-check(gcal.calibration.source === 'manual' && gcal.calibration.points.length === 4 && gcal.calibration.points[0].x === 0 && gcal.calibration.points[0].y === 0 && gcal.calibration.points[2].x === 28 && gcal.calibration.points[2].y === 15 && gcal.calibration.points[0].u > 150 && gcal.calibration.points[0].u < 240 && !s.editor && s.calPill.includes('Manual corners'), 'Manual calibration saved with pixel clicks mapped to court corners', { cal: gcal.calibration.points[0], pills: s.calPill });
+s = await ev(`return { editor: !!document.querySelector('.dd-caleditor'), calPill: [...document.querySelectorAll('.dd-pill')].map(p => p.textContent), identitySame: document.querySelector('.dd-card[aria-label="Player identity"]') === window.__calIdentity, paints: window.__calPaints };`);
+check(gcal.calibration.source === 'manual' && gcal.calibration.points.length === 4 && gcal.calibration.points[0].x === 0 && gcal.calibration.points[0].y === 0 && gcal.calibration.points[2].x === 28 && gcal.calibration.points[2].y === 15 && gcal.calibration.points[0].u > 150 && gcal.calibration.points[0].u < 240 && !s.editor && s.calPill.includes('Manual corners') && s.identitySame && s.paints === 0, 'Manual calibration saved with pixel clicks mapped to court corners without rebuilding Setup', { cal: gcal.calibration.points[0], pills: s.calPill, identitySame: s.identitySame, paints: s.paints });
 
 // custom known-point calibration: mocked preview endpoint, guide overlay, undo, error and save
 await ev(`
@@ -693,14 +711,21 @@ await ev(`
 await ev(`document.querySelector('[data-act="cal-open-custom"]').click(); return true;`);
 await waitFor(`!!document.querySelector('.dd-calvid')`);
 await ev(`const v = document.querySelector('.dd-calvid'); await new Promise(r => { if (v.readyState >= 1) r(); else v.addEventListener('loadedmetadata', r, { once: true }); setTimeout(r, 2500); }); return true;`);
+s = await ev(`return { identitySame: document.querySelector('.dd-card[aria-label="Player identity"]') === window.__calIdentity, paints: window.__calPaints };`);
+check(s.identitySame && s.paints === 0, 'Opening custom calibration replaces only the editor, keeping Identity and Setup DOM in place', s);
 await ev(`document.querySelector('[data-act="cal-capture"]').click(); return true;`);
 await idle();
-s = await ev(`return { mode: !!document.querySelector('.dd-calcustom'), opts: document.querySelectorAll('[data-change="cal-landmark"] option').length, first: document.querySelector('[data-change="cal-landmark"] option').textContent, saveDisabled: document.querySelector('[data-act="cal-save"]').disabled, status: document.querySelector('.dd-calpreview').textContent };`);
+s = await ev(`window.__calImg = document.querySelector('.dd-calstage img'); return { mode: !!document.querySelector('.dd-calcustom'), opts: document.querySelectorAll('[data-change="cal-landmark"] option').length, first: document.querySelector('[data-change="cal-landmark"] option').textContent, saveDisabled: document.querySelector('[data-act="cal-save"]').disabled, status: document.querySelector('.dd-calpreview').textContent, identitySame: document.querySelector('.dd-card[aria-label="Player identity"]') === window.__calIdentity, paints: window.__calPaints };`);
 check(s.mode && s.opts === 25 && /Baseline left \(0, 0\)/.test(s.first) && s.saveDisabled && /Preview: place 4 more points/.test(s.status), 'Custom calibration opens with 25 court landmarks and a disabled Save', s);
+check(s.identitySame && s.paints === 0, 'Custom frame capture replaces only the calibration editor, keeping Identity and Setup DOM in place', s);
 const cf = [[0.2, 0.9], [0.8, 0.9], [0.8, 0.35], [0.2, 0.35]];
 for (const [i, [fx, fy]] of cf.entries()) {
   await ev(`const img = document.querySelector('.dd-calstage img'); const r = img.getBoundingClientRect(); const el = document.querySelector('.dd-calstage'); el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + r.width * ${fx}, clientY: r.top + r.height * ${fy} })); return true;`);
-  await waitFor(`window.__previewCalls.length === ${i + 1} && document.querySelectorAll('.dd-calmark').length === ${i + 1}`);
+  await waitFor(`document.querySelectorAll('.dd-calmark').length === ${i + 1}`);
+  if (i < 3) {
+    const point = await ev(`return { marks: document.querySelectorAll('.dd-calmark').length, calls: window.__previewCalls.length, status: document.querySelector('.dd-calpreview').textContent, saveDisabled: document.querySelector('[data-act="cal-save"]').disabled, imgSame: document.querySelector('.dd-calstage img') === window.__calImg, identitySame: document.querySelector('.dd-card[aria-label="Player identity"]') === window.__calIdentity, paints: window.__calPaints };`);
+    check(point.marks === i + 1 && point.calls === 0 && new RegExp('place ' + (3 - i) + ' more point').test(point.status) && point.saveDisabled && point.imgSame && point.identitySame && point.paints === 0, 'Known point ' + (i + 1) + ' updates markers/status in place without a preview request or full paint', point);
+  }
 }
 await waitFor(`document.querySelectorAll('.dd-calmark').length === 4 && !document.querySelector('[data-act="cal-save"]').disabled`);
 s = await ev(`return {
@@ -710,25 +735,32 @@ s = await ev(`return {
   nextLandmark: document.querySelector('[data-change="cal-landmark"]').value,
   status: document.querySelector('.dd-calpreview').textContent,
   lastBody: window.__previewCalls[window.__previewCalls.length - 1],
-  saveDisabled: document.querySelector('[data-act="cal-save"]').disabled
+  calls: window.__previewCalls.length,
+  saveDisabled: document.querySelector('[data-act="cal-save"]').disabled,
+  imgSame: document.querySelector('.dd-calstage img') === window.__calImg,
+  identitySame: document.querySelector('.dd-card[aria-label="Player identity"]') === window.__calIdentity,
+  paints: window.__calPaints
 };`);
-check(s.marks === 4 && s.guides === 2 && s.hoops === 2 && s.nextLandmark === 'center' && /Preview: 2 hoops · 2 guides/.test(s.status) && !s.saveDisabled, 'Known-point clicks place markers, auto-select the next landmark, and draw projected guides/hoops', s);
+check(s.marks === 4 && s.guides === 2 && s.hoops === 2 && s.nextLandmark === 'center' && /Preview: 2 hoops · 2 guides/.test(s.status) && !s.saveDisabled && s.calls === 1 && s.imgSame && s.identitySame && s.paints === 0, 'Known-point clicks place markers, auto-select the next landmark, and draw projected guides/hoops in place', s);
 check(s.lastBody.court_standard === 'FIBA' && s.lastBody.width === vinfo2.w && s.lastBody.height === vinfo2.h && s.lastBody.points.length === 4 && s.lastBody.points[3].x === 0 && s.lastBody.points[3].y === 15, 'Preview request carries court standard, frame size and mapped court points', s.lastBody);
+await ev(`const sel = document.querySelector('[data-change="cal-landmark"]'); sel.focus(); sel.value = 'center-circle-left'; sel.dispatchEvent(new Event('change', { bubbles: true })); return true;`);
+s = await ev(`return { focus: document.activeElement === document.querySelector('[data-change="cal-landmark"]'), value: document.querySelector('[data-change="cal-landmark"]').value, imgSame: document.querySelector('.dd-calstage img') === window.__calImg, identitySame: document.querySelector('.dd-card[aria-label="Player identity"]') === window.__calIdentity, paints: window.__calPaints };`);
+check(s.focus && s.value === 'center-circle-left' && s.imgSame && s.identitySame && s.paints === 0, 'Changing the landmark select keeps focus and the frame image alive', s);
 await ev(`document.querySelector('[data-act="cal-undo"]').click(); return true;`);
 await waitFor(`document.querySelectorAll('.dd-calmark').length === 3 && document.querySelector('[data-change="cal-landmark"]').value === 'corner-0-W'`);
-s = await ev(`return { marks: document.querySelectorAll('.dd-calmark').length, sel: document.querySelector('[data-change="cal-landmark"]').value };`);
-check(s.marks === 3 && s.sel === 'corner-0-W', 'Undo removes the last known point and restores its landmark selection', s);
+s = await ev(`return { marks: document.querySelectorAll('.dd-calmark').length, sel: document.querySelector('[data-change="cal-landmark"]').value, calls: window.__previewCalls.length, status: document.querySelector('.dd-calpreview').textContent, saveDisabled: document.querySelector('[data-act="cal-save"]').disabled, imgSame: document.querySelector('.dd-calstage img') === window.__calImg, identitySame: document.querySelector('.dd-card[aria-label="Player identity"]') === window.__calIdentity, paints: window.__calPaints };`);
+check(s.marks === 3 && s.sel === 'corner-0-W' && s.calls === 1 && /place 1 more point/.test(s.status) && s.saveDisabled && s.imgSame && s.identitySame && s.paints === 0, 'Undo removes the last known point, restores its landmark and skips preview below four points', s);
 await ev(`window.__previewFail = true; const img = document.querySelector('.dd-calstage img'); const r = img.getBoundingClientRect(); const el = document.querySelector('.dd-calstage'); el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + r.width * 0.2, clientY: r.top + r.height * 0.35 })); return true;`);
 await waitFor(`/degenerate/i.test(document.querySelector('.dd-calpreview').textContent)`);
-s = await ev(`return { status: document.querySelector('.dd-calpreview').textContent, bad: document.querySelector('.dd-calpreview').classList.contains('bad'), saveDisabled: document.querySelector('[data-act="cal-save"]').disabled };`);
-check(s.bad && /Points are degenerate/.test(s.status) && s.saveDisabled, 'Preview errors are shown and block Save', s);
+s = await ev(`return { status: document.querySelector('.dd-calpreview').textContent, bad: document.querySelector('.dd-calpreview').classList.contains('bad'), saveDisabled: document.querySelector('[data-act="cal-save"]').disabled, calls: window.__previewCalls.length, imgSame: document.querySelector('.dd-calstage img') === window.__calImg, identitySame: document.querySelector('.dd-card[aria-label="Player identity"]') === window.__calIdentity, paints: window.__calPaints };`);
+check(s.bad && /Points are degenerate/.test(s.status) && s.saveDisabled && s.calls === 2 && s.imgSame && s.identitySame && s.paints === 0, 'Preview errors are shown and block Save', s);
 await ev(`window.__previewFail = false; return true;`);
 s = await ev(`return { sel: document.querySelector('[data-change="cal-landmark"]').value };`);
 check(s.sel === 'center', 'After the fourth corner the next unused landmark is the center circle', s);
 await ev(`const img = document.querySelector('.dd-calstage img'); const r = img.getBoundingClientRect(); const el = document.querySelector('.dd-calstage'); el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + r.width * 0.5, clientY: r.top + r.height * 0.62 })); return true;`);
 await waitFor(`document.querySelectorAll('.dd-calmark').length === 5 && !document.querySelector('[data-act="cal-save"]').disabled`);
-s = await ev(`return { marks: document.querySelectorAll('.dd-calmark').length, calls: window.__previewCalls.length, lastPts: window.__previewCalls[window.__previewCalls.length - 1].points.length };`);
-check(s.marks === 5 && s.lastPts === 5, 'More than four known points are allowed', s);
+s = await ev(`return { marks: document.querySelectorAll('.dd-calmark').length, calls: window.__previewCalls.length, lastPts: window.__previewCalls[window.__previewCalls.length - 1].points.length, imgSame: document.querySelector('.dd-calstage img') === window.__calImg, identitySame: document.querySelector('.dd-card[aria-label="Player identity"]') === window.__calIdentity, paints: window.__calPaints };`);
+check(s.marks === 5 && s.calls === 3 && s.lastPts === 5 && s.imgSame && s.identitySame && s.paints === 0, 'More than four known points are allowed', s);
 await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 800, deviceScaleFactor: 1, mobile: false });
 s = await ev(`return { overflow: document.documentElement.scrollWidth - window.innerWidth };`);
 check(s.overflow <= 0, 'Custom calibration editor does not overflow on mobile', s);
@@ -737,8 +769,8 @@ await ev(`document.querySelector('[data-act="cal-save"]').click(); return true;`
 await waitFor(`!document.querySelector('.dd-caleditor')`);
 await idle();
 const gcal2 = await apiGet('/games/1');
-s = await ev(`window.fetch = window.__origFetchCal; return { editor: !!document.querySelector('.dd-caleditor'), toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };`);
-check(gcal2.calibration.points.length === 5 && gcal2.calibration.points[0].x === 0 && gcal2.calibration.points[4].x === 14 && gcal2.calibration.points[4].y === 7.5 && !s.editor && /Manual calibration saved/.test(s.toast), 'Known-point calibration saves the mapped points and closes the editor', { cal: gcal2.calibration.points, toast: s.toast });
+s = await ev(`window.fetch = window.__origFetchCal; if (window.__calPaintOrig) { HSApp.paint = window.__calPaintOrig; window.__calPaintOrig = null; } return { editor: !!document.querySelector('.dd-caleditor'), toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | '), identitySame: document.querySelector('.dd-card[aria-label="Player identity"]') === window.__calIdentity, paints: window.__calPaints };`);
+check(gcal2.calibration.points.length === 5 && gcal2.calibration.points[0].x === 0 && gcal2.calibration.points[4].x === 14 && gcal2.calibration.points[4].y === 7.5 && !s.editor && /Manual calibration saved/.test(s.toast) && s.identitySame && s.paints === 0, 'Known-point calibration saves the mapped points and closes the editor without rebuilding Setup', { cal: gcal2.calibration.points, toast: s.toast, identitySame: s.identitySame, paints: s.paints });
 
 // simulated running analysis shows on the Review screen and in the Games summary
 dbState('running');

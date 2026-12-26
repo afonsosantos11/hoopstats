@@ -244,6 +244,13 @@ declare namespace HS {
     guides: { name: string; points: number[][] }[];
   }
 
+  interface CalPreviewStatusInput {
+    points: unknown[];
+    preview: CalPreview | null;
+    previewError: string | null;
+    previewLoading: boolean;
+  }
+
   interface CourtFocus {
     x: number;
     y: number;
@@ -272,6 +279,8 @@ declare namespace HS {
     courtDims(standard?: string): CourtDims;
     courtSVG(opts?: CourtSVGOptions): string;
     calLandmarks(standard?: string): CalLandmark[];
+    calPreviewReady(points: unknown[] | null | undefined): boolean;
+    calPreviewStatus(c: CalPreviewStatusInput): string;
     manualCallDef(sel: string): ManualCallDef | null;
     MANUAL_DEFS: Record<string, [string, Record<string, unknown>]>;
   }

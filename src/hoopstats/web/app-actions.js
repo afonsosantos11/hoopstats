@@ -356,7 +356,7 @@ var HSApp;
     HSApp.deletePreset = deletePreset;
     function closeCal() { HSApp.state.cal = HSApp.blankCal(); }
     HSApp.closeCal = closeCal;
-    function openCal(mode) { HSApp.state.cal = HSApp.blankCal(true, mode); HSApp.paint(); }
+    function openCal(mode) { HSApp.state.cal = HSApp.blankCal(true, mode); HSApp.paintCalibrationEditor(); }
     HSApp.openCal = openCal;
     async function requestCalPreview() {
         const c = HSApp.state.cal;
@@ -365,13 +365,13 @@ var HSApp;
         const seq = ++c.previewSeq;
         c.preview = null;
         c.previewError = null;
-        if (!c.points.length) {
+        if (!HSApp.calPreviewReady(c.points)) {
             c.previewLoading = false;
-            HSApp.paint();
+            HSApp.paintCalibrationIncremental();
             return;
         }
         c.previewLoading = true;
-        HSApp.paint();
+        HSApp.paintCalibrationIncremental();
         const g = HSApp.currentGame();
         try {
             const res = await HSApp.api('/calibration/preview', {
@@ -397,7 +397,7 @@ var HSApp;
         finally {
             if (HSApp.state.cal === c && c.previewSeq === seq) {
                 c.previewLoading = false;
-                HSApp.paint();
+                HSApp.paintCalibrationIncremental();
             }
         }
     }
@@ -450,7 +450,7 @@ var HSApp;
             closeCal();
             HSApp.toast('Manual calibration saved', 'ok');
             await HSApp.refreshGame();
-            HSApp.paint();
+            HSApp.paintCalibrationCard();
         }
         catch (err) {
             HSApp.toast(err.message || 'Could not save the calibration', 'bad');
