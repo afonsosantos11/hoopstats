@@ -861,8 +861,11 @@ namespace HSApp {
   function paintGamesSummaryChanges(before: Record<number, GamesSummaryRow>): boolean {
     const ctx = gamesIncrementalRoot();
     if (!ctx) return false;
+    const sorted = gamesSorted();
+    const visible = new Set(sorted.slice(0, gamesVisibleCount(sorted.length)).map((g) => g.id));
     const patches: { link: HTMLElement; badge: HTMLElement; cls: string; label: string; href: string }[] = [];
     for (const g of state.games) {
+      if (!visible.has(g.id)) continue;
       const prev = before[g.id];
       const sm = state.summaries[g.id];
       if (!prev || prev.status !== (sm ? sm.status : null)) return false;

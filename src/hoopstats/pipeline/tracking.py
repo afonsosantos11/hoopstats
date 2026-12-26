@@ -1,12 +1,18 @@
 import gc
 import json
 import math
+import os
 import secrets
+import shutil
 import sqlite3
+import stat
+import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from itertools import islice
+from os import stat_result
 from pathlib import Path
 
 import cv2
@@ -36,6 +42,7 @@ REFEREE_MIN_DISTANCE = 35.0
 CHECKPOINT_VERSION = 5
 LEGACY_CHECKPOINT_VERSION = 4
 CHECKPOINT_INTERVAL_S = 5.0
+CHECKPOINT_SHARD_COMPACT_THRESHOLD = 8
 
 _MIN_HITS = {"player": MIN_PLAYER_HITS, "ball": MIN_BALL_HITS}
 _MAX_MISSES = {"player": MAX_PLAYER_MISSES, "ball": MAX_BALL_MISSES}
@@ -76,6 +83,19 @@ class TrackingArtifact:
     height: int
     frames: int
     tracks: list[ArtifactTrack]
+
+
+@dataclass(frozen=True)
+class _ArtifactCacheEntry:
+    artifact: TrackingArtifact
+    sidecar_path: Path | None
+    sidecar_signature: tuple[int, int, int, int] | None
+
+
+_ARTIFACT_CACHE_MAX_ENTRIES = 1
+_ARTIFACT_CACHE_LOCK = threading.Lock()
+# Cached artifacts are shared read-only; callers must not mutate tracks or boxes.
+_ARTIFACT_CACHE: OrderedDict[tuple[Path, int, int, int, int], _ArtifactCacheEntry] = OrderedDict()
 
 
 def artifact_path(settings: Settings, game_id: int) -> Path:
@@ -136,11 +156,23 @@ def _checkpoint_shard_paths(path: Path) -> list[Path]:
     return sorted(path.parent.glob(f"{path.stem}.closed.*.npz"))
 
 
+def _checkpoint_temp_paths(path: Path) -> list[Path]:
+    arrays_path = _checkpoint_arrays_path(path)
+    return [
+        path.with_name(f".{path.name}.tmp"),
+        arrays_path.with_name(f".{arrays_path.name}.tmp"),
+        arrays_path.with_name(f".{arrays_path.name}.bak"),
+        *path.parent.glob(f".{path.stem}.closed.*.npz.tmp"),
+    ]
+
+
 def _remove_checkpoint(path: Path) -> None:
     path.unlink(missing_ok=True)
     _checkpoint_arrays_path(path).unlink(missing_ok=True)
     for shard in _checkpoint_shard_paths(path):
         shard.unlink(missing_ok=True)
+    for tmp in _checkpoint_temp_paths(path):
+        tmp.unlink(missing_ok=True)
 
 
 def _write_npz(fh, arrays: dict[str, np.ndarray], *, compressed: bool) -> None:
@@ -166,16 +198,78 @@ def _write_checkpoint_files(path: Path, meta: dict, arrays: dict[str, np.ndarray
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_json = path.with_name(f".{path.name}.tmp")
     tmp_npz = arrays_path.with_name(f".{arrays_path.name}.tmp")
+    backup_npz = arrays_path.with_name(f".{arrays_path.name}.bak")
+    meta_text = json.dumps(meta, allow_nan=False)
+    old_stat = path.stat() if path.exists() else None
+    backed_up = False
     try:
         with tmp_npz.open("wb") as fh:
             _write_npz(fh, arrays, compressed=compressed)
-        tmp_json.write_text(json.dumps(meta, allow_nan=False))
+        tmp_json.write_text(meta_text)
+        if arrays_path.exists():
+            shutil.copyfile(arrays_path, backup_npz)
+            backed_up = True
         tmp_npz.replace(arrays_path)
-        tmp_json.replace(path)
+        try:
+            tmp_json.replace(path)
+        except BaseException:
+            try:
+                new_stat = path.stat()
+                committed = path.read_text() == meta_text and (
+                    old_stat is None
+                    or (new_stat.st_ino, new_stat.st_mtime_ns) != (old_stat.st_ino, old_stat.st_mtime_ns)
+                )
+            except OSError:
+                committed = False
+            if not committed:
+                if backed_up:
+                    os.replace(backup_npz, arrays_path)
+                else:
+                    arrays_path.unlink(missing_ok=True)
+            raise
     except BaseException:
         tmp_json.unlink(missing_ok=True)
         tmp_npz.unlink(missing_ok=True)
+        backup_npz.unlink(missing_ok=True)
         raise
+    backup_npz.unlink(missing_ok=True)
+
+
+def _remove_unreferenced_shards(path: Path, shards: list[dict]) -> None:
+    referenced = {_checkpoint_shard_path(path, shard["index"]) for shard in shards}
+    for shard_path in _checkpoint_shard_paths(path):
+        if shard_path in referenced:
+            continue
+        try:
+            shard_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+    for tmp in _checkpoint_temp_paths(path):
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _save_closed_shards(
+    path: Path,
+    closed: list[dict],
+    new_closed: list[dict],
+    shards: list[dict],
+    persisted_closed: int,
+    *,
+    write_shard: Callable[[Path, int, list[dict]], dict],
+) -> tuple[list[dict], int]:
+    shards = list(shards)
+    persisted_closed += len(new_closed)
+    resulting_shards = len(shards) + int(bool(new_closed))
+    if resulting_shards >= CHECKPOINT_SHARD_COMPACT_THRESHOLD and resulting_shards > 1:
+        next_index = max((shard["index"] for shard in shards), default=-1) + 1
+        shards = [write_shard(path, next_index, closed[:persisted_closed])]
+    elif new_closed:
+        next_index = max((shard["index"] for shard in shards), default=-1) + 1
+        shards.append(write_shard(path, next_index, new_closed))
+    return shards, persisted_closed
 
 
 def _flatten_checkpoint_states(states: list[dict]) -> tuple[list[dict], dict[str, np.ndarray]]:
@@ -596,11 +690,9 @@ def _save_checkpoint(
         raise ValueError
     closed = payload["closed"]
     new_closed = closed[persisted_closed:]
-    shards = list(closed_shards)
-    if new_closed:
-        next_index = max((shard["index"] for shard in shards), default=-1) + 1
-        shards.append(_write_closed_shard(path, next_index, new_closed))
-        persisted_closed += len(new_closed)
+    shards, persisted_closed = _save_closed_shards(
+        path, closed, new_closed, closed_shards, persisted_closed, write_shard=_write_closed_shard
+    )
     flat_states = [st for kind in ("player", "ball") for st in payload["open_states"][kind]]
     state_metas, arrays = _flatten_checkpoint_states(flat_states)
     split = len(payload["open_states"]["player"])
@@ -619,6 +711,7 @@ def _save_checkpoint(
         "closed_count": persisted_closed,
     }
     _write_checkpoint_files(path, meta, arrays, compressed=False)
+    _remove_unreferenced_shards(path, shards)
     return shards, persisted_closed
 
 
@@ -631,11 +724,9 @@ def _save_checkpoint_v4(
 ) -> tuple[list[dict], int]:
     closed = payload["closed"]
     new_closed = closed[persisted_closed:]
-    shards = list(closed_shards)
-    if new_closed:
-        next_index = max((shard["index"] for shard in shards), default=-1) + 1
-        shards.append(_write_closed_shard_v4(path, next_index, new_closed))
-        persisted_closed += len(new_closed)
+    shards, persisted_closed = _save_closed_shards(
+        path, closed, new_closed, closed_shards, persisted_closed, write_shard=_write_closed_shard_v4
+    )
     arrays: dict[str, np.ndarray] = {}
     open_meta: dict[str, list[dict]] = {"player": [], "ball": []}
     index = 0
@@ -657,6 +748,7 @@ def _save_checkpoint_v4(
         "closed_count": persisted_closed,
     }
     _write_checkpoint_files(path, meta, arrays, compressed=True)
+    _remove_unreferenced_shards(path, shards)
     return shards, persisted_closed
 
 
@@ -1355,22 +1447,82 @@ def _load_v2_artifact(path: Path, raw: dict) -> TrackingArtifact:
     return TrackingArtifact(fps=fps, width=width, height=height, frames=frames, tracks=artifact_tracks)
 
 
+def _file_signature(st: stat_result) -> tuple[int, int, int, int]:
+    return (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
+
+
+def _artifact_cache_drop(path: Path) -> None:
+    with _ARTIFACT_CACHE_LOCK:
+        for key in [k for k in _ARTIFACT_CACHE if k[0] == path]:
+            del _ARTIFACT_CACHE[key]
+
+
+def _artifact_cache_get(key: tuple[Path, int, int, int, int]) -> TrackingArtifact | None:
+    with _ARTIFACT_CACHE_LOCK:
+        entry = _ARTIFACT_CACHE.get(key)
+        if entry is None:
+            return None
+        if entry.sidecar_path is not None:
+            try:
+                sidecar = entry.sidecar_path.stat()
+            except OSError:
+                _ARTIFACT_CACHE.pop(key, None)
+                return None
+            if not stat.S_ISREG(sidecar.st_mode) or _file_signature(sidecar) != entry.sidecar_signature:
+                _ARTIFACT_CACHE.pop(key, None)
+                return None
+        _ARTIFACT_CACHE.move_to_end(key)
+        return entry.artifact
+
+
+def _artifact_cache_put(key: tuple[Path, int, int, int, int], entry: _ArtifactCacheEntry) -> None:
+    with _ARTIFACT_CACHE_LOCK:
+        for old_key in [k for k in _ARTIFACT_CACHE if k[0] == key[0]]:
+            del _ARTIFACT_CACHE[old_key]
+        _ARTIFACT_CACHE[key] = entry
+        while len(_ARTIFACT_CACHE) > _ARTIFACT_CACHE_MAX_ENTRIES:
+            _ARTIFACT_CACHE.popitem(last=False)
+
+
 def load_artifact(settings: Settings, game_id: int) -> TrackingArtifact | None:
     path = artifact_path(settings, game_id)
-    if not path.is_file():
+    resolved = path.resolve()
+    try:
+        st = path.stat()
+    except OSError:
+        _artifact_cache_drop(resolved)
         return None
+    if not stat.S_ISREG(st.st_mode):
+        _artifact_cache_drop(resolved)
+        return None
+    key = (resolved, st.st_mtime_ns, st.st_size, st.st_ino, st.st_dev)
+    cached = _artifact_cache_get(key)
+    if cached is not None:
+        return cached
     try:
         raw = json.loads(path.read_text())
     except (OSError, ValueError) as exc:
+        _artifact_cache_drop(resolved)
         raise Invalid("tracking artifact is corrupt") from exc
     try:
         if not isinstance(raw, dict):
             raise ValueError
         version = raw.get("version")
         if version == 1:
-            return _load_v1_artifact(raw)
-        if version == 2:
-            return _load_v2_artifact(path, raw)
-        raise ValueError
+            artifact = _load_v1_artifact(raw)
+            sidecar_path = None
+            sidecar_signature = None
+        elif version == 2:
+            artifact = _load_v2_artifact(path, raw)
+            sidecar_path = path.with_name(raw["boxes_file"])
+            sidecar_st = sidecar_path.stat()
+            if not stat.S_ISREG(sidecar_st.st_mode):
+                raise ValueError
+            sidecar_signature = _file_signature(sidecar_st)
+        else:
+            raise ValueError
     except (KeyError, TypeError, ValueError, OSError, EOFError) as exc:
+        _artifact_cache_drop(resolved)
         raise Invalid("tracking artifact is corrupt") from exc
+    _artifact_cache_put(key, _ArtifactCacheEntry(artifact, sidecar_path, sidecar_signature))
+    return artifact
