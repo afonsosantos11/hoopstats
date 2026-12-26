@@ -11,6 +11,23 @@ var HSApp;
             HSApp.toast((err && err.message) || 'Could not refresh the game.', 'bad');
         }
     }
+    function applyGameResponse(gid, seq, game) {
+        if (HSApp.state.gameId !== gid || seq !== HSApp.runtime.renderSeq)
+            return false;
+        HSApp.state.game = game;
+        return true;
+    }
+    async function refreshGameAndAnalysis() {
+        const id = HSApp.state.gameId;
+        if (!id)
+            return;
+        const seq = HSApp.runtime.renderSeq;
+        const [game, analysis] = await Promise.all([HSApp.api('/games/' + id), HSApp.api('/games/' + id + '/analysis')]);
+        if (HSApp.state.gameId !== id || seq !== HSApp.runtime.renderSeq)
+            return;
+        HSApp.state.game = game;
+        HSApp.state.analysis = analysis;
+    }
     async function decide(decision) {
         const cur = HSApp.currentPending();
         if (!cur || HSApp.state.busy)
@@ -154,10 +171,14 @@ var HSApp;
             return;
         HSApp.state.inflight.swapTeams = true;
         HSApp.paint();
+        const gid = g.id;
+        const seq = HSApp.runtime.renderSeq;
         try {
-            await HSApp.api('/games/' + g.id + '/swap-teams', { method: 'POST' });
+            const updated = await HSApp.api('/games/' + gid + '/swap-teams', { method: 'POST' });
+            const current = applyGameResponse(gid, seq, updated);
             HSApp.toast('Home and away team labels swapped', 'ok');
-            await refreshAfterWrite(HSApp.refreshGame);
+            if (current)
+                await refreshAfterWrite(HSApp.refreshIdentity);
         }
         catch (err) {
             HSApp.toast(err.message || 'Could not swap team labels', 'bad');
@@ -324,7 +345,8 @@ var HSApp;
         try {
             await HSApp.api('/teams/' + id, { method: 'DELETE' });
             HSApp.toast('Team deleted', 'ok');
-            await HSApp.render();
+            HSApp.state.teams = await HSApp.api('/teams');
+            HSApp.paint();
         }
         catch (err) {
             HSApp.toast(err.message || 'Could not delete the team', 'bad');
@@ -340,7 +362,8 @@ var HSApp;
             if (HSApp.state.rosterEditId === id)
                 HSApp.state.rosterEditId = null;
             HSApp.toast('Player removed', 'ok');
-            await HSApp.render();
+            HSApp.state.teams = await HSApp.api('/teams');
+            HSApp.paint();
         }
         catch (err) {
             HSApp.toast(err.message || 'Could not remove the player', 'bad');
@@ -351,10 +374,16 @@ var HSApp;
         const p = (HSApp.state.presets || []).find((x) => x.id === id);
         if (!window.confirm('Delete preset "' + (p ? p.name : id) + '"? Games already calibrated with it keep their court points.'))
             return;
+        const gid = HSApp.state.gameId;
+        const seq = HSApp.runtime.renderSeq;
         try {
             await HSApp.api('/presets/' + id, { method: 'DELETE' });
+            if (HSApp.state.gameId === gid && seq === HSApp.runtime.renderSeq) {
+                HSApp.state.presets = (HSApp.state.presets || []).filter((x) => x.id !== id);
+                if (HSApp.state.game && HSApp.state.game.id === gid && HSApp.state.game.camera_preset_id === id)
+                    HSApp.state.game.camera_preset_id = null;
+            }
             HSApp.toast('Preset deleted', 'ok');
-            await refreshAfterWrite(HSApp.refreshGame);
             HSApp.paint();
         }
         catch (err) {
@@ -453,7 +482,7 @@ var HSApp;
             await HSApp.api('/games/' + HSApp.state.gameId + '/calibration', { method: 'PUT', body: JSON.stringify({ points }) });
             closeCal();
             HSApp.toast('Manual calibration saved', 'ok');
-            await refreshAfterWrite(HSApp.refreshGame);
+            await refreshAfterWrite(refreshGameAndAnalysis);
             HSApp.paintCalibrationCard();
         }
         catch (err) {
@@ -484,7 +513,8 @@ var HSApp;
                 }
                 const t = await HSApp.api('/teams', { method: 'POST', body: JSON.stringify({ name }) });
                 HSApp.toast('Team "' + t.name + '" added', 'ok');
-                await HSApp.render();
+                HSApp.state.teams = await HSApp.api('/teams');
+                HSApp.paint();
                 const input = document.querySelector('form[data-form="add-team"] input[name="name"]');
                 if (input)
                     input.focus();
@@ -494,7 +524,8 @@ var HSApp;
                 const body = { name: String(fd.get('name') || '').trim(), number: String(fd.get('number') || '').trim() };
                 await HSApp.api('/teams/' + teamId + '/players', { method: 'POST', body: JSON.stringify(body) });
                 HSApp.toast('Player added', 'ok');
-                await HSApp.render();
+                HSApp.state.teams = await HSApp.api('/teams');
+                HSApp.paint();
             }
             else if (kind === 'upload-video') {
                 const file = fd.get('file');
@@ -531,7 +562,7 @@ var HSApp;
                 await HSApp.api('/games/' + HSApp.state.gameId, { method: 'PATCH', body: JSON.stringify({ court_standard: standard }) });
                 HSApp.state.cal = HSApp.blankCal();
                 HSApp.toast('Court standard set to ' + standard + '. Calibration cleared.', 'ok');
-                await refreshAfterWrite(HSApp.refreshGame);
+                await refreshAfterWrite(refreshGameAndAnalysis);
                 HSApp.paint();
             }
             else if (kind === 'periods') {
@@ -551,15 +582,17 @@ var HSApp;
                     }
                     periods.push({ label, start_s: start, end_s: end });
                 }
-                await HSApp.api('/games/' + HSApp.state.gameId + '/periods', { method: 'PUT', body: JSON.stringify({ periods }) });
+                const gid = HSApp.state.gameId;
+                const seq = HSApp.runtime.renderSeq;
+                const updated = await HSApp.api('/games/' + gid + '/periods', { method: 'PUT', body: JSON.stringify({ periods }) });
+                applyGameResponse(gid, seq, updated);
                 HSApp.toast('Periods saved', 'ok');
-                await refreshAfterWrite(HSApp.refreshGame);
                 HSApp.paint();
             }
             else if (kind === 'apply-preset') {
                 await HSApp.api('/games/' + HSApp.state.gameId + '/calibration', { method: 'PUT', body: JSON.stringify({ preset_id: Number(fd.get('preset_id')) }) });
                 HSApp.toast('Camera preset applied', 'ok');
-                await refreshAfterWrite(HSApp.refreshGame);
+                await refreshAfterWrite(refreshGameAndAnalysis);
                 HSApp.paint();
             }
             else if (kind === 'rename-preset') {
@@ -569,9 +602,12 @@ var HSApp;
                     HSApp.toast('Give the preset a name.', 'bad');
                     return;
                 }
-                await HSApp.api('/presets/' + id, { method: 'PATCH', body: JSON.stringify({ name }) });
+                const gid = HSApp.state.gameId;
+                const seq = HSApp.runtime.renderSeq;
+                const updated = await HSApp.api('/presets/' + id, { method: 'PATCH', body: JSON.stringify({ name }) });
+                if (HSApp.state.gameId === gid && seq === HSApp.runtime.renderSeq)
+                    HSApp.state.presets = (HSApp.state.presets || []).map((p) => p.id === id ? updated : p);
                 HSApp.toast('Preset renamed', 'ok');
-                await refreshAfterWrite(HSApp.refreshGame);
                 HSApp.paint();
             }
             else if (kind === 'rename-team') {
@@ -583,7 +619,8 @@ var HSApp;
                 }
                 await HSApp.api('/teams/' + id, { method: 'PATCH', body: JSON.stringify({ name }) });
                 HSApp.toast('Team renamed', 'ok');
-                await HSApp.render();
+                HSApp.state.teams = await HSApp.api('/teams');
+                HSApp.paint();
             }
             else if (kind === 'edit-player') {
                 const id = Number(form.dataset.id);
@@ -595,7 +632,8 @@ var HSApp;
                 await HSApp.api('/players/' + id, { method: 'PATCH', body: JSON.stringify(body) });
                 HSApp.state.rosterEditId = null;
                 HSApp.toast('Player updated', 'ok');
-                await HSApp.render();
+                HSApp.state.teams = await HSApp.api('/teams');
+                HSApp.paint();
             }
             else if (kind === 'save-preset') {
                 const name = String(fd.get('name') || '').trim();
@@ -608,9 +646,12 @@ var HSApp;
                     HSApp.toast('No calibration points to save yet.', 'bad');
                     return;
                 }
-                await HSApp.api('/presets', { method: 'POST', body: JSON.stringify({ name, court_standard: HSApp.state.game.court_standard, points: cal.points }) });
+                const gid = HSApp.state.gameId;
+                const seq = HSApp.runtime.renderSeq;
+                const preset = await HSApp.api('/presets', { method: 'POST', body: JSON.stringify({ name, court_standard: HSApp.state.game.court_standard, points: cal.points }) });
+                if (HSApp.state.gameId === gid && seq === HSApp.runtime.renderSeq)
+                    HSApp.state.presets = (HSApp.state.presets || []).concat(preset);
                 HSApp.toast('Preset "' + name + '" saved', 'ok');
-                await refreshAfterWrite(HSApp.refreshGame);
                 HSApp.paint();
             }
             else if (kind === 'edit-title') {
@@ -619,9 +660,11 @@ var HSApp;
                     HSApp.toast('Give the game a title.', 'bad');
                     return;
                 }
-                await HSApp.api('/games/' + HSApp.state.gameId, { method: 'PATCH', body: JSON.stringify({ title }) });
+                const gid = HSApp.state.gameId;
+                const seq = HSApp.runtime.renderSeq;
+                const updated = await HSApp.api('/games/' + gid, { method: 'PATCH', body: JSON.stringify({ title }) });
+                applyGameResponse(gid, seq, updated);
                 HSApp.toast('Title saved', 'ok');
-                await refreshAfterWrite(HSApp.refreshGame);
                 HSApp.paint();
             }
             else if (kind === 'tracking') {
@@ -708,9 +751,11 @@ var HSApp;
                     HSApp.toast('Tracking settings unchanged');
                     return;
                 }
-                await HSApp.api('/games/' + HSApp.state.gameId, { method: 'PATCH', body: JSON.stringify(body) });
+                const gid = HSApp.state.gameId;
+                const seq = HSApp.runtime.renderSeq;
+                const updated = await HSApp.api('/games/' + gid, { method: 'PATCH', body: JSON.stringify(body) });
+                applyGameResponse(gid, seq, updated);
                 HSApp.toast('Tracking settings saved', 'ok');
-                await refreshAfterWrite(HSApp.refreshGame);
                 HSApp.paint();
             }
             else if (kind === 'edit-event') {
