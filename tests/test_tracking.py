@@ -3,6 +3,7 @@ import sys
 import types
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pytest
 
@@ -1111,6 +1112,81 @@ def test_color_samples_and_crops_collected():
     assert tr.crops[0][1].shape[2] == 3
     sample = tr.color_samples[0]
     assert sample[1] > sample[2]  # Lab 'a' high for red
+
+
+def _lab_mean_reference(crop: np.ndarray) -> np.ndarray:
+    return cv2.cvtColor(crop, cv2.COLOR_BGR2LAB).reshape(-1, 3).mean(axis=0)
+
+
+def test_lab_mean_matches_numpy_reference_bit_exact():
+    rng = np.random.default_rng(20261226)
+    sizes = [
+        (1, 1),
+        (1, 7),
+        (4, 4),
+        (7, 11),
+        (15, 15),
+        (16, 16),
+        (20, 30),
+        (31, 47),
+        (40, 50),
+        (50, 40),
+        (50, 60),
+        (64, 48),
+        (80, 100),
+        (100, 80),
+        (123, 177),
+        (240, 320),
+    ]
+    for height, width in sizes:
+        for _ in range(5):
+            crop = rng.integers(0, 256, (height, width, 3), dtype=np.uint8)
+            got = tracking._lab_mean(crop)
+            assert got.shape == (3,) and got.dtype == np.float64
+            assert np.array_equal(got, _lab_mean_reference(crop))
+            f32 = rng.random((height, width, 3), dtype=np.float32) * 255.0
+            got_f32 = tracking._lab_mean(f32)
+            assert got_f32.shape == (3,) and got_f32.dtype == np.float64
+            assert np.array_equal(got_f32, np.asarray(_lab_mean_reference(f32), dtype=np.float64))
+
+    base = rng.integers(0, 256, (90, 130, 3), dtype=np.uint8)
+    views = [
+        base[::2, ::2],
+        base[1::3, 5::2],
+        base[:, 20:110],
+        base[:, :, ::-1],
+        base.transpose(1, 0, 2),
+        (base.astype(np.float32) * 0.5)[::2, 3::2],
+    ]
+    for view in views:
+        assert not view.flags["C_CONTIGUOUS"]
+        assert np.array_equal(tracking._lab_mean(view), np.asarray(_lab_mean_reference(view), dtype=np.float64))
+
+    for shape in ((0, 0, 3), (0, 5, 3), (5, 0, 3)):
+        with pytest.raises(cv2.error):
+            tracking._lab_mean(np.zeros(shape, dtype=np.uint8))
+
+
+def test_tracking_color_samples_match_numpy_reference():
+    rng = np.random.default_rng(2026)
+    width, height = 160, 120
+    frames = []
+    for i in range(16):
+        frame = rng.integers(0, 256, (height, width, 3), dtype=np.uint8)
+        frames.append((i, i / 10.0, frame))
+    bbox = (60.0, 40.0, 110.0, 100.0)
+    script = [[detect.Detection("player", bbox, 0.9)] for _ in range(16)]
+    result = tracking.track_video(frames, FakeDetector(script), fps=10.0, width=width, height=height)
+    track = result.tracks[0]
+    expected = []
+    for _idx, _t, frame in frames[::5]:
+        crop = tracking._torso_crop(frame, bbox)
+        assert crop is not None
+        expected.append(_lab_mean_reference(crop))
+    assert len(track.color_samples) == len(expected) == 4
+    for got, want in zip(track.color_samples, expected, strict=True):
+        assert got.shape == (3,) and got.dtype == np.float64
+        assert np.array_equal(got, want)
 
 
 def test_classify_teams_vectorized_matches_large_field():
