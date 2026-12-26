@@ -3,6 +3,27 @@
 var HSApp;
 (function (HSApp) {
     document.addEventListener('submit', HSApp.submitHandler);
+    function lazyRosterTarget(e) {
+        const target = e.target;
+        return target && target.closest ? target.closest('select[data-lazy-roster]') : null;
+    }
+    function hydrateLazyRoster(e) {
+        const el = lazyRosterTarget(e);
+        if (el)
+            HSApp.hydrateRosterSelect(el);
+    }
+    for (const type of ['pointerdown', 'mousedown', 'touchstart', 'focus', 'focusin']) {
+        document.addEventListener(type, hydrateLazyRoster, true);
+    }
+    document.addEventListener('keydown', (e) => {
+        const el = lazyRosterTarget(e);
+        if (!el)
+            return;
+        const key = e.key;
+        if (key.length === 1 || key === 'ArrowDown' || key === 'ArrowUp' || key === 'Enter' || key === 'Home' || key === 'End' || key === 'PageUp' || key === 'PageDown' || key === 'F4') {
+            HSApp.hydrateRosterSelect(el);
+        }
+    }, true);
     document.addEventListener('click', async (e) => {
         const el = e.target.closest('[data-act]');
         if (!el)
@@ -27,20 +48,20 @@ var HSApp;
         }
         else if (act === 'toggle-decided') {
             HSApp.state.showAllDecided = !HSApp.state.showAllDecided;
-            HSApp.paint();
+            HSApp.paintReviewPanels(['decided']);
         }
         else if (act === 'toggle-manual') {
             HSApp.state.manualShow = !HSApp.state.manualShow;
-            HSApp.paint();
+            HSApp.paintReviewPanels(['manual']);
         }
         else if (act === 'edit-event') {
             HSApp.state.editId = Number(el.dataset.id);
             HSApp.state.manualOpen = false;
-            HSApp.paint();
+            HSApp.paintReviewPanels(['addcall', 'edit']);
         }
         else if (act === 'edit-close') {
             HSApp.state.editId = null;
-            HSApp.paint();
+            HSApp.paintReviewPanels(['edit']);
         }
         else if (act === 'manual') {
             await HSApp.addManual(el.dataset.kind);
@@ -48,7 +69,7 @@ var HSApp;
         else if (act === 'manual-toggle') {
             HSApp.state.manualOpen = !HSApp.state.manualOpen;
             HSApp.state.editId = null;
-            HSApp.paint();
+            HSApp.paintReviewPanels(['addcall', 'edit']);
         }
         else if (act === 'delete-game') {
             await HSApp.deleteGame(Number(el.dataset.id));
@@ -60,12 +81,20 @@ var HSApp;
             await HSApp.deletePlayer(Number(el.dataset.id));
         }
         else if (act === 'edit-player') {
-            HSApp.state.rosterEditId = Number(el.dataset.id);
-            HSApp.paint();
+            const id = Number(el.dataset.id);
+            const prev = HSApp.state.rosterEditId;
+            HSApp.state.rosterEditId = id;
+            if (prev != null && prev !== id)
+                HSApp.paintGamesPlayerEditor(prev);
+            HSApp.paintGamesPlayerEditor(id);
         }
         else if (act === 'edit-player-cancel') {
+            const id = HSApp.state.rosterEditId;
             HSApp.state.rosterEditId = null;
-            HSApp.paint();
+            if (id != null)
+                HSApp.paintGamesPlayerEditor(id);
+            else
+                HSApp.paint();
         }
         else if (act === 'delete-preset') {
             await HSApp.deletePreset(Number(el.dataset.id));
@@ -166,7 +195,7 @@ var HSApp;
         }
         else if (act === 'new-game-toggle') {
             HSApp.state.gamesFormOpen = !HSApp.state.gamesFormOpen;
-            HSApp.paint();
+            HSApp.paintGamesFormState();
         }
         else if (act === 'swap-teams') {
             await HSApp.swapTeams();
