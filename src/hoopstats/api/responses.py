@@ -1,23 +1,81 @@
 import inspect
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
+from contextvars import ContextVar
 from functools import wraps
-from typing import Any
+from typing import Any, get_type_hints
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from fastapi.datastructures import DefaultPlaceholder
 from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
+from fastapi.utils import is_body_allowed_for_status_code
 from starlette.responses import Response
+
+_DIRECT_JSON: ContextVar[bool] = ContextVar("_DIRECT_JSON", default=False)
+
+
+def _unwrap_response_class(value: Any) -> Any:
+    return value.value if isinstance(value, DefaultPlaceholder) else value
+
+
+def _effective_response_class(request: Request, route: APIRoute) -> Any:
+    fastapi_scope = request.scope.get("fastapi")
+    if isinstance(fastapi_scope, dict):
+        context = fastapi_scope.get("effective_route_context")
+        if context is not None:
+            return _unwrap_response_class(getattr(context, "response_class", None))
+    scope_route = request.scope.get("route")
+    if scope_route is not None:
+        response_class = _unwrap_response_class(getattr(scope_route, "response_class", None))
+        if response_class is not None:
+            return response_class
+    return _unwrap_response_class(route.response_class)
+
+
+class _JSONRoute(APIRoute):
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handler = super().get_route_handler()
+
+        async def direct_json_handler(request: Request) -> Response:
+            token = _DIRECT_JSON.set(_effective_response_class(request, self) is JSONResponse)
+            try:
+                return await handler(request)
+            finally:
+                _DIRECT_JSON.reset(token)
+
+        return direct_json_handler
+
+
+def _has_response_param(endpoint: Callable[..., Any], signature: inspect.Signature) -> bool:
+    try:
+        hints = get_type_hints(endpoint)
+    except Exception:
+        hints = {}
+    for name, parameter in signature.parameters.items():
+        annotation = hints.get(name, parameter.annotation)
+        if annotation is inspect.Signature.empty:
+            continue
+        if isinstance(annotation, type) and issubclass(annotation, Response):
+            return True
+        if isinstance(annotation, str) and "Response" in annotation:
+            return True
+    return False
 
 
 def _wrap_endpoint(endpoint: Callable[..., Any], status_code: int) -> Callable[..., Any]:
+    body_allowed = is_body_allowed_for_status_code(status_code)
+
     def to_response(result: Any) -> Any:
-        if result is None or isinstance(result, Response):
+        if not _DIRECT_JSON.get() or isinstance(result, Response):
             return result
         try:
-            return JSONResponse(content=result, status_code=status_code)
+            response = JSONResponse(content=result, status_code=status_code)
         except TypeError:
             # Non-plain values (for example dates or pydantic models) stay on FastAPI's default encoder.
             return result
+        if not body_allowed:
+            response.body = b""
+        return response
 
     if inspect.iscoroutinefunction(endpoint):
 
@@ -35,18 +93,29 @@ def _wrap_endpoint(endpoint: Callable[..., Any], status_code: int) -> Callable[.
 
 
 class JSONAPIRouter(APIRouter):
-    """Return plain JSON payloads without routing them through FastAPI's jsonable_encoder."""
+    """Return plain JSON payloads without routing them through FastAPI's jsonable_encoder.
+
+    direct JSON serialization keeps dict keys beginning with ``_sa`` that
+    jsonable_encoder would strip; no current endpoint returns such keys.
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        kwargs.setdefault("route_class", _JSONRoute)
+        super().__init__(*args, **kwargs)
 
     def add_api_route(self, path: str, endpoint: Callable[..., Any], **kwargs: Any) -> None:
+        signature = inspect.signature(endpoint)
         response_model = kwargs.get("response_model")
         response_class = kwargs.get("response_class")
         direct_json = (
             (response_model is None or isinstance(response_model, DefaultPlaceholder))
             and (response_class is None or isinstance(response_class, DefaultPlaceholder))
-            and inspect.signature(endpoint).return_annotation is inspect.Signature.empty
+            and signature.return_annotation is inspect.Signature.empty
             and not inspect.isgeneratorfunction(endpoint)
             and not inspect.isasyncgenfunction(endpoint)
+            and not _has_response_param(endpoint, signature)
         )
         if direct_json:
-            endpoint = _wrap_endpoint(endpoint, kwargs.get("status_code") or 200)
+            status_code = kwargs.get("status_code")
+            endpoint = _wrap_endpoint(endpoint, 200 if status_code is None else int(status_code))
         super().add_api_route(path, endpoint, **kwargs)
