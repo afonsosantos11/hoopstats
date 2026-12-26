@@ -84,6 +84,10 @@ namespace HSApp {
       state.rosterEditId = null;
       if (id != null) paintGamesPlayerEditor(id);
       else paint();
+    } else if (act === 'roster-toggle') {
+      toggleTeamRoster(Number(el.dataset.team));
+    } else if (act === 'games-show-more') {
+      showMoreGames();
     } else if (act === 'delete-preset') {
       await deletePreset(Number(el.dataset.id));
     } else if (act === 'cal-open') {

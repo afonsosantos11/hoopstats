@@ -788,12 +788,36 @@ var HSApp;
         return n + ' player' + (n === 1 ? '' : 's');
     }
     HSApp.teamPlayersLabel = teamPlayersLabel;
-    function teamBlockHtml(t) {
-        const players = (t.players || []).map((p) => {
+    function isRosterExpanded(t) {
+        const players = t.players || [];
+        if (players.length <= HSApp.ROSTER_COLLAPSE_LIMIT)
+            return true;
+        if (HSApp.state.rosterExpanded[t.id])
+            return true;
+        return HSApp.state.rosterEditId != null && players.some((p) => p.id === HSApp.state.rosterEditId);
+    }
+    HSApp.isRosterExpanded = isRosterExpanded;
+    function teamRosterHtml(t) {
+        const list = t.players || [];
+        const players = list.map((p) => {
             if (HSApp.state.rosterEditId === p.id)
                 return playerEditFormHtml(p);
             return playerChipHtml(p, t);
         }).join('');
+        if (list.length <= HSApp.ROSTER_COLLAPSE_LIMIT) {
+            return '<div class="dd-rosterc">' + (players || '<span class="none">No players yet</span>') + '</div>';
+        }
+        const label = teamPlayersLabel(t);
+        const toggle = (expanded) => '<button type="button" class="dd-textbtn dd-rosterbtn" data-act="roster-toggle" data-team="' + t.id + '" data-focus-key="roster-toggle-' + t.id + '" aria-expanded="' + (expanded ? 'true' : 'false') + '" aria-label="' + (expanded ? 'Hide' : 'Show') + ' roster for ' + HSApp.esc(t.name) + ' (' + label + ')">' + (expanded ? 'Hide roster' : 'Show roster') + '</button>';
+        if (!isRosterExpanded(t)) {
+            return '<div class="dd-rosterc dd-rostercollapsed">' +
+                '<span class="none">' + label + ' ·</span>' + toggle(false) +
+                '</div>';
+        }
+        return '<div class="dd-rosterc" data-roster-expanded="1">' + toggle(true) + players + '</div>';
+    }
+    HSApp.teamRosterHtml = teamRosterHtml;
+    function teamBlockHtml(t) {
         return '<div class="dd-teamblock" data-team-id="' + t.id + '">' +
             '<div class="dd-teamname"><i aria-hidden="true"></i>' + HSApp.esc(t.name) + '<small>' + teamPlayersLabel(t) + '</small>' +
             '<button type="button" class="dd-iconbtn dd-del" data-act="delete-team" data-id="' + t.id + '" aria-label="Delete team ' + HSApp.esc(t.name) + '">' + HSApp.icon('x') + '</button></div>' +
@@ -801,7 +825,7 @@ var HSApp;
             '<input type="text" name="name" value="' + HSApp.esc(t.name) + '" aria-label="Rename team ' + HSApp.esc(t.name) + '" required>' +
             '<button class="dd-btn line small" type="submit">Rename</button>' +
             '</form>' +
-            '<div class="dd-rosterc">' + (players || '<span class="none">No players yet</span>') + '</div>' +
+            teamRosterHtml(t) +
             '<form class="dd-inline" data-form="add-player" data-team="' + t.id + '">' +
             '<input type="text" name="name" placeholder="Player name" aria-label="Player name for ' + HSApp.esc(t.name) + '" required>' +
             '<input type="text" name="number" placeholder="#" aria-label="Jersey number for ' + HSApp.esc(t.name) + '" required style="flex:0 0 64px;width:64px">' +
@@ -813,9 +837,34 @@ var HSApp;
         return '<p class="dd-emptyline" style="padding:6px 16px 4px">No teams yet. Add one below to get started.</p>';
     }
     HSApp.teamsEmptyHtml = teamsEmptyHtml;
+    function gamesSorted() {
+        return HSApp.state.games.slice().sort((a, b) => b.id - a.id);
+    }
+    HSApp.gamesSorted = gamesSorted;
+    function gamesVisibleCount(total) {
+        if (total <= HSApp.GAMES_PAGE_SIZE)
+            return total;
+        const limit = Number.isFinite(HSApp.state.gamesVisible) ? Math.floor(HSApp.state.gamesVisible) : HSApp.GAMES_PAGE_SIZE;
+        return Math.min(total, Math.max(HSApp.GAMES_PAGE_SIZE, limit));
+    }
+    HSApp.gamesVisibleCount = gamesVisibleCount;
+    function gamesMoreHtml(total, shown) {
+        if (total <= HSApp.GAMES_PAGE_SIZE)
+            return '';
+        const remaining = total - shown;
+        if (remaining <= 0) {
+            return '<div class="dd-cardfoot dd-gmore" data-games-more aria-live="polite"><span class="dd-formnote">Showing all ' + total + ' games</span></div>';
+        }
+        return '<div class="dd-cardfoot dd-gmore" data-games-more aria-live="polite">' +
+            '<span class="dd-formnote">Showing ' + shown + ' of ' + total + ' games · ' + remaining + ' remaining</span>' +
+            '<button type="button" class="dd-btn line small" data-act="games-show-more" data-focus-key="games-show-more" aria-label="Show 50 more games (' + remaining + ' remaining)">Show 50 more</button></div>';
+    }
+    HSApp.gamesMoreHtml = gamesMoreHtml;
     function gamesView() {
-        const games = HSApp.state.games.slice().sort((a, b) => b.id - a.id);
-        const list = games.length ? games.map(gameRow).join('') : '<li><div class="dd-gempty"><b>No games yet.</b><span>Add two teams and their rosters on the right, then create a game and upload your footage.</span></div></li>';
+        const games = gamesSorted();
+        const shown = gamesVisibleCount(games.length);
+        const visible = games.slice(0, shown);
+        const list = games.length ? visible.map(gameRow).join('') : '<li><div class="dd-gempty"><b>No games yet.</b><span>Add two teams and their rosters on the right, then create a game and upload your footage.</span></div></li>';
         const teams = HSApp.state.teams.map(teamBlockHtml).join('');
         return '<div class="dd-page">' +
             '<div class="dd-pagehead"><div><h1>Games</h1><p>Upload a game, let HoopStats propose the calls, then review the ones it wasn\'t sure about.</p></div>' +
@@ -823,7 +872,7 @@ var HSApp;
             '<div class="dd-games">' +
             '<section class="dd-card" aria-label="Your games"><div class="dd-cardhead"><h2>Your games</h2><span>' + games.length + ' game' + (games.length === 1 ? '' : 's') + '</span></div>' +
             (HSApp.state.gamesFormOpen ? newGameForm() : '') +
-            '<ul class="dd-glist">' + list + '</ul></section>' +
+            '<ul class="dd-glist">' + list + '</ul>' + gamesMoreHtml(games.length, shown) + '</section>' +
             '<div class="dd-gamesside"><section class="dd-card" aria-label="Teams and rosters"><div class="dd-cardhead"><h2>Teams &amp; rosters</h2><span>' + HSApp.state.teams.length + ' team' + (HSApp.state.teams.length === 1 ? '' : 's') + '</span></div>' +
             (teams || teamsEmptyHtml()) +
             '<form class="dd-form" data-form="add-team">' +
