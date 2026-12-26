@@ -1,12 +1,13 @@
-from fastapi import APIRouter, Depends, Request
+from fastapi import Depends, Request
 from pydantic import BaseModel, Field, field_validator
 
 from hoopstats import calibration
 from hoopstats.api.deps import get_conn, get_settings, get_worker
+from hoopstats.api.responses import JSONAPIRouter
 from hoopstats.errors import Conflict
 from hoopstats.pipeline import geometry, state
 
-router = APIRouter(prefix="/api")
+router = JSONAPIRouter(prefix="/api")
 
 
 class CalibPointIn(BaseModel):

@@ -1,9 +1,10 @@
-from fastapi import APIRouter, Depends, Request
+from fastapi import Depends, Request
 
 from hoopstats.api.deps import get_conn, get_settings, get_worker
+from hoopstats.api.responses import JSONAPIRouter
 from hoopstats.pipeline import state
 
-router = APIRouter(prefix="/api")
+router = JSONAPIRouter(prefix="/api")
 
 
 @router.post("/games/{game_id}/analysis", status_code=202)
