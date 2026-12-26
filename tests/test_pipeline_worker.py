@@ -949,6 +949,142 @@ def test_track_team_api_correction_survives_redetect(conn, settings):
     assert raw_team == corrected_team
 
 
+def test_worker_reuses_jersey_reader_across_games(conn, settings):
+    first, *_ = _fixture_game(conn, settings)
+    second, *_ = _fixture_game(conn, settings)
+    _manual_calibration(conn, first["id"])
+    _manual_calibration(conn, second["id"])
+    state.start_analysis(conn, first["id"])
+    state.start_analysis(conn, second["id"])
+    readers = []
+
+    class CountingReader(ColorReader):
+        def __init__(self):
+            self.calls = 0
+
+        def read(self, crop):
+            self.calls += 1
+            return super().read(crop)
+
+    def factory():
+        reader = CountingReader()
+        readers.append(reader)
+        return reader
+
+    worker = PipelineWorker(settings, detector_factory=E2EDetector, jersey_reader_factory=factory)
+    try:
+        assert worker.run_once() is True
+        assert worker.run_once() is True
+    finally:
+        worker.stop()
+    assert len(readers) == 1 and readers[0].calls > 0
+    reads = []
+    for game in (first, second):
+        assert state.get_processing(conn, game["id"])["status"] == "done"
+        assert games.get_game(conn, game["id"])["capabilities"]["jersey_ocr"] is True
+        reads.append(
+            sorted((r["number"], r["confidence"], r["at_s"]) for r in identity.list_jersey_reads(conn, game["id"]))
+        )
+    assert reads[0] and reads[0] == reads[1]
+
+
+def test_worker_closes_reused_reader_and_recreates_after_restart(conn, settings):
+    first, *_ = _fixture_game(conn, settings)
+    second, *_ = _fixture_game(conn, settings)
+    _manual_calibration(conn, first["id"])
+    _manual_calibration(conn, second["id"])
+    state.start_analysis(conn, first["id"])
+    state.start_analysis(conn, second["id"])
+    closed = []
+
+    class CloseableReader(ColorReader):
+        def close(self):
+            closed.append(self)
+
+    readers = []
+
+    def factory():
+        reader = CloseableReader()
+        readers.append(reader)
+        return reader
+
+    worker = PipelineWorker(settings, detector_factory=E2EDetector, jersey_reader_factory=factory)
+    assert worker.run_once() is True
+    assert len(readers) == 1 and closed == []
+    worker.stop()
+    assert closed == [readers[0]]
+    worker.stop()
+    assert closed == [readers[0]]
+    assert worker.run_once() is True
+    assert len(readers) == 2 and closed == [readers[0]]
+    worker.stop()
+    assert closed == readers
+
+
+def test_worker_respects_tesseract_env_changes(settings, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOOPSTATS_TESSERACT_BIN", "/nonexistent/tesseract")
+    worker = PipelineWorker(settings)
+    assert isinstance(worker._get_jersey_reader(), identity.NullJerseyReader)
+    binary = tmp_path / "tesseract"
+    binary.write_text("#!/bin/sh\nexit 1\n")
+    binary.chmod(0o755)
+    monkeypatch.setenv("HOOPSTATS_TESSERACT_BIN", str(binary))
+    other = PipelineWorker(settings)
+    assert isinstance(other._get_jersey_reader(), identity.TesseractJerseyReader)
+    other.stop()
+    monkeypatch.setenv("HOOPSTATS_TESSERACT_BIN", "/nonexistent/tesseract")
+    assert isinstance(other._get_jersey_reader(), identity.NullJerseyReader)
+    worker.stop()
+    other.stop()
+
+
+def test_worker_retries_failed_factory_then_reuses_null_reader(conn, settings):
+    first, *_ = _fixture_game(conn, settings)
+    second, *_ = _fixture_game(conn, settings)
+    _manual_calibration(conn, first["id"])
+    _manual_calibration(conn, second["id"])
+    state.start_analysis(conn, first["id"])
+    attempts = []
+
+    def factory():
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise RuntimeError("reader unavailable")
+        return identity.NullJerseyReader()
+
+    worker = PipelineWorker(settings, detector_factory=E2EDetector, jersey_reader_factory=factory)
+    assert worker.run_once() is True
+    assert state.get_processing(conn, first["id"])["status"] == "failed"
+    assert attempts == [1]
+
+    state.start_analysis(conn, first["id"])
+    assert worker.run_once() is True
+    assert state.get_processing(conn, first["id"])["status"] == "done"
+    assert games.get_game(conn, first["id"])["capabilities"]["jersey_ocr"] is False
+    assert attempts == [1, 1]
+
+    state.start_analysis(conn, second["id"])
+    assert worker.run_once() is True
+    assert state.get_processing(conn, second["id"])["status"] == "done"
+    assert attempts == [1, 1]
+    worker.stop()
+
+
+def test_worker_logs_reader_close_failure(conn, settings, caplog):
+    g, *_ = _fixture_game(conn, settings)
+    _manual_calibration(conn, g["id"])
+    state.start_analysis(conn, g["id"])
+
+    class CloseFailureReader(ColorReader):
+        def close(self):
+            raise RuntimeError("close broke")
+
+    worker = PipelineWorker(settings, detector_factory=E2EDetector, jersey_reader_factory=CloseFailureReader)
+    assert worker.run_once() is True
+    worker.stop()
+    assert "could not close jersey reader" in caplog.text
+
+
 def test_build_capabilities_handles_non_invertible_homography(settings):
     from hoopstats.pipeline import runner
     from hoopstats.pipeline.tracking import ArtifactTrack
