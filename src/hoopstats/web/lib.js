@@ -177,7 +177,108 @@
         const def = MANUAL_DEFS[sel];
         return def ? { type: def[0], payload: Object.assign({}, def[1]) } : null;
     }
-    const api = { esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, reviewQueue, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, MANUAL_DEFS };
+    function createRosterLookup() {
+        let version = 0;
+        let syncedVersion = -1;
+        let teamsRef = null;
+        let teamsLen = -1;
+        let teamsById = new Map();
+        let playersById = new Map();
+        let snapshots = [];
+        const playersOf = (team) => team.players || null;
+        const notANumber = (id) => typeof id === 'number' && id !== id;
+        function rebuild(teams) {
+            syncedVersion = version;
+            teamsRef = teams;
+            teamsLen = teams.length;
+            teamsById = new Map();
+            playersById = new Map();
+            snapshots = new Array(teams.length);
+            for (let i = 0; i < teams.length; i++) {
+                const team = teams[i];
+                const playersRef = playersOf(team);
+                const players = playersRef || [];
+                snapshots[i] = { team, index: i, playersRef, playersLen: players.length };
+                if (!teamsById.has(team.id))
+                    teamsById.set(team.id, { team, index: i });
+                if (!playersRef)
+                    continue;
+                for (let j = 0; j < players.length; j++) {
+                    const player = players[j];
+                    if (!playersById.has(player.id)) {
+                        playersById.set(player.id, { team, teamIndex: i, player, index: j, playersRef });
+                    }
+                }
+            }
+        }
+        function sync(teams) {
+            const list = teams || [];
+            if (list !== teamsRef || syncedVersion !== version || list.length !== teamsLen)
+                rebuild(list);
+            return list;
+        }
+        function snapshotsChanged(teams) {
+            if (teams.length !== snapshots.length)
+                return true;
+            for (let i = 0; i < teams.length; i++) {
+                const team = teams[i];
+                const snap = snapshots[i];
+                const playersRef = playersOf(team);
+                if (!snap || snap.team !== team || snap.playersRef !== playersRef ||
+                    snap.playersLen !== (playersRef ? playersRef.length : 0))
+                    return true;
+            }
+            return false;
+        }
+        function teamStillValid(teams, entry) {
+            return teams[entry.index] === entry.team;
+        }
+        function playerStillValid(teams, entry) {
+            return teams[entry.teamIndex] === entry.team &&
+                entry.team.players === entry.playersRef &&
+                entry.playersRef[entry.index] === entry.player;
+        }
+        function teamOf(teams, id) {
+            const list = sync(teams);
+            if (notANumber(id))
+                return null;
+            let entry = teamsById.get(id);
+            if (entry) {
+                if (!teamStillValid(list, entry)) {
+                    rebuild(list);
+                    entry = teamsById.get(id);
+                }
+            }
+            else if (snapshotsChanged(list)) {
+                rebuild(list);
+                entry = teamsById.get(id);
+            }
+            return entry ? entry.team : null;
+        }
+        function playerInfo(teams, id) {
+            if (id == null || notANumber(id))
+                return null;
+            const list = sync(teams);
+            let entry = playersById.get(id);
+            if (entry) {
+                if (!playerStillValid(list, entry)) {
+                    rebuild(list);
+                    entry = playersById.get(id);
+                }
+            }
+            else if (snapshotsChanged(list)) {
+                rebuild(list);
+                entry = playersById.get(id);
+            }
+            if (!entry)
+                return null;
+            if (!entry.info)
+                entry.info = Object.assign({}, entry.player, { team: entry.team });
+            return entry.info;
+        }
+        return { invalidate: () => { version += 1; }, teamOf, playerInfo };
+    }
+    const api = { createRosterLookup, esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, reviewQueue, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, MANUAL_DEFS };
     root.HS_LIB = api;
     if (typeof module !== 'undefined' && module.exports)
         module.exports = api;

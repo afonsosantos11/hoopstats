@@ -388,7 +388,7 @@ var HSApp;
         try {
             await HSApp.api('/teams/' + id, { method: 'DELETE' });
             HSApp.toast('Team deleted', 'ok');
-            HSApp.state.teams = await HSApp.api('/teams');
+            HSApp.setTeams(await HSApp.api('/teams'));
             HSApp.paint();
         }
         catch (err) {
@@ -405,7 +405,7 @@ var HSApp;
             if (HSApp.state.rosterEditId === id)
                 HSApp.state.rosterEditId = null;
             HSApp.toast('Player removed', 'ok');
-            HSApp.state.teams = await HSApp.api('/teams');
+            HSApp.setTeams(await HSApp.api('/teams'));
             HSApp.paint();
         }
         catch (err) {
@@ -558,7 +558,7 @@ var HSApp;
                 }
                 const t = await HSApp.api('/teams', { method: 'POST', body: JSON.stringify({ name }) });
                 HSApp.toast('Team "' + t.name + '" added', 'ok');
-                HSApp.state.teams = await HSApp.api('/teams');
+                HSApp.setTeams(await HSApp.api('/teams'));
                 HSApp.paint();
                 const input = document.querySelector('form[data-form="add-team"] input[name="name"]');
                 if (input)
@@ -569,7 +569,7 @@ var HSApp;
                 const body = { name: String(fd.get('name') || '').trim(), number: String(fd.get('number') || '').trim() };
                 await HSApp.api('/teams/' + teamId + '/players', { method: 'POST', body: JSON.stringify(body) });
                 HSApp.toast('Player added', 'ok');
-                HSApp.state.teams = await HSApp.api('/teams');
+                HSApp.setTeams(await HSApp.api('/teams'));
                 HSApp.paint();
             }
             else if (kind === 'upload-video') {
@@ -684,7 +684,7 @@ var HSApp;
                 }
                 await HSApp.api('/teams/' + id, { method: 'PATCH', body: JSON.stringify({ name }) });
                 HSApp.toast('Team renamed', 'ok');
-                HSApp.state.teams = await HSApp.api('/teams');
+                HSApp.setTeams(await HSApp.api('/teams'));
                 HSApp.paint();
             }
             else if (kind === 'edit-player') {
@@ -697,7 +697,7 @@ var HSApp;
                 await HSApp.api('/players/' + id, { method: 'PATCH', body: JSON.stringify(body) });
                 HSApp.state.rosterEditId = null;
                 HSApp.toast('Player updated', 'ok');
-                HSApp.state.teams = await HSApp.api('/teams');
+                HSApp.setTeams(await HSApp.api('/teams'));
                 HSApp.paint();
             }
             else if (kind === 'save-preset') {

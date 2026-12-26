@@ -167,20 +167,20 @@ var HSApp;
     }
     HSApp.toast = toast;
     // ---------- lookups ----------
-    function teamOf(id) { return HSApp.state.teams.find((t) => t.id === id) || null; }
+    const rosterLookup = window.HS_LIB.createRosterLookup();
+    function invalidateRosterLookups() { rosterLookup.invalidate(); }
+    HSApp.invalidateRosterLookups = invalidateRosterLookups;
+    // Roster edits replace state.teams; call invalidateRosterLookups() after in-place team/player edits.
+    function setTeams(teams) {
+        HSApp.state.teams = teams || [];
+        invalidateRosterLookups();
+    }
+    HSApp.setTeams = setTeams;
+    function teamOf(id) { return rosterLookup.teamOf(HSApp.state.teams, id); }
     HSApp.teamOf = teamOf;
     function teamName(id) { const t = teamOf(id); return t ? t.name : (id == null ? '—' : 'Team ' + id); }
     HSApp.teamName = teamName;
-    function playerInfo(id) {
-        if (id == null)
-            return null;
-        for (const t of HSApp.state.teams) {
-            const p = (t.players || []).find((pl) => pl.id === id);
-            if (p)
-                return Object.assign({}, p, { team: t });
-        }
-        return null;
-    }
+    function playerInfo(id) { return rosterLookup.playerInfo(HSApp.state.teams, id); }
     HSApp.playerInfo = playerInfo;
     function currentGame() { return HSApp.state.game && HSApp.state.game.id === HSApp.state.gameId ? HSApp.state.game : null; }
     HSApp.currentGame = currentGame;

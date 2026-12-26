@@ -198,16 +198,16 @@ namespace HSApp {
   }
 
   // ---------- lookups ----------
-  export function teamOf(id: number | null | undefined): HS.Team | null { return state.teams.find((t) => t.id === id) || null; }
-  export function teamName(id: number | null | undefined): string { const t = teamOf(id); return t ? t.name : (id == null ? '—' : 'Team ' + id); }
-  export function playerInfo(id: number | null | undefined): HS.PlayerInfo | null {
-    if (id == null) return null;
-    for (const t of state.teams) {
-      const p = (t.players || []).find((pl) => pl.id === id);
-      if (p) return Object.assign({}, p, { team: t });
-    }
-    return null;
+  const rosterLookup = window.HS_LIB.createRosterLookup();
+  export function invalidateRosterLookups(): void { rosterLookup.invalidate(); }
+  // Roster edits replace state.teams; call invalidateRosterLookups() after in-place team/player edits.
+  export function setTeams(teams: HS.Team[] | null | undefined): void {
+    state.teams = teams || [];
+    invalidateRosterLookups();
   }
+  export function teamOf(id: number | null | undefined): HS.Team | null { return rosterLookup.teamOf(state.teams, id); }
+  export function teamName(id: number | null | undefined): string { const t = teamOf(id); return t ? t.name : (id == null ? '—' : 'Team ' + id); }
+  export function playerInfo(id: number | null | undefined): HS.PlayerInfo | null { return rosterLookup.playerInfo(state.teams, id); }
   export function currentGame(): HS.Game | null { return state.game && state.game.id === state.gameId ? state.game : null; }
   export function gameSideTeam(game: HS.Game, side: HS.Side): HS.Team | null { return teamOf(side === 'home' ? game.home_team_id : game.away_team_id); }
   export function eventTeamId(ev: HS.Event): number | null {
