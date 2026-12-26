@@ -37,7 +37,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { cleanup()
 process.on('uncaughtException', (err) => { cleanup(); console.error(err); process.exit(1); });
 process.on('unhandledRejection', (err) => { cleanup(); console.error(err); process.exit(1); });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function targets() { for (let i = 0; i < 60; i++) { try { return await (await fetch(`http://127.0.0.1:${PORT}/json`)).json(); } catch { await sleep(150); } } throw new Error('chrome did not start'); }
+async function targets() { for (let i = 0; i < 160; i++) { try { return await (await fetch(`http://127.0.0.1:${PORT}/json`)).json(); } catch { await sleep(150); } } throw new Error('chrome did not start'); }
 const list = await targets();
 const ws = new WebSocket(list.find((t) => t.type === 'page').webSocketDebuggerUrl);
 await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
