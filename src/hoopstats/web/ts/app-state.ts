@@ -237,6 +237,35 @@ namespace HSApp {
     if (!cur) { cur = q[0]; state.selectedId = cur.id; }
     return cur;
   }
+  export const QUEUE_WINDOW_THRESHOLD = 200;
+  export const QUEUE_WINDOW_SIZE = 50;
+  export interface QueueWindow { start: number; end: number; total: number; windowed: boolean; }
+  export function queueWindowRange(visible: HS.Event[], cur: HS.Event | null): QueueWindow {
+    const total = visible.length;
+    if (total <= QUEUE_WINDOW_THRESHOLD) return { start: 0, end: total, total, windowed: false };
+    const idx = cur ? visible.findIndex((q) => q.id === cur.id) : 0;
+    const start = Math.max(0, Math.min(Math.max(0, idx) - Math.floor(QUEUE_WINDOW_SIZE / 2), total - QUEUE_WINDOW_SIZE));
+    return { start, end: start + QUEUE_WINDOW_SIZE, total, windowed: true };
+  }
+  export function jumpOptionHtml(q: HS.Event, selected: boolean): string {
+    const p = playerInfo(q.player_id);
+    const who = p ? p.name : teamName(eventTeamId(q));
+    return '<option value="' + q.id + '"' + (selected ? ' selected' : '') + '>' +
+      esc(fmtTime(q.start_s) + ' · ' + eventLabel(q) + ' · ' + who) + '</option>';
+  }
+  export function jumpOptionsHtml(visible: HS.Event[], selectedId: number | null): string {
+    return visible.map((q) => jumpOptionHtml(q, selectedId != null && q.id === selectedId)).join('');
+  }
+  export function hydrateJumpSelect(el: HTMLSelectElement): void {
+    if (!el.hasAttribute('data-lazy-jump')) return;
+    el.removeAttribute('data-lazy-jump');
+    const visible = filteredQueue();
+    const value = el.value;
+    const parsed = Number(value);
+    const selectedId = value !== '' && Number.isFinite(parsed) ? parsed : (currentPending(visible) || { id: null }).id;
+    el.innerHTML = jumpOptionsHtml(visible, selectedId);
+    if (value !== '' && el.value !== value) el.value = value;
+  }
   export function segmentFor(trackId: number, t: number): HS.Segment | null {
     const tr = state.tracks.find((x) => x.id === trackId);
     if (!tr) return null;

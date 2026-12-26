@@ -18,6 +18,7 @@ let s = await ev(`return {
   sub: document.querySelector('.dd-gaugesub') && document.querySelector('.dd-gaugesub').textContent,
   videos: document.querySelectorAll('video.dd-video').length,
   videoSrc: document.querySelector('video.dd-video') && document.querySelector('video.dd-video').getAttribute('src'),
+  poster: document.querySelector('video.dd-video') && document.querySelector('video.dd-video').getAttribute('poster'),
   chart: document.querySelectorAll('.dd-evidence .court-svg').length,
   shots: document.querySelectorAll('.dd-evidence .court-svg .shot').length,
   focus: document.querySelectorAll('.dd-evidence .focus-halo').length,
@@ -31,6 +32,9 @@ check(s.sidebarBg === 'rgb(251, 250, 248)', 'sidebar is light (#fbfaf8)', s.side
 check(s.queue === 6 && s.badge === '6', 'queue renders 6 calls + sidebar badge 6', { q: s.queue, badge: s.badge });
 check(s.fill === '80%' && s.needle === '85%' && s.gap === '5%' && /below the 0.85 auto line/.test(s.sub), 'gauge: 80% fill, 5% hatch gap, 0.85 needle, shot threshold', { fill: s.fill, gap: s.gap, needle: s.needle, sub: s.sub });
 check(s.videos === 1 && s.videoSrc === '/api/games/1/video', 'video stage streams /api/games/1/video', { v: s.videos, src: s.videoSrc });
+check(s.poster === '/api/games/1/frame.jpg?t=462.000', 'review video poster points at the current call frame', s.poster);
+const posterResp = await ev(`const url = document.querySelector('video.dd-video').getAttribute('poster'); const r = await fetch(url); const b = new Uint8Array(await r.arrayBuffer()); return { status: r.status, type: r.headers.get('content-type'), bytes: b.length, jpeg: b.length > 2 && b[0] === 0xFF && b[1] === 0xD8 };`);
+check(posterResp.status === 200 && posterResp.type === 'image/jpeg' && posterResp.jpeg && posterResp.bytes > 100, 'frame.jpg poster returns a JPEG', posterResp);
 check(s.chart === 1 && s.shots >= 4 && s.focus === 1 && s.sideCols === 2, 'evidence right column with shot chart, focus ring, two-column desk', { chart: s.chart, shots: s.shots, focus: s.focus, cols: s.sideCols });
 check(s.facts.some(f => /Flagged at 07:42/.test(f)) && s.facts.some(f => /m from the hoop/.test(f)) && s.facts.some(f => /trajectory-shot v1$/.test(f)), 'facts: time, distance, detector', s.facts);
 await shot('review');
@@ -99,6 +103,7 @@ check(vinfo.readyState >= 1 && vinfo.duration > 0, 'video metadata loads and see
 
 // persistent video: same element across panels and call switches, paused when leaving review
 let pv = await ev(`const v = document.querySelector('video.dd-video'); window.__vid = v; v.muted = true; v.currentTime = 1.2; await new Promise(r => { v.addEventListener('seeked', r, { once: true }); setTimeout(r, 400); }); return { t: v.currentTime, same: document.querySelector('video.dd-video') === window.__vid };`);
+await waitFor(`document.querySelector('video.dd-video')?.readyState >= 2`);
 await ev(`document.querySelector('.dd-addcallbtn').click(); return true;`);
 await waitFor(`!!document.querySelector('form[data-form="add-call"]') && document.querySelector('video.dd-video') === window.__vid && Math.abs(document.querySelector('video.dd-video').currentTime - 1.2) < 0.5`);
 let pv2 = await ev(`const v = document.querySelector('video.dd-video'); return { same: v === window.__vid, t: v && v.currentTime, form: !!document.querySelector('form[data-form="add-call"]') };`);
@@ -107,8 +112,8 @@ await ev(`document.querySelector('.dd-addcallbtn').click(); return true;`);
 await waitFor(`!document.querySelector('form[data-form="add-call"]')`);
 await ev(`document.querySelector('.dd-qcard[data-id="14"]').click(); return true;`);
 await waitFor(`/3PT missed/.test(document.querySelector('h1')?.textContent || '') && document.querySelector('video.dd-video') === window.__vid && document.querySelector('video.dd-video').currentTime > 6.5`);
-pv2 = await ev(`const v = document.querySelector('video.dd-video'); return { same: v === window.__vid, t: v && v.currentTime, h1: document.querySelector('h1').textContent };`);
-check(pv2.same && /3PT missed/.test(pv2.h1) && pv2.t > 6.5, 'Switching calls reuses the video element and seeks to the new call', pv2);
+pv2 = await ev(`const v = document.querySelector('video.dd-video'); return { same: v === window.__vid, t: v && v.currentTime, h1: document.querySelector('h1').textContent, poster: v && v.getAttribute('poster') };`);
+check(pv2.same && /3PT missed/.test(pv2.h1) && pv2.t > 6.5 && pv2.poster === '/api/games/1/frame.jpg?t=462.000', 'Switching calls reuses the video element, seeks, and keeps the poster once a frame is loaded', pv2);
 await ev(`const v = document.querySelector('video.dd-video'); v.muted = true; v.currentTime = 1; await v.play().catch(() => {}); return true;`);
 const playing = await waitFor(`window.__vid && window.__vid.paused === false`, 3000);
 await ev(`document.querySelector('.dd-snavlink[href="#/g/1/stats"]').click(); return true;`);

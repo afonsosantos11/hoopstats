@@ -231,6 +231,41 @@ var HSApp;
         return cur;
     }
     HSApp.currentPending = currentPending;
+    HSApp.QUEUE_WINDOW_THRESHOLD = 200;
+    HSApp.QUEUE_WINDOW_SIZE = 50;
+    function queueWindowRange(visible, cur) {
+        const total = visible.length;
+        if (total <= HSApp.QUEUE_WINDOW_THRESHOLD)
+            return { start: 0, end: total, total, windowed: false };
+        const idx = cur ? visible.findIndex((q) => q.id === cur.id) : 0;
+        const start = Math.max(0, Math.min(Math.max(0, idx) - Math.floor(HSApp.QUEUE_WINDOW_SIZE / 2), total - HSApp.QUEUE_WINDOW_SIZE));
+        return { start, end: start + HSApp.QUEUE_WINDOW_SIZE, total, windowed: true };
+    }
+    HSApp.queueWindowRange = queueWindowRange;
+    function jumpOptionHtml(q, selected) {
+        const p = playerInfo(q.player_id);
+        const who = p ? p.name : teamName(eventTeamId(q));
+        return '<option value="' + q.id + '"' + (selected ? ' selected' : '') + '>' +
+            HSApp.esc(HSApp.fmtTime(q.start_s) + ' · ' + HSApp.eventLabel(q) + ' · ' + who) + '</option>';
+    }
+    HSApp.jumpOptionHtml = jumpOptionHtml;
+    function jumpOptionsHtml(visible, selectedId) {
+        return visible.map((q) => jumpOptionHtml(q, selectedId != null && q.id === selectedId)).join('');
+    }
+    HSApp.jumpOptionsHtml = jumpOptionsHtml;
+    function hydrateJumpSelect(el) {
+        if (!el.hasAttribute('data-lazy-jump'))
+            return;
+        el.removeAttribute('data-lazy-jump');
+        const visible = filteredQueue();
+        const value = el.value;
+        const parsed = Number(value);
+        const selectedId = value !== '' && Number.isFinite(parsed) ? parsed : (currentPending(visible) || { id: null }).id;
+        el.innerHTML = jumpOptionsHtml(visible, selectedId);
+        if (value !== '' && el.value !== value)
+            el.value = value;
+    }
+    HSApp.hydrateJumpSelect = hydrateJumpSelect;
     function segmentFor(trackId, t) {
         const tr = HSApp.state.tracks.find((x) => x.id === trackId);
         if (!tr)

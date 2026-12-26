@@ -8,20 +8,30 @@ namespace HSApp {
     const target = e.target as HTMLElement | null;
     return target && target.closest ? target.closest<HTMLSelectElement>('select[data-lazy-roster]') : null;
   }
+  function lazyJumpTarget(e: Event): HTMLSelectElement | null {
+    const target = e.target as HTMLElement | null;
+    return target && target.closest ? target.closest<HTMLSelectElement>('select[data-lazy-jump]') : null;
+  }
   function hydrateLazyRoster(e: Event): void {
     const el = lazyRosterTarget(e);
     if (el) hydrateRosterSelect(el);
   }
+  function hydrateLazyJump(e: Event): void {
+    const el = lazyJumpTarget(e);
+    if (el) hydrateJumpSelect(el);
+  }
   for (const type of ['pointerdown', 'mousedown', 'touchstart', 'focus', 'focusin']) {
     document.addEventListener(type, hydrateLazyRoster, true);
+    document.addEventListener(type, hydrateLazyJump, true);
   }
   document.addEventListener('keydown', (e) => {
-    const el = lazyRosterTarget(e);
-    if (!el) return;
     const key = e.key;
-    if (key.length === 1 || key === 'ArrowDown' || key === 'ArrowUp' || key === 'Enter' || key === 'Home' || key === 'End' || key === 'PageUp' || key === 'PageDown' || key === 'F4') {
-      hydrateRosterSelect(el);
-    }
+    const opensSelect = key.length === 1 || key === 'ArrowDown' || key === 'ArrowUp' || key === 'Enter' || key === 'Home' || key === 'End' || key === 'PageUp' || key === 'PageDown' || key === 'F4';
+    if (!opensSelect) return;
+    const roster = lazyRosterTarget(e);
+    if (roster) { hydrateRosterSelect(roster); return; }
+    const jump = lazyJumpTarget(e);
+    if (jump) hydrateJumpSelect(jump);
   }, true);
 
   document.addEventListener('click', async (e) => {
@@ -168,7 +178,7 @@ namespace HSApp {
     else if (kind === 'filter-period') { state.filters.period = el.value; paint(); }
     else if (kind === 'filter-group') { state.filters.group = el.value; paint(); }
     else if (kind === 'filter-team') { state.filters.team = el.value; paint(); }
-    else if (kind === 'jump-call') { state.selectedId = Number(el.value); paintSelection(); }
+    else if (kind === 'jump-call') { if (el.hasAttribute('data-lazy-jump')) hydrateJumpSelect(el); state.selectedId = Number(el.value); paintSelection(); }
     else if (kind === 'cal-landmark') { state.cal.landmarkId = el.value; }
     else if (kind === 'track-team') await setTrackTeam(Number(el.dataset.track), el.value === '' ? null : Number(el.value));
     else if (kind === 'event-made') await updateCallResult(Number(el.dataset.event), 'made', el.value);

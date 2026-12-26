@@ -250,11 +250,50 @@ var HSApp;
         const sub = root.querySelector('.dd-sub');
         const callrow = root.querySelector('.dd-callrow');
         const side = root.querySelector('.dd-evidence');
-        const queue = root.querySelector('.dd-queue');
-        const card = queue ? queue.querySelector('.dd-qcard[data-id="' + cur.id + '"]') : null;
-        if (!desk || !meta || !title || !sub || !callrow || !side || !queue || !card) {
+        let queue = root.querySelector('.dd-queue');
+        const jump = root.querySelector('[data-change="jump-call"]');
+        if (!desk || !meta || !title || !sub || !callrow || !side || !queue) {
             paint();
             return;
+        }
+        const w = HSApp.queueWindowRange(visible, cur);
+        let card;
+        if (w.windowed) {
+            const oldStart = queue.dataset.windowStart;
+            const oldEnd = queue.dataset.windowEnd;
+            const prev = queue.previousElementSibling;
+            const info = prev && prev.classList.contains('dd-queueinfo') ? prev : null;
+            if (oldStart == null || oldEnd == null || !info || !jump) {
+                paint();
+                return;
+            }
+            const idx = visible.findIndex((q) => q.id === cur.id);
+            if (idx < Number(oldStart) || idx >= Number(oldEnd)) {
+                const fresh = HSApp.queueParts(visible, cur);
+                if (!fresh.window.windowed || !fresh.info || !fresh.queue) {
+                    paint();
+                    return;
+                }
+                info.outerHTML = fresh.info;
+                queue.outerHTML = fresh.queue;
+                queue = root.querySelector('.dd-queue');
+                if (!queue) {
+                    paint();
+                    return;
+                }
+            }
+            card = queue.querySelector('.dd-qcard[data-id="' + cur.id + '"]');
+            if (!card) {
+                paint();
+                return;
+            }
+        }
+        else {
+            card = queue.querySelector('.dd-qcard[data-id="' + cur.id + '"]');
+            if (!card) {
+                paint();
+                return;
+            }
         }
         const parts = HSApp.reviewCallParts(cur, false, visible);
         if (!HSApp.updateReviewEvidence(side, cur, parts.evidence)) {
@@ -269,15 +308,19 @@ var HSApp;
         queue.querySelectorAll('.dd-qcard[aria-current]').forEach((el) => el.removeAttribute('aria-current'));
         card.classList.add('on');
         card.setAttribute('aria-current', 'true');
-        const jump = root.querySelector('[data-change="jump-call"]');
         if (jump) {
-            const prevOpt = jump.options[jump.selectedIndex];
-            jump.value = String(cur.id);
-            const nextOpt = jump.options[jump.selectedIndex];
-            if (prevOpt && prevOpt !== nextOpt)
-                prevOpt.removeAttribute('selected');
-            if (nextOpt && !nextOpt.hasAttribute('selected'))
-                nextOpt.setAttribute('selected', '');
+            if (jump.hasAttribute('data-lazy-jump')) {
+                jump.innerHTML = HSApp.jumpOptionHtml(cur, true);
+            }
+            else {
+                const prevOpt = jump.options[jump.selectedIndex];
+                jump.value = String(cur.id);
+                const nextOpt = jump.options[jump.selectedIndex];
+                if (prevOpt && prevOpt !== nextOpt)
+                    prevOpt.removeAttribute('selected');
+                if (nextOpt && !nextOpt.hasAttribute('selected'))
+                    nextOpt.setAttribute('selected', '');
+            }
         }
         const chip = root.querySelector('.dd-frame .dd-fchip');
         if (chip)
@@ -805,6 +848,45 @@ var HSApp;
         afterPaint();
     }
     HSApp.paintCalibrationIncremental = paintCalibrationIncremental;
+    // Upload state repaint: toggle only the Setup upload form state and progress box, keeping the cards and Identity DOM.
+    function paintUploadState() {
+        const root = document.getElementById('app');
+        const g = HSApp.currentGame();
+        if (!root || HSApp.state.view !== 'setup' || root.dataset.paintedView !== 'setup' || root.dataset.paintedGame !== String(HSApp.state.gameId) || !g) {
+            paint();
+            return;
+        }
+        const form = root.querySelector('.dd-card[aria-label="Video and periods"] form[data-form="upload-video"]');
+        const input = form ? form.querySelector('input[type="file"][name="file"]') : null;
+        const button = form ? form.querySelector('button[type="submit"]') : null;
+        const next = form ? form.nextElementSibling : null;
+        const hasBox = !!next && next.classList.contains('dd-upload');
+        const anchor = hasBox ? next.nextElementSibling : next;
+        if (!form || !input || !button || !anchor || !anchor.matches('form[data-form="court-standard"]')) {
+            paint();
+            return;
+        }
+        const up = HSApp.state.upload;
+        const disabled = !!up;
+        if (input.disabled !== disabled)
+            input.disabled = disabled;
+        if (button.disabled !== disabled)
+            button.disabled = disabled;
+        const buttonHtml = HSApp.uploadButtonHtml(up, !!g.video_path);
+        if (button.innerHTML !== buttonHtml)
+            button.innerHTML = buttonHtml;
+        if (up) {
+            if (hasBox)
+                next.outerHTML = HSApp.uploadBoxHtml(up);
+            else
+                form.insertAdjacentHTML('afterend', HSApp.uploadBoxHtml(up));
+        }
+        else if (hasBox) {
+            next.remove();
+        }
+        afterPaint();
+    }
+    HSApp.paintUploadState = paintUploadState;
     function afterPaint() {
         clearTimeout(HSApp.runtime.pollTimer);
         HSApp.runtime.pollTimer = null;
@@ -837,6 +919,9 @@ var HSApp;
         const host = HSApp.$('.dd-frame[data-video-host]');
         if (host && g && g.video_path) {
             const gidKey = String(g.id);
+            const cur = HSApp.currentPending();
+            const posterTime = cur ? Math.max(0, Number(cur.start_s) || 0) : 0;
+            const posterUrl = '/api/games/' + g.id + '/frame.jpg?t=' + posterTime.toFixed(3);
             let v = HSApp.state.videoEl;
             if (!v || HSApp.state.videoKey !== gidKey) {
                 v = document.createElement('video');
@@ -846,17 +931,19 @@ var HSApp;
                 v.playsInline = true;
                 v.setAttribute('aria-label', 'Game footage');
                 v.src = '/api/games/' + g.id + '/video';
+                v.poster = posterUrl;
                 HSApp.state.videoEl = v;
                 HSApp.state.videoKey = gidKey;
                 HSApp.state.videoSeekKey = null;
             }
             if (v.parentNode !== host)
                 host.insertBefore(v, host.firstChild);
-            const cur = HSApp.currentPending();
             if (cur) {
                 const key = gidKey + ':' + cur.id;
                 if (HSApp.state.videoSeekKey !== key) {
                     HSApp.state.videoSeekKey = key;
+                    if (v.readyState < 2 && v.getAttribute('poster') !== posterUrl)
+                        v.poster = posterUrl;
                     const t = Number(cur.start_s) || 0;
                     const seek = () => {
                         try {
