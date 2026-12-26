@@ -68,8 +68,9 @@ namespace HSApp {
     const presetsPromise = includeIdentity ? api('/presets') : Promise.resolve(null);
     const stateUrl = reviewView ? '/review-state' : includeIdentity ? '/pending' : '/stats';
     const statePromise = api('/games/' + id + stateUrl);
+    const analysisPromise = (includeIdentity || reviewView) ? api('/games/' + id + '/analysis') : Promise.resolve(null);
     const [game, loaded, analysis, presets, identity] = await Promise.all([
-      gamePromise, statePromise, api('/games/' + id + '/analysis'), presetsPromise, identityPromise,
+      gamePromise, statePromise, analysisPromise, presetsPromise, identityPromise,
     ]);
     const stats = reviewView ? loaded.stats : loaded;
     const events = reviewView ? loaded.events || [] : [];

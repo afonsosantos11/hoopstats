@@ -88,7 +88,7 @@ var HSApp;
                 await HSApp.api('/events/' + cur.id, { method: 'PATCH', body: JSON.stringify({ player_id: Number(playerId) }) });
             const p = HSApp.playerInfo(Number(playerId));
             HSApp.toast('Assigned to ' + (p ? p.name : 'player'), 'ok');
-            await refreshAfterWrite(HSApp.refreshGame);
+            await refreshAfterWrite(HSApp.refreshEventState);
             HSApp.paint();
         }
         catch (err) {
@@ -104,7 +104,7 @@ var HSApp;
             await HSApp.api('/tracks/' + trackId + '/player', { method: 'PUT', body: JSON.stringify({ player_id: Number(playerId) }) });
             const p = HSApp.playerInfo(Number(playerId));
             HSApp.toast('Track assigned to ' + (p ? p.name : 'player'), 'ok');
-            await refreshAfterWrite(HSApp.refreshGame);
+            await refreshAfterWrite(HSApp.refreshIdentity);
             HSApp.paint();
         }
         catch (err) {
@@ -120,7 +120,7 @@ var HSApp;
             await HSApp.api('/segments/' + segmentId, { method: 'PUT', body: JSON.stringify({ player_id: Number(playerId) }) });
             const p = HSApp.playerInfo(Number(playerId));
             HSApp.toast('Track segment assigned to ' + (p ? p.name : 'player'), 'ok');
-            await refreshAfterWrite(HSApp.refreshGame);
+            await refreshAfterWrite(HSApp.refreshIdentity);
             HSApp.paint();
         }
         catch (err) {
@@ -139,7 +139,7 @@ var HSApp;
         try {
             await HSApp.api('/tracks/' + trackId, { method: 'PUT', body: JSON.stringify({ team_id: teamId }) });
             HSApp.toast('Track team set to ' + (teamId == null ? 'unknown' : HSApp.teamName(teamId)), 'ok');
-            await refreshAfterWrite(HSApp.refreshGame);
+            await refreshAfterWrite(HSApp.refreshIdentity);
         }
         catch (err) {
             HSApp.toast(err.message || 'Could not set the track team', 'bad');
@@ -787,7 +787,7 @@ var HSApp;
                     await HSApp.api('/segments/' + id + '/split', { method: 'POST', body: JSON.stringify({ at_s: at }) });
                     delete HSApp.state.inflight[key];
                     HSApp.toast('Segment split at ' + HSApp.fmtTimeExact(at), 'ok');
-                    await refreshAfterWrite(HSApp.refreshGame);
+                    await refreshAfterWrite(HSApp.refreshIdentity);
                     HSApp.paint();
                 }
                 catch (err) {
