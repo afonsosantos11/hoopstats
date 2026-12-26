@@ -401,6 +401,24 @@ def test_editing_free_throw_to_made_rejects_linked_auto_rebound(conn):
     assert by_type["free_throw"]["status"] == by_type["rebound"]["status"] == "confirmed"
     events.update_event(conn, by_type["free_throw"]["id"], {"payload": {"made": True}})
     assert events.get_event(conn, by_type["rebound"]["id"])["status"] == "rejected"
+    events.update_event(conn, by_type["free_throw"]["id"], {"payload": {"made": False}})
+    assert events.get_event(conn, by_type["rebound"]["id"])["status"] == "pending"
+
+
+def test_reopening_confirmed_parent_does_not_resurrect_rejected_child(conn):
+    g, p1, p2, tid = _ready(conn)
+    events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [_shot(tid), _linked_call(tid, "assist", 0)],
+        {"shot": 0.85, "assist": 0.8},
+    )
+    by_type = {e["type"]: e for e in events.list_events(conn, g["id"])}
+    events.update_event(conn, by_type["assist"]["id"], {"status": "rejected"})
+    events.update_event(conn, by_type["shot"]["id"], {"status": "pending"})
+    assert events.get_event(conn, by_type["assist"]["id"])["status"] == "rejected"
+    events.update_event(conn, by_type["shot"]["id"], {"status": "confirmed"})
+    assert events.get_event(conn, by_type["assist"]["id"])["status"] == "rejected"
 
 
 def test_reopening_free_throw_reopens_pending_linked_rebound_for_redetect(conn):

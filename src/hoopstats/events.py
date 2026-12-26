@@ -426,6 +426,12 @@ def update_event(
         and old_payload.get("made") is False
         and payload.get("made") is True
     )
+    became_missed = (
+        row["type"] in ("shot", "free_throw")
+        and "payload" in changes
+        and old_payload.get("made") is True
+        and payload.get("made") is False
+    )
     start_s = changes.get("start_s", row["start_s"])
     end_s = changes.get("end_s", row["end_s"])
     _check_span(start_s, end_s)
@@ -561,9 +567,19 @@ def update_event(
                 """,
                 (event_id,),
             )
+        elif became_missed:
+            conn.execute(
+                """
+                UPDATE events
+                SET status = 'pending', decided_at = NULL, reopened_at = NULL
+                WHERE related_event_id = ? AND source = 'auto' AND type = 'rebound'
+                    AND status = 'rejected' AND reopened_at IS NOT NULL
+                """,
+                (event_id,),
+            )
         if status_changed and row["type"] in ("shot", "free_throw"):
             if status == "pending" and row["status"] != "pending":
-                rows = _linked_auto_events(conn, event_id, "status IN ('pending', 'confirmed', 'rejected')")
+                rows = _linked_auto_events(conn, event_id, "status IN ('pending', ?)", (row["status"],))
                 _set_linked_status(conn, [r["id"] for r in rows], "pending")
             elif status == "rejected":
                 rows = _linked_auto_events(conn, event_id, "status IN ('pending', 'confirmed')")
