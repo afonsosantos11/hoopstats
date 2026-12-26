@@ -55,7 +55,7 @@ var HSApp;
         }
     }
     HSApp.refreshIdentity = refreshIdentity;
-    async function loadGame(id, includeIdentity = false, seq) {
+    async function loadGame(id, includeIdentity = false, seq, includeEvents = true) {
         const identitySeq = ++HSApp.runtime.identitySeq;
         const changed = HSApp.state.gameId !== id;
         const identityPage = changed ? 0 : Math.max(0, HSApp.state.identityPage);
@@ -65,9 +65,10 @@ var HSApp;
         const cachedGame = (HSApp.state.games || []).find((g) => g.id === id);
         const gamePromise = cachedGame ? Promise.resolve(cachedGame) : HSApp.api('/games/' + id);
         const presetsPromise = includeIdentity ? HSApp.api('/presets') : Promise.resolve(null);
+        const eventsPromise = includeEvents ? HSApp.api('/games/' + id + '/events') : Promise.resolve(null);
         const [game, stats, events, analysis, presets, identity] = await Promise.all([
             gamePromise, HSApp.api('/games/' + id + '/stats'),
-            HSApp.api('/games/' + id + '/events'), HSApp.api('/games/' + id + '/analysis'), presetsPromise, identityPromise,
+            eventsPromise, HSApp.api('/games/' + id + '/analysis'), presetsPromise, identityPromise,
         ]);
         if (seq !== undefined && seq !== HSApp.runtime.renderSeq)
             return;
@@ -112,10 +113,12 @@ var HSApp;
             return;
         const seq = HSApp.runtime.renderSeq;
         const includeIdentity = HSApp.state.view === 'setup';
+        const includeEvents = HSApp.state.view === 'review';
         const identity = includeIdentity ? refreshIdentity() : Promise.resolve();
         const presetsPromise = includeIdentity ? HSApp.api('/presets') : Promise.resolve(null);
+        const eventsPromise = includeEvents ? HSApp.api('/games/' + id + '/events') : Promise.resolve(null);
         const [game, stats, events, analysis, presets] = await Promise.all([
-            HSApp.api('/games/' + id), HSApp.api('/games/' + id + '/stats'), HSApp.api('/games/' + id + '/events'),
+            HSApp.api('/games/' + id), HSApp.api('/games/' + id + '/stats'), eventsPromise,
             HSApp.api('/games/' + id + '/analysis'), presetsPromise,
         ]);
         if (HSApp.state.gameId !== id || seq !== HSApp.runtime.renderSeq)
@@ -146,8 +149,9 @@ var HSApp;
         const id = HSApp.state.gameId;
         if (!id)
             return;
+        const eventsPromise = HSApp.state.view === 'review' ? HSApp.api('/games/' + id + '/events') : Promise.resolve(null);
         const [stats, events] = await Promise.all([
-            HSApp.api('/games/' + id + '/stats'), HSApp.api('/games/' + id + '/events'),
+            HSApp.api('/games/' + id + '/stats'), eventsPromise,
         ]);
         if (HSApp.state.gameId !== id)
             return;
@@ -628,7 +632,7 @@ var HSApp;
                     gid = null;
                 }
                 else {
-                    await loadGame(gid, view === 'setup', seq);
+                    await loadGame(gid, view === 'setup', seq, view === 'review');
                     if (seq !== HSApp.runtime.renderSeq)
                         return;
                 }
