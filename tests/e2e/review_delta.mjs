@@ -342,6 +342,54 @@ await ev(`window.fetch = window.__oldRefOrig; return true;`);
 await fetch(BASE + '/api/games/' + navGame.id, { method: 'DELETE' });
 await goReview();
 
+console.log('=== Navigate away and back to same Review while write held ===');
+await goReview();
+await ev(`
+  window.__backOrig = window.fetch;
+  window.__backHeld = { patchStarted: false, patchRelease: null };
+  window.__backCalls = [];
+  window.fetch = function (url, opts) {
+    const path = String(url).replace(location.origin, '');
+    const method = (opts && opts.method) || 'GET';
+    window.__backCalls.push({ path, method });
+    if (method === 'PATCH' && path === '/api/events/13' && !window.__backHeld.patchStarted) {
+      window.__backHeld.patchStarted = true;
+      const self = this, args = arguments, orig = window.__backOrig;
+      return orig.apply(self, args).then((res) => new Promise((resolve) => {
+        window.__backHeld.patchRelease = () => resolve(res);
+      }));
+    }
+    return window.__backOrig.apply(this, arguments);
+  };
+  return true;
+`);
+await ev(`document.querySelector('[data-act="decide"][data-decision="confirm"]').click(); return true;`);
+await waitFor(`window.__backHeld.patchStarted && !!window.__backHeld.patchRelease`);
+await ev(`location.hash = '#/g/1/setup'; return true;`);
+await waitFor(`location.hash === '#/g/1/setup' && HSApp.state.view === 'setup' && !!document.querySelector('form[data-form="tracking"]') && window.__hsNet().active === 0`);
+await ev(`location.hash = '#/g/1/review'; return true;`);
+await waitFor(`location.hash === '#/g/1/review' && HSApp.state.view === 'review' && HSApp.state.gameId === 1 && HSApp.runtime.reviewWrites === 1 && HSApp.runtime.reviewRefreshPending === true && HSApp.runtime.reviewRefreshPendingGame === 1 && window.__hsNet().active === 0`);
+await ev(`window.__backHeld.patchRelease(); return true;`);
+await waitFor(`HSApp.state.queue.length === 5 && document.querySelector('.dd-snavbadge') && document.querySelector('.dd-snavbadge').textContent === '5' && HSApp.state.events.some((e) => e.id === 13 && e.status === 'confirmed') && HSApp.runtime.reviewRefreshPending === false && HSApp.runtime.reviewWrites === 0 && window.__hsNet().active === 0 && !HSApp.state.busy`);
+s = await ev(`
+  const retryGets = window.__backCalls.filter((c) => c.path === '/api/games/1/review-state' && c.method === 'GET').length;
+  const fresh = await (await fetch('/api/games/1/review-state')).json();
+  return {
+    queue: HSApp.state.queue.length,
+    eventsOk: JSON.stringify(HSApp.state.events) === JSON.stringify(fresh.events),
+    statsOk: JSON.stringify(HSApp.state.stats) === JSON.stringify(fresh.stats),
+    status: (HSApp.state.events.find((e) => e.id === 13) || {}).status,
+    flag: HSApp.runtime.reviewRefreshPending,
+    pendingGame: HSApp.runtime.reviewRefreshPendingGame,
+    retryGets,
+  };
+`);
+check(s.queue === 5 && s.eventsOk && s.statsOk && s.status === 'confirmed' && s.flag === false && s.pendingGame === null && s.retryGets >= 2,
+  'Write resolving after navigating away and back to the same Review triggers reconcile and updates state', s);
+await ev(`window.fetch = window.__backOrig; return true;`);
+await fetch(BASE + '/api/events/13', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'pending' }) });
+await goReview();
+
 console.log('=== Malformed delta is transactional ===');
 s = await ev(`
   const before = { events: HSApp.state.events, queue: HSApp.state.queue, pending: HSApp.state.stats.pending_count };

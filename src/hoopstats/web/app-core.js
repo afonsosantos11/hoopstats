@@ -380,26 +380,28 @@ var HSApp;
         return true;
     }
     HSApp.applyReviewDelta = applyReviewDelta;
+    function hasRunnableReviewRefreshPending() {
+        const gid = HSApp.runtime.reviewRefreshPendingGame;
+        return HSApp.runtime.reviewRefreshPending && gid != null && HSApp.runtime.reviewWrites === 0 &&
+            HSApp.state.view === 'review' && HSApp.state.gameId === gid && HSApp.runtime.renderedSeq === HSApp.runtime.renderSeq && !HSApp.runtime.reviewRefreshInFlight;
+    }
     function flushReviewRefreshPending() {
         const gid = HSApp.runtime.reviewRefreshPendingGame;
-        if (gid == null || !HSApp.runtime.reviewRefreshPending || HSApp.runtime.reviewWrites > 0 || HSApp.state.view !== 'review' || HSApp.state.gameId !== gid)
+        if (!hasRunnableReviewRefreshPending())
             return;
-        if (HSApp.runtime.renderedSeq !== HSApp.runtime.renderSeq)
-            return;
-        if (HSApp.runtime.reviewRefreshInFlight)
-            return;
+        const startToken = HSApp.runtime.reviewRefreshPendingToken;
         HSApp.runtime.reviewRefreshInFlight = true;
         void refreshEventState().then((ok) => {
             HSApp.runtime.reviewRefreshInFlight = false;
-            const stillPending = HSApp.runtime.reviewRefreshPendingGame === gid && HSApp.runtime.reviewWrites === 0 &&
-                HSApp.state.gameId === gid && HSApp.state.view === 'review' && HSApp.runtime.renderedSeq === HSApp.runtime.renderSeq;
             if (ok && HSApp.state.view === 'review')
                 paint();
-            if (stillPending)
+            if (hasRunnableReviewRefreshPending())
                 setTimeout(() => flushReviewRefreshPending(), 0);
         }).catch(() => {
             HSApp.runtime.reviewRefreshInFlight = false;
-            // Keep the pending marker until a later reconcile succeeds (next write, online event, visibility or render).
+            // Retry a newer pending marker, but keep the same marker pending for later triggers after network failure.
+            if (HSApp.runtime.reviewRefreshPendingToken !== startToken && hasRunnableReviewRefreshPending())
+                setTimeout(() => flushReviewRefreshPending(), 0);
         });
     }
     HSApp.flushReviewRefreshPending = flushReviewRefreshPending;

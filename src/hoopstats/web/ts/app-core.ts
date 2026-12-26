@@ -315,21 +315,25 @@ namespace HSApp {
     return true;
   }
 
+  function hasRunnableReviewRefreshPending(): boolean {
+    const gid = runtime.reviewRefreshPendingGame;
+    return runtime.reviewRefreshPending && gid != null && runtime.reviewWrites === 0 &&
+      state.view === 'review' && state.gameId === gid && runtime.renderedSeq === runtime.renderSeq && !runtime.reviewRefreshInFlight;
+  }
+
   export function flushReviewRefreshPending(): void {
     const gid = runtime.reviewRefreshPendingGame;
-    if (gid == null || !runtime.reviewRefreshPending || runtime.reviewWrites > 0 || state.view !== 'review' || state.gameId !== gid) return;
-    if (runtime.renderedSeq !== runtime.renderSeq) return;
-    if (runtime.reviewRefreshInFlight) return;
+    if (!hasRunnableReviewRefreshPending()) return;
+    const startToken = runtime.reviewRefreshPendingToken;
     runtime.reviewRefreshInFlight = true;
     void refreshEventState().then((ok) => {
       runtime.reviewRefreshInFlight = false;
-      const stillPending = runtime.reviewRefreshPendingGame === gid && runtime.reviewWrites === 0 &&
-        state.gameId === gid && state.view === 'review' && runtime.renderedSeq === runtime.renderSeq;
       if (ok && state.view === 'review') paint();
-      if (stillPending) setTimeout(() => flushReviewRefreshPending(), 0);
+      if (hasRunnableReviewRefreshPending()) setTimeout(() => flushReviewRefreshPending(), 0);
     }).catch(() => {
       runtime.reviewRefreshInFlight = false;
-      // Keep the pending marker until a later reconcile succeeds (next write, online event, visibility or render).
+      // Retry a newer pending marker, but keep the same marker pending for later triggers after network failure.
+      if (runtime.reviewRefreshPendingToken !== startToken && hasRunnableReviewRefreshPending()) setTimeout(() => flushReviewRefreshPending(), 0);
     });
   }
 

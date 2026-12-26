@@ -46,6 +46,7 @@ namespace HSApp {
         // A render/navigation started while the write was in flight: never refresh against the old state or
         // invalidate the new load's fetch sequence. Tie any reconcile to the new route target.
         if (reviewRouteGame() === dataGid) markReviewRefreshPending(dataGid);
+        flushReviewRefreshPending();
         return { event: data.event, data, applied: false, current: false };
       }
       if (state.gameId === dataGid && state.view === 'review') {
@@ -71,6 +72,7 @@ namespace HSApp {
     }
     if (seq !== currentSeq) {
       if (gid != null && reviewRouteGame() === gid) markReviewRefreshPending(gid);
+      flushReviewRefreshPending();
       return { event: data && data.event !== undefined ? data.event : data, data, applied: false, current: false };
     }
     const current = gid != null && state.gameId === gid && state.view === 'review';

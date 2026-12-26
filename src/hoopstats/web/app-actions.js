@@ -59,6 +59,7 @@ var HSApp;
                 // invalidate the new load's fetch sequence. Tie any reconcile to the new route target.
                 if (reviewRouteGame() === dataGid)
                     HSApp.markReviewRefreshPending(dataGid);
+                HSApp.flushReviewRefreshPending();
                 return { event: data.event, data, applied: false, current: false };
             }
             if (HSApp.state.gameId === dataGid && HSApp.state.view === 'review') {
@@ -86,6 +87,7 @@ var HSApp;
         if (seq !== currentSeq) {
             if (gid != null && reviewRouteGame() === gid)
                 HSApp.markReviewRefreshPending(gid);
+            HSApp.flushReviewRefreshPending();
             return { event: data && data.event !== undefined ? data.event : data, data, applied: false, current: false };
         }
         const current = gid != null && HSApp.state.gameId === gid && HSApp.state.view === 'review';
