@@ -11,50 +11,62 @@ var HSApp;
         HSApp.state.thresholds = (config && config.thresholds) || {};
     }
     HSApp.loadShell = loadShell;
-    async function loadIdentityPage() {
+    async function fetchIdentityPage(id, page) {
+        const fetchPage = (p) => HSApp.api('/games/' + id + '/identity?offset=' + (p * HSApp.IDENTITY_PAGE_SIZE) + '&limit=' + HSApp.IDENTITY_PAGE_SIZE);
+        let wanted = Math.max(0, page);
+        let data = await fetchPage(wanted);
+        let total = Number(data && data.total) || 0;
+        const pages = Math.max(1, Math.ceil(total / HSApp.IDENTITY_PAGE_SIZE));
+        if (wanted > pages - 1) {
+            wanted = pages - 1;
+            data = await fetchPage(wanted);
+            total = Number(data && data.total) || 0;
+        }
+        return { page: wanted, total, tracks: (data && data.tracks) || [], reads: (data && data.reads) || [] };
+    }
+    function applyIdentityPage(data) {
+        HSApp.state.identityPage = data.page;
+        HSApp.state.identityTotal = data.total;
+        HSApp.state.tracks = data.tracks;
+        HSApp.state.reads = data.reads;
+        HSApp.state.identityError = null;
+    }
+    function applyIdentityError(message) {
+        HSApp.state.identityError = message || 'Could not load player tracks.';
+        HSApp.state.tracks = [];
+        HSApp.state.reads = [];
+        HSApp.state.identityTotal = 0;
+    }
+    async function refreshIdentity() {
         const id = HSApp.state.gameId;
         if (!id)
             return;
         const seq = ++HSApp.runtime.identitySeq;
-        const fetchPage = (page) => HSApp.api('/games/' + id + '/identity?offset=' + (page * HSApp.IDENTITY_PAGE_SIZE) + '&limit=' + HSApp.IDENTITY_PAGE_SIZE);
-        let page = Math.max(0, HSApp.state.identityPage);
-        let data = await fetchPage(page);
-        if (HSApp.state.gameId !== id || HSApp.runtime.identitySeq !== seq)
-            return;
-        const total = Number(data && data.total) || 0;
-        const pages = Math.max(1, Math.ceil(total / HSApp.IDENTITY_PAGE_SIZE));
-        if (page > pages - 1) {
-            page = pages - 1;
-            HSApp.state.identityPage = page;
-            data = await fetchPage(page);
-            if (HSApp.state.gameId !== id || HSApp.runtime.identitySeq !== seq)
-                return;
-        }
-        HSApp.state.identityTotal = total;
-        HSApp.state.tracks = (data && data.tracks) || [];
-        HSApp.state.reads = (data && data.reads) || [];
-        HSApp.state.identityError = null;
-    }
-    HSApp.loadIdentityPage = loadIdentityPage;
-    async function refreshIdentity() {
         try {
-            await loadIdentityPage();
+            const data = await fetchIdentityPage(id, HSApp.state.identityPage);
+            if (HSApp.state.gameId !== id || seq !== HSApp.runtime.identitySeq)
+                return;
+            applyIdentityPage(data);
         }
         catch (err) {
-            HSApp.state.identityError = err.message || 'Could not load player tracks.';
-            HSApp.state.tracks = [];
-            HSApp.state.reads = [];
-            HSApp.state.identityTotal = 0;
+            if (HSApp.state.gameId !== id || seq !== HSApp.runtime.identitySeq)
+                return;
+            applyIdentityError(err && err.message);
         }
     }
     HSApp.refreshIdentity = refreshIdentity;
-    async function loadGame(id, includeIdentity = false, seq = HSApp.runtime.renderSeq) {
-        const game = await HSApp.api('/games/' + id);
-        const [stats, queue, events, analysis, presets] = await Promise.all([
-            HSApp.api('/games/' + id + '/stats'), HSApp.api('/games/' + id + '/review'), HSApp.api('/games/' + id + '/events'),
-            HSApp.api('/games/' + id + '/analysis'), HSApp.api('/presets'),
+    async function loadGame(id, includeIdentity = false, seq) {
+        const identitySeq = ++HSApp.runtime.identitySeq;
+        const changed = HSApp.state.gameId !== id;
+        const identityPage = changed ? 0 : Math.max(0, HSApp.state.identityPage);
+        const identityPromise = includeIdentity
+            ? fetchIdentityPage(id, identityPage).then((data) => ({ ok: true, data }), (err) => ({ ok: false, error: (err && err.message) || 'Could not load player tracks.' }))
+            : Promise.resolve(null);
+        const [game, stats, queue, events, analysis, presets, identity] = await Promise.all([
+            HSApp.api('/games/' + id), HSApp.api('/games/' + id + '/stats'), HSApp.api('/games/' + id + '/review'),
+            HSApp.api('/games/' + id + '/events'), HSApp.api('/games/' + id + '/analysis'), HSApp.api('/presets'), identityPromise,
         ]);
-        if (seq !== HSApp.runtime.renderSeq)
+        if (seq !== undefined && seq !== HSApp.runtime.renderSeq)
             return;
         if (HSApp.state.gameId !== id) {
             HSApp.state.selectedId = null;
@@ -69,24 +81,39 @@ var HSApp;
         HSApp.state.events = events || [];
         HSApp.state.analysis = analysis;
         HSApp.state.presets = presets || [];
-        HSApp.state.tracks = [];
-        HSApp.state.reads = [];
-        HSApp.state.identityTotal = 0;
-        HSApp.state.identityError = null;
-        if (includeIdentity)
-            await refreshIdentity();
+        if (includeIdentity) {
+            if (identitySeq === HSApp.runtime.identitySeq) {
+                if (identity) {
+                    if (identity.ok)
+                        applyIdentityPage(identity.data);
+                    else
+                        applyIdentityError(identity.error);
+                }
+            }
+            else if (changed) {
+                await refreshIdentity();
+            }
+        }
+        else {
+            HSApp.state.tracks = [];
+            HSApp.state.reads = [];
+            HSApp.state.identityTotal = 0;
+            HSApp.state.identityError = null;
+        }
     }
     HSApp.loadGame = loadGame;
     async function refreshGame() {
         const id = HSApp.state.gameId;
         if (!id)
             return;
-        const identity = HSApp.state.view === 'setup' ? refreshIdentity() : Promise.resolve();
+        const seq = HSApp.runtime.renderSeq;
+        const includeIdentity = HSApp.state.view === 'setup';
+        const identity = includeIdentity ? refreshIdentity() : Promise.resolve();
         const [game, stats, queue, events, analysis, presets] = await Promise.all([
             HSApp.api('/games/' + id), HSApp.api('/games/' + id + '/stats'), HSApp.api('/games/' + id + '/review'), HSApp.api('/games/' + id + '/events'),
             HSApp.api('/games/' + id + '/analysis'), HSApp.api('/presets'),
         ]);
-        if (HSApp.state.gameId !== id)
+        if (HSApp.state.gameId !== id || seq !== HSApp.runtime.renderSeq)
             return;
         HSApp.state.game = game;
         HSApp.state.stats = stats;
@@ -94,15 +121,18 @@ var HSApp;
         HSApp.state.events = events || [];
         HSApp.state.analysis = analysis;
         HSApp.state.presets = presets || [];
-        if (HSApp.state.view === 'setup')
-            await identity;
-        if (HSApp.state.gameId !== id)
-            return;
         if (HSApp.state.view !== 'setup') {
+            HSApp.runtime.identitySeq += 1;
             HSApp.state.tracks = [];
             HSApp.state.reads = [];
             HSApp.state.identityTotal = 0;
             HSApp.state.identityError = null;
+        }
+        else if (includeIdentity) {
+            await identity;
+        }
+        else {
+            await refreshIdentity();
         }
     }
     HSApp.refreshGame = refreshGame;
@@ -196,7 +226,11 @@ var HSApp;
             paint();
             return;
         }
-        const parts = HSApp.reviewCallParts(cur);
+        const parts = HSApp.reviewCallParts(cur, false);
+        if (!HSApp.updateReviewEvidence(side, cur, parts.evidence)) {
+            paint();
+            return;
+        }
         meta.innerHTML = parts.meta;
         title.innerHTML = parts.title;
         sub.innerHTML = parts.sub;
@@ -205,24 +239,213 @@ var HSApp;
         queue.querySelectorAll('.dd-qcard[aria-current]').forEach((el) => el.removeAttribute('aria-current'));
         card.classList.add('on');
         card.setAttribute('aria-current', 'true');
-        side.outerHTML = parts.side;
         const jump = root.querySelector('[data-change="jump-call"]');
-        if (jump)
+        if (jump) {
+            const prevOpt = jump.options[jump.selectedIndex];
             jump.value = String(cur.id);
+            const nextOpt = jump.options[jump.selectedIndex];
+            if (prevOpt && prevOpt !== nextOpt)
+                prevOpt.removeAttribute('selected');
+            if (nextOpt && !nextOpt.hasAttribute('selected'))
+                nextOpt.setAttribute('selected', '');
+        }
         const chip = root.querySelector('.dd-frame .dd-fchip');
         if (chip)
             chip.textContent = parts.clock;
         afterPaint();
     }
     HSApp.paintSelection = paintSelection;
+    const calHtmlCache = new WeakMap();
+    function syncCalHtml(el, html) {
+        if (calHtmlCache.get(el) === html)
+            return;
+        calHtmlCache.set(el, html);
+        el.innerHTML = html;
+    }
+    function syncCalText(el, text) {
+        if (el.textContent !== text)
+            el.textContent = text;
+    }
+    function syncCalCursor(stage, c) {
+        let cur = stage.querySelector('.dd-calcur');
+        if (!c.cursor) {
+            if (cur)
+                cur.remove();
+            return;
+        }
+        if (!cur) {
+            cur = document.createElement('span');
+            cur.className = 'dd-calcur';
+            cur.setAttribute('aria-hidden', 'true');
+            stage.appendChild(cur);
+        }
+        const left = (c.cursor.u * 100).toFixed(2) + '%';
+        const top = (c.cursor.v * 100).toFixed(2) + '%';
+        if (cur.style.left !== left)
+            cur.style.left = left;
+        if (cur.style.top !== top)
+            cur.style.top = top;
+    }
+    function syncCornerMarks(stage, c) {
+        const marks = Array.from(stage.querySelectorAll('.dd-calpt'));
+        const cursor = stage.querySelector('.dd-calcur');
+        for (let i = 0; i < c.clicks.length; i++) {
+            const pt = c.clicks[i];
+            let mark = marks[i];
+            if (!mark) {
+                mark = document.createElement('span');
+                mark.className = 'dd-calpt';
+                const b = document.createElement('b');
+                b.textContent = String(i + 1);
+                mark.appendChild(b);
+                stage.insertBefore(mark, cursor);
+            }
+            else {
+                let b = mark.querySelector('b');
+                if (!b) {
+                    b = document.createElement('b');
+                    mark.appendChild(b);
+                }
+                const num = String(i + 1);
+                if (b.textContent !== num)
+                    b.textContent = num;
+            }
+            const left = ((pt.u / c.width) * 100).toFixed(2) + '%';
+            const top = ((pt.v / c.height) * 100).toFixed(2) + '%';
+            if (mark.style.left !== left)
+                mark.style.left = left;
+            if (mark.style.top !== top)
+                mark.style.top = top;
+        }
+        for (let i = c.clicks.length; i < marks.length; i++)
+            marks[i].remove();
+    }
+    function calibrationSetupRoot() {
+        const root = document.getElementById('app');
+        if (!root || HSApp.state.view !== 'setup' || root.dataset.paintedView !== 'setup' || root.dataset.paintedGame !== String(HSApp.state.gameId) || !HSApp.currentGame())
+            return null;
+        return root;
+    }
+    // Calibration-only repaint: replace one card, keep Identity and the rest of Setup alive.
+    function paintCalibrationCard() {
+        const root = calibrationSetupRoot();
+        if (!root) {
+            paint();
+            return;
+        }
+        const card = root.querySelector('.dd-card[aria-label="Camera calibration"]');
+        if (!card) {
+            paint();
+            return;
+        }
+        card.outerHTML = HSApp.calibrationCard();
+        afterPaint();
+    }
+    HSApp.paintCalibrationCard = paintCalibrationCard;
+    // Calibration editor transition (open/capture/retake/close): keep the card, video and identity DOM.
+    function paintCalibrationEditor() {
+        const root = calibrationSetupRoot();
+        if (!root) {
+            paint();
+            return;
+        }
+        const slot = root.querySelector('[data-cal-editor]');
+        if (!slot) {
+            paintCalibrationCard();
+            return;
+        }
+        slot.innerHTML = HSApp.calibrationEditor();
+        afterPaint();
+    }
+    HSApp.paintCalibrationEditor = paintCalibrationEditor;
+    // Calibration interaction (click/keyboard/undo/landmark/preview): patch only changed calibration nodes.
+    function paintCalibrationIncremental() {
+        const root = calibrationSetupRoot();
+        if (!root) {
+            paint();
+            return;
+        }
+        const c = HSApp.state.cal;
+        if (!c.open || !c.dataUrl) {
+            paintCalibrationEditor();
+            return;
+        }
+        const editor = root.querySelector('.dd-caleditor');
+        if (!editor) {
+            paint();
+            return;
+        }
+        const stage = editor.querySelector('.dd-calstage');
+        const hint = editor.querySelector('.dd-calhint');
+        const saveBtn = editor.querySelector('[data-act="cal-save"]');
+        const undoBtn = editor.querySelector('[data-act="cal-undo"]');
+        if (!stage || !stage.querySelector('img') || !hint || !saveBtn || !undoBtn) {
+            paint();
+            return;
+        }
+        if (c.mode === 'custom') {
+            const overlay = stage.querySelector('svg.dd-caloverlay');
+            const guides = overlay ? overlay.querySelector('[data-cal-guides]') : null;
+            const hoops = overlay ? overlay.querySelector('[data-cal-hoops]') : null;
+            const marks = overlay ? overlay.querySelector('[data-cal-marks]') : null;
+            const status = editor.querySelector('[data-cal-preview]');
+            const select = editor.querySelector('[data-change="cal-landmark"]');
+            if (!overlay || !guides || !hoops || !marks || !status || !select) {
+                paint();
+                return;
+            }
+            syncCalText(hint, HSApp.calCustomHint(c));
+            const geom = HSApp.calCustomGeometry(c);
+            syncCalHtml(guides, HSApp.calCustomGuidesHtml(c));
+            syncCalHtml(hoops, HSApp.calCustomHoopsHtml(c, geom));
+            syncCalHtml(marks, HSApp.calCustomMarksHtml(c, geom));
+            syncCalCursor(stage, c);
+            const cur = HSApp.calCurrentLandmark(c);
+            if (select.value !== cur.id)
+                select.value = cur.id;
+            syncCalText(status, HSApp.calPreviewStatus(c));
+            const bad = !!(c.previewError && HSApp.calPreviewReady(c.points));
+            if (status.classList.contains('bad') !== bad)
+                status.classList.toggle('bad', bad);
+            saveBtn.disabled = !HSApp.calPreviewCanSave(c);
+            undoBtn.disabled = !c.points.length;
+        }
+        else {
+            const list = editor.querySelector('.dd-calcornerlist');
+            if (!list) {
+                paint();
+                return;
+            }
+            syncCalHtml(hint, HSApp.calCornerHint(c));
+            syncCornerMarks(stage, c);
+            syncCalCursor(stage, c);
+            const items = list.querySelectorAll('li');
+            for (let i = 0; i < items.length; i++) {
+                const done = i < c.clicks.length;
+                if (items[i].classList.contains('done') !== done)
+                    items[i].classList.toggle('done', done);
+            }
+            saveBtn.disabled = c.clicks.length !== 4;
+            undoBtn.disabled = !c.clicks.length;
+        }
+        afterPaint();
+    }
+    HSApp.paintCalibrationIncremental = paintCalibrationIncremental;
     function afterPaint() {
+        clearTimeout(HSApp.runtime.pollTimer);
+        HSApp.runtime.pollTimer = null;
         if (HSApp.state.view === 'games') {
             clearTimeout(HSApp.runtime.pollTimer);
             const running = HSApp.state.games.some((g) => { const sm = HSApp.state.summaries[g.id]; return sm && (sm.status === 'queued' || sm.status === 'running'); });
             if (running)
-                HSApp.runtime.pollTimer = setTimeout(async () => { if (HSApp.state.view !== 'games')
-                    return; await refreshActiveSummaries(); if (HSApp.state.view === 'games')
-                    paint(); }, 2000);
+                HSApp.runtime.pollTimer = setTimeout(async () => {
+                    HSApp.runtime.pollTimer = null;
+                    if (HSApp.state.view !== 'games')
+                        return;
+                    await refreshActiveSummaries();
+                    if (HSApp.state.view === 'games')
+                        paint();
+                }, 2000);
             return;
         }
         if (HSApp.state.view === 'setup') {
@@ -274,11 +497,13 @@ var HSApp;
     HSApp.afterPaint = afterPaint;
     function schedulePoll() {
         clearTimeout(HSApp.runtime.pollTimer);
+        HSApp.runtime.pollTimer = null;
         const a = HSApp.state.analysis;
         const view = HSApp.state.view;
         if ((view !== 'setup' && view !== 'review') || !a || (a.status !== 'queued' && a.status !== 'running'))
             return;
         HSApp.runtime.pollTimer = setTimeout(async () => {
+            HSApp.runtime.pollTimer = null;
             const gid = HSApp.state.gameId;
             try {
                 const analysis = await HSApp.api('/games/' + gid + '/analysis');
@@ -367,7 +592,9 @@ var HSApp;
     HSApp.refreshActiveSummaries = refreshActiveSummaries;
     async function render() {
         const seq = ++HSApp.runtime.renderSeq;
+        HSApp.runtime.identitySeq += 1;
         clearTimeout(HSApp.runtime.pollTimer);
+        HSApp.runtime.pollTimer = null;
         let view = HSApp.state.view || 'games';
         let gid = null;
         try {

@@ -5,7 +5,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from hoopstats.api import calibration, events, games, identity, pipeline, rosters, stats
+from hoopstats.api import calibration, compression, events, games, identity, pipeline, rosters, stats
 from hoopstats.config import Settings
 from hoopstats.db import init_db, open_db
 from hoopstats.errors import Conflict, Invalid, NotFound
@@ -32,6 +32,7 @@ def create_app(settings: Settings | None = None, *, worker: PipelineWorker | Non
         getattr(resolved_worker, "stop", lambda: None)()
 
     app = FastAPI(lifespan=lifespan)
+    app.add_middleware(compression.ResponseCompressionMiddleware)
     app.state.settings = resolved_settings
     app.state.worker = resolved_worker
 

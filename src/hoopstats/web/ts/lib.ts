@@ -61,6 +61,16 @@
       : { L: 28, W: 15, paintL: 5.8, paintW: 4.9, ftR: 1.8, arcR: 6.75, corner: 0.9, hoopOff: 1.575 };
   }
 
+  function courtFocusSVG(focus?: HS.CourtFocus | null): string {
+    const S = 10;
+    if (!focus || !isFinite(focus.x) || !isFinite(focus.y)) return '';
+    const fx = (focus.x * S).toFixed(1), fy = (focus.y * S).toFixed(1);
+    return '<g class="shot-focus"><circle class="focus-halo" cx="' + fx + '" cy="' + fy + '" r="11"/>' +
+      (focus.made
+        ? '<circle class="focus-dot ' + (focus.team === 'away' ? 'away' : 'home') + '" cx="' + fx + '" cy="' + fy + '" r="4.6"/>'
+        : '<circle class="focus-miss" cx="' + fx + '" cy="' + fy + '" r="4.2"/>') + '</g>';
+  }
+
   function courtSVG(opts?: HS.CourtSVGOptions): string {
     const o = opts || {};
     const d = courtDims(o.standard);
@@ -87,14 +97,7 @@
         ? '<circle class="shot made ' + team + '" cx="' + cx + '" cy="' + cy + '" r="4.2"/>'
         : '<circle class="shot miss ' + team + '" cx="' + cx + '" cy="' + cy + '" r="3.9"/>';
     }).join('');
-    let focus = '';
-    if (o.focus && Number.isFinite(o.focus.x) && Number.isFinite(o.focus.y)) {
-      const fx = (o.focus.x * S).toFixed(1), fy = (o.focus.y * S).toFixed(1);
-      focus = '<g class="shot-focus"><circle class="focus-halo" cx="' + fx + '" cy="' + fy + '" r="11"/>' +
-        (o.focus.made
-          ? '<circle class="focus-dot ' + (o.focus.team === 'away' ? 'away' : 'home') + '" cx="' + fx + '" cy="' + fy + '" r="4.6"/>'
-          : '<circle class="focus-miss" cx="' + fx + '" cy="' + fy + '" r="4.2"/>') + '</g>';
-    }
+    const focus = courtFocusSVG(o.focus);
     return '<svg class="court-svg" viewBox="-5 -5 ' + (L + 10) + ' ' + (W + 10) + '" role="img" aria-label="' +
       esc(o.label || 'Shot chart on a court') + '">' +
       '<rect class="cl-floor" x="-5" y="-5" width="' + (L + 10) + '" height="' + (W + 10) + '"/>' +
@@ -136,6 +139,26 @@
     ];
   }
 
+  function calPreviewReady(points: unknown[] | null | undefined): boolean {
+    return Array.isArray(points) && points.length >= 4;
+  }
+  function calPreviewStatus(c: HS.CalPreviewStatusInput): string {
+    const n = c.points.length;
+    const pv = c.preview;
+    if (c.previewError && calPreviewReady(c.points)) return 'Preview: ' + c.previewError;
+    if (pv) {
+      const hoops = (pv.hoops || []).length;
+      const guides = (pv.guides || []).length;
+      return 'Preview: ' + hoops + ' hoop' + (hoops === 1 ? '' : 's') + ' · ' + guides + ' guide' + (guides === 1 ? '' : 's');
+    }
+    if (c.previewLoading) return 'Preview: updating…';
+    if (!calPreviewReady(c.points)) {
+      const left = 4 - n;
+      return 'Preview: place ' + left + ' more point' + (left === 1 ? '' : 's') + ' to project the court.';
+    }
+    return 'Preview: waiting for the server.';
+  }
+
   const MANUAL_DEFS: Record<string, [string, Record<string, unknown>]> = {
     shot_2_made: ['shot', { made: true, points: 2 }], shot_2_miss: ['shot', { made: false, points: 2 }],
     shot_3_made: ['shot', { made: true, points: 3 }], shot_3_miss: ['shot', { made: false, points: 3 }],
@@ -147,7 +170,7 @@
     return def ? { type: def[0], payload: Object.assign({}, def[1]) } : null;
   }
 
-  const api: HS.Lib = { esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, courtDims, courtSVG, calLandmarks, manualCallDef, MANUAL_DEFS };
+  const api: HS.Lib = { esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, MANUAL_DEFS };
   root.HS_LIB = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

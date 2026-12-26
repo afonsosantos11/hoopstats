@@ -1,5 +1,6 @@
 import inspect
 import logging
+import math
 import statistics
 import time
 from dataclasses import replace
@@ -134,17 +135,32 @@ def exclude_decided(conn, game_id: int, candidates: list[CandidateEvent]) -> lis
         (game_id,),
     ).fetchall()
     decided = [(row["id"], row["type"], row["track_id"], row["start_s"]) for row in rows]
+    by_bucket: dict[tuple[str, int | None], dict[float, int]] = {}
+    for event_id, event_type, track_id, start_s in decided:
+        if not math.isfinite(start_s):
+            continue
+        times = by_bucket.setdefault((event_type, track_id), {})
+        previous = times.get(start_s)
+        if previous is None or event_id < previous:
+            times[start_s] = event_id
+    indexed = {bucket: events._time_index(times) for bucket, times in by_bucket.items()}
     dropped: dict[int, int] = {}
     for i, candidate in enumerate(candidates):
-        matches = [
-            (abs(candidate.start_s - start_s), event_id)
-            for event_id, event_type, track_id, start_s in decided
-            if candidate.type == event_type
-            and (track_id is None or candidate.track_id == track_id)
-            and abs(candidate.start_s - start_s) <= 0.5
-        ]
-        if matches:
-            dropped[i] = min(matches)[1]
+        keys = (
+            ((candidate.type, None),)
+            if candidate.track_id is None
+            else ((candidate.type, None), (candidate.type, candidate.track_id))
+        )
+        best: tuple[float, int] | None = None
+        for key in keys:
+            index = indexed.get(key)
+            if index is None:
+                continue
+            match = events._nearest_time_match(index, candidate.start_s)
+            if match is not None and (best is None or match < best):
+                best = match
+        if best is not None:
+            dropped[i] = best[1]
     kept_indices = [i for i in range(len(candidates)) if i not in dropped]
     kept_remap = {old_index: new_index for new_index, old_index in enumerate(kept_indices)}
     kept: list[CandidateEvent] = []
@@ -240,7 +256,9 @@ def run_analysis(
         state.mark_stage(conn, game_id, "tracking", round(value, 4))
 
     result = tracking.track_video(
-        lambda start_frame: video.iter_frames(path, track_fps, info.width, info.height, start_frame=start_frame),
+        lambda start_frame: video.iter_frames(
+            path, track_fps, info.width, info.height, start_frame=start_frame, source_fps=info.fps
+        ),
         detector,
         fps=track_fps,
         width=info.width,

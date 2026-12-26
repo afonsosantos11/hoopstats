@@ -76,7 +76,8 @@ var HSApp;
                 seg = segs.find((s) => s.start_s <= cur.start_s && cur.start_s < s.end_s) || null;
             }
             catch (err) {
-                HSApp.toast(err.message || 'Could not load the track segments', 'bad');
+                HSApp.toast('Could not load track #' + cur.track_id + '. Nothing was assigned — try again.', 'bad');
+                HSApp.paint();
                 return;
             }
         }
@@ -92,6 +93,7 @@ var HSApp;
         }
         catch (err) {
             HSApp.toast(err.message || 'Could not assign the player', 'bad');
+            HSApp.paint();
         }
     }
     HSApp.assignPlayer = assignPlayer;
@@ -362,7 +364,7 @@ var HSApp;
     HSApp.deletePreset = deletePreset;
     function closeCal() { HSApp.state.cal = HSApp.blankCal(); }
     HSApp.closeCal = closeCal;
-    function openCal(mode) { HSApp.state.cal = HSApp.blankCal(true, mode); HSApp.paint(); }
+    function openCal(mode) { HSApp.state.cal = HSApp.blankCal(true, mode); HSApp.paintCalibrationEditor(); }
     HSApp.openCal = openCal;
     async function requestCalPreview() {
         const c = HSApp.state.cal;
@@ -371,13 +373,13 @@ var HSApp;
         const seq = ++c.previewSeq;
         c.preview = null;
         c.previewError = null;
-        if (c.points.length < 4) {
+        if (!HSApp.calPreviewReady(c.points)) {
             c.previewLoading = false;
-            HSApp.paint();
+            HSApp.paintCalibrationIncremental();
             return;
         }
         c.previewLoading = true;
-        HSApp.paint();
+        HSApp.paintCalibrationIncremental();
         const g = HSApp.currentGame();
         try {
             const res = await HSApp.api('/calibration/preview', {
@@ -403,7 +405,7 @@ var HSApp;
         finally {
             if (HSApp.state.cal === c && c.previewSeq === seq) {
                 c.previewLoading = false;
-                HSApp.paint();
+                HSApp.paintCalibrationIncremental();
             }
         }
     }
@@ -452,7 +454,7 @@ var HSApp;
             closeCal();
             HSApp.toast('Manual calibration saved', 'ok');
             await refreshAfterWrite(HSApp.refreshGame);
-            HSApp.paint();
+            HSApp.paintCalibrationCard();
         }
         catch (err) {
             HSApp.toast(err.message || 'Could not save the calibration', 'bad');

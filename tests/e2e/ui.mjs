@@ -1,107 +1,6 @@
 // Browser e2e checks for the HoopStats web UI against a seeded local server.
 // Driven by tests/e2e/run.sh (env: CHROME_BIN, BASE_URL, DB_PATH, PYTHON, SHOTS_DIR).
-import { spawn, execFileSync } from 'node:child_process';
-import { writeFileSync, mkdirSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-const CHROME = process.env.CHROME_BIN || 'chrome';
-const BASE = process.env.BASE_URL || 'http://127.0.0.1:8137';
-const OUT = process.env.SHOTS_DIR || '/tmp/hoopstats-e2e-shots';
-const DB_PATH = process.env.DB_PATH || '';
-const PYTHON = process.env.PYTHON_JSON ? JSON.parse(process.env.PYTHON_JSON) : (process.env.PYTHON || 'python3').split(/\s+/);
-const DB_STATE = fileURLToPath(new URL('./db_state.py', import.meta.url));
-const dbState = (mode) => execFileSync(PYTHON[0], [...PYTHON.slice(1), DB_STATE, DB_PATH, mode]);
-mkdirSync(OUT, { recursive: true });
-const PORT = Number(process.env.CDP_PORT || 20000 + Math.floor(Math.random() * 20000));
-const chrome = spawn(CHROME, ['--headless=new', '--no-sandbox', '--disable-gpu', '--autoplay-policy=no-user-gesture-required', `--remote-debugging-port=${PORT}`, '--window-size=1440,987', '--hide-scrollbars', 'about:blank'], { stdio: 'ignore' });
-const cleanup = () => { try { chrome.kill(); } catch {} };
-process.on('exit', cleanup);
-for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { cleanup(); process.exit(130); });
-process.on('uncaughtException', (err) => { cleanup(); console.error(err); process.exit(1); });
-process.on('unhandledRejection', (err) => { cleanup(); console.error(err); process.exit(1); });
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function targets() { for (let i = 0; i < 60; i++) { try { return await (await fetch(`http://127.0.0.1:${PORT}/json`)).json(); } catch { await sleep(150); } } throw new Error('chrome did not start'); }
-const list = await targets();
-const ws = new WebSocket(list.find((t) => t.type === 'page').webSocketDebuggerUrl);
-await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
-let seq = 0; const pending = new Map(); const errors = [];
-ws.onmessage = (m) => {
-  const msg = JSON.parse(m.data);
-  if (msg.id && pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id); return; }
-  if (msg.method === 'Runtime.exceptionThrown') errors.push('EXCEPTION: ' + (msg.params.exceptionDetails.exception?.description || msg.params.exceptionDetails.text));
-  if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') errors.push('CONSOLE: ' + msg.params.args.map((a) => a.value || a.description).join(' '));
-  if (msg.method === 'Log.entryAdded' && msg.params.entry.level === 'error') {
-    const e = msg.params.entry;
-    let path = '';
-    try { path = new URL(e.url || '').pathname; } catch { path = ''; }
-    const text = String(e.text || '');
-    // Only the expected client errors exercised on purpose: 409 deleting a team in use, 422 splitting outside a segment.
-    const expected = (path === '/api/teams/1' && /status of 409/.test(text)) || (path === '/api/segments/2/split' && /status of 422/.test(text));
-    if (!expected) errors.push('LOG: ' + text + ' ' + (e.url || ''));
-  }
-};
-function send(method, params = {}) { return new Promise((res) => { const id = ++seq; pending.set(id, res); ws.send(JSON.stringify({ id, method, params })); }); }
-async function ev(expr) {
-  const r = await send('Runtime.evaluate', { expression: `(async () => { ${expr} })()`, returnByValue: true, awaitPromise: true });
-  if (r.result?.exceptionDetails) throw new Error('eval failed: ' + JSON.stringify(r.result.exceptionDetails).slice(0, 500) + ' :: ' + expr.slice(0, 120));
-  return r.result?.result?.value;
-}
-await send('Runtime.enable'); await send('Page.enable'); await send('Log.enable');
-await send('Page.addScriptToEvaluateOnNewDocument', { source: `
-(() => {
-  let active = 0;
-  const realFetch = window.fetch.bind(window);
-  window.fetch = function (...args) {
-    active += 1;
-    let result;
-    try { result = realFetch(...args); } catch (err) { active -= 1; throw err; }
-    return Promise.resolve(result).finally(() => { active -= 1; });
-  };
-  const origSend = XMLHttpRequest.prototype.send;
-  XMLHttpRequest.prototype.send = function (...args) {
-    active += 1;
-    this.addEventListener('loadend', () => { active -= 1; }, { once: true });
-    try { return origSend.apply(this, args); } catch (err) { active -= 1; throw err; }
-  };
-  window.__hsNet = () => ({ active });
-})();
-` });
-async function go(url, w = 1440, h = 900) {
-  await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
-  await send('Page.navigate', { url: 'about:blank' });
-  await waitFor(`location.href === 'about:blank'`);
-  await send('Page.navigate', { url });
-  await waitFor(`location.href === ${JSON.stringify(url)} && document.readyState === 'complete' && !!document.querySelector('#app .dd') && window.__hsNet && window.__hsNet().active === 0`);
-}
-async function shot(name) { const r = await send('Page.captureScreenshot', { format: 'png' }); if (r.result?.data) writeFileSync(`${OUT}/${name}.png`, Buffer.from(r.result.data, 'base64')); }
-let fails = 0;
-function check(cond, label, extra) { if (!cond) { fails++; console.log('  FAIL', label, extra !== undefined ? JSON.stringify(extra) : ''); } else console.log('  ok  ', label); }
-const apiGet = async (p) => (await fetch(BASE + '/api' + p)).json();
-async function waitFor(expr, timeout = 15000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < timeout) {
-    try { if (await ev(`return Boolean(await (async () => (${expr}))());`)) return true; } catch (err) { /* page may be re-rendering */ }
-    await sleep(25);
-  }
-  return false;
-}
-async function waitQueue(n, timeout = 15000) {
-  return waitFor(`(async () => (await (await fetch('/api/games/1/review')).json()).length === ${n} && document.querySelectorAll('.dd-qcard').length === ${n})()`, timeout);
-}
-async function idle(timeout = 15000) {
-  await waitFor(`window.__hsNet && window.__hsNet().active === 0`, timeout);
-}
-async function change(sel, value) {
-  await ev(`const el = document.querySelector(${JSON.stringify(sel)}); el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event('change', { bubbles: true })); return true;`);
-  await idle();
-}
-async function focusedChange(sel, value) {
-  await ev(`const el = document.querySelector(${JSON.stringify(sel)}); el.focus(); el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event('change', { bubbles: true })); return true;`);
-  await idle();
-}
-async function key(k) {
-  await ev(`const el = document.activeElement && document.activeElement !== document.body ? document.activeElement : document; el.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, bubbles: true })); return true;`);
-  await idle();
-}
+import { BASE, send, ev, go, shot, check, apiGet, waitFor, waitQueue, idle, change, focusedChange, key, dbState, errors, getFails, shutdown } from './harness.mjs';
 
 // ---------- Review ----------
 console.log('=== Review ===');
@@ -440,8 +339,7 @@ check(gameTrack.tracking_fps === 10 && gameTrack.tracking_batch_size === 8 && ga
 
 // save preset
 await ev(`const f = document.querySelector('form[data-form="save-preset"]'); f.querySelector('input[name="name"]').value = 'Tripod A'; f.querySelector('button[type="submit"]').click(); return true;`);
-await idle();
-await waitFor(`document.querySelectorAll('.dd-presetrow').length === 1 && !!document.querySelector('form[data-form="apply-preset"] button[type="submit"]')`);
+await waitFor(`document.querySelectorAll('.dd-presetrow').length === 1 && [...document.querySelectorAll('.toast')].some(t => /Preset "Tripod A" saved/.test(t.textContent)) && !!document.querySelector('form[data-form="apply-preset"] button[type="submit"]:not(:disabled)')`);
 const presets = await apiGet('/presets');
 check(presets.some(p => p.name === 'Tripod A'), 'Calibration saved as a preset', presets.map(p => p.name));
 s = await ev(`return { rows: document.querySelectorAll('.dd-presetrow').length, applyDisabled: document.querySelector('form[data-form="apply-preset"] button[type="submit"]').disabled };`);
@@ -449,19 +347,16 @@ check(s.rows === 1 && s.applyDisabled === false, 'Saved preset appears as a row 
 
 // rename the preset inline through the UI
 await ev(`const f = document.querySelector('form[data-form="rename-preset"]'); f.querySelector('input[name="name"]').value = 'Tripod Main'; f.querySelector('button[type="submit"]').click(); return true;`);
-await idle();
-await waitFor(`document.querySelector('form[data-form="rename-preset"] input[name="name"]')?.getAttribute('aria-label') === 'Rename preset Tripod Main'`);
+await waitFor(`document.querySelector('form[data-form="rename-preset"] input[name="name"]')?.getAttribute('aria-label') === 'Rename preset Tripod Main' && [...document.querySelectorAll('.toast')].some(t => /Preset renamed/.test(t.textContent))`);
 const renamedPresets = await apiGet('/presets');
 s = await ev(`return { rows: document.querySelectorAll('.dd-presetrow').length, val: document.querySelector('form[data-form="rename-preset"] input[name="name"]').value, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };`);
 check(renamedPresets.length === 1 && renamedPresets[0].name === 'Tripod Main' && s.rows === 1 && s.val === 'Tripod Main' && /Preset renamed/.test(s.toast), 'Preset rename updates API and inline list', { names: renamedPresets.map(p => p.name), ...s });
 
 // apply the preset, then delete it via the UI: the game keeps its calibration
 await ev(`document.querySelector('form[data-form="apply-preset"] button[type="submit"]').click(); return true;`);
-await idle();
-await waitFor(`window.HSApp?.state?.game?.camera_preset_id != null`);
+await waitFor(`[...document.querySelectorAll('.toast')].some(t => /Camera preset applied/.test(t.textContent)) && /preset #\\d+/.test((document.querySelector('.dd-card[aria-label="Camera calibration"]') || {}).textContent || '')`);
 await ev(`window.confirm = () => true; document.querySelector('[data-act="delete-preset"]').click(); return true;`);
-await idle();
-await waitFor(`document.querySelectorAll('.dd-presetrow').length === 0`);
+await waitFor(`document.querySelectorAll('.dd-presetrow').length === 0 && [...document.querySelectorAll('.dd-card button')].some(x => /Apply preset/.test(x.textContent) && x.disabled) && [...document.querySelectorAll('.toast')].some(t => /Preset deleted/.test(t.textContent))`);
 const presetsAfter = await apiGet('/presets');
 const gameAfterPresetDelete = await apiGet('/games/1');
 s = await ev(`const b = [...document.querySelectorAll('.dd-card button')].find(x => /Apply preset/.test(x.textContent)); return { rows: document.querySelectorAll('.dd-presetrow').length, applyDisabled: b ? b.disabled : null, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };`);
@@ -628,27 +523,45 @@ await idle();
 check((await apiGet('/games/1')).title === 'Harbor City vs Northside — Film', 'Game title can be edited in Setup');
 await ev(`const f = document.querySelector('form[data-form="edit-title"]'); f.querySelector('[name="title"]').value = 'Harbor City vs Northside'; f.querySelector('button[type="submit"]').click(); return true;`);
 await idle();
+await ev(`window.__calIdentity = document.querySelector('.dd-card[aria-label="Player identity"]');
+  window.__calPaints = 0;
+  if (!window.__calPaintOrig) { window.__calPaintOrig = HSApp.paint; HSApp.paint = function () { window.__calPaints++; return window.__calPaintOrig.apply(this, arguments); }; }
+  return true;`);
 await ev(`document.querySelector('[data-act="cal-open"]').click(); return true;`);
 await waitFor(`!!document.querySelector('.dd-calvid')`);
-const vinfo2 = await ev(`const v = document.querySelector('.dd-calvid'); await new Promise(r => { if (v.readyState >= 1) r(); else v.addEventListener('loadedmetadata', r, { once: true }); setTimeout(r, 2500); }); return { w: v.videoWidth, h: v.videoHeight };`);
+const vinfo2 = await ev(`const v = document.querySelector('.dd-calvid'); await new Promise(r => { if (v.readyState >= 1) r(); else v.addEventListener('loadedmetadata', r, { once: true }); setTimeout(r, 2500); }); return { w: v.videoWidth, h: v.videoHeight, identitySame: document.querySelector('.dd-card[aria-label="Player identity"]') === window.__calIdentity, paints: window.__calPaints };`);
 check(vinfo2.w > 0 && vinfo2.h > 0, 'Calibration editor loads the video for frame capture', vinfo2);
+check(vinfo2.identitySame && vinfo2.paints === 0, 'Opening calibration updates only the editor, keeping Identity and Setup DOM in place', vinfo2);
 await ev(`document.querySelector('[data-act="cal-capture"]').click(); return true;`);
 await idle();
-s = await ev(`return { stage: !!document.querySelector('.dd-calstage img'), list: document.querySelectorAll('.dd-calcornerlist li').length, saveDisabled: document.querySelector('[data-act="cal-save"]').disabled };`);
+s = await ev(`window.__calImg = document.querySelector('.dd-calstage img'); return { stage: !!window.__calImg, list: document.querySelectorAll('.dd-calcornerlist li').length, saveDisabled: document.querySelector('[data-act="cal-save"]').disabled, identitySame: document.querySelector('.dd-card[aria-label="Player identity"]') === window.__calIdentity, paints: window.__calPaints };`);
 check(s.stage && s.list === 4 && s.saveDisabled, 'Captured frame opens the corner picker with 4 corners armed', s);
+check(s.identitySame && s.paints === 0, 'Capture replaces only the calibration editor, keeping Identity and Setup DOM in place', s);
+await ev(`const st = document.querySelector('.dd-calstage'); st.focus(); st.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); return true;`);
+await waitFor(`!!document.querySelector('.dd-calcur')`);
+s = await ev(`return { focus: document.activeElement === document.querySelector('.dd-calstage'), cursor: document.querySelector('.dd-calcur').style.left, pts: document.querySelectorAll('.dd-calpt').length, imgSame: document.querySelector('.dd-calstage img') === window.__calImg, identitySame: document.querySelector('.dd-card[aria-label="Player identity"]') === window.__calIdentity, paints: window.__calPaints };`);
+check(s.focus && Math.abs(parseFloat(s.cursor) - 51) < 0.01 && s.pts === 0 && s.imgSame && s.identitySame && s.paints === 0, 'Arrow keys move the corner cursor in place and keep stage focus and the frame image', s);
+await ev(`const st = document.querySelector('.dd-calstage'); st.focus(); st.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return true;`);
+await waitFor(`document.querySelectorAll('.dd-calpt').length === 1`);
+s = await ev(`return { focus: document.activeElement === document.querySelector('.dd-calstage'), pts: document.querySelectorAll('.dd-calpt').length, hint: document.querySelector('.dd-calhint').textContent, done: document.querySelectorAll('.dd-calcornerlist li.done').length, undoDisabled: document.querySelector('[data-act="cal-undo"]').disabled, saveDisabled: document.querySelector('[data-act="cal-save"]').disabled, imgSame: document.querySelector('.dd-calstage img') === window.__calImg, identitySame: document.querySelector('.dd-card[aria-label="Player identity"]') === window.__calIdentity, paints: window.__calPaints };`);
+check(s.focus && s.pts === 1 && /Click corner 2 of 4/.test(s.hint) && s.done === 1 && !s.undoDisabled && s.saveDisabled && s.imgSame && s.identitySame && s.paints === 0, 'Enter places a corner in place, updates hint/list/buttons and keeps the frame image alive', s);
+await ev(`document.querySelector('[data-act="cal-undo"]').click(); return true;`);
+await waitFor(`document.querySelectorAll('.dd-calpt').length === 0`);
+s = await ev(`return { pts: document.querySelectorAll('.dd-calpt').length, hint: document.querySelector('.dd-calhint').textContent, done: document.querySelectorAll('.dd-calcornerlist li.done').length, undoDisabled: document.querySelector('[data-act="cal-undo"]').disabled, saveDisabled: document.querySelector('[data-act="cal-save"]').disabled, imgSame: document.querySelector('.dd-calstage img') === window.__calImg, identitySame: document.querySelector('.dd-card[aria-label="Player identity"]') === window.__calIdentity, paints: window.__calPaints };`);
+check(s.pts === 0 && /Click corner 1 of 4/.test(s.hint) && s.done === 0 && s.undoDisabled && s.saveDisabled && s.imgSame && s.identitySame && s.paints === 0, 'Undo removes a corner in place and restores the hint, list and buttons', s);
 const fracs = [[0.2, 0.3], [0.8, 0.3], [0.8, 0.9], [0.2, 0.9]];
 for (const [i, [fx, fy]] of fracs.entries()) {
   await ev(`const img = document.querySelector('.dd-calstage img'); const r = img.getBoundingClientRect(); const el = document.querySelector('.dd-calstage'); el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + r.width * ${fx}, clientY: r.top + r.height * ${fy} })); return true;`);
   await waitFor(`document.querySelectorAll('.dd-calpt').length === ${i + 1}`);
 }
-s = await ev(`return { pts: document.querySelectorAll('.dd-calpt').length, saveDisabled: document.querySelector('[data-act="cal-save"]').disabled, hint: document.querySelector('.dd-calhint').textContent };`);
-check(s.pts === 4 && !s.saveDisabled && /All four corners placed/.test(s.hint), 'Four corner clicks are recorded and Save is enabled', s);
+s = await ev(`return { pts: document.querySelectorAll('.dd-calpt').length, saveDisabled: document.querySelector('[data-act="cal-save"]').disabled, hint: document.querySelector('.dd-calhint').textContent, imgSame: document.querySelector('.dd-calstage img') === window.__calImg, identitySame: document.querySelector('.dd-card[aria-label="Player identity"]') === window.__calIdentity, paints: window.__calPaints };`);
+check(s.pts === 4 && !s.saveDisabled && /All four corners placed/.test(s.hint) && s.imgSame && s.identitySame && s.paints === 0, 'Four corner clicks update markers/hint/buttons in place and keep the frame image alive', s);
 await ev(`document.querySelector('[data-act="cal-save"]').click(); return true;`);
 await waitFor(`!document.querySelector('.dd-caleditor')`);
 await idle();
 const gcal = await apiGet('/games/1');
-s = await ev(`return { editor: !!document.querySelector('.dd-caleditor'), calPill: [...document.querySelectorAll('.dd-pill')].map(p => p.textContent) };`);
-check(gcal.calibration.source === 'manual' && gcal.calibration.points.length === 4 && gcal.calibration.points[0].x === 0 && gcal.calibration.points[0].y === 0 && gcal.calibration.points[2].x === 28 && gcal.calibration.points[2].y === 15 && gcal.calibration.points[0].u > 150 && gcal.calibration.points[0].u < 240 && !s.editor && s.calPill.includes('Manual corners'), 'Manual calibration saved with pixel clicks mapped to court corners', { cal: gcal.calibration.points[0], pills: s.calPill });
+s = await ev(`return { editor: !!document.querySelector('.dd-caleditor'), calPill: [...document.querySelectorAll('.dd-pill')].map(p => p.textContent), identitySame: document.querySelector('.dd-card[aria-label="Player identity"]') === window.__calIdentity, paints: window.__calPaints };`);
+check(gcal.calibration.source === 'manual' && gcal.calibration.points.length === 4 && gcal.calibration.points[0].x === 0 && gcal.calibration.points[0].y === 0 && gcal.calibration.points[2].x === 28 && gcal.calibration.points[2].y === 15 && gcal.calibration.points[0].u > 150 && gcal.calibration.points[0].u < 240 && !s.editor && s.calPill.includes('Manual corners') && s.identitySame && s.paints === 0, 'Manual calibration saved with pixel clicks mapped to court corners without rebuilding Setup', { cal: gcal.calibration.points[0], pills: s.calPill, identitySame: s.identitySame, paints: s.paints });
 
 // custom known-point calibration: mocked preview endpoint, guide overlay, undo, error and save
 await ev(`
@@ -678,14 +591,21 @@ await ev(`
 await ev(`document.querySelector('[data-act="cal-open-custom"]').click(); return true;`);
 await waitFor(`!!document.querySelector('.dd-calvid')`);
 await ev(`const v = document.querySelector('.dd-calvid'); await new Promise(r => { if (v.readyState >= 1) r(); else v.addEventListener('loadedmetadata', r, { once: true }); setTimeout(r, 2500); }); return true;`);
+s = await ev(`return { identitySame: document.querySelector('.dd-card[aria-label="Player identity"]') === window.__calIdentity, paints: window.__calPaints };`);
+check(s.identitySame && s.paints === 0, 'Opening custom calibration replaces only the editor, keeping Identity and Setup DOM in place', s);
 await ev(`document.querySelector('[data-act="cal-capture"]').click(); return true;`);
 await idle();
-s = await ev(`return { mode: !!document.querySelector('.dd-calcustom'), opts: document.querySelectorAll('[data-change="cal-landmark"] option').length, first: document.querySelector('[data-change="cal-landmark"] option').textContent, saveDisabled: document.querySelector('[data-act="cal-save"]').disabled, status: document.querySelector('.dd-calpreview').textContent };`);
+s = await ev(`window.__calImg = document.querySelector('.dd-calstage img'); return { mode: !!document.querySelector('.dd-calcustom'), opts: document.querySelectorAll('[data-change="cal-landmark"] option').length, first: document.querySelector('[data-change="cal-landmark"] option').textContent, saveDisabled: document.querySelector('[data-act="cal-save"]').disabled, status: document.querySelector('.dd-calpreview').textContent, identitySame: document.querySelector('.dd-card[aria-label="Player identity"]') === window.__calIdentity, paints: window.__calPaints };`);
 check(s.mode && s.opts === 25 && /Baseline left \(0, 0\)/.test(s.first) && s.saveDisabled && /Preview: place 4 more points/.test(s.status), 'Custom calibration opens with 25 court landmarks and a disabled Save', s);
+check(s.identitySame && s.paints === 0, 'Custom frame capture replaces only the calibration editor, keeping Identity and Setup DOM in place', s);
 const cf = [[0.2, 0.9], [0.8, 0.9], [0.8, 0.35], [0.2, 0.35]];
 for (const [i, [fx, fy]] of cf.entries()) {
   await ev(`const img = document.querySelector('.dd-calstage img'); const r = img.getBoundingClientRect(); const el = document.querySelector('.dd-calstage'); el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + r.width * ${fx}, clientY: r.top + r.height * ${fy} })); return true;`);
-  await waitFor(`window.__previewCalls.length === ${i + 1} && document.querySelectorAll('.dd-calmark').length === ${i + 1}`);
+  await waitFor(`document.querySelectorAll('.dd-calmark').length === ${i + 1}`);
+  if (i < 3) {
+    const point = await ev(`return { marks: document.querySelectorAll('.dd-calmark').length, calls: window.__previewCalls.length, status: document.querySelector('.dd-calpreview').textContent, saveDisabled: document.querySelector('[data-act="cal-save"]').disabled, imgSame: document.querySelector('.dd-calstage img') === window.__calImg, identitySame: document.querySelector('.dd-card[aria-label="Player identity"]') === window.__calIdentity, paints: window.__calPaints };`);
+    check(point.marks === i + 1 && point.calls === 0 && new RegExp('place ' + (3 - i) + ' more point').test(point.status) && point.saveDisabled && point.imgSame && point.identitySame && point.paints === 0, 'Known point ' + (i + 1) + ' updates markers/status in place without a preview request or full paint', point);
+  }
 }
 await waitFor(`document.querySelectorAll('.dd-calmark').length === 4 && !document.querySelector('[data-act="cal-save"]').disabled`);
 s = await ev(`return {
@@ -695,25 +615,32 @@ s = await ev(`return {
   nextLandmark: document.querySelector('[data-change="cal-landmark"]').value,
   status: document.querySelector('.dd-calpreview').textContent,
   lastBody: window.__previewCalls[window.__previewCalls.length - 1],
-  saveDisabled: document.querySelector('[data-act="cal-save"]').disabled
+  calls: window.__previewCalls.length,
+  saveDisabled: document.querySelector('[data-act="cal-save"]').disabled,
+  imgSame: document.querySelector('.dd-calstage img') === window.__calImg,
+  identitySame: document.querySelector('.dd-card[aria-label="Player identity"]') === window.__calIdentity,
+  paints: window.__calPaints
 };`);
-check(s.marks === 4 && s.guides === 2 && s.hoops === 2 && s.nextLandmark === 'center' && /Preview: 2 hoops · 2 guides/.test(s.status) && !s.saveDisabled, 'Known-point clicks place markers, auto-select the next landmark, and draw projected guides/hoops', s);
+check(s.marks === 4 && s.guides === 2 && s.hoops === 2 && s.nextLandmark === 'center' && /Preview: 2 hoops · 2 guides/.test(s.status) && !s.saveDisabled && s.calls === 1 && s.imgSame && s.identitySame && s.paints === 0, 'Known-point clicks place markers, auto-select the next landmark, and draw projected guides/hoops in place', s);
 check(s.lastBody.court_standard === 'FIBA' && s.lastBody.width === vinfo2.w && s.lastBody.height === vinfo2.h && s.lastBody.points.length === 4 && s.lastBody.points[3].x === 0 && s.lastBody.points[3].y === 15, 'Preview request carries court standard, frame size and mapped court points', s.lastBody);
+await ev(`const sel = document.querySelector('[data-change="cal-landmark"]'); sel.focus(); sel.value = 'center-circle-left'; sel.dispatchEvent(new Event('change', { bubbles: true })); return true;`);
+s = await ev(`return { focus: document.activeElement === document.querySelector('[data-change="cal-landmark"]'), value: document.querySelector('[data-change="cal-landmark"]').value, imgSame: document.querySelector('.dd-calstage img') === window.__calImg, identitySame: document.querySelector('.dd-card[aria-label="Player identity"]') === window.__calIdentity, paints: window.__calPaints };`);
+check(s.focus && s.value === 'center-circle-left' && s.imgSame && s.identitySame && s.paints === 0, 'Changing the landmark select keeps focus and the frame image alive', s);
 await ev(`document.querySelector('[data-act="cal-undo"]').click(); return true;`);
 await waitFor(`document.querySelectorAll('.dd-calmark').length === 3 && document.querySelector('[data-change="cal-landmark"]').value === 'corner-0-W'`);
-s = await ev(`return { marks: document.querySelectorAll('.dd-calmark').length, sel: document.querySelector('[data-change="cal-landmark"]').value };`);
-check(s.marks === 3 && s.sel === 'corner-0-W', 'Undo removes the last known point and restores its landmark selection', s);
+s = await ev(`return { marks: document.querySelectorAll('.dd-calmark').length, sel: document.querySelector('[data-change="cal-landmark"]').value, calls: window.__previewCalls.length, status: document.querySelector('.dd-calpreview').textContent, saveDisabled: document.querySelector('[data-act="cal-save"]').disabled, imgSame: document.querySelector('.dd-calstage img') === window.__calImg, identitySame: document.querySelector('.dd-card[aria-label="Player identity"]') === window.__calIdentity, paints: window.__calPaints };`);
+check(s.marks === 3 && s.sel === 'corner-0-W' && s.calls === 1 && /place 1 more point/.test(s.status) && s.saveDisabled && s.imgSame && s.identitySame && s.paints === 0, 'Undo removes the last known point, restores its landmark and skips preview below four points', s);
 await ev(`window.__previewFail = true; const img = document.querySelector('.dd-calstage img'); const r = img.getBoundingClientRect(); const el = document.querySelector('.dd-calstage'); el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + r.width * 0.2, clientY: r.top + r.height * 0.35 })); return true;`);
 await waitFor(`/degenerate/i.test(document.querySelector('.dd-calpreview').textContent)`);
-s = await ev(`return { status: document.querySelector('.dd-calpreview').textContent, bad: document.querySelector('.dd-calpreview').classList.contains('bad'), saveDisabled: document.querySelector('[data-act="cal-save"]').disabled };`);
-check(s.bad && /Points are degenerate/.test(s.status) && s.saveDisabled, 'Preview errors are shown and block Save', s);
+s = await ev(`return { status: document.querySelector('.dd-calpreview').textContent, bad: document.querySelector('.dd-calpreview').classList.contains('bad'), saveDisabled: document.querySelector('[data-act="cal-save"]').disabled, calls: window.__previewCalls.length, imgSame: document.querySelector('.dd-calstage img') === window.__calImg, identitySame: document.querySelector('.dd-card[aria-label="Player identity"]') === window.__calIdentity, paints: window.__calPaints };`);
+check(s.bad && /Points are degenerate/.test(s.status) && s.saveDisabled && s.calls === 2 && s.imgSame && s.identitySame && s.paints === 0, 'Preview errors are shown and block Save', s);
 await ev(`window.__previewFail = false; return true;`);
 s = await ev(`return { sel: document.querySelector('[data-change="cal-landmark"]').value };`);
 check(s.sel === 'center', 'After the fourth corner the next unused landmark is the center circle', s);
 await ev(`const img = document.querySelector('.dd-calstage img'); const r = img.getBoundingClientRect(); const el = document.querySelector('.dd-calstage'); el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + r.width * 0.5, clientY: r.top + r.height * 0.62 })); return true;`);
 await waitFor(`document.querySelectorAll('.dd-calmark').length === 5 && !document.querySelector('[data-act="cal-save"]').disabled`);
-s = await ev(`return { marks: document.querySelectorAll('.dd-calmark').length, calls: window.__previewCalls.length, lastPts: window.__previewCalls[window.__previewCalls.length - 1].points.length };`);
-check(s.marks === 5 && s.lastPts === 5, 'More than four known points are allowed', s);
+s = await ev(`return { marks: document.querySelectorAll('.dd-calmark').length, calls: window.__previewCalls.length, lastPts: window.__previewCalls[window.__previewCalls.length - 1].points.length, imgSame: document.querySelector('.dd-calstage img') === window.__calImg, identitySame: document.querySelector('.dd-card[aria-label="Player identity"]') === window.__calIdentity, paints: window.__calPaints };`);
+check(s.marks === 5 && s.calls === 3 && s.lastPts === 5 && s.imgSame && s.identitySame && s.paints === 0, 'More than four known points are allowed', s);
 await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 800, deviceScaleFactor: 1, mobile: false });
 s = await ev(`return { overflow: document.documentElement.scrollWidth - window.innerWidth };`);
 check(s.overflow <= 0, 'Custom calibration editor does not overflow on mobile', s);
@@ -722,8 +649,8 @@ await ev(`document.querySelector('[data-act="cal-save"]').click(); return true;`
 await waitFor(`!document.querySelector('.dd-caleditor')`);
 await idle();
 const gcal2 = await apiGet('/games/1');
-s = await ev(`window.fetch = window.__origFetchCal; return { editor: !!document.querySelector('.dd-caleditor'), toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };`);
-check(gcal2.calibration.points.length === 5 && gcal2.calibration.points[0].x === 0 && gcal2.calibration.points[4].x === 14 && gcal2.calibration.points[4].y === 7.5 && !s.editor && /Manual calibration saved/.test(s.toast), 'Known-point calibration saves the mapped points and closes the editor', { cal: gcal2.calibration.points, toast: s.toast });
+s = await ev(`window.fetch = window.__origFetchCal; if (window.__calPaintOrig) { HSApp.paint = window.__calPaintOrig; window.__calPaintOrig = null; } return { editor: !!document.querySelector('.dd-caleditor'), toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | '), identitySame: document.querySelector('.dd-card[aria-label="Player identity"]') === window.__calIdentity, paints: window.__calPaints };`);
+check(gcal2.calibration.points.length === 5 && gcal2.calibration.points[0].x === 0 && gcal2.calibration.points[4].x === 14 && gcal2.calibration.points[4].y === 7.5 && !s.editor && /Manual calibration saved/.test(s.toast) && s.identitySame && s.paints === 0, 'Known-point calibration saves the mapped points and closes the editor without rebuilding Setup', { cal: gcal2.calibration.points, toast: s.toast, identitySame: s.identitySame, paints: s.paints });
 
 // simulated running analysis shows on the Review screen and in the Games summary
 dbState('running');
@@ -734,10 +661,32 @@ await shot('review-analyzing');
 await go(BASE + '/#/games');
 s = await ev(`return { badge: document.querySelector('.dd-grow .dd-badge') && document.querySelector('.dd-grow .dd-badge').textContent, cls: document.querySelector('.dd-grow .dd-badge') && document.querySelector('.dd-grow .dd-badge').className };`);
 check(/Analyzing · 40%/.test(s.badge || '') && /processing/.test(s.cls || ''), 'Games summary shows the running job progress', s);
+
+// Games polling keeps exactly one chain across repeated interactions, view switches, dropped polls and job completion
+const pollBase = await ev(`const before = window.__hsAnalysisCount(); for (let i = 0; i < 10; i++) document.querySelector('[data-act="new-game-toggle"]').click(); await Promise.resolve(); return { before, timers: window.__hsGamesPollTimers() };`);
+await waitFor(`window.__hsAnalysisCount() >= ${pollBase.before + 2} && window.__hsGamesPollTimers() === 1`, 10000);
+s = await ev(`return { count: window.__hsAnalysisCount(), timers: window.__hsGamesPollTimers() };`);
+check(pollBase.timers === 1 && s.timers === 1 && s.count - pollBase.before === 2, 'Games polling keeps one timer chain after 10 interactions', { base: pollBase, after: s });
+
+await ev(`location.hash = '#/g/1/stats'; return true;`);
+await waitFor(`location.hash === '#/g/1/stats' && !!document.querySelector('.dd-bs') && window.__hsNet().active === 0`);
+s = await ev(`return { timers: window.__hsGamesPollTimers() };`);
+check(s.timers === 0, 'Leaving Games clears the Games poll timer during an active job', s);
+await ev(`location.hash = '#/games'; return true;`);
+await waitFor(`location.hash === '#/games' && !!document.querySelector('.dd-gamesside') && window.__hsNet().active === 0`);
+s = await ev(`return { timers: window.__hsGamesPollTimers() };`);
+check(s.timers === 1, 'Returning to Games with a running job starts one poll chain', s);
+
+const failBase = await ev(`window.__hsDrop = { count: 0, orig: window.fetch }; window.fetch = function (...args) { const u = typeof args[0] === 'string' ? args[0] : ((args[0] && args[0].url) || ''); if (!window.__hsDrop.count && /\\/api\\/games\\/\\d+\\/analysis(?:\\?|$)/.test(u)) { window.__hsDrop.count += 1; return Promise.reject(new Error('simulated dropped poll')); } return window.__hsDrop.orig.apply(this, args); }; return { before: window.__hsAnalysisCount(), timers: window.__hsGamesPollTimers() };`);
+await waitFor(`window.__hsAnalysisCount() >= ${failBase.before + 1} && window.__hsGamesPollTimers() === 1`, 10000);
+s = await ev(`return { count: window.__hsAnalysisCount(), timers: window.__hsGamesPollTimers(), dropped: window.__hsDrop.count, badge: (document.querySelector('a.dd-grow[href^="#/g/1/"] .dd-badge') || {}).textContent };`);
+check(s.dropped === 1 && s.count - failBase.before === 1 && s.timers === 1 && /Analyzing/.test(s.badge || ''), 'A dropped poll is retried by the same single chain on the next tick', { base: failBase, after: s });
+await ev(`window.fetch = window.__hsDrop.orig; delete window.__hsDrop; return true;`);
+
 dbState('clear');
-await go(BASE + '/#/games');
-s = await ev(`return { badge: document.querySelector('.dd-grow .dd-badge') && document.querySelector('.dd-grow .dd-badge').textContent };`);
-check(/Ready · 4 pending/.test(s.badge || ''), 'Games badge returns to ready + pending count after the job clears', s);
+await waitFor(`/Ready/.test((document.querySelector('a.dd-grow[href^="#/g/1/"] .dd-badge') || {}).textContent || '')`, 10000);
+s = await ev(`return { timers: window.__hsGamesPollTimers(), badge: (document.querySelector('a.dd-grow[href^="#/g/1/"] .dd-badge') || {}).textContent };`);
+check(s.timers === 0 && /Ready · 4 pending/.test(s.badge || ''), 'Processing finishing mid-chain clears the Games poll timer and badge returns to ready', s);
 
 // restart confirmation: cancelling leaves the job alone; Show all lists every decided call
 dbState('done');
@@ -779,6 +728,171 @@ const restored14 = (await apiGet('/games/1/review')).some(e => e.id === 14);
 s = await ev(`return { badge: document.querySelector('.dd-snavbadge') && document.querySelector('.dd-snavbadge').textContent, q: document.querySelectorAll('.dd-qcard').length };`);
 check(restored14 && s.badge === '4' && s.q === 2, 'Undo restores event 14 to pending under the active filter', { restored14, ...s });
 
+// ---------- identity lazy-page hardening ----------
+console.log('=== Identity lazy-page hardening ===');
+await go(BASE + '/#/g/1/review');
+await ev(`
+  window.__timeline = [];
+  window.__hardeningOrigFetch = window.fetch;
+  window.fetch = function (url, opts) {
+    const u = String(url);
+    const rec = { url: u, start: performance.now(), end: null };
+    if (u.includes('/identity')) {
+      window.__timeline.push(rec);
+      return window.__hardeningOrigFetch.apply(this, arguments).then((r) => { rec.end = performance.now(); return r; });
+    }
+    if (u.endsWith('/api/games/1')) {
+      window.__timeline.push(rec);
+      const self = this, args = arguments;
+      return new Promise((resolve, reject) => setTimeout(() => window.__hardeningOrigFetch.apply(self, args).then((r) => { rec.end = performance.now(); resolve(r); }, reject), 350));
+    }
+    return window.__hardeningOrigFetch.apply(this, arguments);
+  };
+  return true;
+`);
+await ev(`document.querySelector('.dd-snavlink[href="#/g/1/setup"]').click(); return true;`);
+await waitFor(`location.hash === '#/g/1/setup' && !!document.querySelector('[aria-label="Player identity"] .dd-segrow') && window.__timeline.length >= 2`);
+const tl = await ev(`window.fetch = window.__hardeningOrigFetch; return window.__timeline.map(x => ({ url: x.url.replace(location.origin, ''), start: x.start, end: x.end }))`);
+const tlGame = tl.find((x) => /\/api\/games\/1$/.test(x.url));
+const tlId = tl.find((x) => /\/identity/.test(x.url));
+check(tlGame && tlId && tlId.start < tlGame.end && tlId.start - tlGame.start < 150, 'Setup initial load fetches identity page in parallel with base game requests', tl);
+
+await go(BASE + '/#/g/1/review');
+await ev(`
+  window.__hardeningOrigFetch2 = window.fetch;
+  window.fetch = function (url, opts) {
+    if (String(url).includes('/identity')) return Promise.reject(new TypeError('simulated identity failure'));
+    return window.__hardeningOrigFetch2.apply(this, arguments);
+  };
+  return true;
+`);
+await ev(`document.querySelector('.dd-snavlink[href="#/g/1/setup"]').click(); return true;`);
+await waitFor(`location.hash === '#/g/1/setup' && !!document.querySelector('[aria-label="Player identity"]') && /Could not load player tracks/.test(document.querySelector('[aria-label="Player identity"]').textContent)`);
+s = await ev(`window.fetch = window.__hardeningOrigFetch2; return { h1: document.querySelector('h1') && document.querySelector('h1').textContent, inlineError: document.querySelector('[aria-label="Player identity"] .dd-emptyline') && document.querySelector('[aria-label="Player identity"] .dd-emptyline').textContent, wholeError: document.body.innerText.includes('Could not load HoopStats.') }`);
+check(s.h1 === 'Setup' && /Could not load player tracks/.test(s.inlineError || '') && !s.wholeError, 'Failed identity fetch falls back inline without bricking Setup', s);
+
+await go(BASE + '/#/g/1/review');
+const assignable = (await apiGet('/games/1/review')).find(e => e.track_id != null && e.player_id == null);
+check(!!assignable, 'A pending track call without a player exists for assignment hardening test', assignable);
+const assignEventId = assignable.id, assignTrackId = assignable.track_id;
+await ev(`document.querySelector('.dd-qcard[data-id="${assignEventId}"]').click(); return true;`);
+await idle();
+const preEvent = (await apiGet('/games/1/events')).find(e => e.id === assignEventId);
+const preTrack = await apiGet('/tracks/' + assignTrackId);
+s = await ev(`return { select: !!document.querySelector('[data-change="assign-player"]'), label: document.querySelector('h1') && document.querySelector('h1').textContent }`);
+check(s.select && preEvent && preEvent.player_id == null, 'Unassigned track call exposes Assign player control for hardening test', { preEvent, ...s });
+await ev(`
+  window.__hardeningOrigFetch3 = window.fetch;
+  window.fetch = function (url, opts) {
+    if (String(url).endsWith('/api/tracks/${assignTrackId}') && (!opts || !opts.method || opts.method === 'GET')) {
+      return Promise.reject(new TypeError('simulated track fetch failure'));
+    }
+    return window.__hardeningOrigFetch3.apply(this, arguments);
+  };
+  document.getElementById('toast-root').innerHTML = '';
+  const sel = document.querySelector('[data-change="assign-player"]');
+  sel.value = '3';
+  sel.dispatchEvent(new Event('change', { bubbles: true }));
+  return true;
+`);
+await waitFor(`[...document.querySelectorAll('.toast')].some(t => /Could not load track #${assignTrackId}/.test(t.textContent))`);
+await idle();
+s = await ev(`window.fetch = window.__hardeningOrigFetch3; return { toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | '), selectValue: document.querySelector('[data-change="assign-player"]') && document.querySelector('[data-change="assign-player"]').value, stillSelect: !!document.querySelector('[data-change="assign-player"]') }`);
+const postEvent = (await apiGet('/games/1/events')).find(e => e.id === assignEventId);
+const postTrack = await apiGet('/tracks/' + assignTrackId);
+check(s.toast.includes('Could not load track #' + assignTrackId) && postEvent.player_id === preEvent.player_id && JSON.stringify(postTrack.segments.map(x => x.player_id)) === JSON.stringify(preTrack.segments.map(x => x.player_id)) && s.stillSelect && s.selectValue === '', 'Failed track fetch shows an error toast and never silently assigns only the event', { toast: s.toast, eventPlayer: postEvent.player_id, segmentPlayers: postTrack.segments.map(x => x.player_id), ...s });
+
+await ev(`
+  window.__hardeningOrigFetch4 = window.fetch;
+  window.fetch = function (url, opts) {
+    if (String(url).endsWith('/api/tracks/${assignTrackId}') && (!opts || !opts.method || opts.method === 'GET')) {
+      return Promise.resolve(new Response(JSON.stringify({ id: ${assignTrackId}, game_id: 1, kind: 'player', team_id: 1, segments: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    }
+    return window.__hardeningOrigFetch4.apply(this, arguments);
+  };
+  document.getElementById('toast-root').innerHTML = '';
+  const sel = document.querySelector('[data-change="assign-player"]');
+  sel.value = '3';
+  sel.dispatchEvent(new Event('change', { bubbles: true }));
+  return true;
+`);
+await waitFor(`[...document.querySelectorAll('.toast')].some(t => /Assigned to/.test(t.textContent))`);
+await idle();
+s = await ev(`window.fetch = window.__hardeningOrigFetch4; return { toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') }`);
+const fallbackEvent = (await apiGet('/games/1/events')).find(e => e.id === assignEventId);
+check(fallbackEvent.player_id === 3 && /Assigned to/.test(s.toast), 'Track with no segments keeps event-level fallback when assigning player', { eventPlayer: fallbackEvent.player_id, toast: s.toast });
+
+// ---------- stale response hardening ----------
+console.log('=== Stale response hardening ===');
+await go(BASE + '/#/g/1/review');
+await ev(`
+  window.__staleRefreshState = { started: false, release: null };
+  window.__staleRefreshOrig = window.fetch;
+  window.fetch = function (url, opts) {
+    const u = String(url);
+    if (u.endsWith('/api/games/1/stats') && !window.__staleRefreshState.started) {
+      window.__staleRefreshState.started = true;
+      const self = this, args = arguments, orig = window.__staleRefreshOrig;
+      return new Promise((resolve, reject) => {
+        window.__staleRefreshState.release = () => orig.apply(self, args).then(resolve, reject);
+      });
+    }
+    return window.__staleRefreshOrig.apply(this, arguments);
+  };
+  window.__staleRefresh = HSApp.refreshGame();
+  return true;
+`);
+await waitFor(`window.__staleRefreshState.started && !!window.__staleRefreshState.release`);
+await ev(`document.querySelector('.dd-snavlink[href="#/g/1/setup"]').click(); return true;`);
+await waitFor(`location.hash === '#/g/1/setup' && HSApp.state.view === 'setup' && !!document.querySelector('[aria-label="Player identity"] .dd-segrow') && HSApp.state.tracks.length > 0`);
+s = await ev(`
+  const before = { tracks: HSApp.state.tracks.length, total: HSApp.state.identityTotal, error: HSApp.state.identityError };
+  window.__staleRefreshState.release();
+  await window.__staleRefresh.catch(() => {});
+  window.fetch = window.__staleRefreshOrig;
+  HSApp.paint();
+  return { before, view: HSApp.state.view, tracks: HSApp.state.tracks.length, reads: HSApp.state.reads.length, total: HSApp.state.identityTotal, error: HSApp.state.identityError, segs: document.querySelectorAll('.dd-segrow').length, head: document.querySelector('[aria-label="Player identity"] .dd-cardhead span') && document.querySelector('[aria-label="Player identity"] .dd-cardhead span').textContent };
+`);
+check(s.before.tracks > 0 && s.view === 'setup' && s.tracks === s.before.tracks && s.total === s.before.total && s.error === null && s.segs > 0 && /player track/.test(s.head || ''), 'Stale Review refresh does not overwrite or clear Setup identity state after navigation', s);
+
+await go(BASE + '/#/g/1/review');
+await ev(`
+  window.__staleId = { count: 0, started: false, release: null };
+  window.__staleIdOrig = window.fetch;
+  window.fetch = function (url, opts) {
+    const u = String(url);
+    if (u.includes('/api/games/1/identity')) {
+      window.__staleId.count += 1;
+      if (window.__staleId.count === 1) {
+        window.__staleId.started = true;
+        const self = this, args = arguments, orig = window.__staleIdOrig;
+        return new Promise((resolve, reject) => {
+          window.__staleId.release = () => orig.apply(self, args).then(resolve, reject);
+        });
+      }
+      return window.__staleIdOrig.apply(this, arguments).then(async (res) => {
+        const data = await res.clone().json();
+        data.tracks = data.tracks.slice(0, 1);
+        return new Response(JSON.stringify(data), { status: res.status, headers: { 'Content-Type': 'application/json' } });
+      });
+    }
+    return window.__staleIdOrig.apply(this, arguments);
+  };
+  return true;
+`);
+await ev(`document.querySelector('.dd-snavlink[href="#/g/1/setup"]').click(); return true;`);
+await waitFor(`window.__staleId.started && !!window.__staleId.release`);
+s = await ev(`
+  window.__newerIdentity = HSApp.refreshIdentity();
+  await window.__newerIdentity;
+  return { tracks: HSApp.state.tracks.length, total: HSApp.state.identityTotal, page: HSApp.state.identityPage, error: HSApp.state.identityError };
+`);
+check(s.tracks === 1 && s.total > 1 && s.error === null, 'Newer identity refresh applies before stale loadGame identity response', s);
+await ev(`window.__staleId.release(); return true;`);
+await waitFor(`location.hash === '#/g/1/setup' && HSApp.state.view === 'setup' && !!document.querySelector('#app .dd[data-view="setup"]') && document.querySelectorAll('.dd-segrow').length > 0`);
+s = await ev(`window.fetch = window.__staleIdOrig; return { view: HSApp.state.view, tracks: HSApp.state.tracks.length, total: HSApp.state.identityTotal, page: HSApp.state.identityPage, error: HSApp.state.identityError, segs: document.querySelectorAll('.dd-segrow').length, head: document.querySelector('[aria-label="Player identity"] .dd-cardhead span') && document.querySelector('[aria-label="Player identity"] .dd-cardhead span').textContent };`);
+check(s.view === 'setup' && s.tracks === 1 && s.total > 1 && s.error === null && s.segs > 0 && /player track/.test(s.head || ''), 'Stale loadGame identity response does not overwrite a newer identity refresh', s);
+
 // ---------- deep link + a11y + mobile ----------
 console.log('=== Deep links, a11y, mobile ===');
 for (const [path, h1] of [['/#/g/1/review', /./], ['/#/g/1/stats', /Box score/], ['/#/g/1/setup', /Setup/], ['/#/games', /Games/]]) {
@@ -809,6 +923,6 @@ for (const [path, name] of [['/#/g/1/review', 'm-review'], ['/#/g/1/stats', 'm-s
 }
 console.log('\nConsole errors captured: ' + errors.length);
 errors.slice(0, 12).forEach((e) => console.log('  ' + e));
-console.log(fails ? `\nFAILURES: ${fails}` : '\nALL CHECKS PASSED');
-ws.close(); chrome.kill();
-process.exit(fails || errors.length ? 1 : 0);
+const failCount = getFails();
+console.log(failCount ? `\nFAILURES: ${failCount}` : '\nALL CHECKS PASSED');
+shutdown(failCount || errors.length ? 1 : 0);

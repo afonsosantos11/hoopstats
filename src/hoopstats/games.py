@@ -408,7 +408,7 @@ def save_video(
     old_path = game["video_path"]
     if old_path is not None and old_path != video_path:
         (settings.data_dir / old_path).unlink(missing_ok=True)
-    state.tracking_artifact_path(settings, game_id).unlink(missing_ok=True)
+    state.delete_tracking_artifacts(settings, game_id)
     state.delete_tracking_checkpoint(settings, game_id)
     return get_game(conn, game_id)
 

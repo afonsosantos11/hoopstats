@@ -1,5 +1,6 @@
 import json
 import math
+import secrets
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -719,29 +720,58 @@ def store_tracks(conn, game_id: int, result: TrackingResult) -> None:
 def _write_artifact_file(settings: Settings, game_id: int, artifact: TrackingArtifact) -> Path:
     path = artifact_path(settings, game_id)
     path.parent.mkdir(parents=True, exist_ok=True)
+    counts = [len(t.boxes) for t in artifact.tracks]
+    total = sum(counts)
+    boxes_arr = np.empty((total, 5), dtype=np.float64)
+    offset = 0
+    for track, count in zip(artifact.tracks, counts, strict=True):
+        if count:
+            boxes_arr[offset : offset + count] = track.boxes
+        offset += count
+    if not np.isfinite(boxes_arr).all():
+        raise Invalid("tracking artifact boxes must be finite")
+    boxes_name = f"{state.TRACKING_BOXES_PREFIX}{secrets.token_hex(8)}{state.TRACKING_BOXES_SUFFIX}"
+    boxes_path = path.with_name(boxes_name)
+    boxes_tmp = path.with_name(f".{boxes_name}.tmp")
+    manifest_tmp = path.with_name(f".{path.name}.tmp")
+    old_sidecars = state.tracking_artifact_sidecar_paths(settings, game_id)
     payload = {
-        "version": 1,
+        "version": 2,
         "fps": float(artifact.fps),
         "width": int(artifact.width),
         "height": int(artifact.height),
         "frames": int(artifact.frames),
+        "boxes_file": boxes_name,
         "tracks": [
             {
                 "db_track_id": t.db_track_id,
                 "kind": t.kind,
                 "team_id": t.team_id,
-                "boxes": [[float(v) for v in box] for box in t.boxes],
+                "box_count": count,
             }
-            for t in artifact.tracks
+            for t, count in zip(artifact.tracks, counts, strict=True)
         ],
     }
-    tmp = path.with_name(f".{path.name}.tmp")
+    committed = False
     try:
-        tmp.write_text(json.dumps(payload, allow_nan=False))
-        tmp.replace(path)
+        with boxes_tmp.open("wb") as fh:
+            np.save(fh, boxes_arr, allow_pickle=False)
+        boxes_tmp.replace(boxes_path)
+        manifest_tmp.write_text(json.dumps(payload, allow_nan=False))
+        manifest_tmp.replace(path)
+        committed = True
     except BaseException:
-        tmp.unlink(missing_ok=True)
+        boxes_tmp.unlink(missing_ok=True)
+        manifest_tmp.unlink(missing_ok=True)
+        if not committed:
+            boxes_path.unlink(missing_ok=True)
         raise
+    for old in old_sidecars:
+        if old != boxes_path:
+            try:
+                old.unlink(missing_ok=True)
+            except OSError:
+                pass
     return path
 
 
@@ -796,6 +826,118 @@ def update_artifact_teams(settings: Settings, conn, game_id: int, artifact: Trac
     return updated
 
 
+def _artifact_header(raw: dict) -> tuple[float, int, int, int]:
+    fps = raw["fps"]
+    width = raw["width"]
+    height = raw["height"]
+    frames = raw["frames"]
+    if (
+        isinstance(fps, bool)
+        or not isinstance(fps, (int, float))
+        or not math.isfinite(fps)
+        or fps <= 0
+        or any(isinstance(v, bool) or not isinstance(v, int) for v in (width, height, frames))
+        or width <= 0
+        or height <= 0
+        or frames < 0
+    ):
+        raise ValueError
+    return float(fps), width, height, frames
+
+
+def _artifact_track_meta(item: object) -> tuple[int, str, int | None]:
+    if not isinstance(item, dict):
+        raise ValueError
+    db_track_id = item["db_track_id"]
+    kind = item["kind"]
+    team_id = item["team_id"]
+    if isinstance(db_track_id, bool) or not isinstance(db_track_id, int):
+        raise ValueError
+    if kind not in TRACK_KINDS:
+        raise ValueError
+    if team_id is not None and (isinstance(team_id, bool) or not isinstance(team_id, int)):
+        raise ValueError
+    return db_track_id, kind, team_id
+
+
+def _load_v1_artifact(raw: dict) -> TrackingArtifact:
+    fps, width, height, frames = _artifact_header(raw)
+    artifact_tracks = []
+    if not isinstance(raw["tracks"], list):
+        raise ValueError
+    for item in raw["tracks"]:
+        db_track_id, kind, team_id = _artifact_track_meta(item)
+        boxes = []
+        previous_t = None
+        for box in item["boxes"]:
+            if not isinstance(box, list) or len(box) != 5:
+                raise ValueError
+            if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in box):
+                raise ValueError
+            values = (float(box[0]), float(box[1]), float(box[2]), float(box[3]), float(box[4]))
+            if not all(math.isfinite(v) for v in values):
+                raise ValueError
+            if values[0] < 0 or values[3] <= values[1] or values[4] <= values[2]:
+                raise ValueError
+            if previous_t is not None and values[0] < previous_t:
+                raise ValueError
+            previous_t = values[0]
+            boxes.append(values)
+        artifact_tracks.append(ArtifactTrack(db_track_id, kind, team_id, boxes))
+    return TrackingArtifact(fps=fps, width=width, height=height, frames=frames, tracks=artifact_tracks)
+
+
+def _load_v2_artifact(path: Path, raw: dict) -> TrackingArtifact:
+    fps, width, height, frames = _artifact_header(raw)
+    boxes_name = raw["boxes_file"]
+    if (
+        not isinstance(boxes_name, str)
+        or Path(boxes_name).name != boxes_name
+        or not boxes_name.startswith(state.TRACKING_BOXES_PREFIX)
+        or not boxes_name.endswith(state.TRACKING_BOXES_SUFFIX)
+    ):
+        raise ValueError
+    raw_tracks = raw["tracks"]
+    if not isinstance(raw_tracks, list):
+        raise ValueError
+    metas = []
+    total = 0
+    for item in raw_tracks:
+        db_track_id, kind, team_id = _artifact_track_meta(item)
+        box_count = item["box_count"]
+        if isinstance(box_count, bool) or not isinstance(box_count, int) or box_count < 0:
+            raise ValueError
+        metas.append((db_track_id, kind, team_id, box_count))
+        total += box_count
+    boxes_path = path.with_name(boxes_name)
+    if not boxes_path.is_file():
+        raise ValueError
+    boxes_arr = np.load(boxes_path, allow_pickle=False)
+    try:
+        if (
+            not isinstance(boxes_arr, np.ndarray)
+            or boxes_arr.dtype != np.float64
+            or boxes_arr.ndim != 2
+            or boxes_arr.shape[1] != 5
+            or boxes_arr.shape[0] != total
+            or not np.isfinite(boxes_arr).all()
+        ):
+            raise ValueError
+        artifact_tracks = []
+        offset = 0
+        for db_track_id, kind, team_id, box_count in metas:
+            chunk = boxes_arr[offset : offset + box_count]
+            # Transpose columns so zip builds the row tuples in C.
+            boxes = list(map(tuple, zip(*chunk.T.tolist(), strict=True)))
+            artifact_tracks.append(ArtifactTrack(db_track_id, kind, team_id, boxes))
+            offset += box_count
+    finally:
+        close = getattr(boxes_arr, "close", None)
+        if close is not None:
+            close()
+    return TrackingArtifact(fps=fps, width=width, height=height, frames=frames, tracks=artifact_tracks)
+
+
 def load_artifact(settings: Settings, game_id: int) -> TrackingArtifact | None:
     path = artifact_path(settings, game_id)
     if not path.is_file():
@@ -805,53 +947,13 @@ def load_artifact(settings: Settings, game_id: int) -> TrackingArtifact | None:
     except (OSError, ValueError) as exc:
         raise Invalid("tracking artifact is corrupt") from exc
     try:
-        if not isinstance(raw, dict) or raw.get("version") != 1:
+        if not isinstance(raw, dict):
             raise ValueError
-        fps = raw["fps"]
-        width = raw["width"]
-        height = raw["height"]
-        frames = raw["frames"]
-        if (
-            isinstance(fps, bool)
-            or not isinstance(fps, (int, float))
-            or not math.isfinite(fps)
-            or fps <= 0
-            or any(isinstance(v, bool) or not isinstance(v, int) for v in (width, height, frames))
-            or width <= 0
-            or height <= 0
-            or frames < 0
-        ):
-            raise ValueError
-        artifact_tracks = []
-        for item in raw["tracks"]:
-            db_track_id = item["db_track_id"]
-            kind = item["kind"]
-            team_id = item["team_id"]
-            if isinstance(db_track_id, bool) or not isinstance(db_track_id, int):
-                raise ValueError
-            if kind not in TRACK_KINDS:
-                raise ValueError
-            if team_id is not None and (isinstance(team_id, bool) or not isinstance(team_id, int)):
-                raise ValueError
-            boxes = []
-            previous_t = None
-            for box in item["boxes"]:
-                if not isinstance(box, list) or len(box) != 5:
-                    raise ValueError
-                if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in box):
-                    raise ValueError
-                values = (float(box[0]), float(box[1]), float(box[2]), float(box[3]), float(box[4]))
-                if not all(math.isfinite(v) for v in values):
-                    raise ValueError
-                if values[0] < 0 or values[3] <= values[1] or values[4] <= values[2]:
-                    raise ValueError
-                if previous_t is not None and values[0] < previous_t:
-                    raise ValueError
-                previous_t = values[0]
-                boxes.append(values)
-            if not boxes:
-                raise ValueError
-            artifact_tracks.append(ArtifactTrack(db_track_id, kind, team_id, boxes))
-    except (KeyError, TypeError, ValueError) as exc:
+        version = raw.get("version")
+        if version == 1:
+            return _load_v1_artifact(raw)
+        if version == 2:
+            return _load_v2_artifact(path, raw)
+        raise ValueError
+    except (KeyError, TypeError, ValueError, OSError, EOFError) as exc:
         raise Invalid("tracking artifact is corrupt") from exc
-    return TrackingArtifact(fps=fps, width=width, height=height, frames=frames, tracks=artifact_tracks)
