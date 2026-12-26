@@ -1356,7 +1356,12 @@ def _torso_crop(frame: np.ndarray, bbox: tuple[float, float, float, float]) -> n
 
 
 def _lab_mean(crop: np.ndarray) -> np.ndarray:
-    return cv2.cvtColor(crop, cv2.COLOR_BGR2LAB).reshape(-1, 3).mean(axis=0)
+    lab = cv2.cvtColor(crop, cv2.COLOR_BGR2LAB)
+    if lab.dtype != np.uint8:
+        return lab.reshape(-1, 3).mean(axis=0)
+    area = lab.shape[0] * lab.shape[1]
+    # cv2.mean scales by 1/area; recover the exact integer sum before dividing.
+    return np.rint(np.asarray(cv2.mean(lab)[:3], dtype=np.float64) * area) / area
 
 
 def _predicted_center(boxes: list[tuple[float, float, float, float, float]], t: float) -> tuple[float, float]:
