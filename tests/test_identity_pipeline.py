@@ -177,6 +177,10 @@ def test_store_jersey_reads_validation(conn):
         identity.store_jersey_reads(
             conn, g["id"], [{"track_id": tr["id"], "number": "23", "confidence": 0.9, "at_s": -1}]
         )
+    with pytest.raises(Invalid):
+        identity.store_jersey_reads(
+            conn, g["id"], [{"track_id": "bad", "number": "23", "confidence": 0.9, "at_s": 1.0}]
+        )
     other = games.create_game(conn, "G2", h["id"], a["id"])
     with pytest.raises(Invalid):
         identity.store_jersey_reads(
@@ -192,6 +196,24 @@ def test_store_jersey_reads_validation(conn):
             ],
         )
     assert len(identity.list_jersey_reads(conn, g["id"])) == 1
+
+
+def test_store_jersey_reads_batches_track_validation(conn):
+    g, h, a, p1, p2 = _setup(conn)
+    track_ids = [tracks.create_track(conn, g["id"], "player", 0, 100, team_id=h["id"])["id"] for _ in range(5)]
+    reads = [
+        {"track_id": track_ids[i % len(track_ids)], "number": "23", "confidence": 0.9, "at_s": float(i)}
+        for i in range(1000)
+    ]
+    statements = []
+    conn.set_trace_callback(statements.append)
+    try:
+        assert identity.store_jersey_reads(conn, g["id"], reads) == 1000
+    finally:
+        conn.set_trace_callback(None)
+    selects = [s for s in statements if s.lstrip().upper().startswith("SELECT")]
+    assert len(selects) <= 5
+    assert len(identity.list_jersey_reads(conn, g["id"])) == 1000
 
 
 def test_auto_assign_unique_and_ambiguous(conn):
