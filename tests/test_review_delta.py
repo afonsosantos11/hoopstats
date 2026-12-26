@@ -196,6 +196,14 @@ def test_review_delta_manual_add_delete_and_linked_shot_reject(client, conn):
     manual = delta["event"]
     assert r.status_code == 201 and manual["source"] == "manual"
     assert manual["id"] in {e["id"] for e in delta["events"]}
+    # Confirmed shot without coordinates exercises the no-shot-entry branch.
+    _write_and_check(
+        client,
+        gid,
+        "POST",
+        f"/api/games/{gid}/events",
+        json={"type": "shot", "start_s": 31, "player_id": p1["id"], "payload": {"made": True, "points": 2}},
+    )
 
     # Connect an auto child to the manual shot; deleting the manual shot rejects it and removes the parent.
     with conn:
@@ -222,6 +230,8 @@ def test_review_delta_bad_writes_do_not_return_delta(client, conn):
     auto = client.patch(f"/api/events/{shot['id']}", headers=DELTA, json={"status": "pending"})
     assert auto.status_code == 200
     assert client.delete(f"/api/events/{shot['id']}", headers=DELTA).status_code == 422
+    assert client.patch("/api/events/999999", headers=DELTA, json={"status": "rejected"}).status_code == 404
+    assert client.delete("/api/events/999999", headers=DELTA).status_code == 404
 
 
 @pytest.mark.parametrize("method", ["patch", "delete"])
