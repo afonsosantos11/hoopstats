@@ -9,7 +9,7 @@ const g = await (await fetch(BASE + '/api/games', {
   headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({ title: 'Upload Incremental Temp', home_team_id: teams[0].id, away_team_id: teams[1].id }),
 })).json();
-const uploadGameId = g.id;
+const uploadGameId = Number(g.id);
 await go(BASE + '/#/g/' + uploadGameId + '/setup');
 await waitFor(`location.hash === '#/g/${uploadGameId}/setup' && !!document.querySelector('form[data-form="upload-video"]') && window.__hsNet().active === 0`, 20000);
 
@@ -307,7 +307,7 @@ check(restored && !s.box && !s.disabled && !s.inputDisabled && s.label === 'Uplo
   'Upload failure restores the enabled upload form, removes the box and shows the error toast', s);
 
 await ev(`window.fetch = window.__upFetchOrig; XMLHttpRequest.prototype.send = window.__upXhrOrigSend; return true;`);
-await fetch(BASE + '/api/games/' + uploadGameId, { method: 'DELETE' });
+await fetch(BASE + '/api/games/' + encodeURIComponent(String(uploadGameId)), { method: 'DELETE' });
 
 console.log('\nUpload incremental errors: ' + errors.length);
 errors.slice(0, 12).forEach((e) => console.log('  ' + e));
