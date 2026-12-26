@@ -7,51 +7,16 @@ import numpy as np
 from hoopstats import calibration
 from hoopstats.errors import Invalid
 from hoopstats.pipeline import geometry
-from hoopstats.pipeline.detectors import DetectedEvent, DetectorContext, assist, rebound, run_all, shot
+from hoopstats.pipeline.detectors import DetectedEvent, assist, rebound, run_all, shot
 from hoopstats.pipeline.tracking import ArtifactTrack
-
-W, H = 640, 420
-SCALE = 20.0
-OX, OY = 40.0, 40.0
-
-
-def _homography():
-    pts = [
-        {"u": OX, "v": OY, "x": 0, "y": 0},
-        {"u": OX + 28 * SCALE, "v": OY, "x": 28, "y": 0},
-        {"u": OX + 28 * SCALE, "v": OY + 15 * SCALE, "x": 28, "y": 15},
-        {"u": OX, "v": OY + 15 * SCALE, "x": 0, "y": 15},
-    ]
-    return calibration.compute_homography(pts)
-
-
-def _ctx(tracks):
-    return DetectorContext(
-        game_id=1,
-        duration_s=20.0,
-        court_standard="FIBA",
-        calibration={"source": "manual", "homography": _homography()},
-        width=W,
-        height=H,
-        tracks=tracks,
-    )
+from tests.test_shot_detector import OX, OY, SCALE, _ctx, _homography
+from tests.test_shot_detector import _player as _shot_player
 
 
 def _player_box(x_court, y_court):
     cx = OX + x_court * SCALE
     y1 = OY + y_court * SCALE
     return (cx - 15.0, y1 - 60.0, cx + 15.0, y1)
-
-
-def _player(tid, times, x_court, y_court, team=10, *, jitter=0.0, rng=None):
-    boxes = []
-    for t in times:
-        dx = rng.uniform(-jitter, jitter) if rng else 0.0
-        dy = rng.uniform(-jitter, jitter) if rng else 0.0
-        x = x_court + dx
-        y = y_court + dy
-        boxes.append((t, *_player_box(x, y)))
-    return ArtifactTrack(db_track_id=tid, kind="player", team_id=team, boxes=boxes)
 
 
 # ---- naive reference implementations (the pre-optimization detector behavior) ----
@@ -187,24 +152,22 @@ def _old_find_shooter(players, ball_samples, start_s, end_s):
 
 
 def _old_nearest_shooter(players, ball_samples, start_s, end_s):
-    window = geometry.window_samples(ball_samples, start_s, end_s)
     best = None
-    for t, cx, cy in window:
-        for track, times, boxes in players:
-            if not times or times[0] > t or times[-1] < t:
+    for t, cx, cy in geometry.window_samples(ball_samples, start_s, end_s):
+        hits = []
+        for player in players:
+            track, times, boxes = player
+            if not times or not (times[0] <= t <= times[-1]):
                 continue
             box = _old_box_at(times, boxes, t)
-            if box is None:
-                continue
+            if box is not None:
+                hits.append((player, box))
+        for (track, times, boxes), box in hits:
             x0, y0, x1, y1 = box
-            dx = max(x0 - cx, 0.0, cx - x1)
-            dy = max(y0 - cy, 0.0, cy - y1)
-            dist = math.hypot(dx, dy)
+            dist = math.hypot(max(x0 - cx, 0.0, cx - x1), max(y0 - cy, 0.0, cy - y1))
             if best is None or dist < best[0] or (dist == best[0] and t > best[1][4]):
                 best = (dist, (track, times, boxes, box, t, dist, min(x1 - x0, y1 - y0)))
-    if best is None:
-        return None
-    return best[1]
+    return None if best is None else best[1]
 
 
 def _old_release_time(times, boxes, ball_samples, start_s, end_s):
@@ -303,8 +266,9 @@ def _old_lane_lineup_count(ctx, homography, players, visit_start_t, side):
 def _old_nearest_gain(players, window):
     best = None
     for t, cx, cy in window:
-        for track, times, boxes in players:
-            if not times or times[0] > t or times[-1] < t:
+        for player in players:
+            track, times, boxes = player
+            if not times or not (times[0] <= t <= times[-1]):
                 continue
             box = _old_box_at(times, boxes, t)
             if box is None:
@@ -312,14 +276,11 @@ def _old_nearest_gain(players, window):
             x0, y0, x1, y1 = box
             gap = math.hypot(max(x0 - cx, 0.0, cx - x1), max(y0 - cy, 0.0, cy - y1))
             size = min(x1 - x0, y1 - y0)
-            if gap <= 0.0 or gap > rebound.NEAREST_MAX_GAP_RATIO * size:
-                continue
-            gap_ratio = gap / max(1.0, size)
-            if best is None or (t, gap) < (best[0], best[1]):
-                best = (t, gap, track, gap_ratio)
-    if best is None:
-        return None
-    return best[0], best[2], best[3]
+            if 0.0 < gap <= rebound.NEAREST_MAX_GAP_RATIO * size:
+                ratio = gap / max(1.0, size)
+                if best is None or (t, gap) < best[:2]:
+                    best = (t, gap, track, ratio)
+    return None if best is None else (best[0], best[2], best[3])
 
 
 def _old_assist_detect(ctx, shots, *, ball_samples=None, players=None):
@@ -373,20 +334,36 @@ def _old_assist_detect(ctx, shots, *, ball_samples=None, players=None):
         recent_holder = 1.0 if shot_ev.start_s - t_m <= assist.SHOT_POSSESSION_WINDOW_S else 0.0
         recent_receive = 1.0 if shot_ev.start_s - received_t <= 1.0 else 0.0
         confidence = round(min(0.95, 0.78 + 0.10 * recent_holder + 0.07 * recent_receive), 2)
-        events.append(
-            DetectedEvent(
-                type="assist",
-                start_s=shot_ev.start_s,
-                payload={},
-                confidence=confidence,
-                detector=assist.DETECTOR_NAME,
-                detector_version=assist.DETECTOR_VERSION,
-                track_id=teammate.db_track_id,
-                team_id=teammate.team_id,
-                related=shot_ev,
-            )
-        )
+        events.append(_old_event("assist", shot_ev.start_s, confidence, teammate, shot_ev))
     return events
+
+
+def _old_gain_time(times, boxes, window):
+    streak = []
+    for t, cx, cy in window:
+        box = _old_box_at(times, boxes, t)
+        if box is not None and _old_point_in_box((cx, cy), box, rebound.EXPANDED_BOX_MARGIN):
+            streak.append(t)
+        else:
+            streak = []
+        if len(streak) >= rebound.MIN_SAMPLES:
+            return streak[0]
+    return None
+
+
+def _old_event(event_type, start_s, confidence, player, related):
+    return DetectedEvent(
+        event_type,
+        start_s,
+        {},
+        confidence,
+        assist.DETECTOR_NAME if event_type == "assist" else rebound.DETECTOR_NAME,
+        "1",
+        None,
+        player.db_track_id,
+        player.team_id,
+        related,
+    )
 
 
 def _old_rebound_detect(ctx, shots, *, ball_samples=None, players=None):
@@ -405,29 +382,16 @@ def _old_rebound_detect(ctx, shots, *, ball_samples=None, players=None):
         window = geometry.window_samples(ball_samples, window_start, window_end, include_start=False)
         if len(window) < rebound.MIN_SAMPLES:
             continue
-        active_players = [p for p in players if p[1] and p[1][0] <= window_end and p[1][-1] >= window_start]
+        active = [
+            player for player in players if player[1] and player[1][0] <= window_end and player[1][-1] >= window_start
+        ]
         best = None
-        for track, times, boxes in active_players:
-            run_start = None
-            run_length = 0
-            gain_t = None
-            for t, cx, cy in window:
-                box = _old_box_at(times, boxes, t)
-                inside = box is not None and _old_point_in_box((cx, cy), box, rebound.EXPANDED_BOX_MARGIN)
-                if inside:
-                    if run_length == 0:
-                        run_start = t
-                    run_length += 1
-                    if run_length >= rebound.MIN_SAMPLES:
-                        gain_t = run_start
-                        break
-                else:
-                    run_length = 0
-                    run_start = None
+        for track, times, boxes in active:
+            gain_t = _old_gain_time(times, boxes, window)
             if gain_t is not None and (best is None or gain_t < best[0]):
                 best = (gain_t, track)
         if best is None:
-            fallback = _old_nearest_gain(active_players, window)
+            fallback = _old_nearest_gain(active, window)
             if fallback is None:
                 continue
             gain_t, player, gap_ratio = fallback
@@ -440,19 +404,7 @@ def _old_rebound_detect(ctx, shots, *, ball_samples=None, players=None):
             gain_t, player = best
             delay = max(0.0, gain_t - window_start)
             confidence = round(min(0.96, 0.88 + 0.07 * max(0.0, 1.0 - delay / rebound.WINDOW_S)), 2)
-        events.append(
-            DetectedEvent(
-                type="rebound",
-                start_s=float(gain_t),
-                payload={},
-                confidence=confidence,
-                detector=rebound.DETECTOR_NAME,
-                detector_version=rebound.DETECTOR_VERSION,
-                track_id=player.db_track_id,
-                team_id=player.team_id,
-                related=shot_ev,
-            )
-        )
+        events.append(_old_event("rebound", float(gain_t), confidence, player, shot_ev))
     return events
 
 
@@ -520,11 +472,11 @@ def test_player_timeline_index_matches_full_scan_randomized():
 
 def test_player_timeline_index_boundaries_gaps_overlaps_and_order():
     tracks = [
-        _player(10, [1.0], 5.0, 7.0),
-        _player(11, [0.0, 1.0], 5.0, 7.0),
-        _player(12, [1.0, 2.0], 5.0, 7.0),
-        _player(13, [0.0, 0.4, 3.0], 5.0, 7.0),
-        _player(14, [], 5.0, 7.0),
+        _shot_player(5.0, 7.0, tid=10, times=[1.0]),
+        _shot_player(5.0, 7.0, tid=11, times=[0.0, 1.0]),
+        _shot_player(5.0, 7.0, tid=12, times=[1.0, 2.0]),
+        _shot_player(5.0, 7.0, tid=13, times=[0.0, 0.4, 3.0]),
+        _shot_player(5.0, 7.0, tid=14, times=[]),
     ]
     players = geometry.player_timelines(tracks)
     assert [p[0].db_track_id for p in players.active(1.0, 1.0)] == [10, 11, 12, 13]

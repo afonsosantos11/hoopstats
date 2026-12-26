@@ -136,33 +136,17 @@ def _find_shooter(
     if not window:
         return None
     best = None
-    tolerance = geometry.BOX_TIME_TOLERANCE_S
-    margin = EXPANDED_BOX_MARGIN
+    box_at = geometry.box_at
+    in_box = geometry.point_in_box
     for track, times, boxes in _active_players(players, start_s, end_s):
         if not times or times[0] > end_s or times[-1] < start_s:
             continue
-        count = len(boxes)
         for t, cx, cy in window:
-            idx = bisect_left(times, t)
-            best_dt = math.inf
-            found = False
-            if idx > 0 and idx - 1 < count:
-                dt = t - times[idx - 1]
-                if dt <= tolerance and dt < best_dt:
-                    bx0, by0, bx1, by1 = boxes[idx - 1][1:]
-                    best_dt = dt
-                    found = True
-            if idx < count:
-                dt = times[idx] - t
-                if dt <= tolerance and dt < best_dt:
-                    bx0, by0, bx1, by1 = boxes[idx][1:]
-                    found = True
-            if not found:
+            box = box_at(times, boxes, t)
+            if box is None:
                 continue
-            mx = (bx1 - bx0) * margin
-            my = (by1 - by0) * margin
-            if bx0 - mx <= cx <= bx1 + mx and by0 - my <= cy <= by1 + my and (best is None or t > best[0]):
-                best = (t, track, times, boxes, (bx0, by0, bx1, by1))
+            if in_box((cx, cy), box, EXPANDED_BOX_MARGIN) and (best is None or t > best[0]):
+                best = (t, track, times, boxes, box)
     if best is None:
         return None
     return best[1], best[2], best[3], best[4], best[0]
@@ -179,34 +163,12 @@ def _nearest_shooter(
         return None
     candidates = _active_players(players, start_s, end_s)
     best = None
-    tolerance = geometry.BOX_TIME_TOLERANCE_S
     hypot = math.hypot
-    for t, cx, cy in window:
-        for track, times, boxes in candidates:
-            if not times or times[0] > t or times[-1] < t:
-                continue
-            idx = bisect_left(times, t)
-            count = len(boxes)
-            best_dt = math.inf
-            found = False
-            if idx > 0 and idx - 1 < count:
-                dt = t - times[idx - 1]
-                if dt <= tolerance and dt < best_dt:
-                    x0, y0, x1, y1 = boxes[idx - 1][1:]
-                    best_dt = dt
-                    found = True
-            if idx < count:
-                dt = times[idx] - t
-                if dt <= tolerance and dt < best_dt:
-                    x0, y0, x1, y1 = boxes[idx][1:]
-                    found = True
-            if not found:
-                continue
-            dx = max(x0 - cx, 0.0, cx - x1)
-            dy = max(y0 - cy, 0.0, cy - y1)
-            dist = hypot(dx, dy)
-            if best is None or dist < best[0] or (dist == best[0] and t > best[1][4]):
-                best = (dist, (track, times, boxes, (x0, y0, x1, y1), t, dist, min(x1 - x0, y1 - y0)))
+    for t, cx, cy, (track, times, boxes), box in geometry.window_box_hits(candidates, window):
+        x0, y0, x1, y1 = box
+        dist = hypot(max(x0 - cx, 0.0, cx - x1), max(y0 - cy, 0.0, cy - y1))
+        if best is None or dist < best[0] or (dist == best[0] and t > best[1][4]):
+            best = (dist, (track, times, boxes, box, t, dist, min(x1 - x0, y1 - y0)))
     if best is None:
         return None
     return best[1]
@@ -227,24 +189,11 @@ def _release_time(
     end_s: float,
 ) -> float | None:
     latest = None
-    tolerance = geometry.BOX_TIME_TOLERANCE_S
-    count = len(boxes)
+    box_at = geometry.box_at
+    in_box = geometry.point_in_box
     for t, cx, cy in _window_samples(ball_samples, start_s, end_s):
-        idx = bisect_left(times, t)
-        best_dt = math.inf
-        found = False
-        if idx > 0 and idx - 1 < count:
-            dt = t - times[idx - 1]
-            if dt <= tolerance and dt < best_dt:
-                x0, y0, x1, y1 = boxes[idx - 1][1:]
-                best_dt = dt
-                found = True
-        if idx < count:
-            dt = times[idx] - t
-            if dt <= tolerance and dt < best_dt:
-                x0, y0, x1, y1 = boxes[idx][1:]
-                found = True
-        if found and x0 <= cx <= x1 and y0 <= cy <= y1:
+        box = box_at(times, boxes, t)
+        if box is not None and in_box((cx, cy), box):
             latest = t
     return latest
 
@@ -264,6 +213,29 @@ def _grounded_foot_box(
     return geometry.box_at(times, boxes, anchor_t)
 
 
+def _project_box_feet(
+    homography: list[list[float]],
+    times: list[float],
+    boxes: list[Box],
+    window_start: float,
+    window_end: float,
+) -> list[tuple[float, float, float]]:
+    h00, h01, h02 = homography[0]
+    h10, h11, h12 = homography[1]
+    h20, h21, h22 = homography[2]
+    lo = bisect_left(times, window_start)
+    hi = bisect_right(times, window_end)
+    projected = []
+    for box in boxes[lo:hi]:
+        u = (box[1] + box[3]) / 2.0
+        v = box[4]
+        denom = h20 * u + h21 * v + h22
+        if abs(denom) < 1e-12:
+            continue
+        projected.append((box[0], (h00 * u + h01 * v + h02) / denom, (h10 * u + h11 * v + h12) / denom))
+    return projected
+
+
 def _free_throw_shooter(
     ctx: DetectorContext,
     homography: list[list[float]],
@@ -274,9 +246,6 @@ def _free_throw_shooter(
     ft_y = width / 2.0
     window_start = visit_start_t - POSSESSION_WINDOW_S
     window_end = visit_start_t + 0.2
-    h00, h01, h02 = homography[0]
-    h10, h11, h12 = homography[1]
-    h20, h21, h22 = homography[2]
     hypot = math.hypot
     left_x = 5.8
     right_x = length - 5.8
@@ -289,17 +258,7 @@ def _free_throw_shooter(
         last_near_t: float | None = None
         last_side = ""
         min_distance = math.inf
-        lo = bisect_left(times, window_start)
-        hi = bisect_right(times, window_end)
-        for box in boxes[lo:hi]:
-            t = box[0]
-            u = (box[1] + box[3]) / 2.0
-            v = box[4]
-            denom = h20 * u + h21 * v + h22
-            if abs(denom) < 1e-12:
-                continue
-            x = (h00 * u + h01 * v + h02) / denom
-            y = (h10 * u + h11 * v + h12) / denom
+        for t, x, y in _project_box_feet(homography, times, boxes, window_start, window_end):
             dl = hypot(x - left_x, y - ft_y)
             dr = hypot(x - right_x, y - ft_y)
             if dl < dr:
@@ -344,24 +303,12 @@ def _lane_lineup_count(
         x_low, x_high = COURT_STANDARDS[ctx.court_standard][0] - 5.6, COURT_STANDARDS[ctx.court_standard][0] - 0.6
     window_start = visit_start_t - FREE_THROW_LANE_WINDOW_S
     window_end = visit_start_t + 0.2
-    h00, h01, h02 = homography[0]
-    h10, h11, h12 = homography[1]
-    h20, h21, h22 = homography[2]
     hypot = math.hypot
     count = 0
     for _track, times, boxes in _active_players(players, window_start, window_end):
         if not times or times[0] > window_end or times[-1] < window_start:
             continue
-        points = []
-        lo = bisect_left(times, window_start)
-        hi = bisect_right(times, window_end)
-        for box in boxes[lo:hi]:
-            u = (box[1] + box[3]) / 2.0
-            v = box[4]
-            denom = h20 * u + h21 * v + h22
-            if abs(denom) < 1e-12:
-                continue
-            points.append(((h00 * u + h01 * v + h02) / denom, (h10 * u + h11 * v + h12) / denom))
+        points = [(x, y) for _t, x, y in _project_box_feet(homography, times, boxes, window_start, window_end)]
         if len(points) < FREE_THROW_LANE_MIN_BOXES:
             continue
         min_x = max_x = points[0][0]

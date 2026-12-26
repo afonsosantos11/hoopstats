@@ -1,6 +1,6 @@
 import math
 from bisect import bisect_left, bisect_right
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from operator import itemgetter
 
@@ -393,6 +393,21 @@ def box_at(times: list[float], boxes: list[tuple], t: float) -> tuple[float, flo
         if dt <= BOX_TIME_TOLERANCE_S and dt < best_dt:
             best = boxes[idx][1:]
     return best
+
+
+def window_box_hits(
+    players: Iterable[PlayerTimeline],
+    window: list[tuple[float, float, float]],
+) -> Iterator[tuple[float, float, float, PlayerTimeline, tuple[float, float, float, float]]]:
+    """Yield each earliest nearest box for every player covering a window sample."""
+    for t, cx, cy in window:
+        for player in players:
+            times = player[1]
+            if not times or times[0] > t or times[-1] < t:
+                continue
+            box = box_at(times, player[2], t)
+            if box is not None:
+                yield t, cx, cy, player, box
 
 
 def _is_stationary_ball_track(track: ArtifactTrack) -> bool:

@@ -1,6 +1,3 @@
-import math
-from bisect import bisect_left
-
 from hoopstats.pipeline import geometry
 from hoopstats.pipeline.detectors.base import DetectedEvent, DetectorContext
 
@@ -37,8 +34,8 @@ def detect(
     )
 
     events: list[DetectedEvent] = []
-    tolerance = geometry.BOX_TIME_TOLERANCE_S
-    margin = EXPANDED_BOX_MARGIN
+    box_at = geometry.box_at
+    in_box = geometry.point_in_box
     for shot in shots:
         if shot.type != "shot" or shot.payload.get("made") is not True or shot.track_id is None:
             continue
@@ -54,28 +51,10 @@ def detect(
         possession_start = shot.start_s - SHOT_POSSESSION_WINDOW_S
 
         window = geometry.window_samples(ball_samples, lookback_start, shot.start_s)
-        shooter_count = len(shooter_boxes)
         shooter_hits = []
         for t, cx, cy in window:
-            idx = bisect_left(shooter_times, t)
-            best_dt = math.inf
-            found = False
-            if idx > 0 and idx - 1 < shooter_count:
-                dt = t - shooter_times[idx - 1]
-                if dt <= tolerance and dt < best_dt:
-                    x0, y0, x1, y1 = shooter_boxes[idx - 1][1:]
-                    best_dt = dt
-                    found = True
-            if idx < shooter_count:
-                dt = shooter_times[idx] - t
-                if dt <= tolerance and dt < best_dt:
-                    x0, y0, x1, y1 = shooter_boxes[idx][1:]
-                    found = True
-            if not found:
-                continue
-            mx = (x1 - x0) * margin
-            my = (y1 - y0) * margin
-            if x0 - mx <= cx <= x1 + mx and y0 - my <= cy <= y1 + my:
+            box = box_at(shooter_times, shooter_boxes, t)
+            if box is not None and in_box((cx, cy), box, EXPANDED_BOX_MARGIN):
                 shooter_hits.append(t)
         candidates = indexed_players.active(lookback_start, shot.start_s) if indexed_players is not None else players
         best = None
@@ -87,27 +66,9 @@ def detect(
             if not times or times[0] > shot.start_s or times[-1] < lookback_start:
                 continue
             t_m = None
-            count = len(boxes)
             for t, cx, cy in window:
-                idx = bisect_left(times, t)
-                best_dt = math.inf
-                found = False
-                if idx > 0 and idx - 1 < count:
-                    dt = t - times[idx - 1]
-                    if dt <= tolerance and dt < best_dt:
-                        x0, y0, x1, y1 = boxes[idx - 1][1:]
-                        best_dt = dt
-                        found = True
-                if idx < count:
-                    dt = times[idx] - t
-                    if dt <= tolerance and dt < best_dt:
-                        x0, y0, x1, y1 = boxes[idx][1:]
-                        found = True
-                if not found:
-                    continue
-                mx = (x1 - x0) * margin
-                my = (y1 - y0) * margin
-                if x0 - mx <= cx <= x1 + mx and y0 - my <= cy <= y1 + my:
+                box = box_at(times, boxes, t)
+                if box is not None and in_box((cx, cy), box, EXPANDED_BOX_MARGIN):
                     if t_m is None or t > t_m:
                         t_m = t
             if t_m is None:
