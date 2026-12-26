@@ -840,7 +840,7 @@ await ev(`
 await ev(`document.querySelector('.dd-snavlink[href="#/g/1/setup"]').click(); return true;`);
 await waitFor(`location.hash === '#/g/1/setup' && !!document.querySelector('form[data-form="tracking"]') && window.__hsNet().active === 0`);
 s = await ev(`return { setupUrls: window.__trimUrls.slice().map(u => u.replace(location.origin, '')) };`);
-check(!s.setupUrls.some(u => u.endsWith('/api/games/1/events')) && s.setupUrls.some(u => u.endsWith('/api/games/1/pending')) && !s.setupUrls.some(u => u.endsWith('/api/games/1/stats')) && s.setupUrls.some(u => u.includes('/api/games/1/identity')) && s.setupUrls.some(u => u.endsWith('/api/presets')) && !s.setupUrls.some(u => /\/api\/games\/1$/.test(u)), 'Setup navigation uses overview game data, loads presets and identity, and skips events', s.setupUrls);
+check(!s.setupUrls.some(u => u.endsWith('/api/games/1/events')) && !s.setupUrls.some(u => u.endsWith('/api/games/1/pending')) && !s.setupUrls.some(u => u.endsWith('/api/games/1/analysis')) && !s.setupUrls.some(u => u.endsWith('/api/games/1/stats')) && s.setupUrls.some(u => u.includes('/api/games/1/identity')) && s.setupUrls.some(u => u.endsWith('/api/presets')) && !s.setupUrls.some(u => /\/api\/games\/1$/.test(u)), 'Setup navigation uses overview game/analysis data, loads presets and identity, and skips events/pending/analysis', s.setupUrls);
 
 // Setup writes apply the write response (or targeted game + analysis refresh) without full GET fan-out
 const trimWrite = async (click, done) => {
@@ -970,7 +970,7 @@ s = await ev(`
   const reviewUrls = window.__trimUrls.map(u => u.replace(location.origin, ''));
   return { reviewUrls };
 `);
-check(s.reviewUrls.some(u => u.endsWith('/api/games/1/review-state')) && !s.reviewUrls.some(u => u.endsWith('/api/games/1/stats') || u.endsWith('/api/games/1/events')) && !s.reviewUrls.some(u => /\/api\/games\/1$/.test(u)) && !s.reviewUrls.some(u => u.endsWith('/api/presets')), 'Review navigation uses overview game data, loads combined state, and skips presets/stats/events', s.reviewUrls);
+check(s.reviewUrls.some(u => u.endsWith('/api/games/1/review-state')) && !s.reviewUrls.some(u => u.endsWith('/api/games/1/stats') || u.endsWith('/api/games/1/events')) && !s.reviewUrls.some(u => u.endsWith('/api/games/1/analysis') || u.endsWith('/api/games/1/pending')) && !s.reviewUrls.some(u => /\/api\/games\/1$/.test(u)) && !s.reviewUrls.some(u => u.endsWith('/api/presets')), 'Review navigation uses overview game/analysis data, loads combined state, and skips presets/stats/events/analysis/pending', s.reviewUrls);
 s = await ev(`
   window.__trimUrls = [];
   await HSApp.refreshEventState();
@@ -994,7 +994,7 @@ await ev(`
       window.__timeline.push(rec);
       return window.__hardeningOrigFetch.apply(this, arguments).then((r) => { rec.end = performance.now(); return r; });
     }
-    if (u.endsWith('/api/games/1/pending')) {
+    if (u.endsWith('/api/presets')) {
       window.__timeline.push(rec);
       const self = this, args = arguments;
       return new Promise((resolve, reject) => setTimeout(() => window.__hardeningOrigFetch.apply(self, args).then((r) => { rec.end = performance.now(); resolve(r); }, reject), 350));
@@ -1006,7 +1006,7 @@ await ev(`
 await ev(`document.querySelector('.dd-snavlink[href="#/g/1/setup"]').click(); return true;`);
 await waitFor(`location.hash === '#/g/1/setup' && !!document.querySelector('[aria-label="Player identity"] .dd-segrow') && window.__timeline.length >= 2`);
 const tl = await ev(`window.fetch = window.__hardeningOrigFetch; return window.__timeline.map(x => ({ url: x.url.replace(location.origin, ''), start: x.start, end: x.end }))`);
-const tlBase = tl.find((x) => /\/api\/games\/1\/pending$/.test(x.url));
+const tlBase = tl.find((x) => /\/api\/presets$/.test(x.url));
 const tlId = tl.find((x) => /\/identity/.test(x.url));
 check(tlBase && tlId && tlId.start < tlBase.end && tlId.start - tlBase.start < 150, 'Setup initial load fetches identity page in parallel with base game requests', tl);
 
