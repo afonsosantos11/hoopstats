@@ -82,13 +82,9 @@ var HSApp;
         const home = HSApp.gameSideTeam(g, 'home'), away = HSApp.gameSideTeam(g, 'away');
         const teamOpts = '<option value="">All</option>' + [home, away].filter(Boolean).map((t) => '<option value="' + t.id + '"' + (String(f.team) === String(t.id) ? ' selected' : '') + '>' + HSApp.esc(t.name) + '</option>').join('');
         const list = visible || HSApp.filteredQueue();
-        const jump = list.length ? '<label class="dd-jump"><span>Jump to call</span><select class="dd-select" data-change="jump-call" data-focus-key="jump-call" aria-label="Jump to call">' +
-            list.map((q) => {
-                const p = HSApp.playerInfo(q.player_id);
-                const who = p ? p.name : HSApp.teamName(HSApp.eventTeamId(q));
-                return '<option value="' + q.id + '"' + (cur && q.id === cur.id ? ' selected' : '') + '>' +
-                    HSApp.esc(HSApp.fmtTime(q.start_s) + ' · ' + HSApp.eventLabel(q) + ' · ' + who) + '</option>';
-            }).join('') + '</select></label>' : '';
+        const lazyJump = list.length > HSApp.QUEUE_WINDOW_THRESHOLD;
+        const jump = list.length ? '<label class="dd-jump"><span>Jump to call</span><select class="dd-select" data-change="jump-call" data-focus-key="jump-call" aria-label="Jump to call"' + (lazyJump ? ' data-lazy-jump="1"' : '') + '>' +
+            (lazyJump ? HSApp.jumpOptionHtml(cur || list[0], true) : HSApp.jumpOptionsHtml(list, cur ? cur.id : null)) + '</select></label>' : '';
         return '<div class="dd-filters" role="group" aria-label="Filter pending calls">' +
             '<label class="dd-filter"><span>Period</span><select class="dd-select" data-change="filter-period" data-focus-key="filter-period" aria-label="Filter by period">' + periodOpts + '</select></label>' +
             '<label class="dd-filter"><span>Type</span><select class="dd-select" data-change="filter-group" data-focus-key="filter-group" aria-label="Filter by call type">' + groupOpts + '</select></label>' +
@@ -96,20 +92,28 @@ var HSApp;
             jump + '</div>';
     }
     HSApp.filterBar = filterBar;
-    function queueRow(cur, visible) {
-        const list = visible || HSApp.filteredQueue();
+    function queueCardHtml(q, on) {
+        const p = HSApp.playerInfo(q.player_id);
+        const who = p ? p.name : HSApp.teamName(HSApp.eventTeamId(q));
+        const clock = HSApp.fmtTime(q.start_s);
+        const conf = typeof q.confidence === 'number' ? '<b>' + q.confidence.toFixed(2) + '</b>' : '';
+        return '<button type="button" class="dd-qcard' + (on ? ' on' : '') + '" data-act="select-call" data-id="' + q.id + '"' + (on ? ' aria-current="true"' : '') + '>' +
+            '<span class="dd-qtop"><span>' + clock + '</span>' + conf + '</span>' +
+            '<b>' + HSApp.esc(HSApp.eventLabel(q)) + '</b><small>' + HSApp.esc(who) + '</small></button>';
+    }
+    function queueParts(list, cur) {
         if (!list.length)
-            return '';
-        return '<div class="dd-queue" aria-label="Open calls">' + list.map((q) => {
-            const on = cur && q.id === cur.id;
-            const p = HSApp.playerInfo(q.player_id);
-            const who = p ? p.name : HSApp.teamName(HSApp.eventTeamId(q));
-            const clock = HSApp.fmtTime(q.start_s);
-            const conf = typeof q.confidence === 'number' ? '<b>' + q.confidence.toFixed(2) + '</b>' : '';
-            return '<button type="button" class="dd-qcard' + (on ? ' on' : '') + '" data-act="select-call" data-id="' + q.id + '"' + (on ? ' aria-current="true"' : '') + '>' +
-                '<span class="dd-qtop"><span>' + clock + '</span>' + conf + '</span>' +
-                '<b>' + HSApp.esc(HSApp.eventLabel(q)) + '</b><small>' + HSApp.esc(who) + '</small></button>';
-        }).join('') + '</div>';
+            return { info: '', queue: '', window: { start: 0, end: 0, total: 0, windowed: false } };
+        const w = HSApp.queueWindowRange(list, cur);
+        const cards = list.slice(w.start, w.end).map((q) => queueCardHtml(q, !!(cur && q.id === cur.id))).join('');
+        const info = w.windowed ? '<p class="dd-queueinfo" role="status">Showing calls ' + (w.start + 1) + '–' + w.end + ' of ' + w.total + '. Use N/P or Jump to call to reach the rest.</p>' : '';
+        const attrs = w.windowed ? ' data-window-start="' + w.start + '" data-window-end="' + w.end + '"' : '';
+        return { info, queue: '<div class="dd-queue" aria-label="Open calls"' + attrs + '>' + cards + '</div>', window: w };
+    }
+    HSApp.queueParts = queueParts;
+    function queueRow(cur, visible) {
+        const parts = queueParts(visible || HSApp.filteredQueue(), cur);
+        return parts.info + parts.queue;
     }
     HSApp.queueRow = queueRow;
     function reviewEvidenceModel(cur, visible) {

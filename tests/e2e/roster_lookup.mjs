@@ -177,6 +177,7 @@ res = await ev(`
     gameCard: document.querySelector('.dd-gamecard') ? document.querySelector('.dd-gamecard').textContent : null,
     teamOpts: [...document.querySelectorAll('[data-change="filter-team"] option')].map((o) => o.textContent),
     jumpOpts: document.querySelectorAll('[data-change="jump-call"] option').length,
+    info: document.querySelector('.dd-queueinfo') ? document.querySelector('.dd-queueinfo').textContent : null,
   };
   const filterCheck = (team) => {
     state.filters = { period: '', group: 'all', team };
@@ -194,10 +195,10 @@ res = await ev(`
   snapshot.filterMissing = filterCheck('2');
   return snapshot;
 `);
-check(res.cards === 301 && res.playerCards === 300 && res.lastCardName === 'Team 999', 'Huge roster renders queue cards with cached player and team fallback names', res);
+check(res.cards === 50 && res.playerCards === 50 && res.lastCardName === 'Player 100000' && /Showing calls 1–50 of 301/.test(res.info || ''), 'Huge roster renders a 50-card window of cached player names with the queue info line', res);
 check(res.decided === 200 && res.decidedPlayer && res.manual === 50 && res.manualPlayer, 'Huge roster decided and manual lists resolve cached players', res);
-check(res.h1 === 'Rebound by Player 100000' && res.sub === 'Team 1000 · #0' && /Team 1000 vs Team 999/.test(res.gameCard || '') && res.teamOpts.join('|') === 'All|Team 1000|Team 999' && res.jumpOpts === 301, 'Huge roster home/away/player lookups match on header, filters and jump list', res);
-check(res.filterHome.len === 300 && res.filterHome.cards === 300 && res.filterHome.first === 'Player 100000', 'Huge roster team filter keeps player calls for the home team', res.filterHome);
+check(res.h1 === 'Rebound by Player 100000' && res.sub === 'Team 1000 · #0' && /Team 1000 vs Team 999/.test(res.gameCard || '') && res.teamOpts.join('|') === 'All|Team 1000|Team 999' && res.jumpOpts === 1, 'Huge roster home/away/player lookups match on header, filters and lazy jump list', res);
+check(res.filterHome.len === 300 && res.filterHome.cards === 50 && res.filterHome.first === 'Player 100000', 'Huge roster team filter keeps player calls for the home team', res.filterHome);
 check(res.filterAway.len === 1 && res.filterAway.cards === 1 && res.filterAway.first === 'Team 999', 'Huge roster team filter resolves team-only call by fallback team_id', res.filterAway);
 check(res.filterMissing.len === 0 && res.filterMissing.cards === 0 && /No calls match these filters/.test(res.filterMissing.empty || ''), 'Huge roster team filter shows the empty state for a missing team', res.filterMissing);
 

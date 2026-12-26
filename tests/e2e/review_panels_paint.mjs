@@ -171,13 +171,14 @@ const installed = await ev(`
   return {
     pending: pending.length, decided: decided.length, manual: manual.length,
     queue: document.querySelectorAll('.dd-qcard').length,
+    windowInfo: document.querySelector('.dd-queueinfo') ? document.querySelector('.dd-queueinfo').textContent : null,
     htmlBytes: document.getElementById('app').innerHTML.length,
     nodes: document.querySelectorAll('*').length,
   };
 `);
 
-check(installed.pending === 2000 && installed.decided === 14 && installed.manual === 16 && installed.queue === 2000 && installed.nodes > 10000,
-  'Stress fixture renders 2000 pending, 14 decided and 16 manual calls with video', installed);
+check(installed.pending === 2000 && installed.decided === 14 && installed.manual === 16 && installed.queue === 50 && installed.nodes < 10000 && /Showing calls 1–50 of 2000/.test(installed.windowInfo || ''),
+  'Stress fixture renders 2000 pending with a 50-card window, 14 decided and 16 manual calls with video', installed);
 
 function pres(p, sel) { return p.preserved && p.preserved[sel] ? p.preserved[sel].same : false; }
 function allPreserved(p, selectors) { return selectors.every(sel => pres(p, sel)); }
@@ -430,7 +431,7 @@ for (const [label, mutate, stateChange, call, expected] of fallbackCases) {
     snap.equal = inc === full;
     return snap;
   `);
-  const ok = res.equal && res.shellReplaced && res.keys && res.evidence && res.queue === 2000 &&
+  const ok = res.equal && res.shellReplaced && res.keys && res.evidence && res.queue === 50 &&
     res.decidedItems === expected.decidedItems && res.decidedAll === expected.decidedAll &&
     res.manualItems === expected.manualItems && res.manualAll === expected.manualAll &&
     res.addcallOpen === expected.addcallOpen && !res.editOpen &&

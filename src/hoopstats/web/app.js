@@ -7,22 +7,37 @@ var HSApp;
         const target = e.target;
         return target && target.closest ? target.closest('select[data-lazy-roster]') : null;
     }
+    function lazyJumpTarget(e) {
+        const target = e.target;
+        return target && target.closest ? target.closest('select[data-lazy-jump]') : null;
+    }
     function hydrateLazyRoster(e) {
         const el = lazyRosterTarget(e);
         if (el)
             HSApp.hydrateRosterSelect(el);
     }
+    function hydrateLazyJump(e) {
+        const el = lazyJumpTarget(e);
+        if (el)
+            HSApp.hydrateJumpSelect(el);
+    }
     for (const type of ['pointerdown', 'mousedown', 'touchstart', 'focus', 'focusin']) {
         document.addEventListener(type, hydrateLazyRoster, true);
+        document.addEventListener(type, hydrateLazyJump, true);
     }
     document.addEventListener('keydown', (e) => {
-        const el = lazyRosterTarget(e);
-        if (!el)
-            return;
         const key = e.key;
-        if (key.length === 1 || key === 'ArrowDown' || key === 'ArrowUp' || key === 'Enter' || key === 'Home' || key === 'End' || key === 'PageUp' || key === 'PageDown' || key === 'F4') {
-            HSApp.hydrateRosterSelect(el);
+        const opensSelect = key.length === 1 || key === 'ArrowDown' || key === 'ArrowUp' || key === 'Enter' || key === 'Home' || key === 'End' || key === 'PageUp' || key === 'PageDown' || key === 'F4';
+        if (!opensSelect)
+            return;
+        const roster = lazyRosterTarget(e);
+        if (roster) {
+            HSApp.hydrateRosterSelect(roster);
+            return;
         }
+        const jump = lazyJumpTarget(e);
+        if (jump)
+            HSApp.hydrateJumpSelect(jump);
     }, true);
     document.addEventListener('click', async (e) => {
         const el = e.target.closest('[data-act]');
@@ -255,6 +270,8 @@ var HSApp;
             HSApp.paint();
         }
         else if (kind === 'jump-call') {
+            if (el.hasAttribute('data-lazy-jump'))
+                HSApp.hydrateJumpSelect(el);
             HSApp.state.selectedId = Number(el.value);
             HSApp.paintSelection();
         }

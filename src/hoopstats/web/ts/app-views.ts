@@ -76,13 +76,9 @@ namespace HSApp {
     const teamOpts = '<option value="">All</option>' + [home, away].filter(Boolean).map((t) =>
       '<option value="' + t!.id + '"' + (String(f.team) === String(t!.id) ? ' selected' : '') + '>' + esc(t!.name) + '</option>').join('');
     const list = visible || filteredQueue();
-    const jump = list.length ? '<label class="dd-jump"><span>Jump to call</span><select class="dd-select" data-change="jump-call" data-focus-key="jump-call" aria-label="Jump to call">' +
-      list.map((q) => {
-        const p = playerInfo(q.player_id);
-        const who = p ? p.name : teamName(eventTeamId(q));
-        return '<option value="' + q.id + '"' + (cur && q.id === cur.id ? ' selected' : '') + '>' +
-          esc(fmtTime(q.start_s) + ' · ' + eventLabel(q) + ' · ' + who) + '</option>';
-      }).join('') + '</select></label>' : '';
+    const lazyJump = list.length > QUEUE_WINDOW_THRESHOLD;
+    const jump = list.length ? '<label class="dd-jump"><span>Jump to call</span><select class="dd-select" data-change="jump-call" data-focus-key="jump-call" aria-label="Jump to call"' + (lazyJump ? ' data-lazy-jump="1"' : '') + '>' +
+      (lazyJump ? jumpOptionHtml(cur || list[0], true) : jumpOptionsHtml(list, cur ? cur.id : null)) + '</select></label>' : '';
     return '<div class="dd-filters" role="group" aria-label="Filter pending calls">' +
       '<label class="dd-filter"><span>Period</span><select class="dd-select" data-change="filter-period" data-focus-key="filter-period" aria-label="Filter by period">' + periodOpts + '</select></label>' +
       '<label class="dd-filter"><span>Type</span><select class="dd-select" data-change="filter-group" data-focus-key="filter-group" aria-label="Filter by call type">' + groupOpts + '</select></label>' +
@@ -90,19 +86,27 @@ namespace HSApp {
       jump + '</div>';
   }
 
+  export interface QueueParts { info: string; queue: string; window: QueueWindow; }
+  function queueCardHtml(q: HS.Event, on: boolean): string {
+    const p = playerInfo(q.player_id);
+    const who = p ? p.name : teamName(eventTeamId(q));
+    const clock = fmtTime(q.start_s);
+    const conf = typeof q.confidence === 'number' ? '<b>' + q.confidence.toFixed(2) + '</b>' : '';
+    return '<button type="button" class="dd-qcard' + (on ? ' on' : '') + '" data-act="select-call" data-id="' + q.id + '"' + (on ? ' aria-current="true"' : '') + '>' +
+      '<span class="dd-qtop"><span>' + clock + '</span>' + conf + '</span>' +
+      '<b>' + esc(eventLabel(q)) + '</b><small>' + esc(who) + '</small></button>';
+  }
+  export function queueParts(list: HS.Event[], cur: HS.Event | null): QueueParts {
+    if (!list.length) return { info: '', queue: '', window: { start: 0, end: 0, total: 0, windowed: false } };
+    const w = queueWindowRange(list, cur);
+    const cards = list.slice(w.start, w.end).map((q) => queueCardHtml(q, !!(cur && q.id === cur.id))).join('');
+    const info = w.windowed ? '<p class="dd-queueinfo" role="status">Showing calls ' + (w.start + 1) + '–' + w.end + ' of ' + w.total + '. Use N/P or Jump to call to reach the rest.</p>' : '';
+    const attrs = w.windowed ? ' data-window-start="' + w.start + '" data-window-end="' + w.end + '"' : '';
+    return { info, queue: '<div class="dd-queue" aria-label="Open calls"' + attrs + '>' + cards + '</div>', window: w };
+  }
   export function queueRow(cur: HS.Event | null, visible?: HS.Event[]): string {
-    const list = visible || filteredQueue();
-    if (!list.length) return '';
-    return '<div class="dd-queue" aria-label="Open calls">' + list.map((q) => {
-      const on = cur && q.id === cur.id;
-      const p = playerInfo(q.player_id);
-      const who = p ? p.name : teamName(eventTeamId(q));
-      const clock = fmtTime(q.start_s);
-      const conf = typeof q.confidence === 'number' ? '<b>' + q.confidence.toFixed(2) + '</b>' : '';
-      return '<button type="button" class="dd-qcard' + (on ? ' on' : '') + '" data-act="select-call" data-id="' + q.id + '"' + (on ? ' aria-current="true"' : '') + '>' +
-        '<span class="dd-qtop"><span>' + clock + '</span>' + conf + '</span>' +
-        '<b>' + esc(eventLabel(q)) + '</b><small>' + esc(who) + '</small></button>';
-    }).join('') + '</div>';
+    const parts = queueParts(visible || filteredQueue(), cur);
+    return parts.info + parts.queue;
   }
 
   export interface ReviewEvidenceModel {
