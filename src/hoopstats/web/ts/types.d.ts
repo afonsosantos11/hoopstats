@@ -277,6 +277,7 @@ declare namespace HS {
     fmtMin(mins: unknown): string;
     pct(made: number, att: number): number;
     gameClock(startS: unknown, period: string | null | undefined, periods: Period[] | null | undefined): string;
+    fmtDate(iso: string | null | undefined): string;
     eventLabel(ev: { type?: string; payload?: EventPayload } | null | undefined): string;
     reviewQueue(events: Event[]): Event[];
     courtDims(standard?: string): CourtDims;

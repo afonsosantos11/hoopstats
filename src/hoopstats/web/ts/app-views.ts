@@ -683,8 +683,10 @@ namespace HSApp {
     };
     return map[g.status] || ['setup', g.status];
   }
+  export function newGameSelectOptions(away: boolean): string {
+    return state.teams.map((t, i) => '<option value="' + t.id + '"' + (away && i === 1 ? ' selected' : '') + '>' + esc(t.name) + '</option>').join('');
+  }
   export function newGameForm(): string {
-    const opts = state.teams.map((t) => '<option value="' + t.id + '">' + esc(t.name) + '</option>').join('');
     if (state.teams.length < 2) {
       return '<form class="dd-form dd-newgame" data-form="new-game"><p class="dd-formnote">Add at least two teams first, then create a game here.</p>' +
         '<div><button class="dd-btn line small" type="button" data-act="new-game-toggle">Close</button></div></form>';
@@ -692,8 +694,8 @@ namespace HSApp {
     return '<form class="dd-form dd-newgame" data-form="new-game">' +
       '<label class="dd-field"><span>Game title</span><input name="title" required placeholder="e.g. Harbor City vs Northside" autocomplete="off"></label>' +
       '<div class="dd-formrow">' +
-        '<label class="dd-field"><span>Home team</span><select name="home" required>' + opts + '</select></label>' +
-        '<label class="dd-field"><span>Away team</span><select name="away" required>' + state.teams.map((t, i) => '<option value="' + t.id + '"' + (i === 1 ? ' selected' : '') + '>' + esc(t.name) + '</option>').join('') + '</select></label>' +
+        '<label class="dd-field"><span>Home team</span><select name="home" required>' + newGameSelectOptions(false) + '</select></label>' +
+        '<label class="dd-field"><span>Away team</span><select name="away" required>' + newGameSelectOptions(true) + '</select></label>' +
         '<label class="dd-field"><span>Court</span><select name="court"><option value="FIBA">FIBA · 28 × 15 m</option><option value="NBA">NBA · 28.65 × 15.24 m</option></select></label>' +
       '</div>' +
       '<div class="dd-checkrow"><button class="dd-btn ink small" type="submit">' + icon('plus') + 'Create game</button>' +
@@ -701,49 +703,65 @@ namespace HSApp {
       '<p class="dd-formnote">Next you\'ll upload the video, set periods and start the analysis on the Setup screen.</p>' +
     '</form>';
   }
+  export function gameRowLine(g: HS.Game): string {
+    const home = teamOf(g.home_team_id), away = teamOf(g.away_team_id);
+    return '<p>' + esc(home ? home.name : 'Home') + ' vs ' + esc(away ? away.name : 'Away') + ' · ' + esc(fmtDate(g.created_at)) + ' · ' + esc(g.court_standard) + '</p>';
+  }
+  export function gameRow(g: HS.Game): string {
+    const [cls, label] = gameBadge(g);
+    const sm = state.summaries[g.id];
+    const ready = (sm && (sm.status === 'done' || sm.pending > 0)) || g.status === 'ready' || g.status === 'processing';
+    const href = '#/g/' + g.id + (ready ? '/review' : '/setup');
+    return '<li class="dd-growwrap" data-game-id="' + g.id + '"><a class="dd-grow" href="' + href + '">' +
+      '<span class="dd-gthumb ph" aria-hidden="true">' + icon('film') + '</span>' +
+      '<span class="dd-gmain"><h3>' + esc(g.title) + '</h3>' + gameRowLine(g) +
+      '<span class="dd-badge ' + cls + '"><i></i>' + label + '</span></span>' +
+      '<span class="dd-arrow" aria-hidden="true">' + icon('right') + '</span></a>' +
+      '<button type="button" class="dd-iconbtn dd-del" data-act="delete-game" data-id="' + g.id + '" aria-label="Delete game ' + esc(g.title) + '">' + icon('x') + '</button></li>';
+  }
+  export function playerChipHtml(p: HS.Player, t: HS.Team): string {
+    return '<span data-player-id="' + p.id + '"><b>#' + esc(p.number) + '</b> ' + esc(p.name) +
+      '<button type="button" class="dd-chipx dd-chipedit" data-act="edit-player" data-id="' + p.id + '" aria-label="Edit ' + esc(p.name) + '">Edit</button>' +
+      '<button type="button" class="dd-chipx" data-act="delete-player" data-id="' + p.id + '" aria-label="Remove ' + esc(p.name) + ' from ' + esc(t.name) + '">×</button></span>';
+  }
+  export function playerEditFormHtml(p: HS.Player): string {
+    return '<form class="dd-inline dd-playeredit" data-form="edit-player" data-id="' + p.id + '">' +
+      '<input type="text" name="number" value="' + esc(p.number) + '" aria-label="Jersey number for ' + esc(p.name) + '" required style="flex:0 0 54px;width:54px">' +
+      '<input type="text" name="name" value="' + esc(p.name) + '" aria-label="Player name for ' + esc(p.name) + '" required>' +
+      '<button class="dd-btn line small" type="submit">Save</button>' +
+      '<button class="dd-btn line small" type="button" data-act="edit-player-cancel">Cancel</button>' +
+    '</form>';
+  }
+  export function teamPlayersLabel(t: HS.Team): string {
+    const n = (t.players || []).length;
+    return n + ' player' + (n === 1 ? '' : 's');
+  }
+  export function teamBlockHtml(t: HS.Team): string {
+    const players = (t.players || []).map((p) => {
+      if (state.rosterEditId === p.id) return playerEditFormHtml(p);
+      return playerChipHtml(p, t);
+    }).join('');
+    return '<div class="dd-teamblock" data-team-id="' + t.id + '">' +
+      '<div class="dd-teamname"><i aria-hidden="true"></i>' + esc(t.name) + '<small>' + teamPlayersLabel(t) + '</small>' +
+        '<button type="button" class="dd-iconbtn dd-del" data-act="delete-team" data-id="' + t.id + '" aria-label="Delete team ' + esc(t.name) + '">' + icon('x') + '</button></div>' +
+      '<form class="dd-inline dd-teamrename" data-form="rename-team" data-id="' + t.id + '">' +
+        '<input type="text" name="name" value="' + esc(t.name) + '" aria-label="Rename team ' + esc(t.name) + '" required>' +
+        '<button class="dd-btn line small" type="submit">Rename</button>' +
+      '</form>' +
+      '<div class="dd-rosterc">' + (players || '<span class="none">No players yet</span>') + '</div>' +
+      '<form class="dd-inline" data-form="add-player" data-team="' + t.id + '">' +
+        '<input type="text" name="name" placeholder="Player name" aria-label="Player name for ' + esc(t.name) + '" required>' +
+        '<input type="text" name="number" placeholder="#" aria-label="Jersey number for ' + esc(t.name) + '" required style="flex:0 0 64px;width:64px">' +
+        '<button class="dd-btn line small" type="submit">Add player</button>' +
+      '</form></div>';
+  }
+  export function teamsEmptyHtml(): string {
+    return '<p class="dd-emptyline" style="padding:6px 16px 4px">No teams yet. Add one below to get started.</p>';
+  }
   export function gamesView(): string {
     const games = state.games.slice().sort((a, b) => b.id - a.id);
-    const list = games.length ? games.map((g) => {
-      const home = teamOf(g.home_team_id), away = teamOf(g.away_team_id);
-      const [cls, label] = gameBadge(g);
-      const sm = state.summaries[g.id];
-      const ready = (sm && (sm.status === 'done' || sm.pending > 0)) || g.status === 'ready' || g.status === 'processing';
-      const href = '#/g/' + g.id + (ready ? '/review' : '/setup');
-      return '<li class="dd-growwrap"><a class="dd-grow" href="' + href + '">' +
-        '<span class="dd-gthumb ph" aria-hidden="true">' + icon('film') + '</span>' +
-        '<span class="dd-gmain"><h3>' + esc(g.title) + '</h3><p>' + esc(home ? home.name : 'Home') + ' vs ' + esc(away ? away.name : 'Away') + ' · ' + esc(fmtDate(g.created_at)) + ' · ' + esc(g.court_standard) + '</p>' +
-        '<span class="dd-badge ' + cls + '"><i></i>' + label + '</span></span>' +
-        '<span class="dd-arrow" aria-hidden="true">' + icon('right') + '</span></a>' +
-        '<button type="button" class="dd-iconbtn dd-del" data-act="delete-game" data-id="' + g.id + '" aria-label="Delete game ' + esc(g.title) + '">' + icon('x') + '</button></li>';
-    }).join('') : '<li><div class="dd-gempty"><b>No games yet.</b><span>Add two teams and their rosters on the right, then create a game and upload your footage.</span></div></li>';
-    const teams = state.teams.map((t) => {
-      const players = (t.players || []).map((p) => {
-        if (state.rosterEditId === p.id) {
-          return '<form class="dd-inline dd-playeredit" data-form="edit-player" data-id="' + p.id + '">' +
-            '<input type="text" name="number" value="' + esc(p.number) + '" aria-label="Jersey number for ' + esc(p.name) + '" required style="flex:0 0 54px;width:54px">' +
-            '<input type="text" name="name" value="' + esc(p.name) + '" aria-label="Player name for ' + esc(p.name) + '" required>' +
-            '<button class="dd-btn line small" type="submit">Save</button>' +
-            '<button class="dd-btn line small" type="button" data-act="edit-player-cancel">Cancel</button>' +
-          '</form>';
-        }
-        return '<span><b>#' + esc(p.number) + '</b> ' + esc(p.name) +
-          '<button type="button" class="dd-chipx dd-chipedit" data-act="edit-player" data-id="' + p.id + '" aria-label="Edit ' + esc(p.name) + '">Edit</button>' +
-          '<button type="button" class="dd-chipx" data-act="delete-player" data-id="' + p.id + '" aria-label="Remove ' + esc(p.name) + ' from ' + esc(t.name) + '">×</button></span>';
-      }).join('');
-      return '<div class="dd-teamblock">' +
-        '<div class="dd-teamname"><i aria-hidden="true"></i>' + esc(t.name) + '<small>' + (t.players || []).length + ' player' + ((t.players || []).length === 1 ? '' : 's') + '</small>' +
-          '<button type="button" class="dd-iconbtn dd-del" data-act="delete-team" data-id="' + t.id + '" aria-label="Delete team ' + esc(t.name) + '">' + icon('x') + '</button></div>' +
-        '<form class="dd-inline dd-teamrename" data-form="rename-team" data-id="' + t.id + '">' +
-          '<input type="text" name="name" value="' + esc(t.name) + '" aria-label="Rename team ' + esc(t.name) + '" required>' +
-          '<button class="dd-btn line small" type="submit">Rename</button>' +
-        '</form>' +
-        '<div class="dd-rosterc">' + (players || '<span class="none">No players yet</span>') + '</div>' +
-        '<form class="dd-inline" data-form="add-player" data-team="' + t.id + '">' +
-          '<input type="text" name="name" placeholder="Player name" aria-label="Player name for ' + esc(t.name) + '" required>' +
-          '<input type="text" name="number" placeholder="#" aria-label="Jersey number for ' + esc(t.name) + '" required style="flex:0 0 64px;width:64px">' +
-          '<button class="dd-btn line small" type="submit">Add player</button>' +
-        '</form></div>';
-    }).join('');
+    const list = games.length ? games.map(gameRow).join('') : '<li><div class="dd-gempty"><b>No games yet.</b><span>Add two teams and their rosters on the right, then create a game and upload your footage.</span></div></li>';
+    const teams = state.teams.map(teamBlockHtml).join('');
     return '<div class="dd-page">' +
       '<div class="dd-pagehead"><div><h1>Games</h1><p>Upload a game, let HoopStats propose the calls, then review the ones it wasn\'t sure about.</p></div>' +
         '<button type="button" class="dd-btn ink small" data-act="new-game-toggle">' + icon('plus') + 'Add a game</button></div>' +
@@ -752,7 +770,7 @@ namespace HSApp {
           (state.gamesFormOpen ? newGameForm() : '') +
           '<ul class="dd-glist">' + list + '</ul></section>' +
         '<div class="dd-gamesside"><section class="dd-card" aria-label="Teams and rosters"><div class="dd-cardhead"><h2>Teams &amp; rosters</h2><span>' + state.teams.length + ' team' + (state.teams.length === 1 ? '' : 's') + '</span></div>' +
-          (teams || '<p class="dd-emptyline" style="padding:6px 16px 4px">No teams yet. Add one below to get started.</p>') +
+          (teams || teamsEmptyHtml()) +
           '<form class="dd-form" data-form="add-team">' +
             '<label class="dd-field"><span>New team</span><input name="name" placeholder="Team name" required autocomplete="off"></label>' +
             '<div><button class="dd-btn line small" type="submit">Add team</button></div>' +

@@ -221,6 +221,188 @@ namespace HSApp {
     afterPaint();
   }
 
+  // Games view incremental updates: patch roster/list nodes in place, fall back to full paint if expected DOM is missing.
+  interface GamesDom {
+    root: HTMLElement;
+    gamesCard: HTMLElement;
+    glist: HTMLElement;
+    rosterCard: HTMLElement;
+  }
+  function gamesIncrementalRoot(): GamesDom | null {
+    const root = document.getElementById('app');
+    if (!root || state.view !== 'games' || root.dataset.paintedView !== 'games' || root.dataset.paintedGame !== '') return null;
+    const gamesCard = root.querySelector<HTMLElement>('.dd-games .dd-card[aria-label="Your games"]');
+    const glist = gamesCard ? gamesCard.querySelector<HTMLElement>('.dd-glist') : null;
+    const rosterCard = root.querySelector<HTMLElement>('.dd-gamesside .dd-card[aria-label="Teams and rosters"]');
+    if (!gamesCard || !glist || !rosterCard) return null;
+    if (!rosterCard.querySelector('form[data-form="add-team"]') || !rosterCard.querySelector('.dd-cardhead > span')) return null;
+    return { root, gamesCard, glist, rosterCard };
+  }
+  function teamBlockIn(rosterCard: HTMLElement, teamId: number): HTMLElement | null {
+    return rosterCard.querySelector<HTMLElement>('.dd-teamblock[data-team-id="' + teamId + '"]');
+  }
+  function findPlayerNode(roster: HTMLElement, playerId: number): Element | null {
+    let found: Element | null = null;
+    for (const child of Array.from(roster.children)) {
+      const isChip = child.matches('[data-player-id]') && child.getAttribute('data-player-id') === String(playerId);
+      const isForm = child.matches('form[data-form="edit-player"]') && child.getAttribute('data-id') === String(playerId);
+      if (isChip || isForm) {
+        if (found) return null;
+        found = child;
+      }
+    }
+    return found;
+  }
+  function rosterHasPlayers(roster: HTMLElement): boolean {
+    return Array.from(roster.children).some((el) => el.matches('[data-player-id]') || el.matches('form[data-form="edit-player"]'));
+  }
+  function syncRosterCardCount(rosterCard: HTMLElement): void {
+    const span = rosterCard.querySelector<HTMLElement>('.dd-cardhead > span');
+    if (span) span.textContent = state.teams.length + ' team' + (state.teams.length === 1 ? '' : 's');
+  }
+  function syncTeamPlayerCount(block: HTMLElement, team: HS.Team): void {
+    const small = block.querySelector<HTMLElement>('.dd-teamname small');
+    if (small) small.textContent = teamPlayersLabel(team);
+  }
+  function syncGamesNewGameForm(root: HTMLElement): boolean {
+    const gamesCard = root.querySelector<HTMLElement>('.dd-games .dd-card[aria-label="Your games"]');
+    const glist = gamesCard ? gamesCard.querySelector<HTMLElement>('.dd-glist') : null;
+    if (!gamesCard || !glist) return false;
+    const form = gamesCard.querySelector<HTMLFormElement>('form[data-form="new-game"]');
+    if (!state.gamesFormOpen) {
+      if (form) form.remove();
+      return true;
+    }
+    if (state.teams.length < 2) {
+      if (form) form.outerHTML = newGameForm();
+      else glist.insertAdjacentHTML('beforebegin', newGameForm());
+      return true;
+    }
+    if (!form) {
+      glist.insertAdjacentHTML('beforebegin', newGameForm());
+      return true;
+    }
+    const home = form.querySelector<HTMLSelectElement>('select[name="home"]');
+    const away = form.querySelector<HTMLSelectElement>('select[name="away"]');
+    if (!home || !away) {
+      form.outerHTML = newGameForm();
+      return true;
+    }
+    home.innerHTML = newGameSelectOptions(false);
+    away.innerHTML = newGameSelectOptions(true);
+    return true;
+  }
+
+  export function paintGamesFormState(): void {
+    const ctx = gamesIncrementalRoot();
+    if (!ctx) { paint(); return; }
+    const form = ctx.gamesCard.querySelector<HTMLFormElement>('form[data-form="new-game"]');
+    if (state.gamesFormOpen) {
+      if (!form) ctx.glist.insertAdjacentHTML('beforebegin', newGameForm());
+      else if (!syncGamesNewGameForm(ctx.root)) { paint(); return; }
+    } else if (form) {
+      form.remove();
+    }
+    afterPaint();
+  }
+
+  export function paintGamesTeamAdded(team: HS.Team): void {
+    const ctx = gamesIncrementalRoot();
+    if (!ctx) { paint(); return; }
+    if (teamBlockIn(ctx.rosterCard, team.id)) { paint(); return; }
+    const empty = ctx.rosterCard.querySelector('.dd-emptyline');
+    if (empty) empty.remove();
+    const addForm = ctx.rosterCard.querySelector('form[data-form="add-team"]')!;
+    addForm.insertAdjacentHTML('beforebegin', teamBlockHtml(team));
+    syncRosterCardCount(ctx.rosterCard);
+    if (!syncGamesNewGameForm(ctx.root)) { paint(); return; }
+    afterPaint();
+  }
+
+  export function paintGamesTeamRemoved(teamId: number): void {
+    const ctx = gamesIncrementalRoot();
+    if (!ctx) { paint(); return; }
+    const block = teamBlockIn(ctx.rosterCard, teamId);
+    if (!block) { paint(); return; }
+    block.remove();
+    if (!state.teams.length) {
+      const addForm = ctx.rosterCard.querySelector('form[data-form="add-team"]')!;
+      if (!ctx.rosterCard.querySelector('.dd-emptyline')) addForm.insertAdjacentHTML('beforebegin', teamsEmptyHtml());
+    }
+    syncRosterCardCount(ctx.rosterCard);
+    if (!syncGamesNewGameForm(ctx.root)) { paint(); return; }
+    afterPaint();
+  }
+
+  export function paintGamesTeamRenamed(team: HS.Team): void {
+    const ctx = gamesIncrementalRoot();
+    if (!ctx) { paint(); return; }
+    const block = teamBlockIn(ctx.rosterCard, team.id);
+    if (!block) { paint(); return; }
+    const affected = state.games.filter((g) => g.home_team_id === team.id || g.away_team_id === team.id);
+    const lines: HTMLElement[] = [];
+    for (const g of affected) {
+      const li = ctx.root.querySelector<HTMLElement>('.dd-games .dd-glist li.dd-growwrap[data-game-id="' + g.id + '"]');
+      const p = li ? li.querySelector<HTMLElement>('.dd-gmain > p') : null;
+      if (!p) { paint(); return; }
+      lines.push(p);
+    }
+    block.outerHTML = teamBlockHtml(team);
+    for (let i = 0; i < affected.length; i++) lines[i].outerHTML = gameRowLine(affected[i]);
+    if (!syncGamesNewGameForm(ctx.root)) { paint(); return; }
+    afterPaint();
+  }
+
+  export function paintGamesPlayerAdded(teamId: number, player: HS.Player): void {
+    const ctx = gamesIncrementalRoot();
+    if (!ctx) { paint(); return; }
+    const team = teamOf(teamId);
+    const block = teamBlockIn(ctx.rosterCard, teamId);
+    const roster = block ? block.querySelector<HTMLElement>('.dd-rosterc') : null;
+    if (!team || !block || !roster) { paint(); return; }
+    if (findPlayerNode(roster, player.id)) { paint(); return; }
+    const none = roster.querySelector('.none');
+    if (none) none.remove();
+    roster.insertAdjacentHTML('beforeend', playerChipHtml(player, team));
+    syncTeamPlayerCount(block, team);
+    afterPaint();
+  }
+
+  export function paintGamesPlayerRemoved(teamId: number, playerId: number): void {
+    const ctx = gamesIncrementalRoot();
+    if (!ctx) { paint(); return; }
+    const team = teamOf(teamId);
+    const block = teamBlockIn(ctx.rosterCard, teamId);
+    const roster = block ? block.querySelector<HTMLElement>('.dd-rosterc') : null;
+    if (!team || !block || !roster) { paint(); return; }
+    const node = findPlayerNode(roster, playerId);
+    if (!node) { paint(); return; }
+    node.remove();
+    if (!rosterHasPlayers(roster)) {
+      if (!roster.querySelector('.none')) roster.insertAdjacentHTML('beforeend', '<span class="none">No players yet</span>');
+    }
+    syncTeamPlayerCount(block, team);
+    afterPaint();
+  }
+
+  export function paintGamesPlayerEditor(playerId: number): void {
+    const ctx = gamesIncrementalRoot();
+    if (!ctx) { paint(); return; }
+    const player = playerInfo(playerId);
+    if (!player) { paint(); return; }
+    const team = teamOf(player.team.id);
+    const block = team ? teamBlockIn(ctx.rosterCard, team.id) : null;
+    const roster = block ? block.querySelector<HTMLElement>('.dd-rosterc') : null;
+    if (!team || !block || !roster) { paint(); return; }
+    const node = findPlayerNode(roster, playerId);
+    if (!node) { paint(); return; }
+    const editing = state.rosterEditId === playerId;
+    if (editing !== node.matches('form[data-form="edit-player"]')) {
+      node.outerHTML = editing ? playerEditFormHtml(player) : playerChipHtml(player, team);
+    }
+    afterPaint();
+  }
+
   const calHtmlCache = new WeakMap<Element, string>();
   function syncCalHtml(el: Element, html: string): void {
     if (calHtmlCache.get(el) === html) return;
