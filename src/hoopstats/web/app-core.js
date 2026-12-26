@@ -42,6 +42,7 @@ var HSApp;
         if (!id)
             return;
         const seq = ++HSApp.runtime.identitySeq;
+        HSApp.runtime.identityPending += 1;
         try {
             const data = await fetchIdentityPage(id, HSApp.state.identityPage);
             if (HSApp.state.gameId !== id || seq !== HSApp.runtime.identitySeq)
@@ -52,6 +53,9 @@ var HSApp;
             if (HSApp.state.gameId !== id || seq !== HSApp.runtime.identitySeq)
                 return;
             applyIdentityError(err && err.message);
+        }
+        finally {
+            HSApp.runtime.identityPending -= 1;
         }
     }
     HSApp.refreshIdentity = refreshIdentity;
