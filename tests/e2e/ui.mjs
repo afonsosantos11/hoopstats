@@ -878,7 +878,7 @@ calls = await trimWrite(
   `const f = document.querySelector('form[data-form="court-standard"]'); f.querySelector('[name="court_standard"]').value = 'NBA'; f.querySelector('button[type="submit"]').click();`,
   `HSApp.state.game.court_standard === 'NBA' && [...document.querySelectorAll('.toast')].some(t => /Court standard set to NBA/.test(t.textContent))`,
 );
-check(calls.length === 3 && calls.some(c => c.method === 'PATCH' && c.path === '/api/games/1') && calls.filter(c => c.method === 'GET' && c.path === '/api/games/1').length === 1 && calls.filter(c => c.method === 'GET' && c.path === '/api/games/1/analysis').length === 1 && !calls.some(c => /\/identity|\/pending|\/stats|\/presets/.test(c.path)), 'Court standard change refreshes game and analysis only', calls);
+check(calls.length === 2 && calls.some(c => c.method === 'PATCH' && c.path === '/api/games/1') && calls.filter(c => c.method === 'GET' && c.path === '/api/games/1/analysis').length === 1 && !calls.some(c => c.method === 'GET' && c.path === '/api/games/1') && !calls.some(c => /\/identity|\/pending|\/stats|\/presets/.test(c.path)), 'Court standard change uses write response and refreshes analysis only', calls);
 await trimWrite(
   `const f = document.querySelector('form[data-form="court-standard"]'); f.querySelector('[name="court_standard"]').value = 'FIBA'; f.querySelector('button[type="submit"]').click();`,
   `HSApp.state.game.court_standard === 'FIBA' && [...document.querySelectorAll('.toast')].some(t => /Court standard set to FIBA/.test(t.textContent))`,
@@ -899,7 +899,7 @@ calls = await trimWrite(
   `document.querySelector('[data-act="cal-save"]').click();`,
   `!document.querySelector('.dd-caleditor') && HSApp.state.game.calibration && HSApp.state.game.calibration.source === 'manual' && [...document.querySelectorAll('.toast')].some(t => /Manual calibration saved/.test(t.textContent))`,
 );
-check(calls.length === 3 && calls.some(c => c.method === 'PUT' && c.path === '/api/games/1/calibration') && calls.filter(c => c.method === 'GET' && c.path === '/api/games/1').length === 1 && calls.filter(c => c.method === 'GET' && c.path === '/api/games/1/analysis').length === 1 && !calls.some(c => /\/identity|\/pending|\/stats|\/presets/.test(c.path)), 'Manual calibration save refreshes game and analysis only', calls);
+check(calls.length === 2 && calls.some(c => c.method === 'PUT' && c.path === '/api/games/1/calibration') && calls.filter(c => c.method === 'GET' && c.path === '/api/games/1/analysis').length === 1 && !calls.some(c => c.method === 'GET' && c.path === '/api/games/1') && !calls.some(c => /\/identity|\/pending|\/stats|\/presets/.test(c.path)), 'Manual calibration save uses write response and refreshes analysis only', calls);
 
 calls = await trimWrite(
   `const f = document.querySelector('form[data-form="save-preset"]'); f.querySelector('input[name="name"]').value = 'Trim Preset'; f.querySelector('button[type="submit"]').click();`,
@@ -917,7 +917,7 @@ calls = await trimWrite(
   `document.querySelector('form[data-form="apply-preset"] button[type="submit"]').click();`,
   `[...document.querySelectorAll('.toast')].some(t => /Camera preset applied/.test(t.textContent)) && HSApp.state.game.camera_preset_id != null && ((document.querySelector('.dd-card[aria-label="Camera calibration"]') || {}).textContent || '').includes('preset #')`,
 );
-check(calls.length === 3 && calls.some(c => c.method === 'PUT' && c.path === '/api/games/1/calibration') && calls.filter(c => c.method === 'GET' && c.path === '/api/games/1').length === 1 && calls.filter(c => c.method === 'GET' && c.path === '/api/games/1/analysis').length === 1 && !calls.some(c => /\/identity|\/pending|\/stats|\/presets/.test(c.path)), 'Apply preset refreshes game and analysis only', calls);
+check(calls.length === 2 && calls.some(c => c.method === 'PUT' && c.path === '/api/games/1/calibration') && calls.filter(c => c.method === 'GET' && c.path === '/api/games/1/analysis').length === 1 && !calls.some(c => c.method === 'GET' && c.path === '/api/games/1') && !calls.some(c => /\/identity|\/pending|\/stats|\/presets/.test(c.path)), 'Apply preset uses write response and refreshes analysis only', calls);
 
 calls = await trimWrite(
   `window.confirm = () => true; document.querySelector('[data-act="delete-preset"]').click();`,
