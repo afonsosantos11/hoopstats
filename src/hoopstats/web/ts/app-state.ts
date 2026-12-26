@@ -116,6 +116,13 @@ namespace HSApp {
     reviewFetchSeq: number;
     reviewWrites: number;
     reviewRefreshPending: boolean;
+    reviewRefreshPendingGame: number | null;
+    reviewRefreshPendingToken: number;
+    reviewRefreshInFlight: boolean;
+    routeSeq: number;
+    routeView: View;
+    routeGameId: number | null;
+    renderedSeq: number;
   } = {
     renderSeq: 0,
     identitySeq: 0,
@@ -125,6 +132,13 @@ namespace HSApp {
     reviewFetchSeq: 0,
     reviewWrites: 0,
     reviewRefreshPending: false,
+    reviewRefreshPendingGame: null,
+    reviewRefreshPendingToken: 0,
+    reviewRefreshInFlight: false,
+    routeSeq: 0,
+    routeView: 'games',
+    routeGameId: null,
+    renderedSeq: 0,
   };
 
   export async function api(path: string, opts?: RequestInit): Promise<any> {

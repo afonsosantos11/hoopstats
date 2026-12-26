@@ -12,7 +12,26 @@ var HSApp;
         }
     }
     // Event write with an authoritative compact delta when the server supports it; older responses/mocks fall back to a full review-state fetch.
+    function reviewRouteGame() {
+        if (HSApp.runtime.routeSeq !== HSApp.runtime.renderSeq)
+            return null;
+        if (HSApp.runtime.routeView === 'review')
+            return HSApp.runtime.routeGameId;
+        if (HSApp.runtime.routeSeq === 0 && HSApp.runtime.renderSeq === 0 && HSApp.state.view === 'review')
+            return HSApp.state.gameId;
+        return null;
+    }
+    async function reconcileReviewState() {
+        try {
+            return await HSApp.refreshEventState();
+        }
+        catch (err) {
+            HSApp.toast((err && err.message) || 'Could not refresh the game.', 'bad');
+            return false;
+        }
+    }
     async function reviewWrite(path, init) {
+        const gid = HSApp.state.gameId;
         const seq = HSApp.runtime.renderSeq;
         HSApp.runtime.reviewWrites += 1;
         let data;
@@ -22,30 +41,60 @@ var HSApp;
         }
         catch (err) {
             HSApp.runtime.reviewWrites -= 1;
-            // A lost response may still have committed server-side; reconcile on the next reachable fetch.
-            if (err && err.message === 'Cannot reach the HoopStats server.')
-                HSApp.runtime.reviewRefreshPending = true;
+            const stillReview = seq === HSApp.runtime.renderSeq
+                ? (gid != null && HSApp.state.gameId === gid && HSApp.state.view === 'review')
+                : (gid != null && reviewRouteGame() === gid);
+            // A lost response may still have committed server-side; keep this marker until a reconcile succeeds.
+            if (err && err.message === 'Cannot reach the HoopStats server.' && gid != null && stillReview)
+                HSApp.markReviewRefreshPending(gid);
             HSApp.flushReviewRefreshPending();
             throw err;
         }
         HSApp.runtime.reviewWrites -= 1;
+        const currentSeq = HSApp.runtime.renderSeq;
         if (data && data.delta === 1) {
-            if (HSApp.state.gameId === data.game_id && HSApp.state.view === 'review' && seq === HSApp.runtime.renderSeq && HSApp.applyReviewDelta(data)) {
+            const dataGid = Number(data.game_id);
+            if (seq !== currentSeq) {
+                // A render/navigation started while the write was in flight: never refresh against the old state or
+                // invalidate the new load's fetch sequence. Tie any reconcile to the new route target.
+                if (reviewRouteGame() === dataGid)
+                    HSApp.markReviewRefreshPending(dataGid);
+                return { event: data.event, data, applied: false, current: false };
+            }
+            if (HSApp.state.gameId === dataGid && HSApp.state.view === 'review') {
+                if (HSApp.reviewRefreshPendingFor(dataGid)) {
+                    // The local review state may be stale; reconcile from the server instead of trusting delta math on it.
+                    await reconcileReviewState();
+                    HSApp.flushReviewRefreshPending();
+                    return { event: data.event, data, applied: false, current: true };
+                }
+                if (HSApp.applyReviewDelta(data)) {
+                    HSApp.flushReviewRefreshPending();
+                    return { event: data.event, data, applied: true, current: true };
+                }
+                // Malformed/inapplicable delta: fall back to authoritative full state; keep pending until refresh succeeds.
+                HSApp.markReviewRefreshPending(dataGid);
+                await reconcileReviewState();
                 HSApp.flushReviewRefreshPending();
-                return { event: data.event, data, applied: true };
+                return { event: data.event, data, applied: false, current: true };
             }
-            if (HSApp.state.gameId === data.game_id && HSApp.state.view === 'review') {
-                if (seq !== HSApp.runtime.renderSeq)
-                    HSApp.runtime.reviewRefreshPending = true;
-                else
-                    await refreshAfterWrite(HSApp.refreshEventState);
-            }
+            if (reviewRouteGame() === dataGid)
+                HSApp.markReviewRefreshPending(dataGid);
             HSApp.flushReviewRefreshPending();
-            return { event: data.event, data, applied: false };
+            return { event: data.event, data, applied: false, current: false };
         }
-        await refreshAfterWrite(HSApp.refreshEventState);
+        if (seq !== currentSeq) {
+            if (gid != null && reviewRouteGame() === gid)
+                HSApp.markReviewRefreshPending(gid);
+            return { event: data && data.event !== undefined ? data.event : data, data, applied: false, current: false };
+        }
+        const current = gid != null && HSApp.state.gameId === gid && HSApp.state.view === 'review';
+        if (current) {
+            HSApp.markReviewRefreshPending(gid);
+            await reconcileReviewState();
+        }
         HSApp.flushReviewRefreshPending();
-        return { event: data && data.event !== undefined ? data.event : data, data, applied: false };
+        return { event: data && data.event !== undefined ? data.event : data, data, applied: false, current };
     }
     function applyGameResponse(gid, seq, game) {
         if (HSApp.state.gameId !== gid || seq !== HSApp.runtime.renderSeq)
@@ -84,7 +133,9 @@ var HSApp;
         const idx = list.findIndex((q) => q.id === cur.id);
         const who = HSApp.playerInfo(cur.player_id);
         try {
-            await reviewWrite('/events/' + cur.id, { method: 'PATCH', body: JSON.stringify({ status: decision === 'confirm' ? 'confirmed' : 'rejected' }) });
+            const res = await reviewWrite('/events/' + cur.id, { method: 'PATCH', body: JSON.stringify({ status: decision === 'confirm' ? 'confirmed' : 'rejected' }) });
+            if (!res.current)
+                return;
             HSApp.state.lastDecidedId = cur.id;
             HSApp.toast((decision === 'confirm' ? 'Posted ' : 'Scratched ') + HSApp.eventLabel(cur) + (who ? ' — ' + who.name : ''), decision === 'confirm' ? 'ok' : 'bad', { label: 'Undo', act: 'undo-event', id: cur.id });
             HSApp.state.selectedId = null;
@@ -111,7 +162,9 @@ var HSApp;
             return;
         HSApp.state.busy = true;
         try {
-            const { event: ev } = await reviewWrite('/events/' + id, { method: 'PATCH', body: JSON.stringify({ status: 'pending' }) });
+            const { event: ev, current } = await reviewWrite('/events/' + id, { method: 'PATCH', body: JSON.stringify({ status: 'pending' }) });
+            if (!current)
+                return;
             const restored = ev || (HSApp.state.events || []).find((e) => e.id === id);
             if (restored && HSApp.state.lastDecidedId === restored.id)
                 HSApp.state.lastDecidedId = null;
@@ -275,7 +328,9 @@ var HSApp;
             payload.points = Number(value);
         HSApp.state.busy = true;
         try {
-            await reviewWrite('/events/' + eventId, { method: 'PATCH', body: JSON.stringify({ payload }) });
+            const res = await reviewWrite('/events/' + eventId, { method: 'PATCH', body: JSON.stringify({ payload }) });
+            if (!res.current)
+                return;
             HSApp.toast('Updated ' + HSApp.eventLabel(Object.assign({}, ev, { payload })), 'ok');
             HSApp.paint();
         }
@@ -296,7 +351,9 @@ var HSApp;
         const id = teamId === '' ? null : Number(teamId);
         HSApp.state.busy = true;
         try {
-            await reviewWrite('/events/' + eventId, { method: 'PATCH', body: JSON.stringify({ team_id: id }) });
+            const res = await reviewWrite('/events/' + eventId, { method: 'PATCH', body: JSON.stringify({ team_id: id }) });
+            if (!res.current)
+                return;
             HSApp.toast('Call team set to ' + (id == null ? 'unknown' : HSApp.teamName(id)), 'ok');
             HSApp.paint();
         }
@@ -329,7 +386,9 @@ var HSApp;
                 body.player_id = playerId;
             else
                 body.team_id = teamId;
-            const { event: created } = await reviewWrite('/games/' + HSApp.state.gameId + '/events', { method: 'POST', body: JSON.stringify(body) });
+            const { event: created, current } = await reviewWrite('/games/' + HSApp.state.gameId + '/events', { method: 'POST', body: JSON.stringify(body) });
+            if (!current)
+                return;
             const p = HSApp.playerInfo(playerId);
             HSApp.toast('Logged ' + HSApp.eventLabel({ type: def.type, payload }) + ' for ' + (p ? p.name : HSApp.teamName(teamId)) + ' (manual)', 'ok', { label: 'Undo', act: 'delete-event', id: created.id });
             HSApp.paint();
@@ -370,7 +429,9 @@ var HSApp;
         }
         HSApp.state.busy = true;
         try {
-            await reviewWrite('/events/' + id, { method: 'DELETE' });
+            const res = await reviewWrite('/events/' + id, { method: 'DELETE' });
+            if (!res.current)
+                return;
             HSApp.toast('Manual event removed', 'ok');
             HSApp.paint();
         }
@@ -946,7 +1007,9 @@ var HSApp;
                     }
                     body.payload = payload;
                 }
-                await reviewWrite('/events/' + id, { method: 'PATCH', body: JSON.stringify(body) });
+                const res = await reviewWrite('/events/' + id, { method: 'PATCH', body: JSON.stringify(body) });
+                if (!res.current)
+                    return;
                 HSApp.state.editId = null;
                 HSApp.toast('Call updated', 'ok');
                 HSApp.paint();
@@ -962,7 +1025,9 @@ var HSApp;
                 const def = HSApp.manualCallDef(sel);
                 if (!def)
                     return;
-                const { event: created } = await reviewWrite('/games/' + HSApp.state.gameId + '/events', { method: 'POST', body: JSON.stringify({ type: def.type, start_s: start, player_id: playerId, payload: def.payload }) });
+                const { event: created, current } = await reviewWrite('/games/' + HSApp.state.gameId + '/events', { method: 'POST', body: JSON.stringify({ type: def.type, start_s: start, player_id: playerId, payload: def.payload }) });
+                if (!current)
+                    return;
                 HSApp.state.manualOpen = false;
                 HSApp.toast('Added ' + HSApp.eventLabel(created) + ' by hand', 'ok', { label: 'Undo', act: 'delete-event', id: created.id });
                 HSApp.paint();

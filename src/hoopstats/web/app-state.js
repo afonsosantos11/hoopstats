@@ -53,6 +53,13 @@ var HSApp;
         reviewFetchSeq: 0,
         reviewWrites: 0,
         reviewRefreshPending: false,
+        reviewRefreshPendingGame: null,
+        reviewRefreshPendingToken: 0,
+        reviewRefreshInFlight: false,
+        routeSeq: 0,
+        routeView: 'games',
+        routeGameId: null,
+        renderedSeq: 0,
     };
     async function api(path, opts) {
         const init = Object.assign({}, opts || {});

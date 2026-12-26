@@ -56,11 +56,33 @@ namespace HSApp {
       runtime.identityPending -= 1;
     }
   }
+  export function markReviewRefreshPending(gameId: number): void {
+    runtime.reviewRefreshPending = true;
+    runtime.reviewRefreshPendingGame = gameId;
+    runtime.reviewRefreshPendingToken += 1;
+  }
+  export function reviewRefreshPendingFor(gameId: number | null | undefined): boolean {
+    return gameId != null && runtime.reviewRefreshPending && runtime.reviewRefreshPendingGame === gameId;
+  }
+  function clearReviewRefreshPending(gameId: number, token?: number): void {
+    if (runtime.reviewRefreshPendingGame !== gameId) return;
+    if (token !== undefined && runtime.reviewRefreshPendingToken !== token) return;
+    runtime.reviewRefreshPending = false;
+    runtime.reviewRefreshPendingGame = null;
+  }
+  function reviewRouteGameId(): number | null {
+    if (runtime.routeSeq !== runtime.renderSeq) return null;
+    if (runtime.routeView === 'review') return runtime.routeGameId;
+    if (runtime.routeSeq === 0 && runtime.renderSeq === 0 && state.view === 'review') return state.gameId;
+    return null;
+  }
   export async function loadGame(id: number, includeIdentity = false, seq?: number, reviewView = true): Promise<void> {
     const identitySeq = ++runtime.identitySeq;
     const changed = state.gameId !== id;
     const reviewVersion = runtime.reviewVersion;
     const reviewFetchSeq = reviewView ? ++runtime.reviewFetchSeq : 0;
+    const pendingGameAtStart = runtime.reviewRefreshPendingGame;
+    const pendingTokenAtStart = runtime.reviewRefreshPendingToken;
     const identityPage = changed ? 0 : Math.max(0, state.identityPage);
     const identityPromise = includeIdentity
       ? fetchIdentityPage(id, identityPage).then(
@@ -101,16 +123,25 @@ namespace HSApp {
     state.gameId = id;
     state.game = game;
     state.analysis = analysis;
-    const staleReview = reviewView && (
-      reviewFetchSeq !== runtime.reviewFetchSeq ||
-      reviewVersion !== runtime.reviewVersion ||
-      (runtime.reviewWrites > 0 && !changed)
-    );
-    if (reviewView && staleReview) {
-      runtime.reviewRefreshPending = true;
+    if (reviewView) {
+      const staleReview = reviewFetchSeq !== runtime.reviewFetchSeq ||
+        reviewVersion !== runtime.reviewVersion ||
+        runtime.reviewWrites > 0;
+      if (staleReview) {
+        markReviewRefreshPending(id);
+        if (changed) {
+          // Navigating to a different game: never leave the old game's review data under the new game id.
+          // Apply the loaded state for the correct game and reconcile again once the write/render settles.
+          state.stats = stats; state.events = events; state.queue = reviewQueue(events);
+          runtime.reviewVersion += 1;
+        }
+      } else {
+        state.stats = stats; state.events = events; state.queue = reviewQueue(events);
+        runtime.reviewVersion += 1;
+        if (pendingGameAtStart === id && runtime.reviewRefreshPendingToken === pendingTokenAtStart) clearReviewRefreshPending(id);
+      }
     } else {
       state.stats = stats; state.events = events; state.queue = reviewQueue(events);
-      if (reviewView) runtime.reviewVersion += 1;
     }
     if (includeIdentity) state.presets = presets || [];
     if (includeIdentity) {
@@ -134,6 +165,8 @@ namespace HSApp {
     const reviewView = state.view === 'review';
     const reviewVersion = runtime.reviewVersion;
     const reviewFetchSeq = reviewView ? ++runtime.reviewFetchSeq : 0;
+    const pendingGameAtStart = runtime.reviewRefreshPendingGame;
+    const pendingTokenAtStart = runtime.reviewRefreshPendingToken;
     const identity = includeIdentity ? refreshIdentity() : Promise.resolve();
     const presetsPromise = includeIdentity ? api('/presets') : Promise.resolve(null);
     const stateUrl = reviewView ? '/review-state' : includeIdentity ? '/pending' : '/stats';
@@ -150,10 +183,11 @@ namespace HSApp {
     if (reviewView) {
       const stale = reviewFetchSeq !== runtime.reviewFetchSeq || reviewVersion !== runtime.reviewVersion || runtime.reviewWrites > 0;
       if (stale) {
-        runtime.reviewRefreshPending = true;
+        markReviewRefreshPending(id);
       } else {
         state.stats = stats; state.events = events; state.queue = reviewQueue(events);
         runtime.reviewVersion += 1;
+        if (pendingGameAtStart === id && runtime.reviewRefreshPendingToken === pendingTokenAtStart) clearReviewRefreshPending(id);
       }
     } else {
       state.stats = stats; state.events = events; state.queue = reviewQueue(events);
@@ -166,20 +200,28 @@ namespace HSApp {
     } else {
       await refreshIdentity();
     }
+    if (reviewView) flushReviewRefreshPending();
   }
-  export async function refreshEventState(): Promise<void> {
+  export async function refreshEventState(): Promise<boolean> {
     const id = state.gameId;
-    if (!id) return;
+    if (!id) return false;
+    const seq = runtime.renderSeq;
     const version = runtime.reviewVersion;
     const fetchSeq = ++runtime.reviewFetchSeq;
+    const pendingToken = runtime.reviewRefreshPendingToken;
     const res = await api('/games/' + id + '/review-state');
-    if (state.gameId !== id) return;
+    if (seq !== runtime.renderSeq || state.gameId !== id) return false;
     if (fetchSeq !== runtime.reviewFetchSeq || version !== runtime.reviewVersion || runtime.reviewWrites > 0) {
-      if (state.view === 'review') runtime.reviewRefreshPending = true;
-      return;
+      if (state.view === 'review' && reviewRouteGameId() === id) {
+        markReviewRefreshPending(id);
+        flushReviewRefreshPending();
+      }
+      return false;
     }
     state.stats = res.stats; state.events = res.events || []; state.queue = reviewQueue(state.events);
     runtime.reviewVersion += 1;
+    if (runtime.reviewRefreshPendingGame === id && runtime.reviewRefreshPendingToken === pendingToken) clearReviewRefreshPending(id);
+    return true;
   }
 
   export interface ReviewStatsDelta {
@@ -203,14 +245,35 @@ namespace HSApp {
     const stats = state.stats;
     const sd = delta.stats;
     if (!stats || !sd || !Array.isArray(state.events) || !Array.isArray(delta.events) || !Array.isArray(delta.deleted)) return false;
+    if (delta.delta !== 1 || typeof delta.game_id !== 'number') return false;
     if (!stats.teams || !stats.teams.home || !stats.teams.away || !Array.isArray(stats.players) || !Array.isArray(stats.shots)) return false;
-    if (typeof sd.pending_count !== 'number') return false;
+    if (typeof sd.pending_count !== 'number' || !Number.isFinite(sd.pending_count)) return false;
+    const sdTeams = sd.teams;
+    if (!sdTeams || typeof sdTeams !== 'object' || !sdTeams.home || typeof sdTeams.home !== 'object' || !sdTeams.away || typeof sdTeams.away !== 'object') return false;
+    if (!Array.isArray(sd.players) || !sd.shots || !Array.isArray(sd.shots.remove) || !Array.isArray(sd.shots.add)) return false;
+    const numberFields = (fields: unknown, allowPlayerId: boolean): fields is Record<string, number> => {
+      if (!fields || typeof fields !== 'object' || Array.isArray(fields)) return false;
+      for (const key of Object.keys(fields)) {
+        if (allowPlayerId && key === 'player_id') continue;
+        if (typeof (fields as Record<string, unknown>)[key] !== 'number') return false;
+      }
+      return true;
+    };
+    if (!numberFields(sdTeams.home, false) || !numberFields(sdTeams.away, false)) return false;
     const playerRows = new Map<number, HS.PlayerStats>();
     for (const row of stats.players) playerRows.set(row.player_id, row);
-    for (const pd of sd.players || []) {
-      if (!playerRows.has(pd.player_id)) return false;
+    for (const pd of sd.players) {
+      if (!pd || typeof pd !== 'object' || typeof pd.player_id !== 'number' || !playerRows.has(pd.player_id)) return false;
+      if (!numberFields(pd, true)) return false;
     }
-    if (!sd.shots || !Array.isArray(sd.shots.remove) || !Array.isArray(sd.shots.add)) return false;
+    for (const id of delta.deleted) if (typeof id !== 'number') return false;
+    for (const id of sd.shots.remove) if (typeof id !== 'number') return false;
+    for (const shot of sd.shots.add) {
+      if (!shot || typeof shot !== 'object' || typeof shot.start_s !== 'number' || (shot.event_id != null && typeof shot.event_id !== 'number')) return false;
+    }
+    for (const e of delta.events) {
+      if (!e || typeof e !== 'object' || typeof e.id !== 'number' || typeof e.start_s !== 'number' || typeof e.type !== 'string' || typeof e.status !== 'string') return false;
+    }
     const removeIds = new Set<number>(delta.deleted);
     const changed = delta.events.slice().sort((a, b) => a.start_s - b.start_s || a.id - b.id);
     for (const e of changed) removeIds.add(e.id);
@@ -224,39 +287,50 @@ namespace HSApp {
     }
     while (i < kept.length) merged.push(kept[i++]);
     while (j < changed.length) merged.push(changed[j++]);
-    state.events = merged;
-    state.queue = reviewQueue(state.events);
-    stats.pending_count = sd.pending_count;
+    const nextQueue = reviewQueue(merged);
+    const shotRemove = new Set<number>(sd.shots.remove);
+    const shotAdd = sd.shots.add;
+    const nextShots = (shotRemove.size || shotAdd.length)
+      ? (shotRemove.size ? stats.shots.filter((s) => s.event_id == null || !shotRemove.has(s.event_id)) : stats.shots.slice())
+        .concat(shotAdd)
+        .sort((a, b) => (Number(a.start_s) || 0) - (Number(b.start_s) || 0) || (Number(a.event_id) || 0) - (Number(b.event_id) || 0))
+      : stats.shots;
     const applyFields = (target: Record<string, unknown>, fields: Record<string, number>) => {
       for (const key of Object.keys(fields)) {
         if (key === 'player_id' || key === 'team_id' || key === 'name' || key === 'number' || key === 'minutes') continue;
-        const val = fields[key];
-        if (typeof val !== 'number') continue;
-        target[key] = (Number(target[key]) || 0) + val;
+        target[key] = (Number(target[key]) || 0) + fields[key];
       }
     };
-    applyFields(stats.teams.home as unknown as Record<string, unknown>, sd.teams.home || {});
-    applyFields(stats.teams.away as unknown as Record<string, unknown>, sd.teams.away || {});
-    for (const pd of sd.players || []) {
+    state.events = merged;
+    state.queue = nextQueue;
+    stats.pending_count = sd.pending_count;
+    applyFields(stats.teams.home as unknown as Record<string, unknown>, sdTeams.home);
+    applyFields(stats.teams.away as unknown as Record<string, unknown>, sdTeams.away);
+    for (const pd of sd.players) {
       const row = playerRows.get(pd.player_id);
       if (row) applyFields(row as unknown as Record<string, unknown>, pd);
     }
-    const shotRemove = new Set<number>(sd.shots.remove);
-    const shotAdd = sd.shots.add;
-    if (shotRemove.size || shotAdd.length) {
-      const nextShots = (shotRemove.size ? stats.shots.filter((s) => s.event_id == null || !shotRemove.has(s.event_id)) : stats.shots.slice())
-        .concat(shotAdd)
-        .sort((a, b) => (Number(a.start_s) || 0) - (Number(b.start_s) || 0) || (Number(a.event_id) || 0) - (Number(b.event_id) || 0));
-      stats.shots = nextShots;
-    }
+    if (nextShots !== stats.shots) stats.shots = nextShots;
     runtime.reviewVersion += 1;
     return true;
   }
 
   export function flushReviewRefreshPending(): void {
-    if (!runtime.reviewRefreshPending || runtime.reviewWrites > 0 || state.view !== 'review' || !state.gameId) return;
-    runtime.reviewRefreshPending = false;
-    void refreshEventState().then(() => { if (state.view === 'review') paint(); }).catch(() => { /* keep last state */ });
+    const gid = runtime.reviewRefreshPendingGame;
+    if (gid == null || !runtime.reviewRefreshPending || runtime.reviewWrites > 0 || state.view !== 'review' || state.gameId !== gid) return;
+    if (runtime.renderedSeq !== runtime.renderSeq) return;
+    if (runtime.reviewRefreshInFlight) return;
+    runtime.reviewRefreshInFlight = true;
+    void refreshEventState().then((ok) => {
+      runtime.reviewRefreshInFlight = false;
+      const stillPending = runtime.reviewRefreshPendingGame === gid && runtime.reviewWrites === 0 &&
+        state.gameId === gid && state.view === 'review' && runtime.renderedSeq === runtime.renderSeq;
+      if (ok && state.view === 'review') paint();
+      if (stillPending) setTimeout(() => flushReviewRefreshPending(), 0);
+    }).catch(() => {
+      runtime.reviewRefreshInFlight = false;
+      // Keep the pending marker until a later reconcile succeeds (next write, online event, visibility or render).
+    });
   }
 
   // ---------- paint ----------
@@ -1022,6 +1096,10 @@ namespace HSApp {
     runtime.identitySeq += 1;
     clearTimeout(runtime.pollTimer!);
     runtime.pollTimer = null;
+    const initialRoute = parseHash();
+    runtime.routeSeq = seq;
+    runtime.routeView = initialRoute ? initialRoute.view : (state.view || 'games');
+    runtime.routeGameId = initialRoute ? (initialRoute.view === 'games' ? null : initialRoute.gameId) : (state.view === 'games' ? null : state.gameId);
     let view: View = state.view || 'games';
     let gid: number | null = null;
     try {
@@ -1034,16 +1112,27 @@ namespace HSApp {
       const route = parseHash() || { view: state.view || 'games', gameId: state.gameId };
       view = route.view || 'games';
       gid = view === 'games' ? null : route.gameId;
+      if (view !== 'games' && (!gid || !state.games.some((g) => g.id === gid))) {
+        view = 'games'; gid = null;
+      }
+      runtime.routeView = view;
+      runtime.routeGameId = gid;
+      if (runtime.reviewRefreshPendingGame != null && (view !== 'review' || gid !== runtime.reviewRefreshPendingGame)) {
+        runtime.reviewRefreshPending = false;
+        runtime.reviewRefreshPendingGame = null;
+      }
       const previousGameId = state.gameId;
       if (view !== 'games') {
-        if (!gid || !state.games.some((g) => g.id === gid)) {
-          view = 'games'; gid = null;
-        } else {
-          await loadGame(gid, view === 'setup', seq, view === 'review');
-          if (seq !== runtime.renderSeq) return;
-        }
+        if (gid == null) return;
+        await loadGame(gid, view === 'setup', seq, view === 'review');
+        if (seq !== runtime.renderSeq) return;
       }
       state.view = view; state.gameId = gid;
+      runtime.routeView = view; runtime.routeGameId = gid;
+      if (runtime.reviewRefreshPendingGame != null && (view !== 'review' || gid !== runtime.reviewRefreshPendingGame)) {
+        runtime.reviewRefreshPending = false;
+        runtime.reviewRefreshPendingGame = null;
+      }
       const gameChanged = view !== 'games' && gid !== previousGameId;
       if (gameChanged || view !== 'review') {
         state.editId = null; state.manualOpen = false;
@@ -1054,7 +1143,9 @@ namespace HSApp {
       if (view === 'games') { state.gamesVisible = GAMES_PAGE_SIZE; state.rosterExpanded = {}; state.game = null; state.stats = null; state.queue = []; state.events = []; state.analysis = null; state.tracks = []; state.reads = []; state.identityTotal = 0; state.identityError = null; state.selectedId = null; }
       const want = view === 'games' ? '#/games' : '#/g/' + gid + '/' + view;
       if (location.hash !== want) { try { history.replaceState(null, '', want); } catch (err) { /* ignore */ } }
+      runtime.renderedSeq = seq;
       paint();
+      flushReviewRefreshPending();
     } catch (err) {
       if (seq !== runtime.renderSeq) return;
       const root = document.getElementById('app');

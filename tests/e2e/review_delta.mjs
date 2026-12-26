@@ -147,14 +147,220 @@ await ev(`
 await waitFor(`window.__raceState.started && !!window.__raceState.release`);
 await ev(`document.querySelector('[data-act="decide"][data-decision="reject"]').click(); return true;`);
 await waitFor(`HSApp.state.queue.length === 4 && document.querySelector('.dd-snavbadge') && document.querySelector('.dd-snavbadge').textContent === '4' && window.__hsNet().active === 0 && !HSApp.state.busy`);
-s = await ev(`window.__raceState.release(); await window.__staleRefresh.catch(() => {}); window.fetch = window.__raceOrig; return { len: HSApp.state.queue.length, status: (HSApp.state.events.find(e => e.id === 13) || {}).status, badge: document.querySelector('.dd-snavbadge') && document.querySelector('.dd-snavbadge').textContent };`);
-check(s.len === 4 && s.status === 'rejected' && s.badge === '4', 'An older review-state refresh does not overwrite a newer write delta', s);
+await ev(`window.__raceState.release(); await window.__staleRefresh.catch(() => {}); return true;`);
+await waitFor(`HSApp.state.queue.length === 4 && HSApp.runtime.reviewRefreshPending === false && window.__hsNet().active === 0 && !HSApp.state.busy`);
+s = await ev(`window.fetch = window.__raceOrig; return { len: HSApp.state.queue.length, status: (HSApp.state.events.find(e => e.id === 13) || {}).status, badge: document.querySelector('.dd-snavbadge') && document.querySelector('.dd-snavbadge').textContent };`);
+check(s.len === 4 && s.status === 'rejected' && s.badge === '4', 'An older review-state refresh does not overwrite a newer write delta and retries automatically', s);
 await ev(`document.querySelector('.dd-decided [data-act="undo-event"][data-id="13"]').click(); return true;`);
 await waitFor(`HSApp.state.queue.length === 6 && document.querySelector('.dd-snavbadge') && document.querySelector('.dd-snavbadge').textContent === '6' && window.__hsNet().active === 0 && !HSApp.state.busy`);
 s = await ev(`return { status: (HSApp.state.events.find(e => e.id === 13) || {}).status, pending: HSApp.state.stats.pending_count };`);
 check(s.status === 'pending' && s.pending === 6, 'Cleanup undo restores the seeded pending calls', s);
 p = await parity();
 check(p.stateOk && p.domOk, 'Final state after races matches a full review-state refresh', p);
+
+
+console.log('=== Analysis-completion refresh + concurrent write retry ===');
+await goReview();
+await ev(`
+  window.__pollOrig = window.fetch;
+  window.__pollHeld = { started: false, release: null };
+  window.__pollCalls = [];
+  window.fetch = function (url, opts) {
+    const path = String(url).replace(location.origin, '');
+    const method = (opts && opts.method) || 'GET';
+    window.__pollCalls.push({ path, method });
+    if (method === 'GET' && path === '/api/games/1/review-state' && !window.__pollHeld.started) {
+      window.__pollHeld.started = true;
+      const self = this, args = arguments, orig = window.__pollOrig;
+      return orig.apply(self, args).then((res) => new Promise((resolve) => {
+        window.__pollHeld.release = () => resolve(res);
+      }));
+    }
+    return window.__pollOrig.apply(this, arguments);
+  };
+  window.__pollRefresh = HSApp.refreshGame();
+  return true;
+`);
+await waitFor(`window.__pollHeld.started && !!window.__pollHeld.release`);
+await ev(`document.querySelector('[data-act="decide"][data-decision="confirm"]').click(); return true;`);
+await waitFor(`HSApp.state.queue.length === 5 && window.__hsNet().active === 0 && !HSApp.state.busy`);
+// Simulate the just-finished analysis creating/changing another call on the server.
+const extra = await fetch(BASE + '/api/events/14', {
+  method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'confirmed' }),
+});
+check(extra.status === 200, 'Server-side analysis-like change applied while poll refresh is in flight', extra.status);
+await ev(`window.__pollHeld.release(); return true;`);
+// No further client write: the discarded poll refresh must retry by itself and load event 14.
+await waitFor(`HSApp.state.queue.length === 4 && HSApp.state.events.some((e) => e.id === 14 && e.status === 'confirmed') && HSApp.runtime.reviewRefreshPending === false && window.__hsNet().active === 0 && !HSApp.state.busy`, 10000);
+s = await ev(`
+  const retryGets = window.__pollCalls.filter((c) => c.path === '/api/games/1/review-state' && c.method === 'GET').length;
+  const fresh = await (await fetch('/api/games/1/review-state')).json();
+  return {
+    queue: HSApp.state.queue.length,
+    eventsOk: JSON.stringify(HSApp.state.events) === JSON.stringify(fresh.events),
+    statsOk: JSON.stringify(HSApp.state.stats) === JSON.stringify(fresh.stats),
+    retryGets,
+    flag: HSApp.runtime.reviewRefreshPending,
+  };
+`);
+check(s.queue === 4 && s.eventsOk && s.statsOk && s.retryGets === 2 && s.flag === false,
+  'Stale analysis refresh is retried automatically after the write settles without another action', s);
+await ev(`window.fetch = window.__pollOrig; return true;`);
+await fetch(BASE + '/api/events/13', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'pending' }) });
+await fetch(BASE + '/api/events/14', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'pending' }) });
+await goReview();
+
+console.log('=== Lost-response reconcile retry ===');
+await goReview();
+await ev(`
+  window.__lostOrig = window.fetch;
+  window.__lost = { offline: true, patched: false };
+  window.fetch = function (url, opts) {
+    const path = String(url).replace(location.origin, '');
+    const method = (opts && opts.method) || 'GET';
+    if (!window.__lost.patched && method === 'PATCH' && path === '/api/events/13') {
+      window.__lost.patched = true;
+      const self = this, args = arguments, orig = window.__lostOrig;
+      return orig.apply(self, args).then(() => { throw new TypeError('simulated lost response'); });
+    }
+    if (window.__lost.offline && method === 'GET' && path === '/api/games/1/review-state') {
+      return Promise.reject(new TypeError('simulated offline'));
+    }
+    return window.__lostOrig.apply(this, arguments);
+  };
+  return true;
+`);
+await ev(`document.querySelector('[data-act="decide"][data-decision="confirm"]').click(); return true;`);
+await waitFor(`[...document.querySelectorAll('.toast')].some(t => /Cannot reach the HoopStats server/.test(t.textContent)) && !HSApp.state.busy && HSApp.runtime.reviewRefreshPending === true && HSApp.runtime.reviewRefreshPendingGame === 1 && HSApp.runtime.reviewWrites === 0 && HSApp.runtime.reviewRefreshInFlight === false`);
+s = await ev(`const byId = Object.fromEntries(HSApp.state.events.map(e => [e.id, e])); return { q: HSApp.state.queue.length, pending: HSApp.state.stats.pending_count, status: byId[13].status, flag: HSApp.runtime.reviewRefreshPending, pendingGame: HSApp.runtime.reviewRefreshPendingGame };`);
+check(s.q === 6 && s.pending === 6 && s.status === 'pending' && s.flag === true && s.pendingGame === 1,
+  'Committed-but-lost write keeps reconcile pending after the offline retry fails', s);
+await ev(`window.__lost.offline = false; document.querySelector('[data-act="decide"][data-decision="confirm"]').click(); return true;`);
+await waitFor(`HSApp.state.queue.length === 5 && document.querySelector('.dd-snavbadge') && document.querySelector('.dd-snavbadge').textContent === '5' && HSApp.runtime.reviewRefreshPending === false && window.__hsNet().active === 0 && !HSApp.state.busy`);
+s = await ev(`
+  const fresh = await (await fetch('/api/games/1/review-state')).json();
+  return {
+    eventsOk: JSON.stringify(HSApp.state.events) === JSON.stringify(fresh.events),
+    statsOk: JSON.stringify(HSApp.state.stats) === JSON.stringify(fresh.stats),
+    status: (HSApp.state.events.find((e) => e.id === 13) || {}).status,
+    flag: HSApp.runtime.reviewRefreshPending,
+  };
+`);
+check(s.eventsOk && s.statsOk && s.status === 'confirmed' && s.flag === false,
+  'Next write after reconnect reconciles from the server instead of applying a zero-delta to stale stats', s);
+await ev(`window.fetch = window.__lostOrig; const b = document.querySelector('.dd-decided [data-act="undo-event"][data-id="13"]'); if (b) b.click(); return true;`);
+await waitFor(`HSApp.state.queue.length === 6 && document.querySelector('.dd-snavbadge') && document.querySelector('.dd-snavbadge').textContent === '6' && window.__hsNet().active === 0 && !HSApp.state.busy`);
+
+console.log('=== Navigation-in-flight write ===');
+const navTeams = await apiGet('/teams');
+const navGame = await (await fetch(BASE + '/api/games', {
+  method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ title: 'Navigation Race Game', home_team_id: navTeams[0].id, away_team_id: navTeams[1].id, court_standard: 'FIBA' }),
+})).json();
+const navEvent = await (await fetch(BASE + '/api/games/' + navGame.id + '/events', {
+  method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ type: 'rebound', start_s: 5, player_id: navTeams[0].players[0].id, payload: {} }),
+})).json();
+await goReview();
+await ev(`
+  window.__navOrig = window.fetch;
+  window.__navHeld = { patchStarted: false, patchRelease: null, reviewStarted: false, reviewRelease: null };
+  window.fetch = function (url, opts) {
+    const path = String(url).replace(location.origin, '');
+    const method = (opts && opts.method) || 'GET';
+    if (method === 'PATCH' && path === '/api/events/13' && !window.__navHeld.patchStarted) {
+      window.__navHeld.patchStarted = true;
+      const self = this, args = arguments, orig = window.__navOrig;
+      return orig.apply(self, args).then((res) => new Promise((resolve) => {
+        window.__navHeld.patchRelease = () => resolve(res);
+      }));
+    }
+    if (method === 'GET' && path === '/api/games/${navGame.id}/review-state' && !window.__navHeld.reviewStarted) {
+      window.__navHeld.reviewStarted = true;
+      const self = this, args = arguments, orig = window.__navOrig;
+      return orig.apply(self, args).then((res) => new Promise((resolve) => {
+        window.__navHeld.reviewRelease = () => resolve(res);
+      }));
+    }
+    return window.__navOrig.apply(this, arguments);
+  };
+  return true;
+`);
+await ev(`document.querySelector('[data-act="decide"][data-decision="confirm"]').click(); return true;`);
+await waitFor(`window.__navHeld.patchStarted && !!window.__navHeld.patchRelease`);
+await ev(`location.hash = '#/g/${navGame.id}/review'; return true;`);
+await waitFor(`location.hash === '#/g/${navGame.id}/review' && window.__navHeld.reviewStarted && !!window.__navHeld.reviewRelease`);
+await ev(`window.__navHeld.patchRelease(); return true;`);
+await waitFor(`!HSApp.state.busy`);
+await ev(`window.__navHeld.reviewRelease(); return true;`);
+await waitFor(`location.hash === '#/g/${navGame.id}/review' && HSApp.state.gameId === ${navGame.id} && !!document.querySelector('.dd-empty h1') && /All caught up/.test(document.querySelector('.dd-empty h1').textContent || '') && window.__hsNet().active === 0`);
+s = await ev(`
+  return {
+    gameId: HSApp.state.gameId,
+    eventCount: HSApp.state.events.length,
+    events: HSApp.state.events.map((e) => ({ id: e.id, game: e.game_id })),
+    pending: HSApp.state.stats.pending_count,
+    pendingFlag: HSApp.runtime.reviewRefreshPending,
+    pendingGame: HSApp.runtime.reviewRefreshPendingGame,
+    emptyTitle: document.querySelector('.dd-empty h1') && document.querySelector('.dd-empty h1').textContent,
+    expectedEvent: ${navEvent.id},
+  };
+`);
+check(s.gameId === navGame.id && s.eventCount === 1 && s.events[0].id === navEvent.id && s.events[0].game === navGame.id &&
+  s.pending === 0 && s.pendingFlag === false && s.pendingGame === null && /All caught up/.test(s.emptyTitle || ''),
+  'Stale game A write response during game B load never bumps the new fetch or overwrites B state', s);
+await ev(`window.fetch = window.__navOrig; return true;`);
+await fetch(BASE + '/api/events/13', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'pending' }) });
+await goReview();
+await ev(`
+  window.__oldRefOrig = window.fetch;
+  window.__oldRefHeld = { started: false, release: null };
+  window.fetch = function (url, opts) {
+    const path = String(url).replace(location.origin, '');
+    const method = (opts && opts.method) || 'GET';
+    if (method === 'GET' && path === '/api/games/1/review-state' && !window.__oldRefHeld.started) {
+      window.__oldRefHeld.started = true;
+      const self = this, args = arguments, orig = window.__oldRefOrig;
+      return new Promise((resolve, reject) => {
+        window.__oldRefHeld.release = () => orig.apply(self, args).then(resolve, reject);
+      });
+    }
+    return window.__oldRefOrig.apply(this, arguments);
+  };
+  window.__oldRef = HSApp.refreshEventState();
+  return true;
+`);
+await waitFor(`window.__oldRefHeld.started && !!window.__oldRefHeld.release`);
+await ev(`location.hash = '#/g/${navGame.id}/review'; return true;`);
+await waitFor(`location.hash === '#/g/${navGame.id}/review' && HSApp.state.gameId === ${navGame.id} && !!document.querySelector('.dd-empty h1') && /All caught up/.test(document.querySelector('.dd-empty h1').textContent || '') && window.__hsNet().active === 0`);
+await ev(`window.__oldRefHeld.release(); await window.__oldRef.catch(() => {}); return true;`);
+await waitFor(`window.__hsNet().active === 0`);
+s = await ev(`return { gameId: HSApp.state.gameId, count: HSApp.state.events.length, eventGame: HSApp.state.events[0] && HSApp.state.events[0].game_id, pending: HSApp.state.stats.pending_count, flag: HSApp.runtime.reviewRefreshPending, pendingGame: HSApp.runtime.reviewRefreshPendingGame };`);
+check(s.gameId === navGame.id && s.count === 1 && s.eventGame === navGame.id && s.pending === 0 && s.flag === false && s.pendingGame === null,
+  'Old game A full refresh resolving during game B does not overwrite B or leave a pending marker', s);
+await ev(`window.fetch = window.__oldRefOrig; return true;`);
+await fetch(BASE + '/api/games/' + navGame.id, { method: 'DELETE' });
+await goReview();
+
+console.log('=== Malformed delta is transactional ===');
+s = await ev(`
+  const before = { events: HSApp.state.events, queue: HSApp.state.queue, pending: HSApp.state.stats.pending_count };
+  let threw = false, result = null;
+  try {
+    result = HSApp.applyReviewDelta({
+      delta: 1, game_id: 1, event: null, events: [], deleted: [13],
+      stats: { pending_count: 0, players: [], shots: { remove: [13], add: [] } },
+    });
+  } catch (err) { threw = true; }
+  return {
+    threw, result,
+    sameEvents: HSApp.state.events === before.events,
+    sameQueue: HSApp.state.queue === before.queue,
+    samePending: HSApp.state.stats.pending_count === before.pending,
+  };
+`);
+check(s.threw === false && s.result === false && s.sameEvents && s.sameQueue && s.samePending,
+  'Malformed delta missing stats.teams returns false without mutating events/queue/pending_count', s);
 
 const apiQueue = await apiGet('/games/1/review');
 const manualCount = (await apiGet('/games/1/events')).filter((e) => e.source === 'manual').length;

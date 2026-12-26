@@ -59,11 +59,40 @@ var HSApp;
         }
     }
     HSApp.refreshIdentity = refreshIdentity;
+    function markReviewRefreshPending(gameId) {
+        HSApp.runtime.reviewRefreshPending = true;
+        HSApp.runtime.reviewRefreshPendingGame = gameId;
+        HSApp.runtime.reviewRefreshPendingToken += 1;
+    }
+    HSApp.markReviewRefreshPending = markReviewRefreshPending;
+    function reviewRefreshPendingFor(gameId) {
+        return gameId != null && HSApp.runtime.reviewRefreshPending && HSApp.runtime.reviewRefreshPendingGame === gameId;
+    }
+    HSApp.reviewRefreshPendingFor = reviewRefreshPendingFor;
+    function clearReviewRefreshPending(gameId, token) {
+        if (HSApp.runtime.reviewRefreshPendingGame !== gameId)
+            return;
+        if (token !== undefined && HSApp.runtime.reviewRefreshPendingToken !== token)
+            return;
+        HSApp.runtime.reviewRefreshPending = false;
+        HSApp.runtime.reviewRefreshPendingGame = null;
+    }
+    function reviewRouteGameId() {
+        if (HSApp.runtime.routeSeq !== HSApp.runtime.renderSeq)
+            return null;
+        if (HSApp.runtime.routeView === 'review')
+            return HSApp.runtime.routeGameId;
+        if (HSApp.runtime.routeSeq === 0 && HSApp.runtime.renderSeq === 0 && HSApp.state.view === 'review')
+            return HSApp.state.gameId;
+        return null;
+    }
     async function loadGame(id, includeIdentity = false, seq, reviewView = true) {
         const identitySeq = ++HSApp.runtime.identitySeq;
         const changed = HSApp.state.gameId !== id;
         const reviewVersion = HSApp.runtime.reviewVersion;
         const reviewFetchSeq = reviewView ? ++HSApp.runtime.reviewFetchSeq : 0;
+        const pendingGameAtStart = HSApp.runtime.reviewRefreshPendingGame;
+        const pendingTokenAtStart = HSApp.runtime.reviewRefreshPendingToken;
         const identityPage = changed ? 0 : Math.max(0, HSApp.state.identityPage);
         const identityPromise = includeIdentity
             ? fetchIdentityPage(id, identityPage).then((data) => ({ ok: true, data }), (err) => ({ ok: false, error: (err && err.message) || 'Could not load player tracks.' }))
@@ -103,18 +132,34 @@ var HSApp;
         HSApp.state.gameId = id;
         HSApp.state.game = game;
         HSApp.state.analysis = analysis;
-        const staleReview = reviewView && (reviewFetchSeq !== HSApp.runtime.reviewFetchSeq ||
-            reviewVersion !== HSApp.runtime.reviewVersion ||
-            (HSApp.runtime.reviewWrites > 0 && !changed));
-        if (reviewView && staleReview) {
-            HSApp.runtime.reviewRefreshPending = true;
+        if (reviewView) {
+            const staleReview = reviewFetchSeq !== HSApp.runtime.reviewFetchSeq ||
+                reviewVersion !== HSApp.runtime.reviewVersion ||
+                HSApp.runtime.reviewWrites > 0;
+            if (staleReview) {
+                markReviewRefreshPending(id);
+                if (changed) {
+                    // Navigating to a different game: never leave the old game's review data under the new game id.
+                    // Apply the loaded state for the correct game and reconcile again once the write/render settles.
+                    HSApp.state.stats = stats;
+                    HSApp.state.events = events;
+                    HSApp.state.queue = HSApp.reviewQueue(events);
+                    HSApp.runtime.reviewVersion += 1;
+                }
+            }
+            else {
+                HSApp.state.stats = stats;
+                HSApp.state.events = events;
+                HSApp.state.queue = HSApp.reviewQueue(events);
+                HSApp.runtime.reviewVersion += 1;
+                if (pendingGameAtStart === id && HSApp.runtime.reviewRefreshPendingToken === pendingTokenAtStart)
+                    clearReviewRefreshPending(id);
+            }
         }
         else {
             HSApp.state.stats = stats;
             HSApp.state.events = events;
             HSApp.state.queue = HSApp.reviewQueue(events);
-            if (reviewView)
-                HSApp.runtime.reviewVersion += 1;
         }
         if (includeIdentity)
             HSApp.state.presets = presets || [];
@@ -148,6 +193,8 @@ var HSApp;
         const reviewView = HSApp.state.view === 'review';
         const reviewVersion = HSApp.runtime.reviewVersion;
         const reviewFetchSeq = reviewView ? ++HSApp.runtime.reviewFetchSeq : 0;
+        const pendingGameAtStart = HSApp.runtime.reviewRefreshPendingGame;
+        const pendingTokenAtStart = HSApp.runtime.reviewRefreshPendingToken;
         const identity = includeIdentity ? refreshIdentity() : Promise.resolve();
         const presetsPromise = includeIdentity ? HSApp.api('/presets') : Promise.resolve(null);
         const stateUrl = reviewView ? '/review-state' : includeIdentity ? '/pending' : '/stats';
@@ -166,13 +213,15 @@ var HSApp;
         if (reviewView) {
             const stale = reviewFetchSeq !== HSApp.runtime.reviewFetchSeq || reviewVersion !== HSApp.runtime.reviewVersion || HSApp.runtime.reviewWrites > 0;
             if (stale) {
-                HSApp.runtime.reviewRefreshPending = true;
+                markReviewRefreshPending(id);
             }
             else {
                 HSApp.state.stats = stats;
                 HSApp.state.events = events;
                 HSApp.state.queue = HSApp.reviewQueue(events);
                 HSApp.runtime.reviewVersion += 1;
+                if (pendingGameAtStart === id && HSApp.runtime.reviewRefreshPendingToken === pendingTokenAtStart)
+                    clearReviewRefreshPending(id);
             }
         }
         else {
@@ -193,26 +242,35 @@ var HSApp;
         else {
             await refreshIdentity();
         }
+        if (reviewView)
+            flushReviewRefreshPending();
     }
     HSApp.refreshGame = refreshGame;
     async function refreshEventState() {
         const id = HSApp.state.gameId;
         if (!id)
-            return;
+            return false;
+        const seq = HSApp.runtime.renderSeq;
         const version = HSApp.runtime.reviewVersion;
         const fetchSeq = ++HSApp.runtime.reviewFetchSeq;
+        const pendingToken = HSApp.runtime.reviewRefreshPendingToken;
         const res = await HSApp.api('/games/' + id + '/review-state');
-        if (HSApp.state.gameId !== id)
-            return;
+        if (seq !== HSApp.runtime.renderSeq || HSApp.state.gameId !== id)
+            return false;
         if (fetchSeq !== HSApp.runtime.reviewFetchSeq || version !== HSApp.runtime.reviewVersion || HSApp.runtime.reviewWrites > 0) {
-            if (HSApp.state.view === 'review')
-                HSApp.runtime.reviewRefreshPending = true;
-            return;
+            if (HSApp.state.view === 'review' && reviewRouteGameId() === id) {
+                markReviewRefreshPending(id);
+                flushReviewRefreshPending();
+            }
+            return false;
         }
         HSApp.state.stats = res.stats;
         HSApp.state.events = res.events || [];
         HSApp.state.queue = HSApp.reviewQueue(HSApp.state.events);
         HSApp.runtime.reviewVersion += 1;
+        if (HSApp.runtime.reviewRefreshPendingGame === id && HSApp.runtime.reviewRefreshPendingToken === pendingToken)
+            clearReviewRefreshPending(id);
+        return true;
     }
     HSApp.refreshEventState = refreshEventState;
     HSApp.REVIEW_DELTA_HEADERS = { 'X-HoopStats-Review-Delta': '1' };
@@ -222,19 +280,53 @@ var HSApp;
         const sd = delta.stats;
         if (!stats || !sd || !Array.isArray(HSApp.state.events) || !Array.isArray(delta.events) || !Array.isArray(delta.deleted))
             return false;
+        if (delta.delta !== 1 || typeof delta.game_id !== 'number')
+            return false;
         if (!stats.teams || !stats.teams.home || !stats.teams.away || !Array.isArray(stats.players) || !Array.isArray(stats.shots))
             return false;
-        if (typeof sd.pending_count !== 'number')
+        if (typeof sd.pending_count !== 'number' || !Number.isFinite(sd.pending_count))
+            return false;
+        const sdTeams = sd.teams;
+        if (!sdTeams || typeof sdTeams !== 'object' || !sdTeams.home || typeof sdTeams.home !== 'object' || !sdTeams.away || typeof sdTeams.away !== 'object')
+            return false;
+        if (!Array.isArray(sd.players) || !sd.shots || !Array.isArray(sd.shots.remove) || !Array.isArray(sd.shots.add))
+            return false;
+        const numberFields = (fields, allowPlayerId) => {
+            if (!fields || typeof fields !== 'object' || Array.isArray(fields))
+                return false;
+            for (const key of Object.keys(fields)) {
+                if (allowPlayerId && key === 'player_id')
+                    continue;
+                if (typeof fields[key] !== 'number')
+                    return false;
+            }
+            return true;
+        };
+        if (!numberFields(sdTeams.home, false) || !numberFields(sdTeams.away, false))
             return false;
         const playerRows = new Map();
         for (const row of stats.players)
             playerRows.set(row.player_id, row);
-        for (const pd of sd.players || []) {
-            if (!playerRows.has(pd.player_id))
+        for (const pd of sd.players) {
+            if (!pd || typeof pd !== 'object' || typeof pd.player_id !== 'number' || !playerRows.has(pd.player_id))
+                return false;
+            if (!numberFields(pd, true))
                 return false;
         }
-        if (!sd.shots || !Array.isArray(sd.shots.remove) || !Array.isArray(sd.shots.add))
-            return false;
+        for (const id of delta.deleted)
+            if (typeof id !== 'number')
+                return false;
+        for (const id of sd.shots.remove)
+            if (typeof id !== 'number')
+                return false;
+        for (const shot of sd.shots.add) {
+            if (!shot || typeof shot !== 'object' || typeof shot.start_s !== 'number' || (shot.event_id != null && typeof shot.event_id !== 'number'))
+                return false;
+        }
+        for (const e of delta.events) {
+            if (!e || typeof e !== 'object' || typeof e.id !== 'number' || typeof e.start_s !== 'number' || typeof e.type !== 'string' || typeof e.status !== 'string')
+                return false;
+        }
         const removeIds = new Set(delta.deleted);
         const changed = delta.events.slice().sort((a, b) => a.start_s - b.start_s || a.id - b.id);
         for (const e of changed)
@@ -257,44 +349,58 @@ var HSApp;
             merged.push(kept[i++]);
         while (j < changed.length)
             merged.push(changed[j++]);
-        HSApp.state.events = merged;
-        HSApp.state.queue = HSApp.reviewQueue(HSApp.state.events);
-        stats.pending_count = sd.pending_count;
+        const nextQueue = HSApp.reviewQueue(merged);
+        const shotRemove = new Set(sd.shots.remove);
+        const shotAdd = sd.shots.add;
+        const nextShots = (shotRemove.size || shotAdd.length)
+            ? (shotRemove.size ? stats.shots.filter((s) => s.event_id == null || !shotRemove.has(s.event_id)) : stats.shots.slice())
+                .concat(shotAdd)
+                .sort((a, b) => (Number(a.start_s) || 0) - (Number(b.start_s) || 0) || (Number(a.event_id) || 0) - (Number(b.event_id) || 0))
+            : stats.shots;
         const applyFields = (target, fields) => {
             for (const key of Object.keys(fields)) {
                 if (key === 'player_id' || key === 'team_id' || key === 'name' || key === 'number' || key === 'minutes')
                     continue;
-                const val = fields[key];
-                if (typeof val !== 'number')
-                    continue;
-                target[key] = (Number(target[key]) || 0) + val;
+                target[key] = (Number(target[key]) || 0) + fields[key];
             }
         };
-        applyFields(stats.teams.home, sd.teams.home || {});
-        applyFields(stats.teams.away, sd.teams.away || {});
-        for (const pd of sd.players || []) {
+        HSApp.state.events = merged;
+        HSApp.state.queue = nextQueue;
+        stats.pending_count = sd.pending_count;
+        applyFields(stats.teams.home, sdTeams.home);
+        applyFields(stats.teams.away, sdTeams.away);
+        for (const pd of sd.players) {
             const row = playerRows.get(pd.player_id);
             if (row)
                 applyFields(row, pd);
         }
-        const shotRemove = new Set(sd.shots.remove);
-        const shotAdd = sd.shots.add;
-        if (shotRemove.size || shotAdd.length) {
-            const nextShots = (shotRemove.size ? stats.shots.filter((s) => s.event_id == null || !shotRemove.has(s.event_id)) : stats.shots.slice())
-                .concat(shotAdd)
-                .sort((a, b) => (Number(a.start_s) || 0) - (Number(b.start_s) || 0) || (Number(a.event_id) || 0) - (Number(b.event_id) || 0));
+        if (nextShots !== stats.shots)
             stats.shots = nextShots;
-        }
         HSApp.runtime.reviewVersion += 1;
         return true;
     }
     HSApp.applyReviewDelta = applyReviewDelta;
     function flushReviewRefreshPending() {
-        if (!HSApp.runtime.reviewRefreshPending || HSApp.runtime.reviewWrites > 0 || HSApp.state.view !== 'review' || !HSApp.state.gameId)
+        const gid = HSApp.runtime.reviewRefreshPendingGame;
+        if (gid == null || !HSApp.runtime.reviewRefreshPending || HSApp.runtime.reviewWrites > 0 || HSApp.state.view !== 'review' || HSApp.state.gameId !== gid)
             return;
-        HSApp.runtime.reviewRefreshPending = false;
-        void refreshEventState().then(() => { if (HSApp.state.view === 'review')
-            paint(); }).catch(() => { });
+        if (HSApp.runtime.renderedSeq !== HSApp.runtime.renderSeq)
+            return;
+        if (HSApp.runtime.reviewRefreshInFlight)
+            return;
+        HSApp.runtime.reviewRefreshInFlight = true;
+        void refreshEventState().then((ok) => {
+            HSApp.runtime.reviewRefreshInFlight = false;
+            const stillPending = HSApp.runtime.reviewRefreshPendingGame === gid && HSApp.runtime.reviewWrites === 0 &&
+                HSApp.state.gameId === gid && HSApp.state.view === 'review' && HSApp.runtime.renderedSeq === HSApp.runtime.renderSeq;
+            if (ok && HSApp.state.view === 'review')
+                paint();
+            if (stillPending)
+                setTimeout(() => flushReviewRefreshPending(), 0);
+        }).catch(() => {
+            HSApp.runtime.reviewRefreshInFlight = false;
+            // Keep the pending marker until a later reconcile succeeds (next write, online event, visibility or render).
+        });
     }
     HSApp.flushReviewRefreshPending = flushReviewRefreshPending;
     // ---------- paint ----------
@@ -1351,6 +1457,10 @@ var HSApp;
         HSApp.runtime.identitySeq += 1;
         clearTimeout(HSApp.runtime.pollTimer);
         HSApp.runtime.pollTimer = null;
+        const initialRoute = HSApp.parseHash();
+        HSApp.runtime.routeSeq = seq;
+        HSApp.runtime.routeView = initialRoute ? initialRoute.view : (HSApp.state.view || 'games');
+        HSApp.runtime.routeGameId = initialRoute ? (initialRoute.view === 'games' ? null : initialRoute.gameId) : (HSApp.state.view === 'games' ? null : HSApp.state.gameId);
         let view = HSApp.state.view || 'games';
         let gid = null;
         try {
@@ -1367,20 +1477,32 @@ var HSApp;
             const route = HSApp.parseHash() || { view: HSApp.state.view || 'games', gameId: HSApp.state.gameId };
             view = route.view || 'games';
             gid = view === 'games' ? null : route.gameId;
+            if (view !== 'games' && (!gid || !HSApp.state.games.some((g) => g.id === gid))) {
+                view = 'games';
+                gid = null;
+            }
+            HSApp.runtime.routeView = view;
+            HSApp.runtime.routeGameId = gid;
+            if (HSApp.runtime.reviewRefreshPendingGame != null && (view !== 'review' || gid !== HSApp.runtime.reviewRefreshPendingGame)) {
+                HSApp.runtime.reviewRefreshPending = false;
+                HSApp.runtime.reviewRefreshPendingGame = null;
+            }
             const previousGameId = HSApp.state.gameId;
             if (view !== 'games') {
-                if (!gid || !HSApp.state.games.some((g) => g.id === gid)) {
-                    view = 'games';
-                    gid = null;
-                }
-                else {
-                    await loadGame(gid, view === 'setup', seq, view === 'review');
-                    if (seq !== HSApp.runtime.renderSeq)
-                        return;
-                }
+                if (gid == null)
+                    return;
+                await loadGame(gid, view === 'setup', seq, view === 'review');
+                if (seq !== HSApp.runtime.renderSeq)
+                    return;
             }
             HSApp.state.view = view;
             HSApp.state.gameId = gid;
+            HSApp.runtime.routeView = view;
+            HSApp.runtime.routeGameId = gid;
+            if (HSApp.runtime.reviewRefreshPendingGame != null && (view !== 'review' || gid !== HSApp.runtime.reviewRefreshPendingGame)) {
+                HSApp.runtime.reviewRefreshPending = false;
+                HSApp.runtime.reviewRefreshPendingGame = null;
+            }
             const gameChanged = view !== 'games' && gid !== previousGameId;
             if (gameChanged || view !== 'review') {
                 HSApp.state.editId = null;
@@ -1412,7 +1534,9 @@ var HSApp;
                 }
                 catch (err) { /* ignore */ }
             }
+            HSApp.runtime.renderedSeq = seq;
             paint();
+            flushReviewRefreshPending();
         }
         catch (err) {
             if (seq !== HSApp.runtime.renderSeq)
