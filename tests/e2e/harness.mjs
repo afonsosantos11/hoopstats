@@ -1,6 +1,6 @@
 // Shared headless-Chrome/CDP harness for the HoopStats browser e2e scripts.
 // Driven by tests/e2e/run.sh (env: CHROME_BIN, BASE_URL, DB_PATH, PYTHON, SHOTS_DIR).
-import { spawn, execSync } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,9 +18,9 @@ function prepareShotsDir() {
 export const OUT = prepareShotsDir();
 const ownsShotsDir = !configuredShotsDir;
 export const DB_PATH = process.env.DB_PATH || '';
-export const PYTHON = process.env.PYTHON || 'python3';
+export const PYTHON = process.env.PYTHON_JSON ? JSON.parse(process.env.PYTHON_JSON) : (process.env.PYTHON || 'python3').split(/\s+/);
 const DB_STATE = fileURLToPath(new URL('./db_state.py', import.meta.url));
-export const dbState = (mode) => execSync(`${PYTHON} ${DB_STATE} ${DB_PATH} ${mode}`);
+export const dbState = (mode) => execFileSync(PYTHON[0], [...PYTHON.slice(1), DB_STATE, DB_PATH, mode]);
 
 const CHROME = process.env.CHROME_BIN || 'chrome';
 const PORT = Number(process.env.CDP_PORT || 20000 + Math.floor(Math.random() * 20000));

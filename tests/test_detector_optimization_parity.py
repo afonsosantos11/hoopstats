@@ -265,21 +265,32 @@ def _old_lane_lineup_count(ctx, homography, players, visit_start_t, side):
 
 def _old_nearest_gain(players, window):
     best = None
-    for t, cx, cy in window:
-        for player in players:
-            track, times, boxes = player
+    for track, times, boxes in players:
+        run = 0
+        run_start = 0.0
+        run_gap = 0.0
+        for t, cx, cy in window:
             if not times or not (times[0] <= t <= times[-1]):
+                run = 0
                 continue
             box = _old_box_at(times, boxes, t)
             if box is None:
+                run = 0
                 continue
             x0, y0, x1, y1 = box
             gap = math.hypot(max(x0 - cx, 0.0, cx - x1), max(y0 - cy, 0.0, cy - y1))
             size = min(x1 - x0, y1 - y0)
-            if 0.0 < gap <= rebound.NEAREST_MAX_GAP_RATIO * size:
-                ratio = gap / max(1.0, size)
-                if best is None or (t, gap) < best[:2]:
-                    best = (t, gap, track, ratio)
+            if not (0.0 < gap <= rebound.NEAREST_MAX_GAP_RATIO * size):
+                run = 0
+                continue
+            if run == 0:
+                run_start = t
+                run_gap = gap
+            run += 1
+            if run >= rebound.MIN_SAMPLES:
+                candidate = (run_start, run_gap, track, run_gap / max(1.0, size))
+                if best is None or (candidate[0], candidate[1]) < (best[0], best[1]):
+                    best = candidate
     return None if best is None else (best[0], best[2], best[3])
 
 
@@ -326,8 +337,22 @@ def _old_assist_detect(ctx, shots, *, ball_samples=None, players=None):
                 if box is not None and _old_point_in_box((cx, cy), box, assist.EXPANDED_BOX_MARGIN):
                     received_t = t
                     break
-            if received_t is not None and (best is None or t_m > best[0]):
-                best = (t_m, track, received_t)
+            if received_t is not None:
+                contested = False
+                for t, cx, cy in window:
+                    if not (t_m < t < received_t):
+                        continue
+                    for opp_track, opp_times, opp_boxes in players:
+                        if opp_track.team_id is None or opp_track.team_id == shot_ev.team_id:
+                            continue
+                        opp_box = _old_box_at(opp_times, opp_boxes, t)
+                        if opp_box is not None and _old_point_in_box((cx, cy), opp_box, assist.EXPANDED_BOX_MARGIN):
+                            contested = True
+                            break
+                    if contested:
+                        break
+                if not contested and (best is None or t_m > best[0]):
+                    best = (t_m, track, received_t)
         if best is None:
             continue
         t_m, teammate, received_t = best
@@ -375,7 +400,7 @@ def _old_rebound_detect(ctx, shots, *, ball_samples=None, players=None):
         players = geometry.player_timelines(ctx.tracks)
     events = []
     for shot_ev in shots:
-        if shot_ev.type != "shot" or shot_ev.payload.get("made") is not False:
+        if shot_ev.type not in ("shot", "free_throw") or shot_ev.payload.get("made") is not False:
             continue
         window_start = shot_ev.end_s if shot_ev.end_s is not None else shot_ev.start_s
         window_end = window_start + rebound.WINDOW_S

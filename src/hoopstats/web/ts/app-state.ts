@@ -20,7 +20,6 @@ namespace HSApp {
     court: '<rect x="3" y="5" width="18" height="14" rx="1.5"/><path d="M12 5v14M3 9.5h3v5H3M21 9.5h-3v5h3"/><circle cx="12" cy="12" r="2.2"/>',
     list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.5M4 12h.5M4 18h.5"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
-    alert: '<path d="M12 4l9 16H3z"/><path d="M12 10v4.5M12 17.2v.3"/>',
     refresh: '<path d="M20 11a8 8 0 10-2.3 6.3"/><path d="M20 5v6h-6"/>',
     ball: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5v17M6 5.7c3 2 3 10.6 0 12.6M18 5.7c-3 2-3 10.6 0 12.6"/>',
   };
@@ -214,9 +213,11 @@ namespace HSApp {
     if (ev.player_id != null) { const p = playerInfo(ev.player_id); if (p) return p.team.id; }
     return ev.team_id != null ? ev.team_id : null;
   }
-  export function eventSide(ev: HS.Event): HS.Side {
+  export function eventSide(ev: HS.Event): HS.Side | null {
     const g = currentGame();
-    return g && eventTeamId(ev) === g.home_team_id ? 'home' : 'away';
+    const teamId = eventTeamId(ev);
+    if (!g || teamId == null) return null;
+    return teamId === g.home_team_id ? 'home' : 'away';
   }
   export function callGroup(q: HS.Event): string {
     if (q.type === 'shot') return 'shots';
@@ -245,7 +246,7 @@ namespace HSApp {
     const tr = state.tracks.find((x) => x.id === trackId);
     if (!tr) return null;
     const segs = tr.segments || [];
-    return segs.find((s) => s.start_s <= t && t < s.end_s) || segs[segs.length - 1] || null;
+    return segs.find((s) => s.start_s <= t && t < s.end_s) || null;
   }
   export function rosterOptions(selectedId: number | null): string {
     const g = currentGame();
@@ -268,7 +269,7 @@ namespace HSApp {
     if (!ev || ev.type !== 'shot') return null;
     const p = ev.payload || {};
     if (typeof p.x !== 'number' || typeof p.y !== 'number') return null;
-    return { x: p.x, y: p.y, made: !!p.made, points: p.points, team: eventSide(ev) };
+    return { x: p.x, y: p.y, made: !!p.made, points: p.points, team: eventSide(ev) || undefined };
   }
   export function focusFor(ev: HS.Event | null | undefined): HS.CourtFocus | null {
     if (!ev) return null;
