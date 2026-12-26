@@ -1,65 +1,10 @@
 // Browser regression checks for incremental review selection paint parity.
 // Driven by tests/e2e/run.sh (env: CHROME_BIN, BASE_URL, PYTHON, DB_PATH, SHOTS_DIR).
-import { spawn } from 'node:child_process';
+import { BASE, ev, go, check, waitFor, errors, fails, shutdown } from './harness.mjs';
 
-const CHROME = process.env.CHROME_BIN || 'chrome';
-const BASE = process.env.BASE_URL || 'http://127.0.0.1:8137';
-const PORT = Number(process.env.CDP_PORT || 20000 + Math.floor(Math.random() * 20000));
-const chrome = spawn(CHROME, ['--headless=new', '--no-sandbox', '--disable-gpu', '--autoplay-policy=no-user-gesture-required', `--remote-debugging-port=${PORT}`, '--window-size=1440,987', 'about:blank'], { stdio: 'ignore' });
-const cleanup = () => { try { chrome.kill(); } catch {} };
-process.on('exit', cleanup);
-for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { cleanup(); process.exit(130); });
-process.on('uncaughtException', (err) => { cleanup(); console.error(err); process.exit(1); });
-process.on('unhandledRejection', (err) => { cleanup(); console.error(err); process.exit(1); });
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function targets() { for (let i = 0; i < 60; i++) { try { return await (await fetch(`http://127.0.0.1:${PORT}/json`)).json(); } catch { await sleep(150); } } throw new Error('chrome did not start'); }
-const list = await targets();
-const ws = new WebSocket(list.find((t) => t.type === 'page').webSocketDebuggerUrl);
-await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
-let seq = 0; const pending = new Map(); const errors = [];
-ws.onmessage = (m) => {
-  const msg = JSON.parse(m.data);
-  if (msg.id && pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id); return; }
-  if (msg.method === 'Runtime.exceptionThrown') errors.push('EXCEPTION: ' + (msg.params.exceptionDetails.exception?.description || msg.params.exceptionDetails.text));
-  if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') errors.push('CONSOLE: ' + msg.params.args.map((a) => a.value || a.description).join(' '));
-  if (msg.method === 'Log.entryAdded' && msg.params.entry.level === 'error') errors.push('LOG: ' + msg.params.entry.text + ' ' + (msg.params.entry.url || ''));
-};
-function send(method, params = {}) { return new Promise((res) => { const id = ++seq; pending.set(id, res); ws.send(JSON.stringify({ id, method, params })); }); }
-async function ev(expr) {
-  const r = await send('Runtime.evaluate', { expression: `(async () => { ${expr} })()`, returnByValue: true, awaitPromise: true });
-  if (r.result?.exceptionDetails) throw new Error('eval failed: ' + JSON.stringify(r.result.exceptionDetails).slice(0, 700) + ' :: ' + expr.slice(0, 160));
-  return r.result?.result?.value;
-}
-await send('Runtime.enable'); await send('Page.enable'); await send('Log.enable');
-await send('Page.addScriptToEvaluateOnNewDocument', { source: `
-(() => {
-  let active = 0;
-  const realFetch = window.fetch.bind(window);
-  window.fetch = function (...args) {
-    active += 1;
-    let result;
-    try { result = realFetch(...args); } catch (err) { active -= 1; throw err; }
-    return Promise.resolve(result).finally(() => { active -= 1; });
-  };
-  window.__hsNet = () => ({ active });
-})();
-` });
-let fails = 0;
-function check(cond, label, extra) { if (!cond) { fails++; console.log('  FAIL', label, extra !== undefined ? JSON.stringify(extra) : ''); } else console.log('  ok  ', label); }
-async function waitFor(expr, timeout = 15000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < timeout) {
-    try { if (await ev(`return Boolean(await (async () => (${expr}))());`)) return true; } catch { /* page may be re-rendering */ }
-    await sleep(25);
-  }
-  return false;
-}
-async function go(url) {
-  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-  await send('Page.navigate', { url: 'about:blank' });
-  await waitFor(`location.href === 'about:blank'`);
-  await send('Page.navigate', { url });
-  await waitFor(`location.href === ${JSON.stringify(url)} && document.readyState === 'complete' && !!document.querySelector('#app .dd') && window.__hsNet && window.__hsNet().active === 0 && document.querySelectorAll('.dd-qcard').length === 6`);
+async function goReview() {
+  await go(BASE + '/#/g/1/review');
+  await waitFor(`document.querySelectorAll('.dd-qcard').length === 6`);
 }
 async function installCompare() {
   await ev(`
@@ -118,7 +63,7 @@ async function installCompare() {
 
 // ---------- real decide/undo path + decided list parity ----------
 console.log('=== Selection parity after decide/undo ===');
-await go(BASE + '/#/g/1/review');
+await goReview();
 await installCompare();
 await ev(`document.querySelector('[data-act="decide"][data-decision="confirm"]').click(); return true;`);
 await waitFor(`document.querySelectorAll('.dd-qcard').length === 5 && document.querySelectorAll('.dd-snavbadge').length === 1 && document.querySelector('.dd-snavbadge').textContent === '5'`);
@@ -135,7 +80,7 @@ check(queueAfterUndo.length === 6, 'Decide/undo leaves all 6 seeded calls pendin
 
 // ---------- all event types and evidence-panel variants ----------
 console.log('=== All event types and evidence panel variants ===');
-await go(BASE + '/#/g/1/review');
+await goReview();
 await installCompare();
 const syntheticCount = await ev(`
   const base = HSApp.state.queue[0];
@@ -188,7 +133,7 @@ for (let i = 0; i < syntheticIds.length; i++) {
 
 // ---------- active filters + focus/nodes preserved ----------
 console.log('=== Active filters ===');
-await go(BASE + '/#/g/1/review');
+await goReview();
 await ev(`
   const fg = document.querySelector('[data-change="filter-group"]');
   fg.value = 'shots'; fg.dispatchEvent(new Event('change', { bubbles: true }));
@@ -241,7 +186,7 @@ check(filtered.equal && filtered.sameShell && filtered.sameQueue && filtered.sam
 
 // ---------- manual/edit panels: typed values preserved intentionally ----------
 console.log('=== Manual/edit panels ===');
-await go(BASE + '/#/g/1/review');
+await goReview();
 p = await ev(`
   document.querySelector('.dd-addcallbtn').click();
   await new Promise(r => setTimeout(r, 0));
@@ -295,7 +240,7 @@ check(p.equal && p.sameQueue && p.sameAside && p.sameSvg && p.sameVideo && p.sam
 
 // ---------- empty filtered result and DOM-missing/stale fallbacks ----------
 console.log('=== Empty result and fallbacks ===');
-await go(BASE + '/#/g/1/review');
+await goReview();
 const empty = await ev(`
   const fg = document.querySelector('[data-change="filter-group"]');
   fg.value = 'free_throws'; fg.dispatchEvent(new Event('change', { bubbles: true }));
@@ -314,7 +259,7 @@ const empty = await ev(`
 `);
 check(empty.equal && /No calls match these filters/.test(empty.h1 || '') && empty.clear && empty.queue === 0 && empty.paintedView === 'review' && empty.paintedGame === '1', 'paintSelection falls back when filters leave no visible calls', empty);
 
-await go(BASE + '/#/g/1/review');
+await goReview();
 const fallbackCases = [
   ['missing .dd-evidence', `document.querySelector('.dd-evidence').remove();`],
   ['missing .dd-queue', `document.querySelector('.dd-queue').remove();`],
@@ -349,5 +294,4 @@ for (const [label, mutate] of fallbackCases) {
 console.log('\nSelection-paint parity errors: ' + errors.length);
 errors.slice(0, 12).forEach((e) => console.log('  ' + e));
 console.log(fails ? `\nFAILURES: ${fails}` : '\nALL SELECTION PARITY CHECKS PASSED');
-ws.close(); chrome.kill();
-process.exit(fails || errors.length ? 1 : 0);
+shutdown(fails || errors.length ? 1 : 0);
