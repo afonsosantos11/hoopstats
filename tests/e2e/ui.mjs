@@ -1150,6 +1150,7 @@ check(s.view === 'setup' && s.tracks === 1 && s.total > 1 && s.error === null &&
 console.log('=== Identity lazy roster selects ===');
 const lazy = JSON.parse(dbFixture('create'));
 try {
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await go(BASE + `/#/g/${lazy.game}/setup`);
   await waitFor(`location.hash === '#/g/${lazy.game}/setup' && !!document.querySelector('[aria-label="Player identity"] .dd-segrow')`);
   const lazyOpts = (sel) => `(() => { const el = document.querySelector(${JSON.stringify(sel)}); const o = el.selectedOptions[0]; return { value: el.value, text: o ? o.textContent : '', opts: el.options.length, lazy: el.hasAttribute('data-lazy-roster') }; })()`;
@@ -1234,6 +1235,7 @@ try {
   check(splitSegs.length === 6 && splitSegs.some(x => x.start_s === 60 && x.end_s === 62) && splitSegs.some(x => x.start_s === 62 && x.end_s === 70), 'Splitting a segment still works on the lazy roster fixture', splitSegs);
   check(errors.length === 0, 'Lazy roster select interactions produced no console errors', errors);
 } finally {
+  await send('Emulation.setFocusEmulationEnabled', { enabled: false });
   dbFixture('delete', JSON.stringify(lazy));
 }
 

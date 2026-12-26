@@ -15,24 +15,6 @@ namespace HSApp {
   for (const type of ['pointerdown', 'mousedown', 'touchstart', 'focus', 'focusin']) {
     document.addEventListener(type, hydrateLazyRoster, true);
   }
-  // Programmatic focus/value updates in headless tests may skip focus events; hydrate before they run.
-  const nativeFocus = HTMLElement.prototype.focus;
-  HTMLSelectElement.prototype.focus = function (this: HTMLSelectElement, options?: FocusOptions): void {
-    if (this.hasAttribute('data-lazy-roster')) hydrateRosterSelect(this);
-    nativeFocus.call(this, options);
-  };
-  const selectValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
-  if (selectValue && selectValue.get && selectValue.set) {
-    Object.defineProperty(HTMLSelectElement.prototype, 'value', {
-      configurable: true,
-      enumerable: selectValue.enumerable,
-      get: selectValue.get,
-      set: function (this: HTMLSelectElement, value: string): void {
-        if (this.hasAttribute('data-lazy-roster')) hydrateRosterSelect(this);
-        selectValue.set!.call(this, value);
-      },
-    });
-  }
   document.addEventListener('keydown', (e) => {
     const el = lazyRosterTarget(e);
     if (!el) return;
