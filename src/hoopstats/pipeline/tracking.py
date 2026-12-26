@@ -694,70 +694,40 @@ def _farthest_pair(features: np.ndarray) -> tuple[int, int]:
     spread_forward = block_maxs[None, :, :] - block_mins[:, None, :]
     spread_backward = block_maxs[:, None, :] - block_mins[None, :, :]
     bounds = np.sum(np.maximum(spread_forward, spread_backward) ** 2, axis=2)
-    centered32 = (sorted_features - features[seed_a]).astype(np.float32)
-    norms32 = np.einsum("ij,ij->i", centered32, centered32)
+    # Float32 GEMM seeds survivors cheaply; the exact float64 pass can only add work, never lose the best pair.
     nb = len(blocks)
-    for bi in range(nb):
-        si = bi * block_size
-        ei = min(si + block_size, n)
-        block_x = centered32[si:ei]
-        norms_x = norms32[si:ei]
-        for bj in range(bi, nb):
-            if bounds[bi, bj] <= best_dist:
-                continue
-            sj = bj * block_size
-            ej = min(sj + block_size, n)
-            if bi == bj and ej - sj < 2:
-                continue
-            d2 = block_x @ centered32[sj:ej].T
-            d2 *= -2.0
-            d2 += norms_x[:, None]
-            d2 += norms32[sj:ej][None, :]
-            if bi == bj:
-                np.fill_diagonal(d2, -np.inf)
-            flat = int(np.argmax(d2))
-            row, col = divmod(flat, d2.shape[1])
-            i = int(order[si + row])
-            j = int(order[sj + col])
-            if i == j:
-                continue
-            diff = features[i] - features[j]
-            dist = float(diff @ diff)
-            if dist > best_dist:
-                best_dist = dist
-                best_i, best_j = (i, j) if i < j else (j, i)
-    # Float32 GEMM can mis-rank near-ties; recheck surviving block pairs exactly.
-    centered64 = sorted_features - features[seed_a]
-    norms64 = np.einsum("ij,ij->i", centered64, centered64)
-    for bi in range(nb):
-        si = bi * block_size
-        ei = min(si + block_size, n)
-        block_x = centered64[si:ei]
-        norms_x = norms64[si:ei]
-        for bj in range(bi, nb):
-            if bounds[bi, bj] <= best_dist:
-                continue
-            sj = bj * block_size
-            ej = min(sj + block_size, n)
-            if bi == bj and ej - sj < 2:
-                continue
-            d2 = block_x @ centered64[sj:ej].T
-            d2 *= -2.0
-            d2 += norms_x[:, None]
-            d2 += norms64[sj:ej][None, :]
-            if bi == bj:
-                np.fill_diagonal(d2, -np.inf)
-            flat = int(np.argmax(d2))
-            row, col = divmod(flat, d2.shape[1])
-            i = int(order[si + row])
-            j = int(order[sj + col])
-            if i == j:
-                continue
-            diff = features[i] - features[j]
-            dist = float(diff @ diff)
-            if dist > best_dist:
-                best_dist = dist
-                best_i, best_j = (i, j) if i < j else (j, i)
+    for dtype in (np.float32, np.float64):
+        centered = (sorted_features - features[seed_a]).astype(dtype)
+        norms = np.einsum("ij,ij->i", centered, centered)
+        for bi in range(nb):
+            si = bi * block_size
+            ei = min(si + block_size, n)
+            block_x = centered[si:ei]
+            norms_x = norms[si:ei]
+            for bj in range(bi, nb):
+                if bounds[bi, bj] <= best_dist:
+                    continue
+                sj = bj * block_size
+                ej = min(sj + block_size, n)
+                if bi == bj and ej - sj < 2:
+                    continue
+                d2 = block_x @ centered[sj:ej].T
+                d2 *= -2.0
+                d2 += norms_x[:, None]
+                d2 += norms[sj:ej][None, :]
+                if bi == bj:
+                    np.fill_diagonal(d2, -np.inf)
+                flat = int(np.argmax(d2))
+                row, col = divmod(flat, d2.shape[1])
+                i = int(order[si + row])
+                j = int(order[sj + col])
+                if i == j:
+                    continue
+                diff = features[i] - features[j]
+                dist = float(diff @ diff)
+                if dist > best_dist:
+                    best_dist = dist
+                    best_i, best_j = (i, j) if i < j else (j, i)
     return best_i, best_j
 
 

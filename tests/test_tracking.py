@@ -844,47 +844,37 @@ def test_farthest_pair_duplicate_colors_is_deterministic():
 
 def _reference_classify_teams(result, *, home_team_id, away_team_id):
     players = [t for t in result.tracks if t.kind == "player" and t.color_samples]
-    n = len(players)
-    if n < 2:
+    if len(players) < 2:
         return
-    features = np.stack([np.median(np.stack(t.color_samples), axis=0) for t in players]).astype(float)
-    norms = np.einsum("ij,ij->i", features, features)
+    feats = [np.median(np.stack(t.color_samples), axis=0).astype(float) for t in players]
     best_dist = -1.0
     best_i, best_j = 0, 1
-    chunk = 256
-    for start in range(0, n - 1, chunk):
-        end = min(start + chunk, n - 1)
-        d2 = features[start:end] @ features.T
-        d2 *= -2.0
-        d2 += norms[start:end, None]
-        d2 += norms[None, :]
-        flat = int(np.argmax(d2))
-        row, col = divmod(flat, n)
-        dist = float(d2[row, col])
-        if dist > best_dist:
-            best_dist = dist
-            best_i, best_j = start + row, col
+    for i in range(len(feats) - 1):
+        for j in range(i + 1, len(feats)):
+            d = float(np.sum((feats[i] - feats[j]) ** 2))
+            if d > best_dist:
+                best_dist = d
+                best_i, best_j = i, j
     if best_dist <= 0.0:
         best_i, best_j = 0, 1
-    centers = features[[best_i, best_j]].copy()
+    c0 = feats[best_i].copy()
+    c1 = feats[best_j].copy()
     for _ in range(20):
-        d0 = np.sum((features - centers[0]) ** 2, axis=1)
-        d1 = np.sum((features - centers[1]) ** 2, axis=1)
-        labels = d0 > d1
-        if labels.all() or not labels.any():
+        sides = [float(np.sum((f - c1) ** 2)) < float(np.sum((f - c0) ** 2)) for f in feats]
+        if all(sides) or not any(sides):
             break
-        centers = np.stack([features[~labels].mean(axis=0), features[labels].mean(axis=0)])
-    if tuple(centers[1]) < tuple(centers[0]):
-        centers = centers[::-1]
-    dists = np.linalg.norm(features[:, None, :] - centers[None, :, :], axis=2)
-    nearest = np.where(dists[:, 0] <= dists[:, 1], 0, 1)
-    min_dists = dists.min(axis=1)
-    for track, nearest_i, min_dist in zip(players, nearest.tolist(), min_dists.tolist(), strict=True):
-        if min_dist > tracking.REFEREE_MIN_DISTANCE:
+        c0 = np.mean([f for f, side in zip(feats, sides, strict=True) if not side], axis=0)
+        c1 = np.mean([f for f, side in zip(feats, sides, strict=True) if side], axis=0)
+    if tuple(c1) < tuple(c0):
+        c0, c1 = c1, c0
+    for track, feat in zip(players, feats, strict=True):
+        d_home = float(np.linalg.norm(feat - c0))
+        d_away = float(np.linalg.norm(feat - c1))
+        if min(d_home, d_away) > tracking.REFEREE_MIN_DISTANCE:
             track.kind = "referee"
             track.team_id = None
         else:
-            track.team_id = home_team_id if nearest_i == 0 else away_team_id
+            track.team_id = home_team_id if d_home <= d_away else away_team_id
 
 
 def _classify_parity(tracks):
