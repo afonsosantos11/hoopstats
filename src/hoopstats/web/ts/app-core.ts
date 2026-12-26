@@ -627,6 +627,39 @@ namespace HSApp {
     afterPaint();
   }
 
+  // Upload state repaint: toggle only the Setup upload form state and progress box, keeping the cards and Identity DOM.
+  export function paintUploadState(): void {
+    const root = document.getElementById('app');
+    const g = currentGame();
+    if (!root || state.view !== 'setup' || root.dataset.paintedView !== 'setup' || root.dataset.paintedGame !== String(state.gameId) || !g) {
+      paint();
+      return;
+    }
+    const form = root.querySelector<HTMLFormElement>('.dd-card[aria-label="Video and periods"] form[data-form="upload-video"]');
+    const input = form ? form.querySelector<HTMLInputElement>('input[type="file"][name="file"]') : null;
+    const button = form ? form.querySelector<HTMLButtonElement>('button[type="submit"]') : null;
+    const next = form ? form.nextElementSibling : null;
+    const hasBox = !!next && next.classList.contains('dd-upload');
+    const anchor = hasBox ? next!.nextElementSibling : next;
+    if (!form || !input || !button || !anchor || !anchor.matches('form[data-form="court-standard"]')) {
+      paint();
+      return;
+    }
+    const up = state.upload;
+    const disabled = !!up;
+    if (input.disabled !== disabled) input.disabled = disabled;
+    if (button.disabled !== disabled) button.disabled = disabled;
+    const buttonHtml = uploadButtonHtml(up, !!g.video_path);
+    if (button.innerHTML !== buttonHtml) button.innerHTML = buttonHtml;
+    if (up) {
+      if (hasBox) next!.outerHTML = uploadBoxHtml(up);
+      else form.insertAdjacentHTML('afterend', uploadBoxHtml(up));
+    } else if (hasBox) {
+      next!.remove();
+    }
+    afterPaint();
+  }
+
   export function afterPaint() {
     clearTimeout(runtime.pollTimer!);
     runtime.pollTimer = null;
@@ -647,6 +680,9 @@ namespace HSApp {
     const host = $('.dd-frame[data-video-host]');
     if (host && g && g.video_path) {
       const gidKey = String(g.id);
+      const cur = currentPending();
+      const posterTime = cur ? Math.max(0, Number(cur.start_s) || 0) : 0;
+      const posterUrl = '/api/games/' + g.id + '/frame.jpg?t=' + posterTime.toFixed(3);
       let v = state.videoEl;
       if (!v || state.videoKey !== gidKey) {
         v = document.createElement('video');
@@ -654,14 +690,15 @@ namespace HSApp {
         v.controls = true; v.preload = 'metadata'; v.playsInline = true;
         v.setAttribute('aria-label', 'Game footage');
         v.src = '/api/games/' + g.id + '/video';
+        v.poster = posterUrl;
         state.videoEl = v; state.videoKey = gidKey; state.videoSeekKey = null;
       }
       if (v.parentNode !== host) host.insertBefore(v, host.firstChild);
-      const cur = currentPending();
       if (cur) {
         const key = gidKey + ':' + cur.id;
         if (state.videoSeekKey !== key) {
           state.videoSeekKey = key;
+          if (v.readyState < 2 && v.getAttribute('poster') !== posterUrl) v.poster = posterUrl;
           const t = Number(cur.start_s) || 0;
           const seek = () => {
             try { v.currentTime = Math.min(t + 0.01, Math.max(0, (Number.isFinite(v.duration) ? v.duration : t + 1) - 0.05)); } catch (err) { /* ignore */ }

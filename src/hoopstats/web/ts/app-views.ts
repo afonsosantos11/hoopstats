@@ -482,6 +482,20 @@ namespace HSApp {
       '<button type="button" class="dd-iconbtn" data-act="period-del" aria-label="Remove period">' + icon('x') + '</button></div>').join('');
   }
 
+  export function uploadBoxHtml(up: { pct: number; name: string }): string {
+    const n = Math.round(up.pct * 100);
+    return '<div class="dd-upload" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + n + '" aria-label="Video upload progress">' +
+      '<div class="dd-prog"><i style="transform:scaleX(' + up.pct.toFixed(3) + ')"></i></div>' +
+      '<span class="dd-formnote">Uploading ' + esc(up.name) + ' · <b data-upload-pct>' + n + '%</b></span></div>';
+  }
+  export function uploadButtonHtml(up: { pct: number; name: string } | null, hasVideo: boolean): string {
+    return icon('upload') + (up ? 'Uploading…' : hasVideo ? 'Replace video' : 'Upload video');
+  }
+  export function uploadFormHtml(up: { pct: number; name: string } | null, hasVideo: boolean): string {
+    return '<input class="dd-file" type="file" name="file" accept="video/*" required aria-label="Video file"' + (up ? ' disabled' : '') + '>' +
+      '<button class="dd-btn line small" type="submit"' + (up ? ' disabled' : '') + '>' + uploadButtonHtml(up, hasVideo) + '</button>';
+  }
+
   export function videoCard(): string {
     const g = currentGame()!;
     const periods = g.periods && g.periods.length ? g.periods : periodsDefault();
@@ -505,15 +519,8 @@ namespace HSApp {
           '<button class="dd-btn line small" type="submit">Save title</button>' +
         '</form>' +
         '<p><strong>' + (fileName ? esc(fileName) : 'No video uploaded') + '</strong>' + (fileName && g.duration_s ? ' · ' + fmtTime(g.duration_s) : '') + '</p>' +
-        '<form class="dd-inline" data-form="upload-video" style="margin-top:8px">' +
-          '<input class="dd-file" type="file" name="file" accept="video/*" required aria-label="Video file"' + (up ? ' disabled' : '') + '>' +
-          '<button class="dd-btn line small" type="submit"' + (up ? ' disabled' : '') + '>' + icon('upload') + (up ? 'Uploading…' : fileName ? 'Replace video' : 'Upload video') + '</button>' +
-        '</form>' +
-        (up
-          ? '<div class="dd-upload" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.round(up.pct * 100) + '" aria-label="Video upload progress">' +
-              '<div class="dd-prog"><i style="transform:scaleX(' + up.pct.toFixed(3) + ')"></i></div>' +
-              '<span class="dd-formnote">Uploading ' + esc(up.name) + ' · <b data-upload-pct>' + Math.round(up.pct * 100) + '%</b></span></div>'
-          : '') +
+        '<form class="dd-inline" data-form="upload-video" style="margin-top:8px">' + uploadFormHtml(up, !!fileName) + '</form>' +
+        (up ? uploadBoxHtml(up) : '') +
         '<form class="dd-inline" data-form="court-standard" style="margin-top:12px">' +
           '<label class="dd-formnote" for="courtSel">Court standard</label>' +
           '<select id="courtSel" name="court_standard" class="dd-select" aria-label="Court standard">' + stdOptions + '</select>' +

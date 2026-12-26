@@ -612,7 +612,7 @@ var HSApp;
                 const gid = HSApp.state.gameId;
                 const seq = HSApp.runtime.renderSeq;
                 HSApp.state.upload = { pct: 0, name: file.name || 'video' };
-                HSApp.paint();
+                HSApp.paintUploadState();
                 let updated;
                 try {
                     updated = await HSApp.uploadVideo(gid, file, HSApp.updateUploadProgress);

@@ -440,7 +440,7 @@ namespace HSApp {
         const gid = state.gameId;
         const seq = runtime.renderSeq;
         state.upload = { pct: 0, name: file.name || 'video' };
-        paint();
+        paintUploadState();
         let updated: HS.Game;
         try {
           updated = await uploadVideo(gid, file, updateUploadProgress);
