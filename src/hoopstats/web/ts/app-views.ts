@@ -10,6 +10,10 @@ namespace HSApp {
     return null;
   }
 
+  function teamAbbr(name: string): string {
+    return name.replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || 'TM';
+  }
+
   // ---------- shell ----------
   export const NAV: [View, string, string][] = [
     ['review', 'Review', 'film'],
@@ -149,7 +153,7 @@ namespace HSApp {
     if (conf != null) {
       const pctV = Math.round(conf * 100), th = Math.round(threshold! * 100), gap = Math.max(0, th - pctV);
       gauge = '<div class="dd-gaugebox">' +
-        '<div class="dd-gaugelabels"><span class="dd-gaugelabel">Confidence</span><b>' + conf.toFixed(2) + '</b><span class="dd-gaugesub">' + (below ? 'below the ' + threshold!.toFixed(2) + ' auto line' : 'above the ' + threshold!.toFixed(2) + ' auto line') + '</span></div>' +
+        '<div class="dd-gaugelabels"><span class="dd-gaugelabel">Confidence</span><b>' + conf.toFixed(2) + '</b><span class="dd-gaugesub">' + (below ? 'below the ' + threshold!.toFixed(2) + ' auto line' : 'at or above the ' + threshold!.toFixed(2) + ' auto line') + '</span></div>' +
         '<div class="dd-gauge" role="img" aria-label="Confidence ' + conf.toFixed(2) + ' out of 1. Auto-confirm line at ' + threshold!.toFixed(2) + '">' +
           '<div class="dd-gaugetrack">' +
             '<span class="dd-gaugefill" style="width:' + pctV + '%"></span>' +
@@ -166,6 +170,7 @@ namespace HSApp {
       const homeT = gameSideTeam(g, 'home'), awayT = gameSideTeam(g, 'away');
       const currentTeam = eventTeamId(cur);
       const teamSel = '<label class="dd-field"><span>Team</span><select class="dd-select" data-change="event-team" data-event="' + cur.id + '" aria-label="Team for this call">' +
+        '<option value=""' + (currentTeam == null ? ' selected' : '') + '>Team unknown</option>' +
         [homeT, awayT].filter(Boolean).map((t) => '<option value="' + t!.id + '"' + (currentTeam === t!.id ? ' selected' : '') + '>' + esc(t!.name) + '</option>').join('') + '</select></label>';
       let resultFields = '';
       if (cur.type === 'shot') {
@@ -285,7 +290,7 @@ namespace HSApp {
     const gclockHtml = gclock ? '<span class="dd-metasep" aria-hidden="true"></span><span class="dd-gclock" aria-label="Game clock ' + esc(gclock) + '">' + esc(gclock) + '</span>' : '';
     const meta = '<span class="dd-metaplain"><span>' + clock + '</span>' + gclockHtml + '<span class="dd-metasep" aria-hidden="true"></span><span>Call ' + idx + ' of ' + visible.length + '</span></span>' +
       (anActive ? '<span class="dd-pill warn">Analyzing' + (an!.stage ? ' · ' + esc(an!.stage) : '') + ' · ' + Math.round((an!.progress || 0) * 100) + '%</span>' : '') +
-      '<span class="dd-metascore" aria-label="Score: ' + esc(home ? home.name : 'Home') + ' ' + scoreHome + ', ' + esc(away ? away.name : 'Away') + ' ' + scoreAway + '">' + esc((home ? home.name : 'Home').slice(0, 3).toUpperCase()) + ' <b>' + scoreHome + '</b><i>–</i><b>' + scoreAway + '</b> ' + esc((away ? away.name : 'Away').slice(0, 3).toUpperCase()) + '</span>';
+      '<span class="dd-metascore" aria-label="Score: ' + esc(home ? home.name : 'Home') + ' ' + scoreHome + ', ' + esc(away ? away.name : 'Away') + ' ' + scoreAway + '">' + esc(teamAbbr(home ? home.name : 'Home')) + ' <b>' + scoreHome + '</b><i>–</i><b>' + scoreAway + '</b> ' + esc(teamAbbr(away ? away.name : 'Away')) + '</span>';
     const callrow = evidence.gauge +
       '<div class="dd-actions">' +
         '<button type="button" class="dd-btn line" data-act="decide" data-decision="reject">' + icon('x') + 'Scratch</button>' +
@@ -347,7 +352,7 @@ namespace HSApp {
     if (!g || !st) return '<div class="dd-page"><h1 class="dd-sr">Stats</h1><p class="dd-emptyline">No stats yet.</p></div>';
     const home = gameSideTeam(g, 'home'), away = gameSideTeam(g, 'away');
     const homeName = home ? home.name : 'Home', awayName = away ? away.name : 'Away';
-    const abbr = (name: string): string => name.replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || 'TM';
+    const abbr = teamAbbr;
     const rowsFor = (teamId: number, side: HS.Side): string => {
       const rows = st.players.filter((r) => r.team_id === teamId);
       const top = rows.reduce((m, r) => Math.max(m, r.pts), 0);
@@ -383,7 +388,7 @@ namespace HSApp {
     }).join('');
     const pend = st.pending_count || 0;
     const totalShots = st.shots.length;
-    const periods = g.periods && g.periods.length ? g.periods.length + ' periods' : g.court_standard + ' court';
+    const periods = g.periods && g.periods.length ? (g.periods.length === 1 ? '1 period' : g.periods.length + ' periods') : g.court_standard + ' court';
     return '<div class="dd-page">' +
       '<div class="dd-pagehead"><div><h1>Box score</h1><p>Every number comes from confirmed events only. ' + esc(g.title) + '.</p></div>' +
         '<div class="dd-pageactions">' +

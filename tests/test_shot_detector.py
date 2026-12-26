@@ -697,6 +697,49 @@ def test_dwelling_bystander_at_free_throw_line_does_not_reclassify_live_shot():
     assert ev.track_id == 1 and ev.team_id == 10
 
 
+def test_bystander_at_free_throw_line_does_not_reclassify_nearby_shooter_shot():
+    shooter = _player(20.2, tid=1, team_id=10, times=tuple(round(i * 0.1, 2) for i in range(7)))
+    bystander = _player(22.2, tid=7, team_id=20, times=tuple(i * 0.1 for i in range(21)))
+    lane_a = _player(25.5, 5.0, tid=8, team_id=20, times=tuple(round(-0.4 + i * 0.1, 2) for i in range(24)))
+    lane_b = _player(24.5, 10.0, tid=9, team_id=10, times=tuple(round(-0.4 + i * 0.1, 2) for i in range(24)))
+    sx = OX + 20.2 * SCALE
+    pts = [
+        (0.0, sx, 160),
+        (0.2, sx, 160),
+        (0.4, sx, 160),
+        (0.5, sx, 160),
+        (0.6, 470, 130),
+        (0.7, 500, 115),
+        (0.8, 530, 130),
+        (0.9, 555, 170),
+        (1.0, RIGHT_HOOP[0], RIGHT_HOOP[1]),
+        (1.1, RIGHT_HOOP[0], RIGHT_HOOP[1] + 20),
+    ]
+    got = shot.detect(_ctx([shooter, bystander, lane_a, lane_b, _ball(pts)]))
+    assert len(got) == 1
+    assert got[0].type == "shot" and got[0].payload["points"] == 2
+
+
+def test_bystander_at_free_throw_line_does_not_recover_tail_as_free_throw():
+    shooter = _player(18.0, tid=1, team_id=10, times=tuple(round(i * 0.1, 2) for i in range(7)))
+    bystander = _player(22.2, tid=7, team_id=20, times=tuple(i * 0.1 for i in range(21)))
+    lane_a = _player(25.5, 5.0, tid=8, team_id=20, times=tuple(round(-0.4 + i * 0.1, 2) for i in range(24)))
+    lane_b = _player(24.5, 10.0, tid=9, team_id=10, times=tuple(round(-0.4 + i * 0.1, 2) for i in range(24)))
+    sx = OX + 18.0 * SCALE
+    pts = [
+        (0.0, sx, 160),
+        (0.2, sx, 160),
+        (0.4, sx, 160),
+        (0.6, 430, 130),
+        (0.8, 510, 130),
+        (0.9, 540, 150),
+        (1.0, 548, 165),
+    ]
+    got = shot.detect(_ctx([shooter, bystander, lane_a, lane_b, _ball(pts)]))
+    assert len(got) == 1
+    assert got[0].type == "shot"
+
+
 def test_free_throw_fallback_requires_stationary_lane_lineup():
     shooter = _player(5.8, 7.5, tid=5, team_id=10, times=tuple(i * 0.1 for i in range(13)))
     lane_a = _player(2.5, 5.0, tid=6, team_id=20, times=tuple(i * 0.1 for i in range(13)))

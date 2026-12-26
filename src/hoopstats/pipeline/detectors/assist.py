@@ -79,8 +79,23 @@ def detect(
                     continue
                 received_t = t
                 break
-            if received_t is not None and (best is None or t_m > best[0]):
-                best = (t_m, track, received_t)
+            if received_t is not None:
+                opp_candidates = indexed_players.active(t_m, received_t) if indexed_players is not None else players
+                contested = False
+                for t, cx, cy in window:
+                    if not (t_m < t < received_t):
+                        continue
+                    for opp_track, opp_times, opp_boxes in opp_candidates:
+                        if opp_track.team_id is None or opp_track.team_id == shot.team_id:
+                            continue
+                        opp_box = box_at(opp_times, opp_boxes, t)
+                        if opp_box is not None and in_box((cx, cy), opp_box, EXPANDED_BOX_MARGIN):
+                            contested = True
+                            break
+                    if contested:
+                        break
+                if not contested and (best is None or t_m > best[0]):
+                    best = (t_m, track, received_t)
 
         if best is None:
             continue
