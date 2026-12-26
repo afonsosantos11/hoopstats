@@ -207,7 +207,7 @@ check(urls.length === 1 && urls[0].method === 'PATCH' && urls[0].path === '/api/
 // rename a seeded big team so game list rows update (hundreds of games reference it)
 const bigTeam = await ev(`const t = HSApp.state.teams.find((x) => /^Big Team 02$/.test(x.name)); return { id: t.id, games: HSApp.state.games.filter((g) => g.home_team_id === t.id || g.away_team_id === t.id).length };`);
 await ev(`window.__rosterUrls = []; const f = document.querySelector('form[data-form="rename-team"][data-id="${bigTeam.id}"]'); f.querySelector('input[name="name"]').value = 'Big Team Renamed'; f.querySelector('button[type="submit"]').click(); return true;`);
-await idle();
+await waitFor(`[...document.querySelectorAll('.dd-grow p')].filter((p) => /Big Team Renamed/.test(p.textContent)).length === ${bigTeam.games} && window.__hsNet().active === 0`);
 s = await ev(`
   const text = [...document.querySelectorAll('.dd-grow p')].filter((p) => /Big Team Renamed/.test(p.textContent)).length;
   const out = { rows: text, refsPreserved: window.__sameRefs(window.__refs) };

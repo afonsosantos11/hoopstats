@@ -751,11 +751,15 @@ var HSApp;
         return '<p>' + HSApp.esc(home ? home.name : 'Home') + ' vs ' + HSApp.esc(away ? away.name : 'Away') + ' · ' + HSApp.esc(HSApp.fmtDate(g.created_at)) + ' · ' + HSApp.esc(g.court_standard) + '</p>';
     }
     HSApp.gameRowLine = gameRowLine;
-    function gameRow(g) {
-        const [cls, label] = gameBadge(g);
+    function gameRowHref(g) {
         const sm = HSApp.state.summaries[g.id];
         const ready = (sm && (sm.status === 'done' || sm.pending > 0)) || g.status === 'ready' || g.status === 'processing';
-        const href = '#/g/' + g.id + (ready ? '/review' : '/setup');
+        return '#/g/' + g.id + (ready ? '/review' : '/setup');
+    }
+    HSApp.gameRowHref = gameRowHref;
+    function gameRow(g) {
+        const [cls, label] = gameBadge(g);
+        const href = gameRowHref(g);
         return '<li class="dd-growwrap" data-game-id="' + g.id + '"><a class="dd-grow" href="' + href + '">' +
             '<span class="dd-gthumb ph" aria-hidden="true">' + HSApp.icon('film') + '</span>' +
             '<span class="dd-gmain"><h3>' + HSApp.esc(g.title) + '</h3>' + gameRowLine(g) +
