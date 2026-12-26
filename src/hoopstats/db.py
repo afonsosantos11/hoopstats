@@ -43,6 +43,9 @@ CREATE TABLE IF NOT EXISTS games (
   camera_preset_id INTEGER REFERENCES camera_presets(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE INDEX IF NOT EXISTS idx_games_home_team ON games(home_team_id);
+CREATE INDEX IF NOT EXISTS idx_games_away_team ON games(away_team_id);
+CREATE INDEX IF NOT EXISTS idx_games_camera_preset ON games(camera_preset_id);
 CREATE TABLE IF NOT EXISTS tracks (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
@@ -79,6 +82,9 @@ CREATE TABLE IF NOT EXISTS events (
 );
 CREATE INDEX IF NOT EXISTS idx_events_game ON events(game_id, status);
 CREATE INDEX IF NOT EXISTS idx_events_pending_game ON events(status, game_id) WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS idx_events_track ON events(track_id);
+CREATE INDEX IF NOT EXISTS idx_events_player ON events(player_id);
+CREATE INDEX IF NOT EXISTS idx_events_team ON events(team_id);
 CREATE TABLE IF NOT EXISTS processing (
   game_id INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
   kind TEXT NOT NULL,
@@ -97,13 +103,29 @@ CREATE TABLE IF NOT EXISTS jersey_reads (
   at_s REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_tracks_game ON tracks(game_id);
+CREATE INDEX IF NOT EXISTS idx_tracks_team ON tracks(team_id);
 CREATE INDEX IF NOT EXISTS idx_track_segments_track ON track_segments(track_id, start_s, end_s);
+CREATE INDEX IF NOT EXISTS idx_track_segments_player ON track_segments(player_id);
 CREATE INDEX IF NOT EXISTS idx_jersey_reads_track ON jersey_reads(track_id);
 """
 
 
+def _ensure_event_fk_columns(conn: sqlite3.Connection) -> None:
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'events'").fetchone() is None:
+        return
+    cols = {row["name"] for row in conn.execute("PRAGMA table_info(events)")}
+    for column, decl in (
+        ("track_id", "INTEGER REFERENCES tracks(id) ON DELETE SET NULL"),
+        ("player_id", "INTEGER REFERENCES players(id) ON DELETE SET NULL"),
+        ("team_id", "INTEGER REFERENCES teams(id) ON DELETE SET NULL"),
+    ):
+        if column not in cols:
+            conn.execute(f"ALTER TABLE events ADD COLUMN {column} {decl}")
+
+
 def _initialize(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA journal_mode=WAL")
+    _ensure_event_fk_columns(conn)
     conn.executescript(SCHEMA)
     cols = {row["name"] for row in conn.execute("PRAGMA table_info(events)")}
     if "related_event_id" not in cols:
