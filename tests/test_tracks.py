@@ -137,6 +137,115 @@ def test_identity_page_filters_paginates_and_caps_reads(conn):
     assert beyond["total"] == 2 and beyond["tracks"] == [] and beyond["reads"] == []
 
 
+def test_identity_page_reads_parity_with_reference_across_pages(conn):
+    h, a, g = _game(conn)
+    track_ids = []
+    with conn:
+        for _ in range(205):
+            track_id = conn.execute(
+                "INSERT INTO tracks (game_id, kind) VALUES (?, 'player')",
+                (g["id"],),
+            ).lastrowid
+            track_ids.append(track_id)
+            conn.execute(
+                "INSERT INTO track_segments (track_id, start_s, end_s) VALUES (?, 0, 60)",
+                (track_id,),
+            )
+        ball_id = conn.execute(
+            "INSERT INTO tracks (game_id, kind) VALUES (?, 'ball')",
+            (g["id"],),
+        ).lastrowid
+        rows = [(ball_id, "99", 0.1, 0.0)]
+        for at_s in (1.0, 1.0, 1.0, 1.0, 1.0, 1.0):
+            rows.append((track_ids[0], "23", 0.9, at_s))
+        for j, at_s in enumerate((3.0, 1.0, 2.0, 1.0)):
+            rows.append((track_ids[1], str(10 + j), 0.8, at_s))
+        rows.extend([(track_ids[2], "7", 0.7, 2.0), (track_ids[2], "8", 0.6, 2.0)])
+        for at_s in (4.0, 0.5, 1.5):
+            rows.append((track_ids[4], "5", 0.5, at_s))
+        for i, track_id in enumerate(track_ids[5:], start=5):
+            for j in range(i % 4):
+                at_s = ((i * 5 + j * 7) % 5) * 0.5
+                rows.append((track_id, str((i + j) % 100), 0.5 + (j % 2) * 0.1, at_s))
+        conn.executemany(
+            "INSERT INTO jersey_reads (track_id, number, confidence, at_s) VALUES (?, ?, ?, ?)",
+            rows,
+        )
+
+    def reference_reads(ids):
+        if not ids:
+            return []
+        placeholders = ",".join("?" * len(ids))
+        read_rows = conn.execute(
+            f"""
+            SELECT id, track_id, number, confidence, at_s
+            FROM (
+                SELECT r.id, r.track_id, r.number, r.confidence, r.at_s,
+                       ROW_NUMBER() OVER (PARTITION BY r.track_id ORDER BY r.at_s, r.id) AS rn
+                FROM jersey_reads r
+                WHERE r.track_id IN ({placeholders})
+            )
+            WHERE rn <= 3
+            ORDER BY track_id, at_s, id
+            """,
+            ids,
+        ).fetchall()
+        return [
+            {
+                "id": read["id"],
+                "track_id": read["track_id"],
+                "number": read["number"],
+                "confidence": read["confidence"],
+                "at_s": read["at_s"],
+            }
+            for read in read_rows
+        ]
+
+    for offset, limit in ((0, 1), (0, 50), (37, 50), (0, 200), (5, 200), (204, 200), (205, 50)):
+        page = tracks.list_identity_page(conn, g["id"], offset, limit)
+        ids = [t["id"] for t in page["tracks"]]
+        assert page["total"] == 205 and page["offset"] == offset and page["limit"] == limit
+        assert ids == track_ids[offset : offset + limit]
+        assert page["reads"] == reference_reads(ids)
+
+    ties = tracks.list_identity_page(conn, g["id"], 0, 2)["reads"]
+    track0_ids = [
+        row["id"] for row in conn.execute("SELECT id FROM jersey_reads WHERE track_id = ? ORDER BY id", (track_ids[0],))
+    ]
+    track1_ids = [
+        row["id"] for row in conn.execute("SELECT id FROM jersey_reads WHERE track_id = ? ORDER BY id", (track_ids[1],))
+    ]
+    assert [(r["track_id"], r["at_s"], r["id"]) for r in ties] == [
+        (track_ids[0], 1.0, track0_ids[0]),
+        (track_ids[0], 1.0, track0_ids[1]),
+        (track_ids[0], 1.0, track0_ids[2]),
+        (track_ids[1], 1.0, track1_ids[1]),
+        (track_ids[1], 1.0, track1_ids[3]),
+        (track_ids[1], 2.0, track1_ids[2]),
+    ]
+
+
+def test_identity_page_reads_query_uses_composite_index(conn):
+    h, a, g = _game(conn)
+    t1 = tracks.create_track(conn, g["id"], "player", 0, 60)
+    t2 = tracks.create_track(conn, g["id"], "player", 1, 61)
+    with conn:
+        conn.executemany(
+            "INSERT INTO jersey_reads (track_id, number, confidence, at_s) VALUES (?, '23', 0.9, ?)",
+            [(t1["id"], 1.0), (t1["id"], 2.0), (t1["id"], 3.0), (t2["id"], 4.0)],
+        )
+    statements = []
+    conn.set_trace_callback(statements.append)
+    try:
+        tracks.list_identity_page(conn, g["id"], 0, 50)
+    finally:
+        conn.set_trace_callback(None)
+    reads_sql = next(statement for statement in statements if "UNION ALL" in statement)
+    plan = [row["detail"] for row in conn.execute("EXPLAIN QUERY PLAN " + reads_sql)]
+    assert sum("SEARCH jersey_reads USING INDEX idx_jersey_reads_track_at" in detail for detail in plan) == 2
+    assert not any("SCAN jersey_reads" in detail for detail in plan), plan
+
+
 def test_identity_page_rejects_bad_params_and_missing_game(conn):
     h, a, g = _game(conn)
     for offset, limit in ((-1, 50), (0, 0), (0, -5), (0, 201), (True, 50), (0, False)):

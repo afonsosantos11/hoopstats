@@ -6,16 +6,17 @@ import threading
 from collections import OrderedDict
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
+from fastapi import Depends, File, Query, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, field_validator
 
 from hoopstats import games
 from hoopstats.api.deps import get_conn, get_settings, get_worker
+from hoopstats.api.responses import JSONAPIRouter
 from hoopstats.errors import Conflict, Invalid, NotFound
 from hoopstats.pipeline import state
 
-router = APIRouter(prefix="/api")
+router = JSONAPIRouter(prefix="/api")
 
 _POSTER_MAX_WIDTH = 960
 _POSTER_TIMEOUT_S = 3.0

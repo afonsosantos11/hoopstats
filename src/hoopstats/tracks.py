@@ -122,18 +122,15 @@ def list_identity_page(conn: sqlite3.Connection, game_id: int, offset: int = 0, 
         ).fetchall()
         for segment in segment_rows:
             segments_by_track.setdefault(segment["track_id"], []).append(_segment_dict(segment))
+        # Per-track arms stop after 3 index rows; IDENTITY_MAX_LIMIT (200) is below SQLite's 500 compound SELECT cap.
+        arms = " UNION ALL ".join(
+            "SELECT * FROM ("
+            "SELECT id, track_id, number, confidence, at_s FROM jersey_reads "
+            "WHERE track_id = ? ORDER BY at_s, id LIMIT 3)"
+            for _ in ids
+        )
         read_rows = conn.execute(
-            f"""
-            SELECT id, track_id, number, confidence, at_s
-            FROM (
-                SELECT r.id, r.track_id, r.number, r.confidence, r.at_s,
-                       ROW_NUMBER() OVER (PARTITION BY r.track_id ORDER BY r.at_s, r.id) AS rn
-                FROM jersey_reads r
-                WHERE r.track_id IN ({placeholders})
-            )
-            WHERE rn <= 3
-            ORDER BY track_id, at_s, id
-            """,
+            f"SELECT id, track_id, number, confidence, at_s FROM ({arms}) ORDER BY track_id, at_s, id",
             ids,
         ).fetchall()
         reads = [

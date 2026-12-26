@@ -1,11 +1,12 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import Depends, Query
 from pydantic import BaseModel, field_validator
 
 from hoopstats import tracks
 from hoopstats.api.deps import get_conn
+from hoopstats.api.responses import JSONAPIRouter
 from hoopstats.pipeline import identity
 
-router = APIRouter(prefix="/api")
+router = JSONAPIRouter(prefix="/api")
 
 
 class SegmentPut(BaseModel):

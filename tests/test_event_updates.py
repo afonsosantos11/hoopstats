@@ -459,7 +459,7 @@ def test_linked_child_updates_respect_parent_confirmation(conn):
     by_type = {e["type"]: e for e in events.list_events(conn, g["id"])}
     shot, assist = by_type["shot"], by_type["assist"]
     assert assist["related_event_id"] == shot["id"]
-    with pytest.raises(Invalid, match="cannot confirm a call linked to an unconfirmed shot"):
+    with pytest.raises(Invalid, match="cannot confirm a call linked to an unconfirmed event"):
         events.update_event(conn, assist["id"], {"status": "confirmed"})
     edited = events.update_event(conn, assist["id"], {"start_s": 12})
     assert (edited["status"], edited["related_event_id"], edited["start_s"]) == ("pending", shot["id"], 12)

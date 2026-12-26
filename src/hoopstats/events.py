@@ -13,6 +13,11 @@ from hoopstats.games import game_team_ids, get_game, period_at
 from hoopstats.tracks import resolve_segment_player
 
 EVENT_TYPES = ("shot", "free_throw", "rebound", "assist", "steal", "block", "turnover", "foul")
+RELATED_PARENT_TYPES = {"assist": ("shot",), "rebound": ("shot", "free_throw")}
+
+
+def _valid_related_parent(child_type: str, parent_type: object) -> bool:
+    return isinstance(parent_type, str) and parent_type in RELATED_PARENT_TYPES.get(child_type, ())
 
 
 @dataclass
@@ -201,25 +206,41 @@ def _scoped_event_context(
         unresolved.append((track_id, start_s, bool(row[override_col])))
     segments: dict[int, list[tuple[float, float, int | None]]] = {}
     if unresolved:
-        track_ids = sorted({track_id for track_id, _, _ in unresolved})
-        segment_rows: list[sqlite3.Row] = []
-        for offset in range(0, len(track_ids), 10000):
-            chunk = track_ids[offset : offset + 10000]
-            placeholders = ",".join("?" * len(chunk))
-            segment_rows.extend(
-                conn.execute(
-                    f"""
-                    SELECT ts.id, ts.track_id, ts.start_s, ts.end_s, ts.player_id
-                    FROM track_segments ts
-                    JOIN tracks t ON t.id = ts.track_id
-                    WHERE t.game_id = ? AND ts.track_id IN ({placeholders})
-                    ORDER BY ts.id
-                    """,
-                    (game_id, *chunk),
-                ).fetchall()
-            )
-        if len(track_ids) > 10000:
-            segment_rows.sort(key=lambda row: row[0])
+        if len(unresolved) == 1:
+            track_id, start_s, _ = unresolved[0]
+            # First matching segment by id wins, matching _resolve_segment's linear scan.
+            segment_rows = conn.execute(
+                """
+                SELECT ts.id, ts.track_id, ts.start_s, ts.end_s, ts.player_id
+                FROM track_segments ts
+                JOIN tracks t ON t.id = ts.track_id
+                WHERE t.game_id = ? AND ts.track_id = ?
+                  AND ts.start_s <= ? AND ? < ts.end_s
+                ORDER BY ts.id
+                LIMIT 1
+                """,
+                (game_id, track_id, start_s, start_s),
+            ).fetchall()
+        else:
+            track_ids = sorted({track_id for track_id, _, _ in unresolved})
+            segment_rows = []
+            for offset in range(0, len(track_ids), 10000):
+                chunk = track_ids[offset : offset + 10000]
+                placeholders = ",".join("?" * len(chunk))
+                segment_rows.extend(
+                    conn.execute(
+                        f"""
+                        SELECT ts.id, ts.track_id, ts.start_s, ts.end_s, ts.player_id
+                        FROM track_segments ts
+                        JOIN tracks t ON t.id = ts.track_id
+                        WHERE t.game_id = ? AND ts.track_id IN ({placeholders})
+                        ORDER BY ts.id
+                        """,
+                        (game_id, *chunk),
+                    ).fetchall()
+                )
+            if len(track_ids) > 10000:
+                segment_rows.sort(key=lambda row: row[0])
         for segment in segment_rows:
             segments.setdefault(segment[1], []).append((segment[2], segment[3], segment[4]))
 
@@ -439,10 +460,16 @@ def update_event(
     if "payload" in changes:
         payload = validate_payload(row["type"], changes["payload"])
     became_made = (
-        row["type"] == "shot"
+        row["type"] in ("shot", "free_throw")
         and "payload" in changes
         and old_payload.get("made") is False
         and payload.get("made") is True
+    )
+    became_missed = (
+        row["type"] in ("shot", "free_throw")
+        and "payload" in changes
+        and old_payload.get("made") is True
+        and payload.get("made") is False
     )
     start_s = changes.get("start_s", row["start_s"])
     end_s = changes.get("end_s", row["end_s"])
@@ -512,7 +539,7 @@ def update_event(
     if status == "confirmed" and row["related_event_id"] is not None:
         linked = conn.execute("SELECT status FROM events WHERE id = ?", (row["related_event_id"],)).fetchone()
         if linked is None or linked["status"] != "confirmed":
-            raise Invalid("cannot confirm a call linked to an unconfirmed shot")
+            raise Invalid("cannot confirm a call linked to an unconfirmed event")
     pending_edit = (
         row["source"] == "auto"
         and status == "pending"
@@ -569,9 +596,29 @@ def update_event(
                 """,
                 (event_id,),
             )
-        if status_changed and row["type"] == "shot":
+        if became_made:
+            conn.execute(
+                """
+                UPDATE events
+                SET status = 'rejected', decided_at = datetime('now'), reopened_at = datetime('now')
+                WHERE related_event_id = ? AND source = 'auto' AND type = 'rebound'
+                    AND status IN ('pending', 'confirmed')
+                """,
+                (event_id,),
+            )
+        elif became_missed:
+            conn.execute(
+                """
+                UPDATE events
+                SET status = 'pending', decided_at = NULL, reopened_at = NULL
+                WHERE related_event_id = ? AND source = 'auto' AND type = 'rebound'
+                    AND status = 'rejected' AND reopened_at IS NOT NULL
+                """,
+                (event_id,),
+            )
+        if status_changed and row["type"] in ("shot", "free_throw"):
             if status == "pending" and row["status"] != "pending":
-                rows = _linked_auto_events(conn, event_id, "status = ?", (row["status"],))
+                rows = _linked_auto_events(conn, event_id, "status IN ('pending', ?)", (row["status"],))
                 _set_linked_status(conn, [r["id"] for r in rows], "pending")
             elif status == "rejected":
                 rows = _linked_auto_events(conn, event_id, "status IN ('pending', 'confirmed')")
@@ -604,7 +651,7 @@ def delete_manual_event(conn: sqlite3.Connection, event_id: int) -> None:
     if row["source"] != "manual":
         raise Invalid("only manual events can be deleted")
     with conn:
-        if row["type"] == "shot":
+        if row["type"] in ("shot", "free_throw"):
             conn.execute(
                 """
                 UPDATE events
@@ -715,8 +762,8 @@ def replace_pending_auto_events(
                 raise Invalid("invalid related_index")
             if candidate.type not in ("assist", "rebound"):
                 raise Invalid("only assist and rebound candidates can reference another event")
-            if validated[idx][0].type != "shot":
-                raise Invalid("assist/rebound candidates must reference a shot")
+            if not _valid_related_parent(candidate.type, validated[idx][0].type):
+                raise Invalid("assist/rebound candidates must reference a valid parent event")
         related_id = candidate.related_event_id
         if related_id is not None:
             if isinstance(related_id, bool) or not isinstance(related_id, int):
@@ -730,8 +777,8 @@ def replace_pending_auto_events(
                 target = None if row is None else (row["game_id"], row["type"], row["status"])
             if target is None or target[0] != game_id:
                 raise Invalid(f"event {related_id} does not belong to game {game_id}")
-            if target[1] != "shot":
-                raise Invalid("assist/rebound candidates must reference a shot")
+            if not _valid_related_parent(candidate.type, target[1]):
+                raise Invalid("assist/rebound candidates must reference a valid parent event")
             if target[2] not in ("confirmed", "rejected"):
                 raise Invalid(f"event {related_id} is not decided")
 
