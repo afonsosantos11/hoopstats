@@ -381,7 +381,9 @@ var HSApp;
             return;
         }
         HSApp.afterPaint();
+        HSApp.flushReviewRefreshPending();
     });
+    window.addEventListener('online', () => { HSApp.flushReviewRefreshPending(); });
     window.addEventListener('DOMContentLoaded', () => {
         const skip = document.querySelector('.skip-link');
         if (skip)

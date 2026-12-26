@@ -326,6 +326,29 @@ def get_event(conn: sqlite3.Connection, event_id: int, *, game: dict | None = No
     return effective_event(conn, row, _scoped_event_context(conn, row["game_id"], [row], game=game))
 
 
+def affected_event_ids(conn: sqlite3.Connection, event_id: int) -> list[int]:
+    ids = [event_id]
+    for row in conn.execute("SELECT id FROM events WHERE related_event_id = ? ORDER BY id", (event_id,)):
+        if row["id"] != event_id:
+            ids.append(row["id"])
+    return ids
+
+
+def events_by_ids(conn: sqlite3.Connection, game_id: int, event_ids: list[int]) -> list[dict]:
+    if not event_ids:
+        return []
+    ordered = sorted(set(event_ids))
+    placeholders = ",".join("?" * len(ordered))
+    rows = conn.execute(
+        f"SELECT * FROM events WHERE game_id = ? AND id IN ({placeholders}) ORDER BY start_s, id",
+        (game_id, *ordered),
+    ).fetchall()
+    if not rows:
+        return []
+    context = _scoped_event_context(conn, game_id, rows)
+    return [effective_event(conn, row, context) for row in rows]
+
+
 def list_events(
     conn: sqlite3.Connection,
     game_id: int,

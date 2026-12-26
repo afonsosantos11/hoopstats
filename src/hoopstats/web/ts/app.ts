@@ -256,7 +256,9 @@ namespace HSApp {
       return;
     }
     afterPaint();
+    flushReviewRefreshPending();
   });
+  window.addEventListener('online', () => { flushReviewRefreshPending(); });
 
   window.addEventListener('DOMContentLoaded', () => {
     const skip = document.querySelector('.skip-link');

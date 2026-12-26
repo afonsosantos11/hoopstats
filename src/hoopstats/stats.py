@@ -205,6 +205,80 @@ def game_review_state(conn: sqlite3.Connection, game_id: int) -> dict:
     }
 
 
+def review_stats_delta(
+    conn: sqlite3.Connection,
+    game_id: int,
+    before: list[dict],
+    after: list[dict],
+) -> dict:
+    game = get_game(conn, game_id)
+    home_id, away_id = game["home_team_id"], game["away_team_id"]
+    player_team = {
+        row["id"]: row["team_id"]
+        for row in conn.execute("SELECT id, team_id FROM players WHERE team_id IN (?, ?)", (home_id, away_id))
+    }
+    team_deltas: dict[str, dict[str, int]] = {"home": {}, "away": {}}
+    player_deltas: dict[int, dict[str, int]] = {}
+
+    def accumulate(target: dict[str, int], event: dict, sign: int) -> None:
+        contribution = _new_stats()
+        _apply(contribution, event)
+        for field, value in contribution.items():
+            if value:
+                target[field] = target.get(field, 0) + sign * value
+
+    def shots_for(event: dict) -> dict | None:
+        if event["type"] != "shot" or event["status"] != "confirmed":
+            return None
+        payload = event["payload"]
+        if payload.get("x") is None or payload.get("y") is None:
+            return None
+        return {
+            "event_id": event["id"],
+            "player_id": event["player_id"],
+            "team_id": event["team_id"],
+            "made": payload["made"],
+            "points": payload["points"],
+            "x": payload["x"],
+            "y": payload["y"],
+            "start_s": event["start_s"],
+        }
+
+    shots_remove: list[int] = []
+    shots_add: list[dict] = []
+    for events, sign in ((before, -1), (after, 1)):
+        for event in events:
+            if event["status"] == "confirmed":
+                team_id = player_team.get(event["player_id"], event["team_id"])
+                if team_id == home_id:
+                    accumulate(team_deltas["home"], event, sign)
+                elif team_id == away_id:
+                    accumulate(team_deltas["away"], event, sign)
+                if event["player_id"] in player_team:
+                    accumulate(player_deltas.setdefault(event["player_id"], {}), event, sign)
+                shot = shots_for(event)
+                if shot is not None:
+                    if sign < 0:
+                        shots_remove.append(shot["event_id"])
+                    else:
+                        shots_add.append(shot)
+
+    pending_count = conn.execute(
+        "SELECT COUNT(*) FROM events WHERE game_id = ? AND status = 'pending'",
+        (game_id,),
+    ).fetchone()[0]
+    return {
+        "pending_count": pending_count,
+        "players": [
+            {"player_id": player_id, **{k: v for k, v in delta.items() if v}}
+            for player_id, delta in player_deltas.items()
+            if any(delta.values())
+        ],
+        "teams": {side: {k: v for k, v in delta.items() if v} for side, delta in team_deltas.items()},
+        "shots": {"remove": shots_remove, "add": shots_add},
+    }
+
+
 def _fmt_minutes(minutes: float) -> str:
     total_s = int((minutes or 0) * 60 + 0.5)
     return f"{total_s // 60}:{total_s % 60:02d}"

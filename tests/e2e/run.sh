@@ -109,7 +109,7 @@ set -m
 run_group ui ui.mjs &
 ui_pid=$!
 PIDS+=("$ui_pid")
-run_group rest selection_paint.mjs review_lists.mjs review_panels_paint.mjs roster_lookup.mjs games_lazy.mjs roster_incremental.mjs games_poll.mjs queue_window.mjs upload_incremental.mjs &
+run_group rest selection_paint.mjs review_lists.mjs review_panels_paint.mjs roster_lookup.mjs games_lazy.mjs roster_incremental.mjs games_poll.mjs queue_window.mjs upload_incremental.mjs review_delta.mjs &
 rest_pid=$!
 PIDS+=("$rest_pid")
 set +m
