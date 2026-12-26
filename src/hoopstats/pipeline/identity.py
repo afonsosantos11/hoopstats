@@ -154,7 +154,6 @@ def _discover_tessdata(binary: str) -> str | None:
         nested = os.path.join(env, "tessdata")
         if os.path.isfile(os.path.join(nested, "eng.traineddata")):
             return nested
-        return env
     resolved = _resolve_binary(binary)
     if resolved is None:
         return None
@@ -398,6 +397,7 @@ class TesseractJerseyReader:
 
     def __init__(self, binary: str = "tesseract"):
         self._binary = binary
+        self.available = os.path.isfile(binary) and os.access(binary, os.X_OK)
         # Parallel workers each spawn Tesseract; keep each subprocess single-threaded.
         self._env = {**os.environ, "OMP_THREAD_LIMIT": "1"}
         self._pool: _TessPool | None = None

@@ -188,6 +188,7 @@ namespace HSApp {
     if (tag === 'INPUT' || tag === 'TEXTAREA' || (tag === 'SELECT' && !onCallControl) || (target && target.isContentEditable)) return;
     if (state.view !== 'review' || !state.gameId) return;
     const key = e.key;
+    if (onCallControl && /^[cCrRzZ]$/.test(key)) return;
     if (key === 'z' || key === 'Z') {
       e.preventDefault();
       const target = lastDecidedTarget();

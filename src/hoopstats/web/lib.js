@@ -37,10 +37,12 @@
     function gameClock(startS, period, periods) {
         if (!period || !Array.isArray(periods))
             return '';
-        const t = Number(startS);
-        if (!isFinite(t))
+        if (startS == null || startS === '' || typeof startS === 'boolean')
             return '';
-        const p = periods.find((x) => x && x.label === period && isFinite(Number(x.start_s)) && isFinite(Number(x.end_s))
+        const t = Number(startS);
+        if (!Number.isFinite(t))
+            return '';
+        const p = periods.find((x) => x && x.label === period && Number.isFinite(Number(x.start_s)) && Number.isFinite(Number(x.end_s))
             && Number(x.start_s) <= t && t < Number(x.end_s));
         if (!p)
             return '';
@@ -62,7 +64,7 @@
     }
     function courtDims(standard) {
         return standard === 'NBA'
-            ? { L: 28.65, W: 15.24, paintL: 5.79, paintW: 4.88, ftR: 1.83, arcR: 7.24, corner: 0.91, hoopOff: 1.6 }
+            ? { L: 28.65, W: 15.24, paintL: 5.79, paintW: 4.88, ftR: 1.8288, arcR: 7.24, corner: 0.91, hoopOff: 1.6 }
             : { L: 28, W: 15, paintL: 5.8, paintW: 4.9, ftR: 1.8, arcR: 6.75, corner: 0.9, hoopOff: 1.575 };
     }
     function courtFocusSVG(focus) {
@@ -93,8 +95,8 @@
             '<path d="M' + L + ' ' + ct + ' H' + (rc - dx) + ' A ' + cR + ' ' + cR + ' 0 0 0 ' + (rc - dx) + ' ' + cb + ' H' + L + '"/>' +
             '<circle cx="' + lc + '" cy="' + half + '" r="2.25" class="cl-hoop"/><path d="M' + 1.2 * S + ' ' + (half - 8.5) + ' V' + (half + 8.5) + '" class="cl-board"/>' +
             '<circle cx="' + rc + '" cy="' + half + '" r="2.25" class="cl-hoop"/><path d="M' + (L - 1.2 * S) + ' ' + (half - 8.5) + ' V' + (half + 8.5) + '" class="cl-board"/>';
-        const shots = (o.shots || []).filter((s) => s && typeof s.x === 'number' && typeof s.y === 'number' && isFinite(s.x) && isFinite(s.y)).map((s) => {
-            const team = s.team_id === o.homeTeamId ? 'home' : 'away';
+        const shots = (o.shots || []).filter((s) => s && typeof s.x === 'number' && typeof s.y === 'number' && Number.isFinite(s.x) && Number.isFinite(s.y)).map((s) => {
+            const team = s.team_id == null ? 'neutral' : s.team_id === o.homeTeamId ? 'home' : 'away';
             const cx = (s.x * S).toFixed(1), cy = (s.y * S).toFixed(1);
             return s.made
                 ? '<circle class="shot made ' + team + '" cx="' + cx + '" cy="' + cy + '" r="4.2"/>'
@@ -117,10 +119,10 @@
             pt('corner-L-W', 'Far right', 'FR', L, W),
             pt('corner-0-W', 'Far left', 'FL', 0, W),
             pt('center', 'Center circle center', 'Center', L / 2, half),
-            pt('center-circle-left', 'Center circle left edge', 'Center-L', L / 2 - 1.8, half),
-            pt('center-circle-right', 'Center circle right edge', 'Center-R', L / 2 + 1.8, half),
-            pt('center-circle-far', 'Center circle far edge', 'Center-far', L / 2, half + 1.8),
-            pt('center-circle-near', 'Center circle near edge', 'Center-near', L / 2, half - 1.8),
+            pt('center-circle-left', 'Center circle left edge', 'Center-L', L / 2 - d.ftR, half),
+            pt('center-circle-right', 'Center circle right edge', 'Center-R', L / 2 + d.ftR, half),
+            pt('center-circle-far', 'Center circle far edge', 'Center-far', L / 2, half + d.ftR),
+            pt('center-circle-near', 'Center circle near edge', 'Center-near', L / 2, half - d.ftR),
             pt('ft-left', 'Left free-throw line center', 'FT-L', pl, half),
             pt('ft-right', 'Right free-throw line center', 'FT-R', L - pl, half),
             pt('lane-left-top', 'Left lane corner, far side', 'Lane L-far', 0, half - py),

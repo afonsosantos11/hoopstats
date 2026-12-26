@@ -24,15 +24,32 @@ def _nearest_gain(players: Players, window: list[tuple[float, float, float]]):
         candidates = [player for player in players if player[1] and player[1][0] <= hi and player[1][-1] >= lo]
     best = None
     hypot = math.hypot
-    for t, cx, cy, (track, _times, _boxes), box in geometry.window_box_hits(candidates, window):
-        x0, y0, x1, y1 = box
-        gap = hypot(max(x0 - cx, 0.0, cx - x1), max(y0 - cy, 0.0, cy - y1))
-        size = min(x1 - x0, y1 - y0)
-        if gap <= 0.0 or gap > NEAREST_MAX_GAP_RATIO * size:
-            continue
-        gap_ratio = gap / max(1.0, size)
-        if best is None or (t, gap) < (best[0], best[1]):
-            best = (t, gap, track, gap_ratio)
+    for track, times, boxes in candidates:
+        run = 0
+        run_start = 0.0
+        run_gap = 0.0
+        for t, cx, cy in window:
+            if not times or times[0] > t or times[-1] < t:
+                run = 0
+                continue
+            box = geometry.box_at(times, boxes, t)
+            if box is None:
+                run = 0
+                continue
+            x0, y0, x1, y1 = box
+            gap = hypot(max(x0 - cx, 0.0, cx - x1), max(y0 - cy, 0.0, cy - y1))
+            size = min(x1 - x0, y1 - y0)
+            if gap <= 0.0 or gap > NEAREST_MAX_GAP_RATIO * size:
+                run = 0
+                continue
+            if run == 0:
+                run_start = t
+                run_gap = gap
+            run += 1
+            if run >= MIN_SAMPLES:
+                candidate = (run_start, run_gap, track, run_gap / max(1.0, size))
+                if best is None or (candidate[0], candidate[1]) < (best[0], best[1]):
+                    best = candidate
     if best is None:
         return None
     return best[0], best[2], best[3]
@@ -57,7 +74,7 @@ def detect(
     box_at = geometry.box_at
     in_box = geometry.point_in_box
     for shot in shots:
-        if shot.type != "shot" or shot.payload.get("made") is not False:
+        if shot.type not in ("shot", "free_throw") or shot.payload.get("made") is not False:
             continue
         # The ball is not available for a rebound until it reaches the rim.
         window_start = shot.end_s if shot.end_s is not None else shot.start_s

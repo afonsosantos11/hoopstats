@@ -243,7 +243,7 @@ s = await ev(`return {
   lastRun: document.querySelector('.dd-lastrun') && document.querySelector('.dd-lastrun').textContent,
   applyDisabled: (() => { const b = [...document.querySelectorAll('.dd-card button')].find(x => /Apply preset/.test(x.textContent)); return b ? b.disabled : null; })()
 };`);
-check(/Setup/.test(s.h1) && s.pill === 'Complete' || s.pill === 'Not started', 'Setup renders analysis card', s);
+check(/Setup/.test(s.h1) && (s.pill === 'Complete' || s.pill === 'Not started'), 'Setup renders analysis card', s);
 check(s.caps >= 5 && s.periods === 4 && s.segs === 3 && s.tracks === 3 && s.calPill.includes('Manual corners') && s.presetBtn && s.applyDisabled === true, 'Setup: caps, 4 periods, 3 track segments, calibration, preset save, Apply disabled with no presets', s);
 check(s.trackFps === '10' && s.trackBatch === '8' && s.trackDev === 'cuda:0' && s.trackModel === 'yolo11s.pt' && s.trackImgsz === '1280' && s.trackBallConf === '0.08' && s.lastRun === 'Last run: 10 fps · batch 8 · cuda:0 · yolo11n.pt @ 640 px · ball conf 0.10', 'Setup shows tracking controls prefilled and last run config', s);
 await shot('setup');
@@ -347,7 +347,7 @@ check(s.rows === 1 && s.applyDisabled === false, 'Saved preset appears as a row 
 
 // rename the preset inline through the UI
 await ev(`const f = document.querySelector('form[data-form="rename-preset"]'); f.querySelector('input[name="name"]').value = 'Tripod Main'; f.querySelector('button[type="submit"]').click(); return true;`);
-await waitFor(`document.querySelector('form[data-form="rename-preset"] input[name="name"]') && document.querySelector('form[data-form="rename-preset"] input[name="name"]').value === 'Tripod Main' && [...document.querySelectorAll('.toast')].some(t => /Preset renamed/.test(t.textContent))`);
+await waitFor(`document.querySelector('form[data-form="rename-preset"] input[name="name"]')?.getAttribute('aria-label') === 'Rename preset Tripod Main' && [...document.querySelectorAll('.toast')].some(t => /Preset renamed/.test(t.textContent))`);
 const renamedPresets = await apiGet('/presets');
 s = await ev(`return { rows: document.querySelectorAll('.dd-presetrow').length, val: document.querySelector('form[data-form="rename-preset"] input[name="name"]').value, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };`);
 check(renamedPresets.length === 1 && renamedPresets[0].name === 'Tripod Main' && s.rows === 1 && s.val === 'Tripod Main' && /Preset renamed/.test(s.toast), 'Preset rename updates API and inline list', { names: renamedPresets.map(p => p.name), ...s });

@@ -15,6 +15,8 @@ def _clean_points(points: list[dict]) -> list[dict]:
     for point in points:
         if not isinstance(point, dict):
             raise Invalid("calibration point must be an object")
+        if any(isinstance(point.get(key), bool) for key in ("u", "v", "x", "y")):
+            raise Invalid("calibration point needs numeric u, v, x and y")
         try:
             values = {key: float(point[key]) for key in ("u", "v", "x", "y")}
         except (KeyError, TypeError, ValueError) as exc:
