@@ -1,4 +1,5 @@
 import io
+import random
 import sqlite3
 
 import pytest
@@ -6,6 +7,7 @@ import pytest
 from hoopstats import games, rosters
 from hoopstats.db import open_db
 from hoopstats.errors import Invalid, NotFound
+from tests.helpers import linear_period_at
 
 
 def _teams(conn):
@@ -59,6 +61,15 @@ def test_periods_validation_and_lookup(conn):
             ],
         )
     with pytest.raises(Invalid):
+        games.set_periods(
+            conn,
+            g["id"],
+            [
+                {"label": "Q2", "start_s": 600, "end_s": 1200},
+                {"label": "Q1", "start_s": 0, "end_s": 600},
+            ],
+        )
+    with pytest.raises(Invalid):
         games.set_periods(conn, g["id"], [{"label": "", "start_s": 0, "end_s": 600}])
     valid = [{"label": "Q1", "start_s": 0.0, "end_s": 600.0}]
     games.set_periods(conn, g["id"], valid)
@@ -75,6 +86,52 @@ def test_periods_validation_and_lookup(conn):
             games.set_periods(conn, g["id"], [{"label": "Q1", "start_s": bad_start, "end_s": bad_end}])
     assert games.get_game(conn, g["id"])["periods"] == valid
     assert games.set_periods(conn, g["id"], [])["periods"] == []
+
+
+def test_period_at_edges_and_non_finite_times():
+    periods = [
+        {"label": "Q1", "start_s": 0.0, "end_s": 10.0},
+        {"label": "Q2", "start_s": 12.0, "end_s": 15.0},
+        {"label": "OT", "start_s": 15.0, "end_s": 20.0},
+    ]
+    cases = [
+        (float("-inf"), None),
+        (-1.0, None),
+        (0.0, "Q1"),
+        (9.999, "Q1"),
+        (10.0, None),
+        (11.0, None),
+        (12.0, "Q2"),
+        (14.999, "Q2"),
+        (15.0, "OT"),
+        (19.999, "OT"),
+        (20.0, None),
+        (float("inf"), None),
+        (float("nan"), None),
+    ]
+    for t, expected in cases:
+        assert games.period_at(periods, t) == expected
+        assert games.period_at(periods, t) == linear_period_at(periods, t)
+    assert games.period_at([], 0.0) is None
+    assert games.period_at([], float("nan")) is None
+
+
+def test_period_at_matches_linear_reference_on_valid_lists():
+    rng = random.Random(20261226)
+    for _ in range(2000):
+        periods = []
+        cursor = rng.choice([0.0, 0.5, 5.0])
+        for index in range(rng.randrange(0, 12)):
+            start = cursor + rng.choice([0.0, rng.uniform(0.0, 3.0)])
+            end = start + rng.uniform(0.001, 5.0)
+            periods.append({"label": f"P{index}", "start_s": start, "end_s": end})
+            cursor = end
+        probes = [float("-inf"), float("inf"), float("nan")]
+        if periods:
+            probes.extend([periods[0]["start_s"], periods[-1]["end_s"]])
+        probes.extend(rng.uniform(-1.0, cursor + 2.0) for _ in range(8))
+        for t in probes:
+            assert games.period_at(periods, t) == linear_period_at(periods, t)
 
 
 def test_game_api_and_video_upload(client, settings):
