@@ -621,15 +621,15 @@ namespace HSApp {
         const sharedPlayer = t.segments.length > 0 && t.segments.every((s) => s.player_id === t.segments[0].player_id) ? t.segments[0].player_id : null;
         const head = '<div class="dd-trackhead"><b>Track #' + t.id + '</b>' +
           '<select class="dd-select" data-change="track-team" data-track="' + t.id + '"' + (state.inflight['track:' + t.id] ? ' disabled' : '') + ' aria-label="Team for track ' + t.id + '">' + teamOptions(t.team_id) + '</select>' +
-          '<select class="dd-select" data-change="track-player" data-track="' + t.id + '" aria-label="Assign whole track ' + t.id + ' to player"><option value="">Whole track player</option>' + rosterOptions(sharedPlayer) + '</select></div>';
+          '<select class="dd-select" data-change="track-player" data-lazy-roster="1" data-track="' + t.id + '" aria-label="Assign whole track ' + t.id + ' to player">' + lazyRosterOptions('Whole track player', sharedPlayer) + '</select></div>';
         const segs = t.segments.map((s) => {
           const mid = (Number(s.start_s) + Number(s.end_s)) / 2;
           const midText = fmtTimeExact(mid);
           const splitting = !!state.inflight['split:' + s.id];
           return '<div class="dd-segrow">' +
             '<div class="dd-segmain"><b>' + fmtTime(s.start_s) + '–' + fmtTime(s.end_s) + '</b><small>Track #' + t.id + ' · ' + esc(t.team_id != null ? teamName(t.team_id) : 'team unknown') + readText + '</small></div>' +
-            '<select class="dd-select" data-change="segment-player" data-segment="' + s.id + '" aria-label="Player for track ' + t.id + ' from ' + fmtTime(s.start_s) + ' to ' + fmtTime(s.end_s) + '">' +
-              '<option value="">Unassigned</option>' + rosterOptions(s.player_id) + '</select>' +
+            '<select class="dd-select" data-change="segment-player" data-lazy-roster="1" data-segment="' + s.id + '" aria-label="Player for track ' + t.id + ' from ' + fmtTime(s.start_s) + ' to ' + fmtTime(s.end_s) + '">' +
+              lazyRosterOptions('Unassigned', s.player_id) + '</select>' +
             '<form class="dd-splitform" data-form="split-segment" data-id="' + s.id + '">' +
               '<input name="at_s" value="' + midText + '"' + (splitting ? ' disabled' : '') + ' aria-label="Split time for track ' + t.id + ' segment ' + fmtTime(s.start_s) + ' to ' + fmtTime(s.end_s) + '" placeholder="m:ss" required>' +
               '<button type="submit" class="dd-btn line small"' + (splitting ? ' disabled' : '') + '>Split</button></form></div>';

@@ -4,7 +4,7 @@ var HSApp;
 (function (HSApp) {
     var _a;
     // Pure helpers live in lib.js so Node unit tests can cover them (tests/js).
-    _a = window.HS_LIB, HSApp.esc = _a.esc, HSApp.fmtTime = _a.fmtTime, HSApp.fmtTimeExact = _a.fmtTimeExact, HSApp.parseClock = _a.parseClock, HSApp.fmtMin = _a.fmtMin, HSApp.pct = _a.pct, HSApp.gameClock = _a.gameClock, HSApp.eventLabel = _a.eventLabel, HSApp.reviewQueue = _a.reviewQueue, HSApp.courtDims = _a.courtDims, HSApp.courtFocusSVG = _a.courtFocusSVG, HSApp.courtSVG = _a.courtSVG, HSApp.calLandmarks = _a.calLandmarks, HSApp.calPreviewReady = _a.calPreviewReady, HSApp.calPreviewStatus = _a.calPreviewStatus, HSApp.manualCallDef = _a.manualCallDef;
+    _a = window.HS_LIB, HSApp.esc = _a.esc, HSApp.fmtTime = _a.fmtTime, HSApp.fmtTimeExact = _a.fmtTimeExact, HSApp.parseClock = _a.parseClock, HSApp.fmtMin = _a.fmtMin, HSApp.pct = _a.pct, HSApp.gameClock = _a.gameClock, HSApp.eventLabel = _a.eventLabel, HSApp.reviewQueue = _a.reviewQueue, HSApp.courtDims = _a.courtDims, HSApp.courtFocusSVG = _a.courtFocusSVG, HSApp.courtSVG = _a.courtSVG, HSApp.calLandmarks = _a.calLandmarks, HSApp.calPreviewReady = _a.calPreviewReady, HSApp.calPreviewStatus = _a.calPreviewStatus, HSApp.manualCallDef = _a.manualCallDef, HSApp.rosterOption = _a.rosterOption, HSApp.lazyRosterSelectHtml = _a.lazyRosterSelectHtml;
     HSApp.$ = (sel, root) => (root || document).querySelector(sel);
     HSApp.IDENTITY_PAGE_SIZE = 50;
     HSApp.ICON_PATHS = {
@@ -256,11 +256,40 @@ var HSApp;
             const t = gameSideTeam(g, side);
             if (!t)
                 continue;
-            parts.push('<optgroup label="' + HSApp.esc(t.name) + '">' + (t.players || []).map((p) => '<option value="' + p.id + '"' + (p.id === selectedId ? ' selected' : '') + '>#' + HSApp.esc(p.number) + ' ' + HSApp.esc(p.name) + '</option>').join('') + '</optgroup>');
+            parts.push('<optgroup label="' + HSApp.esc(t.name) + '">' + (t.players || []).map((p) => HSApp.rosterOption(p, p.id === selectedId)).join('') + '</optgroup>');
         }
         return parts.join('');
     }
     HSApp.rosterOptions = rosterOptions;
+    function rosterPlayer(selectedId) {
+        const g = currentGame();
+        if (!g || selectedId == null)
+            return null;
+        for (const side of ['home', 'away']) {
+            const t = gameSideTeam(g, side);
+            const p = t && (t.players || []).find((pl) => pl.id === selectedId);
+            if (p)
+                return p;
+        }
+        return null;
+    }
+    HSApp.rosterPlayer = rosterPlayer;
+    function lazyRosterOptions(placeholder, selectedId) {
+        return HSApp.lazyRosterSelectHtml(placeholder, rosterPlayer(selectedId));
+    }
+    HSApp.lazyRosterOptions = lazyRosterOptions;
+    function hydrateRosterSelect(el) {
+        if (!el.hasAttribute('data-lazy-roster'))
+            return;
+        el.removeAttribute('data-lazy-roster');
+        const value = el.value;
+        const placeholder = el.querySelector('option[value=""]');
+        const keep = placeholder ? '<option value="">' + HSApp.esc(placeholder.textContent || '') + '</option>' : '';
+        el.innerHTML = keep + rosterOptions(value === '' ? null : Number(value));
+        if (value !== '' && el.value !== value)
+            el.value = '';
+    }
+    HSApp.hydrateRosterSelect = hydrateRosterSelect;
     function hoopDistance(x, y) {
         const d = HSApp.courtDims((currentGame() || {}).court_standard);
         const hoops = [[d.hoopOff, d.W / 2], [d.L - d.hoopOff, d.W / 2]];

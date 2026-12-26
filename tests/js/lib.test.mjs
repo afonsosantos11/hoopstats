@@ -211,6 +211,19 @@ test('calPreviewReady requires at least four known points', () => {
   assert.equal(lib.calPreviewReady([1, 2, 3, 4, 5]), true);
 });
 
+test('rosterOption and lazyRosterSelectHtml escape labels and keep the selected option', () => {
+  const player = { id: 7, team_id: 1, name: 'A <B> & "C"', number: '3' };
+  assert.equal(lib.rosterOption(player), '<option value="7">#3 A &lt;B&gt; &amp; &quot;C&quot;</option>');
+  assert.equal(lib.rosterOption(player, true), '<option value="7" selected>#3 A &lt;B&gt; &amp; &quot;C&quot;</option>');
+  assert.equal(
+    lib.lazyRosterSelectHtml('Whole track player', player),
+    '<option value="">Whole track player</option><option value="7" selected>#3 A &lt;B&gt; &amp; &quot;C&quot;</option>'
+  );
+  assert.equal(lib.lazyRosterSelectHtml('Unassigned', null), '<option value="">Unassigned</option>');
+  assert.equal(lib.lazyRosterSelectHtml('Unassigned'), '<option value="">Unassigned</option>');
+  assert.equal(lib.lazyRosterSelectHtml('<x>', undefined), '<option value="">&lt;x&gt;</option>');
+});
+
 test('calPreviewStatus reports prompt, loading, result and error states', () => {
   const base = { points: [], preview: null, previewError: null, previewLoading: false };
   assert.equal(lib.calPreviewStatus({ ...base, points: [1] }), 'Preview: place 3 more points to project the court.');

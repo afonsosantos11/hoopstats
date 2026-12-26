@@ -285,6 +285,8 @@ declare namespace HS {
     calPreviewStatus(c: CalPreviewStatusInput): string;
     manualCallDef(sel: string): ManualCallDef | null;
     MANUAL_DEFS: Record<string, [string, Record<string, unknown>]>;
+    rosterOption(player: Player, selected?: boolean): string;
+    lazyRosterSelectHtml(placeholder: string, selected?: Player | null): string;
   }
 }
 

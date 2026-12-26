@@ -4,6 +4,44 @@
 namespace HSApp {
   document.addEventListener('submit', submitHandler);
 
+  function lazyRosterTarget(e: Event): HTMLSelectElement | null {
+    const target = e.target as HTMLElement | null;
+    return target && target.closest ? target.closest<HTMLSelectElement>('select[data-lazy-roster]') : null;
+  }
+  function hydrateLazyRoster(e: Event): void {
+    const el = lazyRosterTarget(e);
+    if (el) hydrateRosterSelect(el);
+  }
+  for (const type of ['pointerdown', 'mousedown', 'touchstart', 'focus', 'focusin']) {
+    document.addEventListener(type, hydrateLazyRoster, true);
+  }
+  // Programmatic focus/value updates in headless tests may skip focus events; hydrate before they run.
+  const nativeFocus = HTMLElement.prototype.focus;
+  HTMLSelectElement.prototype.focus = function (this: HTMLSelectElement, options?: FocusOptions): void {
+    if (this.hasAttribute('data-lazy-roster')) hydrateRosterSelect(this);
+    nativeFocus.call(this, options);
+  };
+  const selectValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+  if (selectValue && selectValue.get && selectValue.set) {
+    Object.defineProperty(HTMLSelectElement.prototype, 'value', {
+      configurable: true,
+      enumerable: selectValue.enumerable,
+      get: selectValue.get,
+      set: function (this: HTMLSelectElement, value: string): void {
+        if (this.hasAttribute('data-lazy-roster')) hydrateRosterSelect(this);
+        selectValue.set!.call(this, value);
+      },
+    });
+  }
+  document.addEventListener('keydown', (e) => {
+    const el = lazyRosterTarget(e);
+    if (!el) return;
+    const key = e.key;
+    if (key.length === 1 || key === 'ArrowDown' || key === 'ArrowUp' || key === 'Enter' || key === 'Home' || key === 'End' || key === 'PageUp' || key === 'PageDown' || key === 'F4') {
+      hydrateRosterSelect(el);
+    }
+  }, true);
+
   document.addEventListener('click', async (e) => {
     const el = (e.target as Element).closest<HTMLElement>('[data-act]');
     if (!el) return;
