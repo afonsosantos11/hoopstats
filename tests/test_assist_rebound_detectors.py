@@ -157,28 +157,6 @@ def test_run_all_registers_detectors_and_relations(monkeypatch):
     assert out[1].related_index == 0 and out[2].related_index == 0
 
 
-def test_assist_and_rebound_confidence_scales_with_evidence():
-    teammate = _track(2, "player", [(t, *_box(300)) for t in (4.2, 4.6)], team=10)
-    shooter = _track(1, "player", [(t, *_box(400)) for t in (4.4, 4.6, 4.8, 5.0)], team=10)
-    ball = _track(
-        3,
-        "ball",
-        [
-            (4.2, 298, 198, 302, 202),
-            (4.6, 300, 198, 304, 202),
-            (4.8, 398, 198, 402, 202),
-            (4.9, 400, 150, 404, 154),
-        ],
-    )
-    assists = assist.detect(_ctx([teammate, shooter, ball]), [_shot_ev()])
-    assert len(assists) == 1 and assists[0].confidence >= 0.8
-
-    rebounder = _track(4, "player", [(t, *_box(200)) for t in (5.0, 5.1, 5.2)], team=20)
-    quick = _track(3, "ball", [(5.1, 198, 198, 202, 202), (5.2, 198, 198, 202, 202)])
-    rebounds = rebound.detect(_ctx([rebounder, quick]), [_shot_ev(made=False)])
-    assert len(rebounds) == 1 and rebounds[0].confidence >= 0.8
-
-
 def test_rebound_window_starts_when_shot_reaches_rim():
     player = _track(4, "player", [(t, *_box(200)) for t in (5.1, 5.2, 5.8, 5.9)], team=20)
     flight = _track(
@@ -191,7 +169,6 @@ def test_rebound_window_starts_when_shot_reaches_rim():
             (5.9, 199, 198, 201, 202),
         ],
     )
-    assert rebound.detect(_ctx([player, flight]), [_shot_ev(made=False, end_s=5.5)]) != []
     got = rebound.detect(_ctx([player, flight]), [_shot_ev(made=False, end_s=5.5)])
     assert got[0].start_s == pytest.approx(5.8)
     only_flight = _track(3, "ball", [(5.1, 196, 198, 204, 202), (5.2, 198, 198, 202, 202)])

@@ -25,15 +25,18 @@ var HSApp;
             await HSApp.refreshIdentity();
         return applied;
     }
-    async function refreshGameAndAnalysis() {
-        const id = HSApp.state.gameId;
-        if (!id)
+    async function applyGameAndRefreshAnalysis(gid, seq, updated) {
+        if (!applyGameResponse(gid, seq, updated))
             return;
-        const seq = HSApp.runtime.renderSeq;
-        const [game, analysis] = await Promise.all([HSApp.api('/games/' + id), HSApp.api('/games/' + id + '/analysis')]);
-        if (HSApp.state.gameId !== id || seq !== HSApp.runtime.renderSeq)
+        const analysis = await HSApp.api('/games/' + gid + '/analysis');
+        if (HSApp.state.gameId !== gid || seq !== HSApp.runtime.renderSeq)
             return;
-        HSApp.state.game = game;
+        // A redetect that already finished won't be polled, so pick up its updated status/capabilities now.
+        if (analysis.kind === 'redetect' && analysis.status !== 'queued' && analysis.status !== 'running') {
+            const game = await HSApp.api('/games/' + gid);
+            if (!applyGameResponse(gid, seq, game))
+                return;
+        }
         HSApp.state.analysis = analysis;
     }
     async function decide(decision) {
@@ -531,11 +534,13 @@ var HSApp;
             const corners = HSApp.calCorners();
             points = c.clicks.map((pt, i) => ({ u: pt.u, v: pt.v, x: corners[i][0], y: corners[i][1] }));
         }
+        const gid = HSApp.state.gameId;
+        const seq = HSApp.runtime.renderSeq;
         try {
-            await HSApp.api('/games/' + HSApp.state.gameId + '/calibration', { method: 'PUT', body: JSON.stringify({ points }) });
+            const updated = await HSApp.api('/games/' + gid + '/calibration', { method: 'PUT', body: JSON.stringify({ points }) });
             closeCal();
             HSApp.toast('Manual calibration saved', 'ok');
-            await refreshAfterWrite(refreshGameAndAnalysis);
+            await refreshAfterWrite(() => applyGameAndRefreshAnalysis(gid, seq, updated));
             HSApp.paintCalibrationCard();
         }
         catch (err) {
@@ -640,10 +645,12 @@ var HSApp;
                     HSApp.toast('Court standard unchanged');
                     return;
                 }
-                await HSApp.api('/games/' + HSApp.state.gameId, { method: 'PATCH', body: JSON.stringify({ court_standard: standard }) });
+                const gid = HSApp.state.gameId;
+                const seq = HSApp.runtime.renderSeq;
+                const updated = await HSApp.api('/games/' + gid, { method: 'PATCH', body: JSON.stringify({ court_standard: standard }) });
                 HSApp.state.cal = HSApp.blankCal();
                 HSApp.toast('Court standard set to ' + standard + '. Calibration cleared.', 'ok');
-                await refreshAfterWrite(refreshGameAndAnalysis);
+                await refreshAfterWrite(() => applyGameAndRefreshAnalysis(gid, seq, updated));
                 HSApp.paint();
             }
             else if (kind === 'periods') {
@@ -671,9 +678,11 @@ var HSApp;
                 HSApp.paint();
             }
             else if (kind === 'apply-preset') {
-                await HSApp.api('/games/' + HSApp.state.gameId + '/calibration', { method: 'PUT', body: JSON.stringify({ preset_id: Number(fd.get('preset_id')) }) });
+                const gid = HSApp.state.gameId;
+                const seq = HSApp.runtime.renderSeq;
+                const updated = await HSApp.api('/games/' + gid + '/calibration', { method: 'PUT', body: JSON.stringify({ preset_id: Number(fd.get('preset_id')) }) });
                 HSApp.toast('Camera preset applied', 'ok');
-                await refreshAfterWrite(refreshGameAndAnalysis);
+                await refreshAfterWrite(() => applyGameAndRefreshAnalysis(gid, seq, updated));
                 HSApp.paint();
             }
             else if (kind === 'rename-preset') {

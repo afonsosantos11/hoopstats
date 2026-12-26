@@ -3,7 +3,26 @@ import io
 
 from hoopstats import events, games, rosters, tracks
 from hoopstats.events import CandidateEvent
-from hoopstats.stats import EXPORT_COLUMNS, export_filename
+from hoopstats.stats import EXPORT_COLUMNS, export_filename, game_export_json
+
+
+def _add_pending_rebound(conn, game_id, track_id):
+    events.replace_pending_auto_events(
+        conn,
+        game_id,
+        [
+            CandidateEvent(
+                type="rebound",
+                start_s=300,
+                confidence=0.1,
+                detector="test",
+                detector_version="1",
+                payload={},
+                track_id=track_id,
+            )
+        ],
+        {"rebound": 0.8},
+    )
 
 
 def test_export_unknown_game_returns_404(client):
@@ -220,22 +239,7 @@ def test_json_export_shape_effective_events_and_confirmed_stats(client, conn):
     events.update_event(conn, rejected["id"], {"status": "rejected"})
     track = tracks.create_track(conn, game["id"], "player", 0, 600, team_id=home["id"])
     tracks.assign_segment_player(conn, track["segments"][0]["id"], ana["id"])
-    events.replace_pending_auto_events(
-        conn,
-        game["id"],
-        [
-            CandidateEvent(
-                type="rebound",
-                start_s=300,
-                confidence=0.1,
-                detector="test",
-                detector_version="1",
-                payload={},
-                track_id=track["id"],
-            )
-        ],
-        {"rebound": 0.8},
-    )
+    _add_pending_rebound(conn, game["id"], track["id"])
 
     r = client.get(f"/api/games/{game['id']}/export.json")
     assert r.status_code == 200
@@ -257,6 +261,27 @@ def test_json_export_shape_effective_events_and_confirmed_stats(client, conn):
     assert set(by_status) == {"confirmed", "rejected", "pending"}
     assert by_status["pending"]["player_id"] == ana["id"]
     assert by_status["pending"]["period"] == "Q1"
+
+
+def test_json_export_reads_game_once(conn):
+    home = rosters.create_team(conn, "Harbor City")
+    away = rosters.create_team(conn, "Northside")
+    game = games.create_game(conn, "Game", home["id"], away["id"])
+    ana = rosters.add_player(conn, home["id"], "Ana", "23")
+    events.create_manual_event(conn, game["id"], "shot", 10, {"made": True, "points": 2}, player_id=ana["id"])
+    track = tracks.create_track(conn, game["id"], "player", 0, 600, team_id=home["id"])
+    tracks.assign_segment_player(conn, track["segments"][0]["id"], ana["id"])
+    _add_pending_rebound(conn, game["id"], track["id"])
+    statements = []
+    conn.set_trace_callback(statements.append)
+    try:
+        exported = game_export_json(conn, game["id"])
+    finally:
+        conn.set_trace_callback(None)
+    assert exported["game"]["id"] == game["id"]
+    assert [e["status"] for e in exported["events"]] == ["confirmed", "pending"]
+    assert len(statements) == 9
+    assert len([sql for sql in statements if "FROM games WHERE id =" in sql]) == 1
 
 
 def test_export_filename_slug_falls_back_for_symbols_only_title(conn):

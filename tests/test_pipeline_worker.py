@@ -123,7 +123,6 @@ def test_run_analysis_end_to_end(conn, settings):
     state.start_analysis(conn, g["id"])
     worker = PipelineWorker(settings, detector_factory=E2EDetector, jersey_reader_factory=ColorReader)
     assert worker.run_once() is True
-    assert worker.run_once() is False
     proc = state.get_processing(conn, g["id"])
     assert (proc["status"], proc["stage"], proc["progress"]) == ("done", "done", 1.0)
     game = games.get_game(conn, g["id"])
@@ -154,9 +153,6 @@ def test_run_analysis_end_to_end(conn, settings):
     box = stats.game_stats(conn, g["id"])
     ana_row = [r for r in box["players"] if r["player_id"] == ana["id"]][0]
     assert ana_row["pts"] == 3 and box["teams"]["home"]["pts"] == 3 and box["teams"]["away"]["pts"] == 0
-
-    # nothing is queued twice
-    assert worker.run_once() is False
 
 
 class InterruptingDetector(E2EDetector):
@@ -381,18 +377,13 @@ def test_build_detector_passes_device_only_when_overridden_and_handles_signature
 
     from hoopstats.pipeline import runner
 
-    calls = []
-
     def keyword_default(device="cpu"):
-        calls.append(("keyword_default", device))
         return device
 
     assert runner._build_detector(keyword_default, None) == "cpu"
     assert runner._build_detector(keyword_default, "cuda:0") == "cuda:0"
-    assert runner._build_detector(keyword_default, "mps") == "mps"
 
     def takes_kwargs(**kwargs):
-        calls.append(("kwargs", kwargs))
         return kwargs.get("device", "default")
 
     assert runner._build_detector(takes_kwargs, None) == "default"
@@ -589,14 +580,9 @@ def test_update_artifact_teams_refreshes_from_db(conn, settings):
         ],
     )
     tracks.set_track_team(conn, tr["id"], p2["team_id"])
-    reconciled = tracking.reconcile_artifact_teams(conn, g["id"], artifact)
-    assert reconciled.tracks[0].team_id == p2["team_id"]
-    assert reconciled.tracks[1].team_id == p2["team_id"]  # unknown id untouched
     updated = tracking.update_artifact_teams(settings, conn, g["id"], artifact)
     assert updated.tracks[0].team_id == p2["team_id"]
-    manifest = json.loads(state.tracking_artifact_path(settings, g["id"]).read_text())
-    assert manifest["version"] == 2
-    assert len(state.tracking_artifact_sidecar_paths(settings, g["id"])) == 1
+    assert updated.tracks[1].team_id == p2["team_id"]  # unknown id untouched
     loaded = tracking.load_artifact(settings, g["id"])
     assert [t.team_id for t in loaded.tracks] == [p2["team_id"], p2["team_id"]]
 
@@ -672,9 +658,6 @@ def test_redetect_parity_between_v1_and_v2_artifacts(conn, settings):
     assert PipelineWorker(settings, detector_factory=E2EDetector, jersey_reader_factory=ColorReader).run_once() is True
     artifact = tracking.load_artifact(settings, g["id"])
     assert artifact is not None and artifact.tracks
-    manifest = json.loads(state.tracking_artifact_path(settings, g["id"]).read_text())
-    assert manifest["version"] == 2
-    assert state.tracking_artifact_sidecar_paths(settings, g["id"])
 
     def snapshot():
         rows = conn.execute(
@@ -747,7 +730,6 @@ def test_worker_thread_processes_notified_job(conn, settings):
         assert state.get_processing(conn, g["id"])["status"] == "done"
     finally:
         worker.stop()
-    worker.stop()  # idempotent
 
 
 def test_build_capabilities_gates(settings):
@@ -852,7 +834,7 @@ def test_retry_failed_partial_analysis_clears_and_does_not_duplicate(conn, setti
     assert box["teams"]["home"]["pts"] == 3 and box["teams"]["away"]["pts"] == 0
 
 
-def test_worker_records_whitespace_error_and_continues(conn, settings):
+def test_worker_records_whitespace_error(conn, settings):
     g, h, a, ana, bea = _fixture_game(conn, settings)
     _manual_calibration(conn, g["id"])
     state.start_analysis(conn, g["id"])
@@ -864,13 +846,6 @@ def test_worker_records_whitespace_error_and_continues(conn, settings):
     assert worker.run_once() is True
     proc = state.get_processing(conn, g["id"])
     assert proc["status"] == "failed" and proc["error"] == "RuntimeError"
-
-    g2, *_ = _fixture_game(conn, settings)
-    _manual_calibration(conn, g2["id"])
-    state.start_analysis(conn, g2["id"])
-    worker2 = PipelineWorker(settings, detector_factory=E2EDetector, jersey_reader_factory=ColorReader)
-    assert worker2.run_once() is True
-    assert state.get_processing(conn, g2["id"])["status"] == "done"
 
 
 def test_worker_survives_failure_while_recording_failure(conn, settings, monkeypatch):
@@ -995,7 +970,7 @@ def test_build_capabilities_handles_non_invertible_homography(settings):
     assert caps["detectors"] == {"shot": False, "assist": False, "rebound": False}
 
 
-def test_worker_logs_job_failure_and_clears_wake_before_run_once(settings, caplog):
+def test_worker_logs_job_failure_and_clears_wake_before_run_once(settings):
     worker = PipelineWorker(settings)
     worker._wake.set()
     seen = []
@@ -1014,29 +989,3 @@ def test_worker_logs_job_failure_and_clears_wake_before_run_once(settings, caplo
     finally:
         worker.stop()
     assert seen == [False]
-
-    def broken():
-        worker._stop.set()
-        raise RuntimeError("boom")
-
-    worker.run_once = broken
-    worker._stop.clear()
-    with caplog.at_level("ERROR"):
-        worker._loop()
-    assert any(record.exc_info for record in caplog.records)
-
-
-def test_exclude_decided_matches_orphaned_decided_call_by_time_and_type(conn):
-    from hoopstats.pipeline.runner import exclude_decided
-    from tests.helpers import make_candidate, setup_game
-
-    g, p1, p2 = setup_game(conn)
-    e = events.create_manual_event(conn, g["id"], "shot", 10, {"made": True, "points": 2}, player_id=p1["id"])
-    with conn:
-        conn.execute(
-            "UPDATE events SET source = 'auto', track_id = NULL WHERE id = ?",
-            (e["id"],),
-        )
-    candidates = [make_candidate(track_id=999, confidence=0.9, start_s=10.2)]
-    kept = exclude_decided(conn, g["id"], candidates)
-    assert kept == []

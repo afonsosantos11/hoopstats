@@ -21,13 +21,15 @@ namespace HSApp {
     return applied;
   }
 
-  async function refreshGameAndAnalysis(): Promise<void> {
-    const id = state.gameId;
-    if (!id) return;
-    const seq = runtime.renderSeq;
-    const [game, analysis] = await Promise.all([api('/games/' + id), api('/games/' + id + '/analysis')]);
-    if (state.gameId !== id || seq !== runtime.renderSeq) return;
-    state.game = game;
+  async function applyGameAndRefreshAnalysis(gid: number | null, seq: number, updated: HS.Game): Promise<void> {
+    if (!applyGameResponse(gid, seq, updated)) return;
+    const analysis = await api('/games/' + gid + '/analysis');
+    if (state.gameId !== gid || seq !== runtime.renderSeq) return;
+    // A redetect that already finished won't be polled, so pick up its updated status/capabilities now.
+    if (analysis.kind === 'redetect' && analysis.status !== 'queued' && analysis.status !== 'running') {
+      const game = await api('/games/' + gid);
+      if (!applyGameResponse(gid, seq, game)) return;
+    }
     state.analysis = analysis;
   }
 
@@ -379,11 +381,13 @@ namespace HSApp {
       const corners = calCorners();
       points = c.clicks.map((pt, i) => ({ u: pt.u, v: pt.v, x: corners[i][0], y: corners[i][1] }));
     }
+    const gid = state.gameId;
+    const seq = runtime.renderSeq;
     try {
-      await api('/games/' + state.gameId + '/calibration', { method: 'PUT', body: JSON.stringify({ points }) });
+      const updated = await api('/games/' + gid + '/calibration', { method: 'PUT', body: JSON.stringify({ points }) });
       closeCal();
       toast('Manual calibration saved', 'ok');
-      await refreshAfterWrite(refreshGameAndAnalysis);
+      await refreshAfterWrite(() => applyGameAndRefreshAnalysis(gid, seq, updated));
       paintCalibrationCard();
     } catch (err) { toast(err.message || 'Could not save the calibration', 'bad'); }
   }
@@ -463,10 +467,12 @@ namespace HSApp {
       } else if (kind === 'court-standard') {
         const standard = String(fd.get('court_standard'));
         if (standard === state.game!.court_standard) { toast('Court standard unchanged'); return; }
-        await api('/games/' + state.gameId, { method: 'PATCH', body: JSON.stringify({ court_standard: standard }) });
+        const gid = state.gameId;
+        const seq = runtime.renderSeq;
+        const updated = await api('/games/' + gid, { method: 'PATCH', body: JSON.stringify({ court_standard: standard }) });
         state.cal = blankCal();
         toast('Court standard set to ' + standard + '. Calibration cleared.', 'ok');
-        await refreshAfterWrite(refreshGameAndAnalysis);
+        await refreshAfterWrite(() => applyGameAndRefreshAnalysis(gid, seq, updated));
         paint();
       } else if (kind === 'periods') {
         const rows = Array.from(form.querySelectorAll<HTMLElement>('.dd-prow'));
@@ -486,9 +492,11 @@ namespace HSApp {
         toast('Periods saved', 'ok');
         paint();
       } else if (kind === 'apply-preset') {
-        await api('/games/' + state.gameId + '/calibration', { method: 'PUT', body: JSON.stringify({ preset_id: Number(fd.get('preset_id')) }) });
+        const gid = state.gameId;
+        const seq = runtime.renderSeq;
+        const updated = await api('/games/' + gid + '/calibration', { method: 'PUT', body: JSON.stringify({ preset_id: Number(fd.get('preset_id')) }) });
         toast('Camera preset applied', 'ok');
-        await refreshAfterWrite(refreshGameAndAnalysis);
+        await refreshAfterWrite(() => applyGameAndRefreshAnalysis(gid, seq, updated));
         paint();
       } else if (kind === 'rename-preset') {
         const id = Number(form.dataset.id);

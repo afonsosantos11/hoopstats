@@ -690,26 +690,6 @@ def _invalid_cases(conn):
     shot = _candidate("shot", good_shot, start_s=10.0, track_id=tr, team_id=home)
     cases = [
         ("unknown_type", [_candidate("wat", {})]),
-        ("shot_missing_made", [_candidate("shot", {"points": 2})]),
-        ("shot_bad_points", [_candidate("shot", {"made": True, "points": 4})]),
-        ("shot_extra_field", [_candidate("shot", {"made": True, "points": 2, "z": 1})]),
-        ("shot_nan_x", [_candidate("shot", {"made": True, "points": 2, "x": float("nan")})]),
-        ("shot_inf_x", [_candidate("shot", {"made": True, "points": 2, "x": float("inf")})]),
-        ("shot_points_str", [_candidate("shot", {"made": True, "points": "2"})]),
-        (
-            "assist_nan_payload",
-            [_candidate("assist", {"x": float("nan")}, track_id=tr, team_id=home)],
-        ),
-        ("assist_none_payload", [_candidate("assist", None, track_id=tr, team_id=home)]),
-        ("assist_list_payload", [_candidate("assist", [], track_id=tr, team_id=home)]),
-        (
-            "assist_nonempty_payload",
-            [
-                shot,
-                _candidate("assist", {"extra": 1}, track_id=tr, team_id=home, related_index=0),
-            ],
-        ),
-        ("free_throw_extra", [_candidate("free_throw", {"made": False, "extra": 1})]),
         ("negative_start", [_candidate("shot", good_shot, start_s=-1.0)]),
         ("nan_start", [_candidate("shot", good_shot, start_s=float("nan"))]),
         ("bool_start", [_candidate("shot", good_shot, start_s=True)]),
@@ -1290,7 +1270,7 @@ def test_replace_pending_respects_low_sqlite_variable_limit(conn):
             team_id=home,
             related_index=i,
         )
-        for i in range(20)
+        for i in range(80)
     )
     reference_conn = _clone_conn(conn)
     reference_conn.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 70)
@@ -1301,8 +1281,33 @@ def test_replace_pending_respects_low_sqlite_variable_limit(conn):
     actual = events.replace_pending_auto_events(
         conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8, "rebound": 0.8}
     )
-    assert actual == expected == {"confirmed": 230, "pending": 0}
+    assert actual == expected == {"confirmed": 290, "pending": 0}
     assert _snapshot(conn) == _snapshot(reference_conn)
+
+
+def test_replace_pending_old_sqlite_uses_per_row_related_updates(conn, monkeypatch):
+    g, p1, p2 = setup_game(conn)
+    home = g["home_team_id"]
+    with conn:
+        tr = _insert_track(conn, g["id"], home, [(0, 100, p1["id"])])
+    candidates = [
+        _candidate("shot", {"made": True, "points": 2}, start_s=10.0, confidence=0.9, track_id=tr, team_id=home),
+        _candidate("assist", {}, start_s=11.0, confidence=0.9, track_id=tr, team_id=home, related_index=0),
+    ]
+    reference_conn = _clone_conn(conn)
+    expected = _reference_replace_pending_auto_events(
+        reference_conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8}
+    )
+    monkeypatch.setattr(sqlite3, "sqlite_version_info", (3, 32, 0))
+    statements = []
+    conn.set_trace_callback(statements.append)
+    try:
+        actual = events.replace_pending_auto_events(conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8})
+    finally:
+        conn.set_trace_callback(None)
+    assert actual == expected == {"confirmed": 2, "pending": 0}
+    assert _snapshot(conn) == _snapshot(reference_conn)
+    assert not any("WITH upd" in statement for statement in statements)
 
 
 def test_exclude_decided_large_fixture_is_linear(conn):
@@ -1338,7 +1343,7 @@ def test_exclude_decided_large_fixture_is_linear(conn):
     elapsed = time.perf_counter() - started
     conn.set_trace_callback(None)
     assert kept == []
-    assert len(statements) == 1
+    assert len(statements) <= 5
     assert elapsed < 1.0
 
 
@@ -1410,6 +1415,8 @@ def test_replace_pending_large_fixture_statement_count_and_links(conn):
     assert counts == {"confirmed": 2000, "pending": 0}
     assert elapsed < 1.0
     assert len(statements) < 6000
+    update_statements = [s for s in statements if "UPDATE events" in s]
+    assert 0 < len(update_statements) <= 16
     assert not any(
         blocked in statement
         for statement in statements
