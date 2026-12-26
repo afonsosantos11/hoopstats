@@ -276,7 +276,7 @@ def _load_tess_library(binary: str) -> _TessLibrary | None:
     for candidate in _library_candidates(binary):
         try:
             return _TessLibrary(candidate)
-        except (OSError, AttributeError):
+        except Exception:
             continue
     return None
 
@@ -322,6 +322,7 @@ class _TessPool:
                 self._lib.set_page_seg_mode(handle, 7)
                 if not self._lib.set_variable(handle, "tessedit_char_whitelist", "0123456789"):
                     raise _TessUnavailable
+                self._lib.set_variable(handle, "debug_file", os.devnull)
             except Exception:
                 if handle is not None:
                     if initialized:
@@ -353,10 +354,10 @@ class _TessPool:
         try:
             self._lib.set_image(handle, image)
             if self._lib.recognize(handle) != 0:
-                return None
+                raise _TessUnavailable
             raw = self._lib.tsv_text(handle)
             if raw is None:
-                return None
+                raise _TessUnavailable
             return _parse_tsv(raw)
         finally:
             try:
@@ -423,14 +424,20 @@ class TesseractJerseyReader:
                     self._api_failed = True
             return self._pool
 
-    def close(self) -> None:
+    def _disable_pool(self) -> None:
         with self._pool_lock:
             pool = self._pool
             self._pool = None
             self._pool_checked = True
             self._api_failed = True
         if pool is not None:
-            pool.close()
+            try:
+                pool.close()
+            except Exception:
+                pass
+
+    def close(self) -> None:
+        self._disable_pool()
 
     def __del__(self) -> None:
         try:
@@ -449,8 +456,7 @@ class TesseractJerseyReader:
             try:
                 return pool.read(binary)
             except Exception:
-                with self._pool_lock:
-                    self._api_failed = True
+                self._disable_pool()
         ok, encoded = cv2.imencode(".png", binary)
         if not ok:
             return None
