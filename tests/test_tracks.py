@@ -1,3 +1,5 @@
+import sqlite3
+
 import pytest
 
 from hoopstats import games, rosters, tracks
@@ -226,3 +228,164 @@ def test_legacy_tracks_and_jersey_reads_contracts_unchanged(client, settings):
     page = client.get(f"/api/games/{g['id']}/identity").json()
     assert page["total"] == 1 and [t["id"] for t in page["tracks"]] == [player["id"]]
     assert [r["number"] for r in page["reads"]] == ["23"]
+
+
+def _traced(conn, call):
+    statements = []
+    conn.set_trace_callback(statements.append)
+    try:
+        result = call()
+    finally:
+        conn.set_trace_callback(None)
+    return result, statements
+
+
+def _data_statements(statements):
+    markers = {"BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE"}
+    return [statement for statement in statements if statement.split()[0].upper() not in markers]
+
+
+def test_track_mutations_use_returning_few_statements(conn):
+    h, a, g = _game(conn)
+    p = rosters.add_player(conn, h["id"], "Ana", "23")
+    seg_track = tracks.create_track(conn, g["id"], "player", 0, 600)
+    seg = seg_track["segments"][0]["id"]
+    assigned, statements = _traced(conn, lambda: tracks.assign_segment_player(conn, seg, p["id"]))
+    assert assigned == tracks.get_segment(conn, seg)
+    assert len(_data_statements(statements)) <= 3, statements
+    assert len(statements) <= 5, statements
+
+    split_track = tracks.create_track(conn, g["id"], "player", 0, 600)
+    split_seg = split_track["segments"][0]["id"]
+    parts, statements = _traced(conn, lambda: tracks.split_segment(conn, split_seg, 300))
+    assert parts == [tracks.get_segment(conn, split_seg), tracks.get_segment(conn, parts[1]["id"])]
+    assert len(_data_statements(statements)) <= 3, statements
+    assert len(statements) <= 5, statements
+
+    assigned_track = tracks.create_track(conn, g["id"], "player", 0, 600)
+    updated, statements = _traced(conn, lambda: tracks.assign_track_player(conn, assigned_track["id"], p["id"]))
+    assert updated == tracks.get_track(conn, assigned_track["id"])
+    assert len(_data_statements(statements)) <= 4, statements
+    assert len(statements) <= 6, statements
+
+    team_track = tracks.create_track(conn, g["id"], "player", 0, 600)
+    changed, statements = _traced(conn, lambda: tracks.set_track_team(conn, team_track["id"], a["id"]))
+    assert changed == tracks.get_track(conn, team_track["id"])
+    assert len(_data_statements(statements)) <= 3, statements
+    assert len(statements) <= 5, statements
+
+
+def test_assign_track_player_returns_segments_sorted_by_time_and_id(conn):
+    h, a, g = _game(conn)
+    p = rosters.add_player(conn, h["id"], "Ana", "23")
+    track = tracks.create_track(conn, g["id"], "player", 0, 60)
+    first = track["segments"][0]["id"]
+    with conn:
+        conn.execute("UPDATE track_segments SET start_s = 30, end_s = 60 WHERE id = ?", (first,))
+        cur = conn.execute(
+            "INSERT INTO track_segments (track_id, start_s, end_s) VALUES (?, 0, 30)",
+            (track["id"],),
+        )
+    second = cur.lastrowid
+    assert second > first
+    updated = tracks.assign_track_player(conn, track["id"], p["id"])
+    assert [(s["start_s"], s["end_s"], s["id"]) for s in updated["segments"]] == [
+        (0, 30, second),
+        (30, 60, first),
+    ]
+    assert all(s["player_id"] == p["id"] for s in updated["segments"])
+    assert updated == tracks.get_track(conn, track["id"])
+
+
+def test_track_mutation_error_parity(conn):
+    h, a, g = _game(conn)
+    p = rosters.add_player(conn, h["id"], "Ana", "23")
+    other = rosters.create_team(conn, "Other")
+    p3 = rosters.add_player(conn, other["id"], "Cy", "1")
+    ball = tracks.create_track(conn, g["id"], "ball", 0, 100)
+    player = tracks.create_track(conn, g["id"], "player", 0, 600)
+    seg = player["segments"][0]["id"]
+
+    with pytest.raises(NotFound, match=r"^track 999 not found$"):
+        tracks.assign_track_player(conn, 999, p["id"])
+    with pytest.raises(Invalid, match="only player tracks"):
+        tracks.assign_track_player(conn, ball["id"], p["id"])
+    with pytest.raises(NotFound, match=r"^player 999 not found$"):
+        tracks.assign_track_player(conn, player["id"], 999)
+    with pytest.raises(Invalid, match="does not belong to either team"):
+        tracks.assign_track_player(conn, player["id"], p3["id"])
+
+    with pytest.raises(NotFound, match=r"^segment 999 not found$"):
+        tracks.assign_segment_player(conn, 999, p["id"])
+    with pytest.raises(Invalid, match="only player tracks"):
+        tracks.assign_segment_player(conn, ball["segments"][0]["id"], p["id"])
+    with pytest.raises(NotFound, match=r"^player 999 not found$"):
+        tracks.assign_segment_player(conn, seg, 999)
+    with pytest.raises(Invalid, match="does not belong to either team"):
+        tracks.assign_segment_player(conn, seg, p3["id"])
+
+    with pytest.raises(NotFound, match=r"^track 999 not found$"):
+        tracks.set_track_team(conn, 999, a["id"])
+    with pytest.raises(Invalid, match=f"^team {other['id']} does not belong to game {g['id']}$"):
+        tracks.set_track_team(conn, player["id"], other["id"])
+    cleared = tracks.set_track_team(conn, player["id"], None)
+    assert cleared["team_id"] is None and cleared == tracks.get_track(conn, player["id"])
+
+
+def test_split_segment_rejects_bad_cut_times_without_changes(conn):
+    h, a, g = _game(conn)
+    track = tracks.create_track(conn, g["id"], "player", 0, 600)
+    seg = track["segments"][0]["id"]
+    for bad in (True, False, float("nan"), float("inf"), float("-inf"), 0, 600, -5, 700, "300"):
+        with pytest.raises(Invalid, match="split time must be (a finite number|strictly inside the segment)"):
+            tracks.split_segment(conn, seg, bad)
+    assert tracks.list_tracks(conn, g["id"]) == [track]
+
+
+def test_track_mutations_keep_validation_order_for_missing_game(conn):
+    h, a, g = _game(conn)
+    p = rosters.add_player(conn, h["id"], "Ana", "23")
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys=OFF")
+    try:
+        with conn:
+            cur = conn.execute(
+                "INSERT INTO tracks (game_id, kind, team_id) VALUES (?, 'player', ?)",
+                (999, h["id"]),
+            )
+            orphan_track = cur.lastrowid
+            cur = conn.execute(
+                "INSERT INTO track_segments (track_id, start_s, end_s) VALUES (?, 0, 60)",
+                (orphan_track,),
+            )
+            orphan_seg = cur.lastrowid
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
+
+    with pytest.raises(NotFound, match=r"^game 999 not found$"):
+        tracks.set_track_team(conn, orphan_track, h["id"])
+    cleared = tracks.set_track_team(conn, orphan_track, None)
+    assert cleared["team_id"] is None
+    with pytest.raises(NotFound, match=r"^player 999 not found$"):
+        tracks.assign_track_player(conn, orphan_track, 999)
+    with pytest.raises(NotFound, match=r"^player 999 not found$"):
+        tracks.assign_segment_player(conn, orphan_seg, 999)
+    with pytest.raises(NotFound, match=r"^game 999 not found$"):
+        tracks.assign_track_player(conn, orphan_track, p["id"])
+    with pytest.raises(NotFound, match=r"^game 999 not found$"):
+        tracks.assign_segment_player(conn, orphan_seg, p["id"])
+
+
+def test_assign_track_player_rolls_back_when_track_update_fails(conn):
+    h, a, g = _game(conn)
+    p = rosters.add_player(conn, h["id"], "Ana", "23")
+    track = tracks.create_track(conn, g["id"], "player", 0, 600)
+    seg = track["segments"][0]["id"]
+    conn.execute("CREATE TEMP TRIGGER fail_track_update BEFORE UPDATE ON tracks BEGIN SELECT RAISE(ABORT, 'boom'); END")
+    try:
+        with pytest.raises(sqlite3.IntegrityError, match="boom"):
+            tracks.assign_track_player(conn, track["id"], p["id"])
+    finally:
+        conn.execute("DROP TRIGGER fail_track_update")
+    assert tracks.get_track(conn, track["id"]) == track
+    assert tracks.get_segment(conn, seg)["player_id"] is None
