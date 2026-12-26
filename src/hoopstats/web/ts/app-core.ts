@@ -63,9 +63,12 @@ namespace HSApp {
           (err) => ({ ok: false as const, error: (err && err.message) || 'Could not load player tracks.' }),
         )
       : Promise.resolve(null);
+    const cachedGame = (state.games || []).find((g) => g.id === id);
+    const gamePromise = cachedGame ? Promise.resolve(cachedGame) : api('/games/' + id);
+    const presetsPromise = includeIdentity ? api('/presets') : Promise.resolve(null);
     const [game, stats, events, analysis, presets, identity] = await Promise.all([
-      api('/games/' + id), api('/games/' + id + '/stats'),
-      api('/games/' + id + '/events'), api('/games/' + id + '/analysis'), api('/presets'), identityPromise,
+      gamePromise, api('/games/' + id + '/stats'),
+      api('/games/' + id + '/events'), api('/games/' + id + '/analysis'), presetsPromise, identityPromise,
     ]);
     if (seq !== undefined && seq !== runtime.renderSeq) return;
     if (state.gameId !== id) {
@@ -75,7 +78,8 @@ namespace HSApp {
     }
     state.gameId = id;
     state.game = game; state.stats = stats; state.events = events || []; state.queue = reviewQueue(state.events);
-    state.analysis = analysis; state.presets = presets || [];
+    state.analysis = analysis;
+    if (includeIdentity) state.presets = presets || [];
     if (includeIdentity) {
       if (identitySeq === runtime.identitySeq) {
         if (identity) {
@@ -95,13 +99,15 @@ namespace HSApp {
     const seq = runtime.renderSeq;
     const includeIdentity = state.view === 'setup';
     const identity = includeIdentity ? refreshIdentity() : Promise.resolve();
+    const presetsPromise = includeIdentity ? api('/presets') : Promise.resolve(null);
     const [game, stats, events, analysis, presets] = await Promise.all([
       api('/games/' + id), api('/games/' + id + '/stats'), api('/games/' + id + '/events'),
-      api('/games/' + id + '/analysis'), api('/presets'),
+      api('/games/' + id + '/analysis'), presetsPromise,
     ]);
     if (state.gameId !== id || seq !== runtime.renderSeq) return;
     state.game = game; state.stats = stats; state.events = events || []; state.queue = reviewQueue(state.events);
-    state.analysis = analysis; state.presets = presets || [];
+    state.analysis = analysis;
+    if (includeIdentity) state.presets = presets || [];
     if (state.view !== 'setup') {
       runtime.identitySeq += 1;
       state.tracks = []; state.reads = []; state.identityTotal = 0; state.identityError = null;
