@@ -61,7 +61,7 @@ namespace HSApp {
   }
 
   // ---------- review view ----------
-  export function filterBar(cur: HS.Event | null): string {
+  export function filterBar(cur: HS.Event | null, visible?: HS.Event[]): string {
     const g = currentGame();
     if (!g) return '';
     const f = state.filters;
@@ -75,9 +75,9 @@ namespace HSApp {
     const home = gameSideTeam(g, 'home'), away = gameSideTeam(g, 'away');
     const teamOpts = '<option value="">All</option>' + [home, away].filter(Boolean).map((t) =>
       '<option value="' + t!.id + '"' + (String(f.team) === String(t!.id) ? ' selected' : '') + '>' + esc(t!.name) + '</option>').join('');
-    const visible = filteredQueue();
-    const jump = visible.length ? '<label class="dd-jump"><span>Jump to call</span><select class="dd-select" data-change="jump-call" data-focus-key="jump-call" aria-label="Jump to call">' +
-      visible.map((q) => {
+    const list = visible || filteredQueue();
+    const jump = list.length ? '<label class="dd-jump"><span>Jump to call</span><select class="dd-select" data-change="jump-call" data-focus-key="jump-call" aria-label="Jump to call">' +
+      list.map((q) => {
         const p = playerInfo(q.player_id);
         const who = p ? p.name : teamName(eventTeamId(q));
         return '<option value="' + q.id + '"' + (cur && q.id === cur.id ? ' selected' : '') + '>' +
@@ -90,10 +90,10 @@ namespace HSApp {
       jump + '</div>';
   }
 
-  export function queueRow(cur: HS.Event | null): string {
-    const visible = filteredQueue();
-    if (!visible.length) return '';
-    return '<div class="dd-queue" aria-label="Open calls">' + visible.map((q) => {
+  export function queueRow(cur: HS.Event | null, visible?: HS.Event[]): string {
+    const list = visible || filteredQueue();
+    if (!list.length) return '';
+    return '<div class="dd-queue" aria-label="Open calls">' + list.map((q) => {
       const on = cur && q.id === cur.id;
       const p = playerInfo(q.player_id);
       const who = p ? p.name : teamName(eventTeamId(q));
@@ -118,7 +118,7 @@ namespace HSApp {
     gauge: string;
   }
 
-  function reviewEvidenceModel(cur: HS.Event): ReviewEvidenceModel {
+  function reviewEvidenceModel(cur: HS.Event, visible?: HS.Event[]): ReviewEvidenceModel {
     const g = currentGame()!;
     const p = playerInfo(cur.player_id);
     const conf = typeof cur.confidence === 'number' ? cur.confidence : null;
@@ -147,8 +147,8 @@ namespace HSApp {
     }
     const factsHtml = facts.map((f) => '<li>' + icon('check') + '<span>' + esc(f) + '</span></li>').join('');
 
-    const visible = filteredQueue();
-    const idx = visible.findIndex((q) => q.id === cur.id) + 1;
+    const list = visible || filteredQueue();
+    const idx = list.findIndex((q) => q.id === cur.id) + 1;
     let gauge = '';
     if (conf != null) {
       const pctV = Math.round(conf * 100), th = Math.round(threshold! * 100), gap = Math.max(0, th - pctV);
@@ -201,7 +201,7 @@ namespace HSApp {
     const tags = manualKinds.map(([k, label]) =>
       '<button type="button" class="dd-tag" data-act="manual" data-kind="' + k + '"' + (canManual ? '' : ' disabled') + ' aria-label="Add ' + esc(label) + (p ? ' for ' + esc(p.name) : '') + '">' + esc(label) + '<span aria-hidden="true">+</span></button>').join('');
 
-    const head = '<div class="dd-sidehead"><h2><i class="dd-sdot" aria-hidden="true"></i>Details</h2><span>Call ' + idx + ' of ' + visible.length + '</span></div>';
+    const head = '<div class="dd-sidehead"><h2><i class="dd-sdot" aria-hidden="true"></i>Details</h2><span>Call ' + idx + ' of ' + list.length + '</span></div>';
     const why = '<div class="dd-sidesec"><div class="dd-sechead"><h3>Why it surfaced</h3><span>' + (cur.detector ? esc(cur.detector + (cur.detector_version ? ' v' + cur.detector_version : '')) : 'review queue') + '</span></div>' +
       '<ul class="dd-facts">' + factsHtml + '</ul><p class="dd-note">' + note + '</p>' + linked + '</div>';
     const add = '<div class="dd-sidesec"><div class="dd-sechead"><h3>Add by hand' + (p ? ' <span>for ' + esc(p.name) + '</span>' : '') + '</h3></div>' +
@@ -270,25 +270,25 @@ namespace HSApp {
     return true;
   }
 
-  export function reviewCallParts(cur: HS.Event, includeSide?: boolean): { meta: string; title: string; sub: string; callrow: string; side: string; clock: string; evidence: ReviewEvidenceModel } {
+  export function reviewCallParts(cur: HS.Event, includeSide?: boolean, visible?: HS.Event[]): { meta: string; title: string; sub: string; callrow: string; side: string; clock: string; evidence: ReviewEvidenceModel } {
     const g = currentGame()!;
     const an = state.analysis;
     const anActive = an && (an.status === 'queued' || an.status === 'running');
-    const visible = filteredQueue();
+    const list = visible || filteredQueue();
     const p = playerInfo(cur.player_id);
     const team = teamOf(eventTeamId(cur));
-    const idx = visible.findIndex((q) => q.id === cur.id) + 1;
+    const idx = list.findIndex((q) => q.id === cur.id) + 1;
     const stats: HS.Stats = state.stats || ({ pending_count: state.queue.length, teams: {} } as HS.Stats);
     const scoreHome = stats.teams && stats.teams.home ? stats.teams.home.pts : 0;
     const scoreAway = stats.teams && stats.teams.away ? stats.teams.away.pts : 0;
     const home = gameSideTeam(g, 'home'), away = gameSideTeam(g, 'away');
-    const evidence = reviewEvidenceModel(cur);
+    const evidence = reviewEvidenceModel(cur, list);
     const title = eventLabel(cur) + (p ? ' <span>by ' + esc(p.name) + '</span>' : (team ? ' <span>· ' + esc(team.name) + '</span>' : ' <span>· player needed</span>'));
     const sub = p ? esc(team ? team.name : '') + ' · #' + esc(p.number) : (team ? esc(team.name) + ' · player unassigned' : 'Team not assigned yet');
     const clock = fmtTime(cur.start_s);
     const gclock = gameClock(cur.start_s, cur.period, g.periods);
     const gclockHtml = gclock ? '<span class="dd-metasep" aria-hidden="true"></span><span class="dd-gclock" aria-label="Game clock ' + esc(gclock) + '">' + esc(gclock) + '</span>' : '';
-    const meta = '<span class="dd-metaplain"><span>' + clock + '</span>' + gclockHtml + '<span class="dd-metasep" aria-hidden="true"></span><span>Call ' + idx + ' of ' + visible.length + '</span></span>' +
+    const meta = '<span class="dd-metaplain"><span>' + clock + '</span>' + gclockHtml + '<span class="dd-metasep" aria-hidden="true"></span><span>Call ' + idx + ' of ' + list.length + '</span></span>' +
       (anActive ? '<span class="dd-pill warn">Analyzing' + (an!.stage ? ' · ' + esc(an!.stage) : '') + ' · ' + Math.round((an!.progress || 0) * 100) + '%</span>' : '') +
       '<span class="dd-metascore" aria-label="Score: ' + esc(home ? home.name : 'Home') + ' ' + scoreHome + ', ' + esc(away ? away.name : 'Away') + ' ' + scoreAway + '">' + esc(teamAbbr(home ? home.name : 'Home')) + ' <b>' + scoreHome + '</b><i>–</i><b>' + scoreAway + '</b> ' + esc(teamAbbr(away ? away.name : 'Away')) + '</span>';
     const callrow = evidence.gauge +
@@ -305,10 +305,11 @@ namespace HSApp {
     const an = state.analysis;
     const anActive = an && (an.status === 'queued' || an.status === 'running');
     const anNote = anActive ? '<p class="dd-empty-note"><span class="dd-pill warn">Analyzing' + (an!.stage ? ' · ' + esc(an!.stage) : '') + ' · ' + Math.round((an!.progress || 0) * 100) + '%</span> New calls will appear here as the detectors finish.</p>' : '';
-    const cur = currentPending();
+    const visible = filteredQueue();
+    const cur = currentPending(visible);
     if (!cur) {
       if (state.queue.length) {
-        return '<div class="dd-flow">' + filterBar(null) +
+        return '<div class="dd-flow">' + filterBar(null, visible) +
           '<section class="dd-empty"><h1>No calls match these filters</h1><p>Try another period, type or team, or clear the filters to see every pending call.</p>' +
             '<div class="dd-emptybtns"><button type="button" class="dd-btn ink" data-act="clear-filters">Clear filters</button></div>' + anNote + '</section>' +
           manualAddForm() + editPanel() + decidedList() + manualList() +
@@ -323,7 +324,7 @@ namespace HSApp {
         manualAddForm() + editPanel() + decidedList() + manualList() +
       '</div>';
     }
-    const parts = reviewCallParts(cur);
+    const parts = reviewCallParts(cur, true, visible);
     let frame;
     if (g.video_path) {
       frame = '<span class="dd-fchip">' + parts.clock + '</span>';
@@ -337,7 +338,7 @@ namespace HSApp {
         '<p class="dd-sub">' + parts.sub + '</p>' +
         '<div class="dd-frame"' + (g.video_path ? ' data-video-host' : '') + '>' + frame + '</div>' +
         '<div class="dd-callrow">' + parts.callrow + '</div>' +
-        filterBar(cur) + queueRow(cur) +
+        filterBar(cur, visible) + queueRow(cur, visible) +
         decidedList() + manualList() +
         '<p class="dd-keys"><kbd>C</kbd> confirm · <kbd>R</kbd> reject · <kbd>N</kbd>/<kbd>P</kbd> step · <kbd>Z</kbd> undo<button type="button" class="dd-textbtn dd-addcallbtn" data-act="manual-toggle">' + icon('plus') + 'Add a call by hand</button></p>' +
         manualAddForm() + editPanel() +

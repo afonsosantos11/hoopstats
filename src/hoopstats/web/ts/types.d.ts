@@ -280,6 +280,7 @@ declare namespace HS {
     fmtDate(iso: string | null | undefined): string;
     eventLabel(ev: { type?: string; payload?: EventPayload } | null | undefined): string;
     reviewQueue(events: Event[]): Event[];
+    recentDecided(events: Event[] | null | undefined, limit: number, includeAll?: boolean): { total: number; rows: Event[] };
     courtDims(standard?: string): CourtDims;
     courtFocusSVG(focus?: CourtFocus | null): string;
     courtSVG(opts?: CourtSVGOptions): string;
