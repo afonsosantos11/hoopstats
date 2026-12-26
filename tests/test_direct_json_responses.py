@@ -4,7 +4,7 @@ import subprocess
 from datetime import date
 
 import fastapi.routing as fastapi_routing
-from fastapi import APIRouter, FastAPI, Response
+from fastapi import APIRouter, Depends, FastAPI, Response
 from fastapi.responses import PlainTextResponse
 from fastapi.testclient import TestClient
 
@@ -371,6 +371,82 @@ def test_injected_response_headers_cookies_and_status_preserved():
             assert "c=v" in response.headers["set-cookie"]
             assert response.headers["content-type"] == "application/json"
             assert response.json() == {"ok": True}
+
+
+def test_injected_response_through_dependencies_preserved():
+    def dep(response: Response):
+        response.headers["X-Dep"] = "1"
+        response.set_cookie("d", "1")
+        response.status_code = 203
+
+    async def async_dep(response: Response):
+        dep(response)
+        response.headers["X-Async"] = "1"
+
+    def nested_leaf(response: Response):
+        response.headers["X-Nested"] = "1"
+        response.set_cookie("n", "1")
+        response.status_code = 203
+
+    def middle(x=Depends(nested_leaf)):
+        pass
+
+    app = FastAPI()
+    router = JSONAPIRouter()
+
+    @router.get("/endpoint-dep")
+    def endpoint_dep(x=Depends(dep)):
+        return {"ok": True}
+
+    @router.get("/route-dep", dependencies=[Depends(dep)])
+    def route_dep():
+        return {"ok": True}
+
+    @router.get("/async-dep")
+    async def async_route_dep(x=Depends(async_dep)):
+        return {"ok": True}
+
+    @router.get("/nested-dep")
+    def nested_dep(x=Depends(middle)):
+        return {"ok": True}
+
+    router_level = JSONAPIRouter(dependencies=[Depends(dep)])
+
+    @router_level.get("/router-dep")
+    def router_dep():
+        return {"ok": True}
+
+    included = JSONAPIRouter()
+
+    @included.get("/include-dep")
+    def include_dep():
+        return {"ok": True}
+
+    app.include_router(router)
+    app.include_router(router_level)
+    app.include_router(included, dependencies=[Depends(dep)])
+
+    with TestClient(app) as client:
+        for path in ("/endpoint-dep", "/route-dep", "/router-dep", "/include-dep"):
+            response = client.get(path)
+            assert response.status_code == 203, path
+            assert response.headers["x-dep"] == "1", path
+            assert "d=1" in response.headers["set-cookie"], path
+            assert response.headers["content-type"] == "application/json", path
+            assert response.json() == {"ok": True}, path
+
+        async_response = client.get("/async-dep")
+        assert async_response.status_code == 203
+        assert async_response.headers["x-dep"] == "1"
+        assert async_response.headers["x-async"] == "1"
+        assert "d=1" in async_response.headers["set-cookie"]
+        assert async_response.json() == {"ok": True}
+
+        nested_response = client.get("/nested-dep")
+        assert nested_response.status_code == 203
+        assert nested_response.headers["x-nested"] == "1"
+        assert "n=1" in nested_response.headers["set-cookie"]
+        assert nested_response.json() == {"ok": True}
 
 
 def test_direct_json_bytes_match_default_encoding_for_unicode_and_floats(client, settings):

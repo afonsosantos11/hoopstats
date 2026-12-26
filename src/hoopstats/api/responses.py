@@ -18,18 +18,38 @@ def _unwrap_response_class(value: Any) -> Any:
     return value.value if isinstance(value, DefaultPlaceholder) else value
 
 
-def _effective_response_class(request: Request, route: APIRoute) -> Any:
+def _dependant_injects_response(dependant: Any) -> bool:
+    stack = [dependant] if dependant is not None else []
+    seen: set[int] = set()
+    while stack:
+        current = stack.pop()
+        if current is None or id(current) in seen:
+            continue
+        seen.add(id(current))
+        if getattr(current, "response_param_name", None):
+            return True
+        stack.extend(getattr(current, "dependencies", ()) or ())
+    return False
+
+
+def _direct_json_request(request: Request, route: APIRoute) -> bool:
     fastapi_scope = request.scope.get("fastapi")
-    if isinstance(fastapi_scope, dict):
-        context = fastapi_scope.get("effective_route_context")
-        if context is not None:
-            return _unwrap_response_class(getattr(context, "response_class", None))
+    context = fastapi_scope.get("effective_route_context") if isinstance(fastapi_scope, dict) else None
     scope_route = request.scope.get("route")
-    if scope_route is not None:
+    if context is not None:
+        response_class = _unwrap_response_class(getattr(context, "response_class", None))
+        dependant = getattr(context, "dependant", None)
+    else:
+        response_class = None
+        dependant = None
+    if response_class is None and scope_route is not None:
         response_class = _unwrap_response_class(getattr(scope_route, "response_class", None))
-        if response_class is not None:
-            return response_class
-    return _unwrap_response_class(route.response_class)
+        dependant = getattr(scope_route, "dependant", dependant)
+    if response_class is None:
+        response_class = _unwrap_response_class(route.response_class)
+    if dependant is None:
+        dependant = route.dependant
+    return response_class is JSONResponse and not _dependant_injects_response(dependant)
 
 
 class _JSONRoute(APIRoute):
@@ -37,7 +57,7 @@ class _JSONRoute(APIRoute):
         handler = super().get_route_handler()
 
         async def direct_json_handler(request: Request) -> Response:
-            token = _DIRECT_JSON.set(_effective_response_class(request, self) is JSONResponse)
+            token = _DIRECT_JSON.set(_direct_json_request(request, self))
             try:
                 return await handler(request)
             finally:
