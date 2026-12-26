@@ -1,6 +1,7 @@
 import json
 import sys
 import types
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -465,6 +466,20 @@ def _assert_checkpoint_state(got, expected):
         assert got_crop.flags.owndata
 
 
+def _checkpoint_payload(closed, *, signature=None):
+    return {
+        "signature": signature if signature is not None else {"video": "game.avi"},
+        "fps": 10.0,
+        "width": 320,
+        "height": 240,
+        "batch_size": 4,
+        "frames_done": 8,
+        "frames_count": 8,
+        "open_states": {"player": [], "ball": []},
+        "closed": closed,
+    }
+
+
 def test_v5_checkpoint_flat_roundtrip_and_layout(tmp_path):
     player = _checkpoint_state(
         boxes=[(0.0, 1.0, 2.0, 10.0, 20.0), (0.1, 1.5, 2.5, 10.5, 20.5)],
@@ -565,6 +580,158 @@ def test_v4_checkpoint_still_loads_and_saves_in_legacy_format(tmp_path):
     assert reloaded is not None and reloaded["version"] == 4
     for got, expected in zip(reloaded["closed"], [closed_state, new_closed], strict=True):
         _assert_checkpoint_state(got, expected)
+
+
+@pytest.mark.parametrize("version", [tracking.CHECKPOINT_VERSION, tracking.LEGACY_CHECKPOINT_VERSION])
+def test_checkpoint_compacts_closed_shards(tmp_path, monkeypatch, version):
+    monkeypatch.setattr(tracking, "CHECKPOINT_SHARD_COMPACT_THRESHOLD", 3)
+    path = tmp_path / "tracking.partial.json"
+    signature = {"video": "game.avi"}
+    states = [
+        _checkpoint_state(
+            boxes=[(1.0, 10.0, 10.0, 20.0, 30.0)],
+            colors=[np.array([0.0, 1.0, 2.0])],
+            crops=[(0.0, np.arange(18, dtype=np.uint8).reshape(2, 3, 3))],
+            last_color_t=0.0,
+            last_crop_t=0.0,
+        ),
+        _checkpoint_state(kind="ball", boxes=[(1.5, 1.0, 1.0, 2.0, 2.0)], colors=[], crops=[]),
+        _checkpoint_state(boxes=[(2.0, 2.0, 2.0, 4.0, 5.0)], colors=[np.array([3.0, 4.0, 5.0])]),
+        _checkpoint_state(kind="ball", boxes=[(2.5, 6.0, 7.0, 8.0, 9.0)], colors=[], crops=[]),
+    ]
+    payload = _checkpoint_payload([], signature=signature)
+    shards = []
+    persisted = 0
+    for state in states[:2]:
+        payload["closed"].append(state)
+        shards, persisted = tracking._save_checkpoint(
+            path, payload, closed_shards=shards, persisted_closed=persisted, version=version
+        )
+    assert [shard["index"] for shard in shards] == [0, 1]
+    assert all(tracking._checkpoint_shard_path(path, index).is_file() for index in (0, 1))
+
+    payload["closed"].append(states[2])
+    shards, persisted = tracking._save_checkpoint(
+        path, payload, closed_shards=shards, persisted_closed=persisted, version=version
+    )
+    assert shards == [{"index": 2, "count": 3}] and persisted == 3
+    saved = json.loads(path.read_text())
+    assert saved["version"] == version and saved["closed_shards"] == shards and saved["closed_count"] == 3
+    assert not any(tracking._checkpoint_shard_path(path, index).exists() for index in (0, 1))
+    assert [shard.name for shard in sorted(tmp_path.glob("*.closed.*.npz"))] == [
+        tracking._checkpoint_shard_path(path, 2).name
+    ]
+    loaded = tracking._load_checkpoint(path, signature=signature, fps=10.0, width=320, height=240)
+    assert loaded is not None
+    for got, expected in zip(loaded["closed"], states[:3], strict=True):
+        _assert_checkpoint_state(got, expected)
+
+    payload["closed"].append(states[3])
+    shards, persisted = tracking._save_checkpoint(
+        path, payload, closed_shards=shards, persisted_closed=persisted, version=version
+    )
+    assert [shard["index"] for shard in shards] == [2, 3] and persisted == 4
+    loaded = tracking._load_checkpoint(path, signature=signature, fps=10.0, width=320, height=240)
+    assert loaded is not None
+    for got, expected in zip(loaded["closed"], states, strict=True):
+        _assert_checkpoint_state(got, expected)
+    tracking._remove_checkpoint(path)
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("failure", ["shard_write", "before_manifest", "after_manifest"])
+def test_checkpoint_compaction_crash_safety(tmp_path, monkeypatch, failure):
+    monkeypatch.setattr(tracking, "CHECKPOINT_SHARD_COMPACT_THRESHOLD", 2)
+    path = tmp_path / "tracking.partial.json"
+    signature = {"video": "game.avi"}
+    states = [
+        _checkpoint_state(boxes=[(0.0, 1.0, 2.0, 10.0, 20.0)]),
+        _checkpoint_state(kind="ball", boxes=[(1.0, 3.0, 4.0, 5.0, 6.0)], colors=[], crops=[]),
+    ]
+    payload = _checkpoint_payload([states[0]], signature=signature)
+    shards, persisted = tracking._save_checkpoint(path, payload, closed_shards=[], persisted_closed=0)
+    assert [shard["index"] for shard in shards] == [0]
+    payload["closed"].append(states[1])
+    open_state = _checkpoint_state(boxes=[(0.5, 2.0, 3.0, 4.0, 5.0)])
+    payload["open_states"]["player"].append(open_state)
+    with monkeypatch.context() as context:
+        if failure == "shard_write":
+
+            def fail_write(*args, **kwargs):
+                raise RuntimeError("crash")
+
+            context.setattr(tracking, "_write_shard_file", fail_write)
+        else:
+            original_replace = Path.replace
+
+            def fail_replace(self, target):
+                if self.name == f".{path.name}.tmp":
+                    if failure == "after_manifest":
+                        original_replace(self, target)
+                    raise RuntimeError("crash")
+                return original_replace(self, target)
+
+            context.setattr(Path, "replace", fail_replace)
+        with pytest.raises(RuntimeError, match="crash"):
+            tracking._save_checkpoint(path, payload, closed_shards=shards, persisted_closed=persisted)
+    expected = states if failure == "after_manifest" else [states[0]]
+    loaded = tracking._load_checkpoint(path, signature=signature, fps=10.0, width=320, height=240)
+    assert loaded is not None and len(loaded["closed"]) == len(expected)
+    expected_open = [open_state] if failure == "after_manifest" else []
+    assert len(loaded["open_states"]["player"]) == len(expected_open)
+    for got, wanted in zip(loaded["closed"], expected, strict=True):
+        _assert_checkpoint_state(got, wanted)
+    if failure == "shard_write":
+        assert not tracking._checkpoint_shard_path(path, 1).exists()
+    else:
+        assert tracking._checkpoint_shard_path(path, 0).is_file()
+
+    shards, persisted = tracking._save_checkpoint(
+        path, payload, closed_shards=loaded["closed_shards"], persisted_closed=len(loaded["closed"])
+    )
+    assert shards == [{"index": 1, "count": 2}] and persisted == 2
+    assert [shard.name for shard in tmp_path.glob("*.closed.*.npz")] == [tracking._checkpoint_shard_path(path, 1).name]
+    reloaded = tracking._load_checkpoint(path, signature=signature, fps=10.0, width=320, height=240)
+    assert reloaded is not None and len(reloaded["open_states"]["player"]) == 1
+    for got, wanted in zip(reloaded["closed"], states, strict=True):
+        _assert_checkpoint_state(got, wanted)
+    tracking._remove_checkpoint(path)
+    assert not list(tmp_path.iterdir())
+
+
+def test_checkpoint_ignores_orphans_and_cleans_stale_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(tracking, "CHECKPOINT_SHARD_COMPACT_THRESHOLD", 3)
+    path = tmp_path / "tracking.partial.json"
+    signature = {"video": "game.avi"}
+    states = [
+        _checkpoint_state(kind="ball", boxes=[(1.0, 3.0, 4.0, 5.0, 6.0)], colors=[], crops=[]),
+        _checkpoint_state(boxes=[(2.0, 1.0, 1.0, 2.0, 2.0)], colors=[], crops=[]),
+    ]
+    payload = _checkpoint_payload([states[0]], signature=signature)
+    shards, persisted = tracking._save_checkpoint(path, payload, closed_shards=[], persisted_closed=0)
+    orphan = tracking._checkpoint_shard_path(path, 99)
+    orphan.write_bytes(b"truncated orphan shard")
+    arrays_path = path.with_suffix(".npz")
+    temps = [
+        path.with_name(f".{path.name}.tmp"),
+        arrays_path.with_name(f".{arrays_path.name}.tmp"),
+        path.with_name(f".{tracking._checkpoint_shard_path(path, 3).name}.tmp"),
+    ]
+    for temp in temps:
+        temp.write_bytes(b"truncated temp")
+    loaded = tracking._load_checkpoint(path, signature=signature, fps=10.0, width=320, height=240)
+    assert loaded is not None and len(loaded["closed"]) == 1
+    _assert_checkpoint_state(loaded["closed"][0], states[0])
+
+    payload["closed"].append(states[1])
+    shards, persisted = tracking._save_checkpoint(path, payload, closed_shards=shards, persisted_closed=persisted)
+    assert not orphan.exists() and all(not temp.exists() for temp in temps)
+    loaded = tracking._load_checkpoint(path, signature=signature, fps=10.0, width=320, height=240)
+    assert loaded is not None and len(loaded["closed"]) == 2
+    orphan.write_bytes(b"truncated orphan shard")
+    temps[0].write_text("{truncated")
+    tracking._remove_checkpoint(path)
+    assert not list(tmp_path.iterdir())
 
 
 def test_track_video_resumes_v4_checkpoint_in_legacy_format(tmp_path):
