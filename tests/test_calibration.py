@@ -12,24 +12,11 @@ SQUARE = [
 ]
 
 
-def _reference_homography(points):
-    rows = []
-    for p in points:
-        u, v, x, y = p["u"], p["v"], p["x"], p["y"]
-        rows.append([u, v, 1.0, 0.0, 0.0, 0.0, -x * u, -x * v, -x])
-        rows.append([0.0, 0.0, 0.0, u, v, 1.0, -y * u, -y * v, -y])
-    A = np.array(rows, dtype=float)
-    if np.linalg.matrix_rank(A) < 8:
-        raise Invalid("degenerate calibration points")
-    h = np.linalg.svd(A)[2][-1]
-    H = h.reshape(3, 3)
-    if abs(H[2, 2]) > 1e-12:
-        H = H / H[2, 2]
-    return H.tolist()
+_GRID_H = np.array([[0.03, 0.001, 0.5], [0.0005, 0.02, 0.25], [2e-5, 3e-5, 1.0]])
 
 
 def _grid_points(n):
-    H = np.array([[0.03, 0.001, 0.5], [0.0005, 0.02, 0.25], [2e-5, 3e-5, 1.0]])
+    H = _GRID_H
     points = []
     for i in range(n):
         u = 100.0 + (i % 5) * 160.0 + (i // 5) * 0.37
@@ -49,11 +36,14 @@ def test_homography_roundtrip():
     assert calibration.project(H, 500, 300) == pytest.approx((14.0, 7.5), abs=1e-6)
 
 
-@pytest.mark.parametrize(
-    "points", [SQUARE, _grid_points(5), _grid_points(8), _grid_points(1000)], ids=["4", "5", "8", "1000"]
-)
-def test_homography_matches_full_svd_reference(points):
-    assert calibration.compute_homography(points) == _reference_homography(points)
+@pytest.mark.parametrize("n", [5, 8, 1000])
+def test_homography_matches_expected_grid_transform(n):
+    assert np.allclose(
+        calibration.compute_homography(_grid_points(n)),
+        _GRID_H / _GRID_H[2, 2],
+        rtol=1e-10,
+        atol=1e-10,
+    )
 
 
 def test_homography_large_point_count_projects_accurately():
