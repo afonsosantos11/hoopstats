@@ -399,8 +399,10 @@ def test_artifact_cache_threadsafe_hits(conn, settings):
         try:
             barrier.wait(5)
             for _ in range(20):
-                assert tracking.load_artifact(settings, g["id"]) is cached
-        except BaseException as exc:  # pragma: no cover - failure reporting
+                if tracking.load_artifact(settings, g["id"]) is not cached:
+                    errors.append("cache miss")
+                    return
+        except Exception as exc:  # pragma: no cover - failure reporting
             errors.append(exc)
 
     threads = [threading.Thread(target=worker) for _ in range(workers)]
