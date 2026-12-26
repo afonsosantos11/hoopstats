@@ -371,6 +371,9 @@ namespace HSApp {
     const host = $('.dd-frame[data-video-host]');
     if (host && g && g.video_path) {
       const gidKey = String(g.id);
+      const cur = currentPending();
+      const posterTime = cur ? Math.max(0, Number(cur.start_s) || 0) : 0;
+      const posterUrl = '/api/games/' + g.id + '/frame.jpg?t=' + posterTime.toFixed(3);
       let v = state.videoEl;
       if (!v || state.videoKey !== gidKey) {
         v = document.createElement('video');
@@ -378,14 +381,15 @@ namespace HSApp {
         v.controls = true; v.preload = 'metadata'; v.playsInline = true;
         v.setAttribute('aria-label', 'Game footage');
         v.src = '/api/games/' + g.id + '/video';
+        v.poster = posterUrl;
         state.videoEl = v; state.videoKey = gidKey; state.videoSeekKey = null;
       }
       if (v.parentNode !== host) host.insertBefore(v, host.firstChild);
-      const cur = currentPending();
       if (cur) {
         const key = gidKey + ':' + cur.id;
         if (state.videoSeekKey !== key) {
           state.videoSeekKey = key;
+          if (v.readyState < 2 && v.getAttribute('poster') !== posterUrl) v.poster = posterUrl;
           const t = Number(cur.start_s) || 0;
           const seek = () => {
             try { v.currentTime = Math.min(t + 0.01, Math.max(0, (Number.isFinite(v.duration) ? v.duration : t + 1) - 0.05)); } catch (err) { /* ignore */ }
