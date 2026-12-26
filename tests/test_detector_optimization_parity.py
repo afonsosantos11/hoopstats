@@ -971,3 +971,67 @@ def test_deterministic_assist_and_rebound_scenarios_match_reference():
     expected_rebounds = _old_rebound_detect(rebound_ctx, [miss], players=list(rebound_players))
     assert got_rebounds == expected_rebounds
     assert len(got_rebounds) == 1 and got_rebounds[0].track_id == 4
+
+
+def _mapping_event(kind, related=None, tag=0):
+    return DetectedEvent(
+        type=kind,
+        start_s=float(tag),
+        payload={},
+        confidence=0.5,
+        detector="d",
+        detector_version="1",
+        related=related,
+    )
+
+
+def _old_related_index(detected, event):
+    if event.related is None:
+        return None
+    return next((i for i, candidate in enumerate(detected) if candidate is event.related), None)
+
+
+def test_run_all_related_index_matches_identity_first_occurrence(monkeypatch):
+    first = _mapping_event("shot", tag=1)
+    equal_copy = _mapping_event("shot", tag=1)
+    assert first == equal_copy and first is not equal_copy
+    second = _mapping_event("shot", tag=2)
+    missing = _mapping_event("shot", tag=99)
+    events = [
+        first,
+        equal_copy,
+        second,
+        first,
+        _mapping_event("assist", first),
+        _mapping_event("assist", equal_copy),
+        _mapping_event("assist", missing),
+        _mapping_event("assist", None),
+        _mapping_event("rebound", second),
+        _mapping_event("rebound", first),
+    ]
+    shots = events[:4]
+    assists = events[4:8]
+    rebounds = events[8:]
+    import hoopstats.pipeline.detectors as pkg
+
+    monkeypatch.setattr(pkg.shot, "detect", lambda c, **kwargs: shots)
+    monkeypatch.setattr(pkg.assist, "detect", lambda c, _shots, **kwargs: assists)
+    monkeypatch.setattr(pkg.rebound, "detect", lambda c, _shots, **kwargs: rebounds)
+    out = run_all(_ctx([]))
+    assert [c.related_index for c in out] == [_old_related_index(events, event) for event in events]
+    assert [c.related_index for c in out] == [None, None, None, None, 0, 1, None, None, 2, 0]
+
+
+def test_run_all_related_index_handles_ten_thousand_events(monkeypatch):
+    import hoopstats.pipeline.detectors as pkg
+
+    count = 10_000
+    shots = [_mapping_event("shot", tag=i) for i in range(count)]
+    assists = [_mapping_event("assist", shots[i % count], tag=i) for i in range(count)]
+    monkeypatch.setattr(pkg.shot, "detect", lambda c, **kwargs: shots)
+    monkeypatch.setattr(pkg.assist, "detect", lambda c, _shots, **kwargs: assists)
+    monkeypatch.setattr(pkg.rebound, "detect", lambda c, _shots, **kwargs: [])
+    out = run_all(_ctx([]))
+    assert len(out) == 2 * count
+    assert all(c.related_index is None for c in out[:count])
+    assert [c.related_index for c in out[count:]] == list(range(count))
