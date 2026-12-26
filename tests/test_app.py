@@ -86,11 +86,30 @@ def test_open_db_creates_hot_indexes(settings):
     assert {
         "idx_events_game",
         "idx_events_related",
+        "idx_events_pending_game",
         "idx_tracks_game",
         "idx_track_segments_track",
         "idx_jersey_reads_track",
         "idx_processing_status",
     } <= indexes
+    conn.close()
+
+
+def test_open_db_adds_pending_events_index_to_existing_db(tmp_path):
+    import sqlite3
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    old = sqlite3.connect(data_dir / "hoopstats.db")
+    old.execute(
+        "CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, game_id INTEGER NOT NULL, status TEXT NOT NULL)"
+    )
+    old.execute("INSERT INTO events (game_id, status) VALUES (1, 'pending')")
+    old.commit()
+    old.close()
+    conn = open_db(data_dir)
+    indexes = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+    assert {"idx_events_game", "idx_events_pending_game"} <= indexes
     conn.close()
 
 
