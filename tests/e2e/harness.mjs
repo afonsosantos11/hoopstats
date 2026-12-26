@@ -21,6 +21,9 @@ export const DB_PATH = process.env.DB_PATH || '';
 export const PYTHON = process.env.PYTHON_JSON ? JSON.parse(process.env.PYTHON_JSON) : (process.env.PYTHON || 'python3').split(/\s+/);
 const DB_STATE = fileURLToPath(new URL('./db_state.py', import.meta.url));
 export const dbState = (mode) => execFileSync(PYTHON[0], [...PYTHON.slice(1), DB_STATE, DB_PATH, mode]);
+const DB_FIXTURE = fileURLToPath(new URL('./lazy_fixture.py', import.meta.url));
+export const dbFixture = (mode, ids) =>
+  execFileSync(PYTHON[0], [...PYTHON.slice(1), DB_FIXTURE, DB_PATH, mode, ...(ids ? [ids] : [])], { encoding: 'utf8' }).trim();
 
 const CHROME = process.env.CHROME_BIN || 'chrome';
 const PORT = Number(process.env.CDP_PORT || 20000 + Math.floor(Math.random() * 20000));

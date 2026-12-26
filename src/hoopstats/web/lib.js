@@ -177,7 +177,13 @@
         const def = MANUAL_DEFS[sel];
         return def ? { type: def[0], payload: Object.assign({}, def[1]) } : null;
     }
-    const api = { esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, reviewQueue, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, MANUAL_DEFS };
+    function rosterOption(player, selected) {
+        return '<option value="' + player.id + '"' + (selected ? ' selected' : '') + '>#' + esc(player.number) + ' ' + esc(player.name) + '</option>';
+    }
+    function lazyRosterSelectHtml(placeholder, selected) {
+        return '<option value="">' + esc(placeholder) + '</option>' + (selected ? rosterOption(selected, true) : '');
+    }
+    const api = { esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, reviewQueue, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, MANUAL_DEFS, rosterOption, lazyRosterSelectHtml };
     root.HS_LIB = api;
     if (typeof module !== 'undefined' && module.exports)
         module.exports = api;

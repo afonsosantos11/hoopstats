@@ -3,7 +3,7 @@
 
 namespace HSApp {
   // Pure helpers live in lib.js so Node unit tests can cover them (tests/js).
-  export const { esc, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, reviewQueue, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef } = window.HS_LIB;
+  export const { esc, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, reviewQueue, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, rosterOption, lazyRosterSelectHtml } = window.HS_LIB;
   export type View = HS.View;
   export const $ = <T extends Element = HTMLElement>(sel: string, root?: ParentNode | null): T | null => (root || document).querySelector<T>(sel);
   export const IDENTITY_PAGE_SIZE = 50;
@@ -257,9 +257,31 @@ namespace HSApp {
       const t = gameSideTeam(g, side);
       if (!t) continue;
       parts.push('<optgroup label="' + esc(t.name) + '">' + (t.players || []).map((p) =>
-        '<option value="' + p.id + '"' + (p.id === selectedId ? ' selected' : '') + '>#' + esc(p.number) + ' ' + esc(p.name) + '</option>').join('') + '</optgroup>');
+        rosterOption(p, p.id === selectedId)).join('') + '</optgroup>');
     }
     return parts.join('');
+  }
+  export function rosterPlayer(selectedId: number | null): HS.Player | null {
+    const g = currentGame();
+    if (!g || selectedId == null) return null;
+    for (const side of ['home', 'away'] as HS.Side[]) {
+      const t = gameSideTeam(g, side);
+      const p = t && (t.players || []).find((pl) => pl.id === selectedId);
+      if (p) return p;
+    }
+    return null;
+  }
+  export function lazyRosterOptions(placeholder: string, selectedId: number | null): string {
+    return lazyRosterSelectHtml(placeholder, rosterPlayer(selectedId));
+  }
+  export function hydrateRosterSelect(el: HTMLSelectElement): void {
+    if (!el.hasAttribute('data-lazy-roster')) return;
+    el.removeAttribute('data-lazy-roster');
+    const value = el.value;
+    const placeholder = el.querySelector('option[value=""]');
+    const keep = placeholder ? '<option value="">' + esc(placeholder.textContent || '') + '</option>' : '';
+    el.innerHTML = keep + rosterOptions(value === '' ? null : Number(value));
+    if (value !== '' && el.value !== value) el.value = '';
   }
   export function hoopDistance(x: number, y: number): number {
     const d = courtDims((currentGame() || {} as HS.Game).court_standard);

@@ -1,6 +1,6 @@
 // Browser e2e checks for the HoopStats web UI against a seeded local server.
 // Driven by tests/e2e/run.sh (env: CHROME_BIN, BASE_URL, DB_PATH, PYTHON, SHOTS_DIR).
-import { BASE, send, ev, go, shot, check, apiGet, waitFor, waitQueue, idle, change, focusedChange, key, dbState, errors, getFails, shutdown } from './harness.mjs';
+import { BASE, send, ev, go, shot, check, apiGet, waitFor, waitQueue, idle, change, focusedChange, key, dbState, dbFixture, errors, getFails, shutdown } from './harness.mjs';
 
 // ---------- Review ----------
 console.log('=== Review ===');
@@ -1145,6 +1145,99 @@ await ev(`window.__staleId.release(); return true;`);
 await waitFor(`location.hash === '#/g/1/setup' && HSApp.state.view === 'setup' && !!document.querySelector('#app .dd[data-view="setup"]') && document.querySelectorAll('.dd-segrow').length > 0`);
 s = await ev(`window.fetch = window.__staleIdOrig; return { view: HSApp.state.view, tracks: HSApp.state.tracks.length, total: HSApp.state.identityTotal, page: HSApp.state.identityPage, error: HSApp.state.identityError, segs: document.querySelectorAll('.dd-segrow').length, head: document.querySelector('[aria-label="Player identity"] .dd-cardhead span') && document.querySelector('[aria-label="Player identity"] .dd-cardhead span').textContent };`);
 check(s.view === 'setup' && s.tracks === 1 && s.total > 1 && s.error === null && s.segs > 0 && /player track/.test(s.head || ''), 'Stale loadGame identity response does not overwrite a newer identity refresh', s);
+
+// ---------- identity lazy roster selects ----------
+console.log('=== Identity lazy roster selects ===');
+const lazy = JSON.parse(dbFixture('create'));
+try {
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await go(BASE + `/#/g/${lazy.game}/setup`);
+  await waitFor(`location.hash === '#/g/${lazy.game}/setup' && !!document.querySelector('[aria-label="Player identity"] .dd-segrow')`);
+  const lazyOpts = (sel) => `(() => { const el = document.querySelector(${JSON.stringify(sel)}); const o = el.selectedOptions[0]; return { value: el.value, text: o ? o.textContent : '', opts: el.options.length, lazy: el.hasAttribute('data-lazy-roster') }; })()`;
+  s = await ev(`return {
+    tracks: document.querySelectorAll('[data-change="track-player"]').length,
+    segments: document.querySelectorAll('[data-change="segment-player"]').length,
+    lazy: document.querySelectorAll('[data-change="track-player"][data-lazy-roster], [data-change="segment-player"][data-lazy-roster]').length,
+    options: document.querySelectorAll('[data-change="track-player"] option, [data-change="segment-player"] option').length,
+    track0: ${lazyOpts(`[data-change="track-player"][data-track="${lazy.trackIds[0]}"]`)},
+    seg0: ${lazyOpts(`[data-change="segment-player"][data-segment="${lazy.segmentIds[0]}"]`)},
+    awaySeg: ${lazyOpts(`[data-change="segment-player"][data-segment="${lazy.segmentIds[5]}"]`)},
+    unassigned: ${lazyOpts(`[data-change="segment-player"][data-segment="${lazy.segmentIds[6]}"]`)},
+    unknown: ${lazyOpts(`[data-change="segment-player"][data-segment="${lazy.unknownSegment}"]`)}
+  };`);
+  check(s.tracks === 12 && s.segments === 60 && s.lazy === 72 && s.options < 100, 'Lazy roster selects keep the initial DOM small (72 selects, <100 options)', s);
+  check(s.track0.value === String(lazy.playerIds[0]) && s.track0.text === '#1 Lazy Home 1' && s.track0.opts === 2 && s.seg0.value === String(lazy.playerIds[0]) && s.seg0.text === '#1 Lazy Home 1' && s.seg0.opts === 2 && s.awaySeg.value === String(lazy.playerIds[30]) && s.awaySeg.text === '#1 Lazy Away 1', 'Initial lazy selects show placeholder plus the current selected player', s);
+  check(s.unassigned.value === '' && s.unassigned.text === 'Unassigned' && s.unassigned.opts === 1 && s.unknown.value === '' && s.unknown.text === 'Unassigned' && s.unknown.opts === 1, 'Unassigned and unknown player ids start on the placeholder option', s);
+
+  s = await ev(`
+    const sel = document.querySelector('[data-change="segment-player"][data-segment="${lazy.segmentIds[2]}"]');
+    const before = sel.options.length;
+    sel.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'mouse' }));
+    const after = sel.options.length;
+    sel.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'mouse' }));
+    const again = sel.options.length;
+    return { before, after, again, value: sel.value, text: sel.selectedOptions[0].textContent, optgroups: sel.querySelectorAll('optgroup').length, lazy: sel.hasAttribute('data-lazy-roster') };
+  `);
+  check(s.before === 2 && s.after === 61 && s.again === 61 && s.value === String(lazy.playerIds[0]) && s.text === '#1 Lazy Home 1' && s.optgroups === 2 && !s.lazy, 'Pointerdown hydrates the full roster once and preserves the selected player', s);
+
+  s = await ev(`
+    const sel = document.querySelector('[data-change="track-player"][data-track="${lazy.trackIds[2]}"]');
+    const before = sel.options.length;
+    sel.focus();
+    return { before, after: sel.options.length, value: sel.value, text: sel.selectedOptions[0].textContent, active: document.activeElement === sel, lazy: sel.hasAttribute('data-lazy-roster') };
+  `);
+  check(s.before === 1 && s.after === 61 && s.value === '' && s.text === 'Whole track player' && s.active && !s.lazy, 'Focus hydrates a lazy track select and keeps focus', s);
+
+  s = await ev(`
+    const sel = document.querySelector('[data-change="segment-player"][data-segment="${lazy.segmentIds[6]}"]');
+    const before = sel.options.length;
+    sel.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    return { before, after: sel.options.length, value: sel.value, text: sel.selectedOptions[0].textContent, lazy: sel.hasAttribute('data-lazy-roster') };
+  `);
+  check(s.before === 1 && s.after === 61 && s.value === '' && s.text === 'Unassigned' && !s.lazy, 'Keyboard navigation hydrates the lazy segment select', s);
+
+  s = await ev(`
+    const sel = document.querySelector('[data-change="segment-player"][data-segment="${lazy.unknownSegment}"]');
+    sel.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'mouse' }));
+    return { after: sel.options.length, value: sel.value, text: sel.selectedOptions[0].textContent };
+  `);
+  check(s.after === 61 && s.value === '' && s.text === 'Unassigned', 'Unknown selected player falls back to the placeholder after hydration', s);
+
+  await focusedChange(`[data-change="track-player"][data-track="${lazy.trackIds[2]}"]`, String(lazy.playerIds[5]));
+  await waitFor(`HSApp.state.tracks.find(t => t.id === ${lazy.trackIds[2]})?.segments.every(s => s.player_id === ${lazy.playerIds[5]}) && document.querySelector('[data-change="track-player"][data-track="${lazy.trackIds[2]}"]').value === '${lazy.playerIds[5]}'`);
+  let lazyTracks = await apiGet('/games/' + lazy.game + '/tracks');
+  s = await ev(`return ${lazyOpts(`[data-change="track-player"][data-track="${lazy.trackIds[2]}"]`)}`);
+  check(lazyTracks.find(t => t.id === lazy.trackIds[2]).segments.every(x => x.player_id === lazy.playerIds[5]) && s.value === String(lazy.playerIds[5]) && s.text === '#6 Lazy Home 6' && s.opts === 2 && s.lazy, 'Focused track assignment works through a lazy select and re-renders lazily', s);
+
+  const segAssign = await ev(`
+    window.confirm = () => true;
+    const sel = document.querySelector('[data-change="segment-player"][data-segment="${lazy.segmentIds[7]}"]');
+    sel.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'mouse' }));
+    const hydrated = sel.options.length;
+    sel.value = '${lazy.playerIds[35]}';
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    return { hydrated };
+  `);
+  await waitFor(`HSApp.state.tracks.find(t => t.id === ${lazy.trackIds[1]})?.segments.find(s => s.id === ${lazy.segmentIds[7]})?.player_id === ${lazy.playerIds[35]} && document.querySelector('[data-change="segment-player"][data-segment="${lazy.segmentIds[7]}"]').value === '${lazy.playerIds[35]}'`);
+  lazyTracks = await apiGet('/games/' + lazy.game + '/tracks');
+  s = await ev(`return ${lazyOpts(`[data-change="segment-player"][data-segment="${lazy.segmentIds[7]}"]`)}`);
+  check(segAssign.hydrated === 61 && lazyTracks.find(t => t.id === lazy.trackIds[1]).segments.find(x => x.id === lazy.segmentIds[7]).player_id === lazy.playerIds[35] && s.value === String(lazy.playerIds[35]) && s.text === '#6 Lazy Away 6' && s.opts === 2 && s.lazy, 'Pointerdown segment assignment hydrates, saves and re-renders lazily', s);
+
+  await ev(`
+    const f = document.querySelector('form[data-form="split-segment"][data-id="${lazy.segmentIds[8]}"]');
+    f.querySelector('input[name="at_s"]').value = '01:02';
+    f.querySelector('button[type="submit"]').click();
+    return true;
+  `);
+  await waitFor(`HSApp.state.tracks.find(t => t.id === ${lazy.trackIds[1]})?.segments.length === 6 && document.querySelectorAll('[data-change="segment-player"]').length === 61`);
+  lazyTracks = await apiGet('/games/' + lazy.game + '/tracks');
+  const splitSegs = lazyTracks.find(t => t.id === lazy.trackIds[1]).segments;
+  check(splitSegs.length === 6 && splitSegs.some(x => x.start_s === 60 && x.end_s === 62) && splitSegs.some(x => x.start_s === 62 && x.end_s === 70), 'Splitting a segment still works on the lazy roster fixture', splitSegs);
+  check(errors.length === 0, 'Lazy roster select interactions produced no console errors', errors);
+} finally {
+  await send('Emulation.setFocusEmulationEnabled', { enabled: false });
+  dbFixture('delete', JSON.stringify(lazy));
+}
 
 // ---------- deep link + a11y + mobile ----------
 console.log('=== Deep links, a11y, mobile ===');
