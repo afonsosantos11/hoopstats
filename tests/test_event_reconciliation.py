@@ -77,8 +77,9 @@ def _reference_replace_pending_auto_events(conn, game_id, candidates, thresholds
                 raise events.Invalid("invalid related_index")
             if candidate.type not in ("assist", "rebound"):
                 raise events.Invalid("only assist and rebound candidates can reference another event")
-            if validated[idx][0].type != "shot":
-                raise events.Invalid("assist/rebound candidates must reference a shot")
+            parent_types = ("shot",) if candidate.type == "assist" else ("shot", "free_throw")
+            if validated[idx][0].type not in parent_types:
+                raise events.Invalid("assist/rebound candidates must reference a valid parent event")
         related_id = candidate.related_event_id
         if related_id is not None:
             if isinstance(related_id, bool) or not isinstance(related_id, int):
@@ -88,8 +89,9 @@ def _reference_replace_pending_auto_events(conn, game_id, candidates, thresholds
             target = conn.execute("SELECT game_id, type, status FROM events WHERE id = ?", (related_id,)).fetchone()
             if target is None or target["game_id"] != game_id:
                 raise events.Invalid(f"event {related_id} does not belong to game {game_id}")
-            if target["type"] != "shot":
-                raise events.Invalid("assist/rebound candidates must reference a shot")
+            parent_types = ("shot",) if candidate.type == "assist" else ("shot", "free_throw")
+            if target["type"] not in parent_types:
+                raise events.Invalid("assist/rebound candidates must reference a valid parent event")
             if target["status"] not in ("confirmed", "rejected"):
                 raise events.Invalid(f"event {related_id} is not decided")
 
@@ -425,6 +427,17 @@ def _seed_replace_fixture(conn, rng):
                         start_s=50.0 + i,
                     )
                 )
+        free_throw_target = _insert_event(
+            conn,
+            g["id"],
+            type="free_throw",
+            status="confirmed",
+            source="auto",
+            track_id=tr_a,
+            team_id=home,
+            start_s=54.0,
+            payload={"made": False},
+        )
         non_shot_target = _insert_event(
             conn,
             g["id"],
@@ -573,14 +586,20 @@ def _seed_replace_fixture(conn, rng):
                 )
             )
         shot_positions = [i for i, candidate in enumerate(candidates) if candidate.type == "shot"]
+        free_throw_positions = [i for i, candidate in enumerate(candidates) if candidate.type == "free_throw"]
         for candidate in candidates:
             if candidate.type not in ("assist", "rebound"):
                 continue
             relation_kind = rng.choice(["index", "event", "none"])
-            if relation_kind == "index" and shot_positions:
-                candidate.related_index = rng.choice(shot_positions)
+            if relation_kind == "index":
+                parent_positions = (
+                    shot_positions if candidate.type == "assist" else [*shot_positions, *free_throw_positions]
+                )
+                if parent_positions:
+                    candidate.related_index = rng.choice(parent_positions)
             elif relation_kind == "event":
-                candidate.related_event_id = rng.choice(existing_targets)
+                target_pool = existing_targets if candidate.type == "assist" else [*existing_targets, free_throw_target]
+                candidate.related_event_id = rng.choice(target_pool)
         thresholds = {
             "shot": rng.choice([0.5, 0.8, 0.85, 0.95]),
             "assist": rng.choice([0.5, 0.8, 0.85, 0.95]),
@@ -685,6 +704,16 @@ def _invalid_cases(conn):
         rebound_event = _insert_event(
             conn, g["id"], type="rebound", status="confirmed", source="auto", track_id=tr, start_s=8.0
         )
+        confirmed_free_throw = _insert_event(
+            conn,
+            g["id"],
+            type="free_throw",
+            status="confirmed",
+            source="auto",
+            track_id=tr,
+            start_s=8.5,
+            payload={"made": False},
+        )
         other_shot = _insert_event(conn, other_game["id"], type="shot", status="confirmed", source="auto", start_s=9.0)
     good_shot = {"made": True, "points": 2}
     shot = _candidate("shot", good_shot, start_s=10.0, track_id=tr, team_id=home)
@@ -724,6 +753,20 @@ def _invalid_cases(conn):
         (
             "related_index_target_not_shot",
             [_candidate("rebound", {}), _candidate("assist", {}, related_index=0)],
+        ),
+        (
+            "related_index_assist_to_free_throw",
+            [
+                _candidate("free_throw", {"made": False}, track_id=tr, team_id=home),
+                _candidate("assist", {}, track_id=tr, team_id=home, related_index=0),
+            ],
+        ),
+        (
+            "related_index_rebound_to_non_parent",
+            [
+                _candidate("rebound", {}, track_id=tr, team_id=home),
+                _candidate("rebound", {}, track_id=tr, team_id=home, related_index=0),
+            ],
         ),
         ("related_index_on_shot", [shot, _candidate("shot", good_shot, related_index=0)]),
         ("related_event_id_bool", [_candidate("assist", {}, related_event_id=True)]),
@@ -772,6 +815,17 @@ def _invalid_cases(conn):
             "valid_rejected_target",
             [shot, _candidate("assist", {}, track_id=tr, team_id=home, related_event_id=rejected_shot)],
         ),
+        (
+            "valid_free_throw_target",
+            [_candidate("rebound", {}, track_id=tr, team_id=home, related_event_id=confirmed_free_throw)],
+        ),
+        (
+            "valid_free_throw_index",
+            [
+                _candidate("free_throw", {"made": False}, track_id=tr, team_id=home),
+                _candidate("rebound", {}, track_id=tr, team_id=home, related_index=0),
+            ],
+        ),
     ]
     return g["id"], cases
 
@@ -792,7 +846,7 @@ def test_replace_pending_validation_errors_match_reference(conn):
         except Exception as exc:
             reference_error = (type(exc), str(exc))
         assert actual_error == reference_error, name
-        if name != "valid_rejected_target":
+        if not name.startswith("valid_"):
             assert actual_error is not None, name
         assert _snapshot(actual_conn) == _snapshot(reference_conn), name
 
