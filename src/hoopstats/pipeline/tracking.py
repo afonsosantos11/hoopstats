@@ -37,6 +37,7 @@ CHECKPOINT_INTERVAL_S = 5.0
 
 _MIN_HITS = {"player": MIN_PLAYER_HITS, "ball": MIN_BALL_HITS}
 _MAX_MISSES = {"player": MAX_PLAYER_MISSES, "ball": MAX_BALL_MISSES}
+_FARTHEST_BLOCK = 192
 
 
 @dataclass
@@ -632,13 +633,20 @@ def track_video(
     return TrackingResult(fps=fps, width=width, height=height, frames=frames_count, tracks=result_tracks)
 
 
-def classify_teams(result: TrackingResult, *, home_team_id: int, away_team_id: int) -> None:
-    players = [t for t in result.tracks if t.kind == "player" and t.color_samples]
-    n = len(players)
-    if n < 2:
-        return
-    features = np.stack([np.median(np.stack(t.color_samples), axis=0) for t in players]).astype(float)
+def _team_features(players: list[TrackedTrack]) -> np.ndarray:
+    groups: dict[int, list[int]] = {}
+    for index, track in enumerate(players):
+        groups.setdefault(len(track.color_samples), []).append(index)
+    features = np.empty((len(players), 3), dtype=float)
+    for indices in groups.values():
+        samples = np.stack([players[index].color_samples for index in indices])
+        features[indices] = np.median(samples, axis=1)
+    return features
+
+
+def _chunked_farthest_pair(features: np.ndarray) -> tuple[int, int]:
     # Chunked farthest-pair search keeps the n² work vectorized without allocating an n² matrix.
+    n = len(features)
     norms = np.einsum("ij,ij->i", features, features)
     best_dist = -1.0
     best_i, best_j = 0, 1
@@ -657,6 +665,79 @@ def classify_teams(result: TrackingResult, *, home_team_id: int, away_team_id: i
             best_i, best_j = start + row, col
     if best_dist <= 0.0:
         best_i, best_j = 0, 1
+    return best_i, best_j
+
+
+def _farthest_pair(features: np.ndarray) -> tuple[int, int]:
+    n = len(features)
+    if n <= _FARTHEST_BLOCK or not np.isfinite(features).all():
+        return _chunked_farthest_pair(features)
+    mean = features.mean(axis=0)
+    seed_a = int(np.argmax(np.sum((features - mean) ** 2, axis=1)))
+    seed_b = int(np.argmax(np.sum((features - features[seed_a]) ** 2, axis=1)))
+    if seed_a == seed_b:
+        return 0, 1
+    best_i, best_j = (seed_a, seed_b) if seed_a < seed_b else (seed_b, seed_a)
+    diff = features[best_i] - features[best_j]
+    best_dist = float(diff @ diff)
+    if best_dist <= 0.0:
+        return 0, 1
+
+    axis = features[seed_b] - features[seed_a]
+    order = np.argsort(features @ axis, kind="stable")
+    sorted_features = features[order]
+    block_size = _FARTHEST_BLOCK
+    blocks = [sorted_features[start : start + block_size] for start in range(0, n, block_size)]
+    block_mins = np.stack([block.min(axis=0) for block in blocks])
+    block_maxs = np.stack([block.max(axis=0) for block in blocks])
+    # Exact float64 upper bounds on squared distance for every block pair.
+    spread_forward = block_maxs[None, :, :] - block_mins[:, None, :]
+    spread_backward = block_maxs[:, None, :] - block_mins[None, :, :]
+    bounds = np.sum(np.maximum(spread_forward, spread_backward) ** 2, axis=2)
+    # Float32 GEMM seeds survivors cheaply; the exact float64 pass can only add work, never lose the best pair.
+    nb = len(blocks)
+    for dtype in (np.float32, np.float64):
+        centered = (sorted_features - features[seed_a]).astype(dtype)
+        norms = np.einsum("ij,ij->i", centered, centered)
+        for bi in range(nb):
+            si = bi * block_size
+            ei = min(si + block_size, n)
+            block_x = centered[si:ei]
+            norms_x = norms[si:ei]
+            for bj in range(bi, nb):
+                if bounds[bi, bj] <= best_dist:
+                    continue
+                sj = bj * block_size
+                ej = min(sj + block_size, n)
+                if bi == bj and ej - sj < 2:
+                    continue
+                d2 = block_x @ centered[sj:ej].T
+                d2 *= -2.0
+                d2 += norms_x[:, None]
+                d2 += norms[sj:ej][None, :]
+                if bi == bj:
+                    np.fill_diagonal(d2, -np.inf)
+                flat = int(np.argmax(d2))
+                row, col = divmod(flat, d2.shape[1])
+                i = int(order[si + row])
+                j = int(order[sj + col])
+                if i == j:
+                    continue
+                diff = features[i] - features[j]
+                dist = float(diff @ diff)
+                if dist > best_dist:
+                    best_dist = dist
+                    best_i, best_j = (i, j) if i < j else (j, i)
+    return best_i, best_j
+
+
+def classify_teams(result: TrackingResult, *, home_team_id: int, away_team_id: int) -> None:
+    players = [t for t in result.tracks if t.kind == "player" and t.color_samples]
+    n = len(players)
+    if n < 2:
+        return
+    features = _team_features(players)
+    best_i, best_j = _farthest_pair(features)
     centers = features[[best_i, best_j]].copy()
     for _ in range(20):
         d0 = np.sum((features - centers[0]) ** 2, axis=1)
