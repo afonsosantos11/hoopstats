@@ -823,6 +823,71 @@ def test_store_tracks_is_atomic(conn):
     assert result.tracks[0].db_track_id is None
 
 
+def test_store_tracks_batches_across_chunks_preserves_order(conn):
+    h = rosters.create_team(conn, "H")
+    a = rosters.create_team(conn, "A")
+    g = games.create_game(conn, "G", h["id"], a["id"])
+    kinds = ("player", "ball", "referee", "other")
+    expected = []
+    result_tracks = []
+    for i in range(200):
+        start_s = i * 0.1
+        end_s = start_s + 0.5
+        kind = kinds[i % len(kinds)]
+        team_id = h["id"] if i % 5 == 0 else None
+        expected.append((kind, team_id, start_s, end_s))
+        result_tracks.append(
+            tracking.TrackedTrack(
+                kind=kind,
+                boxes=[(start_s, 10, 20, 30, 60), (end_s - 1.0 / 10.0, 11, 20, 31, 60)],
+                color_samples=[],
+                crops=[],
+                team_id=team_id,
+            )
+        )
+    result = tracking.TrackingResult(fps=10.0, width=320, height=240, frames=3, tracks=result_tracks)
+    tracking.store_tracks(conn, g["id"], result)
+    listed = tracks.list_tracks(conn, g["id"])
+    assert len(listed) == 200
+    for track, row, (kind, team_id, start_s, end_s) in zip(result.tracks, listed, expected, strict=True):
+        assert track.db_track_id == row["id"]
+        assert (row["kind"], row["team_id"]) == (kind, team_id)
+        assert len(row["segments"]) == 1
+        segment = row["segments"][0]
+        assert (segment["start_s"], segment["end_s"]) == (start_s, end_s)
+
+
+def test_store_tracks_insert_count_is_chunked_not_linear(conn):
+    h = rosters.create_team(conn, "H")
+    a = rosters.create_team(conn, "A")
+    g = games.create_game(conn, "G", h["id"], a["id"])
+    result = tracking.TrackingResult(
+        fps=10.0,
+        width=320,
+        height=240,
+        frames=1,
+        tracks=[
+            tracking.TrackedTrack(kind="ball", boxes=[(0.0, 10, 20, 30, 60)], color_samples=[], crops=[])
+            for _ in range(200)
+        ],
+    )
+    statements = []
+    conn.set_trace_callback(statements.append)
+    tracking.store_tracks(conn, g["id"], result)
+    conn.set_trace_callback(None)
+    track_inserts = [sql for sql in statements if sql.startswith("INSERT INTO tracks")]
+    segment_inserts = [sql for sql in statements if sql.startswith("INSERT INTO track_segments")]
+    assert len(track_inserts) == 3
+    assert len(segment_inserts) == 3
+
+    empty = tracking.TrackingResult(fps=10.0, width=320, height=240, frames=1, tracks=[])
+    statements.clear()
+    conn.set_trace_callback(statements.append)
+    tracking.store_tracks(conn, g["id"], empty)
+    conn.set_trace_callback(None)
+    assert not any(sql.startswith("INSERT") for sql in statements)
+
+
 def _ball_det(cx, cy=100):
     return detect.Detection("ball", (cx - 5, cy - 5, cx + 5, cy + 5), 0.8)
 

@@ -1,6 +1,7 @@
 import json
 import math
 import secrets
+import sqlite3
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -694,17 +695,43 @@ def store_tracks(conn, game_id: int, result: TrackingResult) -> None:
         if track.team_id is not None and track.team_id not in team_ids:
             raise Invalid(f"team {track.team_id} does not belong to game {game_id}")
         spans.append((start_s, end_s))
+    getlimit = getattr(conn, "getlimit", None)
+    variable_limit = getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER) if getlimit is not None else 999
+    chunk_rows = max(1, min(75, variable_limit // 3))
+    track_sql_cache: dict[int, str] = {}
+    ids: list[int] = []
     with conn:
-        for track, (start_s, end_s) in zip(result.tracks, spans, strict=True):
-            cur = conn.execute(
-                "INSERT INTO tracks (game_id, kind, team_id) VALUES (?, ?, ?)",
-                (game_id, track.kind, track.team_id),
+        for offset in range(0, len(result.tracks), chunk_rows):
+            chunk = result.tracks[offset : offset + chunk_rows]
+            sql = track_sql_cache.get(len(chunk))
+            if sql is None:
+                sql = (
+                    "INSERT INTO tracks (game_id, kind, team_id) VALUES "
+                    + ",".join(["(?, ?, ?)"] * len(chunk))
+                    + " RETURNING id"
+                )
+                track_sql_cache[len(chunk)] = sql
+            params: list[object] = []
+            for track in chunk:
+                params.extend((game_id, track.kind, track.team_id))
+            returned_ids = [row["id"] for row in conn.execute(sql, params).fetchall()]
+            assert len(returned_ids) == len(chunk)
+            # RETURNING row order is unspecified; AUTOINCREMENT rowids increase in VALUES order.
+            returned_ids.sort()
+            ids.extend(returned_ids)
+        assert len(ids) == len(result.tracks)
+        for offset in range(0, len(ids), chunk_rows):
+            id_chunk = ids[offset : offset + chunk_rows]
+            span_chunk = spans[offset : offset + chunk_rows]
+            sql = "INSERT INTO track_segments (track_id, start_s, end_s) VALUES " + ",".join(
+                ["(?, ?, ?)"] * len(id_chunk)
             )
-            conn.execute(
-                "INSERT INTO track_segments (track_id, start_s, end_s) VALUES (?, ?, ?)",
-                (cur.lastrowid, start_s, end_s),
-            )
-            track.db_track_id = cur.lastrowid
+            params = []
+            for track_id, (start_s, end_s) in zip(id_chunk, span_chunk, strict=True):
+                params.extend((track_id, start_s, end_s))
+            conn.execute(sql, params)
+    for track, track_id in zip(result.tracks, ids, strict=True):
+        track.db_track_id = track_id
 
 
 def _write_artifact_file(settings: Settings, game_id: int, artifact: TrackingArtifact) -> Path:
