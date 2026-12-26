@@ -37,7 +37,7 @@ def compute_homography(points: list[dict]) -> list[list[float]]:
     A = np.array(rows, dtype=float)
     if np.linalg.matrix_rank(A) < 8:
         raise Invalid("degenerate calibration points")
-    h = np.linalg.svd(A)[2][-1]
+    h = np.linalg.svd(A, full_matrices=A.shape[0] < A.shape[1])[2][-1]
     H = h.reshape(3, 3)
     if abs(H[2, 2]) > 1e-12:
         H = H / H[2, 2]
