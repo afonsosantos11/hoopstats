@@ -2,7 +2,6 @@ import math
 
 from hoopstats.pipeline import geometry
 from hoopstats.pipeline.detectors.base import DetectedEvent, DetectorContext
-from hoopstats.pipeline.geometry import point_in_box
 
 DETECTOR_NAME = "possession-rebound"
 DETECTOR_VERSION = "1"
@@ -11,25 +10,29 @@ WINDOW_S = 4.0
 MIN_SAMPLES = 2
 EXPANDED_BOX_MARGIN = 0.2
 NEAREST_MAX_GAP_RATIO = 0.2
+Players = list[geometry.PlayerTimeline] | geometry.PlayerTimelines
 
 
-def _nearest_gain(players, window):
+def _nearest_gain(players: Players, window: list[tuple[float, float, float]]):
+    if not window:
+        return None
+    lo = min(t for t, _cx, _cy in window)
+    hi = max(t for t, _cx, _cy in window)
+    if isinstance(players, geometry.PlayerTimelines):
+        candidates = players.active(lo, hi)
+    else:
+        candidates = [player for player in players if player[1] and player[1][0] <= hi and player[1][-1] >= lo]
     best = None
-    for t, cx, cy in window:
-        for track, times, boxes in players:
-            if not times or times[0] > t or times[-1] < t:
-                continue
-            box = geometry.box_at(times, boxes, t)
-            if box is None:
-                continue
-            x0, y0, x1, y1 = box
-            gap = math.hypot(max(x0 - cx, 0.0, cx - x1), max(y0 - cy, 0.0, cy - y1))
-            size = min(x1 - x0, y1 - y0)
-            if gap <= 0.0 or gap > NEAREST_MAX_GAP_RATIO * size:
-                continue
-            gap_ratio = gap / max(1.0, size)
-            if best is None or (t, gap) < (best[0], best[1]):
-                best = (t, gap, track, gap_ratio)
+    hypot = math.hypot
+    for t, cx, cy, (track, _times, _boxes), box in geometry.window_box_hits(candidates, window):
+        x0, y0, x1, y1 = box
+        gap = hypot(max(x0 - cx, 0.0, cx - x1), max(y0 - cy, 0.0, cy - y1))
+        size = min(x1 - x0, y1 - y0)
+        if gap <= 0.0 or gap > NEAREST_MAX_GAP_RATIO * size:
+            continue
+        gap_ratio = gap / max(1.0, size)
+        if best is None or (t, gap) < (best[0], best[1]):
+            best = (t, gap, track, gap_ratio)
     if best is None:
         return None
     return best[0], best[2], best[3]
@@ -40,7 +43,7 @@ def detect(
     shots: list[DetectedEvent],
     *,
     ball_samples: list[tuple[float, float, float]] | None = None,
-    players: list[tuple] | None = None,
+    players: Players | None = None,
 ) -> list[DetectedEvent]:
     if ball_samples is None:
         ball_samples = geometry.ball_positions(ctx.tracks)
@@ -51,6 +54,8 @@ def detect(
         players = geometry.player_timelines(ctx.tracks)
 
     events: list[DetectedEvent] = []
+    box_at = geometry.box_at
+    in_box = geometry.point_in_box
     for shot in shots:
         if shot.type != "shot" or shot.payload.get("made") is not False:
             continue
@@ -60,15 +65,18 @@ def detect(
         window = geometry.window_samples(ball_samples, window_start, window_end, include_start=False)
         if len(window) < MIN_SAMPLES:
             continue
-        active_players = [p for p in players if p[1] and p[1][0] <= window_end and p[1][-1] >= window_start]
+        if isinstance(players, geometry.PlayerTimelines):
+            active_players = players.active(window_start, window_end)
+        else:
+            active_players = [p for p in players if p[1] and p[1][0] <= window_end and p[1][-1] >= window_start]
         best = None
         for track, times, boxes in active_players:
             run_start = None
             run_length = 0
             gain_t = None
             for t, cx, cy in window:
-                box = geometry.box_at(times, boxes, t)
-                inside = box is not None and point_in_box((cx, cy), box, EXPANDED_BOX_MARGIN)
+                box = box_at(times, boxes, t)
+                inside = box is not None and in_box((cx, cy), box, EXPANDED_BOX_MARGIN)
                 if inside:
                     if run_length == 0:
                         run_start = t
