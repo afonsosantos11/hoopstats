@@ -127,10 +127,11 @@ s = await ev(`return { h1: document.querySelector('h1').textContent, fill: docum
 check(pick && /2PT missed/.test(s.h1) && s.fill === '72%' && s.sub.includes('below the 0.85') && s.identity && s.on === 1 && s.aria === 1, 'Selecting 0.72 call updates gauge, headline and shows "Who is this?"', s);
 
 // assign a player to the call through the segment
+await ev(`window.__assignUrls = []; window.__assignOrigFetch = window.fetch; window.fetch = function (url, opts) { window.__assignUrls.push(String(url).replace(location.origin, '')); return window.__assignOrigFetch.apply(this, arguments); }; return true;`);
 const asg = await ev(`const sel = document.querySelector('[data-change="assign-player"]'); sel.value = '3'; sel.dispatchEvent(new Event('change', { bubbles: true })); return true;`);
 await idle();
-s = await ev(`const evt = await (await fetch('/api/games/1/review')).json(); const cur = evt.find(e => e.id === 15); return { player: cur && cur.player_id, h1: document.querySelector('h1').textContent, hasSelect: !!document.querySelector('[data-change="assign-player"]') };`);
-check(asg && s.player === 3 && /Dee Santos/.test(s.h1) && !s.hasSelect, 'Assigning player resolves the call through its track segment', s);
+s = await ev(`const urls = window.__assignUrls.slice(); window.fetch = window.__assignOrigFetch; const evt = await (await fetch('/api/games/1/review')).json(); const cur = evt.find(e => e.id === 15); return { player: cur && cur.player_id, h1: document.querySelector('h1').textContent, hasSelect: !!document.querySelector('[data-change="assign-player"]'), urls };`);
+check(asg && s.player === 3 && /Dee Santos/.test(s.h1) && !s.hasSelect && s.urls.length === 3 && s.urls.filter(u => u.endsWith('/api/games/1/review-state')).length === 1 && !s.urls.some(u => /^\/api\/games\/1$/.test(u) || u.endsWith('/analysis') || u.endsWith('/stats') || u.includes('/events') || u.endsWith('/pending')), 'Assigning player resolves the call through its track segment with only a review-state refresh', s);
 
 // keyboard confirm
 await ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true })); return true;`);
@@ -758,11 +759,32 @@ s = await ev(`window.__trimUrls = []; const f = document.querySelector('form[dat
 await waitFor(`window.__trimUrls.some(u => /\\/api\\/games\\/1\\/pending$/.test(u)) && window.__hsNet().active === 0`);
 s = await ev(`return { setupMutationUrls: window.__trimUrls.slice().map(u => u.replace(location.origin, '')) };`);
 check(s.setupMutationUrls.some(u => u.endsWith('/api/games/1/pending')) && !s.setupMutationUrls.some(u => u.endsWith('/api/games/1/events')), 'Setup mutations refresh pending count without fetching events', s.setupMutationUrls);
+s = await ev(`
+  window.__trimUrls = [];
+  const sel = document.querySelector('[data-change="track-team"][data-track="2"]');
+  sel.value = '2';
+  sel.dispatchEvent(new Event('change', { bubbles: true }));
+  return true;
+`);
+await waitFor(`!!document.querySelector('[data-change="track-team"][data-track="2"]') && document.querySelector('[data-change="track-team"][data-track="2"]').value === '2' && !document.querySelector('[data-change="track-team"][data-track="2"]').disabled && window.__hsNet().active === 0`);
+s = await ev(`return { identityEditUrls: window.__trimUrls.slice().map(u => u.replace(location.origin, '')) };`);
+check(s.identityEditUrls.length === 2 && s.identityEditUrls.some(u => u === '/api/tracks/2') && s.identityEditUrls.filter(u => /^\/api\/games\/1\/identity\?/.test(u)).length === 1 && !s.identityEditUrls.some(u => /^\/api\/games\/1$/.test(u) || u.endsWith('/analysis') || u.endsWith('/pending') || u.endsWith('/stats') || u.endsWith('/review-state') || u.endsWith('/events') || u.endsWith('/presets')), 'Setup identity edit refreshes only identity after the track update', s.identityEditUrls);
+s = await ev(`
+  window.__trimUrls = [];
+  const sel = document.querySelector('[data-change="track-team"][data-track="2"]');
+  sel.value = '1';
+  sel.dispatchEvent(new Event('change', { bubbles: true }));
+  return true;
+`);
+await waitFor(`!!document.querySelector('[data-change="track-team"][data-track="2"]') && document.querySelector('[data-change="track-team"][data-track="2"]').value === '1' && !document.querySelector('[data-change="track-team"][data-track="2"]').disabled && window.__hsNet().active === 0`);
+s = await ev(`return { identityRestoreUrls: window.__trimUrls.slice().map(u => u.replace(location.origin, '')) };`);
+const restoredTrack = (await apiGet('/games/1/tracks')).find(t => t.id === 2);
+check(restoredTrack && restoredTrack.team_id === 1 && s.identityRestoreUrls.length === 2 && s.identityRestoreUrls.some(u => u === '/api/tracks/2') && s.identityRestoreUrls.filter(u => /^\/api\/games\/1\/identity\?/.test(u)).length === 1, 'Setup identity edit restores track team with only identity refresh', { team: restoredTrack && restoredTrack.team_id, urls: s.identityRestoreUrls });
 s = await ev(`window.__trimUrls = []; const tr = document.getElementById('toast-root'); if (tr) tr.innerHTML = ''; return true;`);
 await ev(`document.querySelector('.dd-snavlink[href="#/g/1/stats"]').click(); return true;`);
 await waitFor(`location.hash === '#/g/1/stats' && !!document.querySelector('.dd-bs') && window.__hsNet().active === 0`);
-s = await ev(`return { statsUrls: window.__trimUrls.slice().map(u => u.replace(location.origin, '')) };`);
-check(s.statsUrls.some(u => u.endsWith('/api/games/1/stats')) && !s.statsUrls.some(u => u.endsWith('/api/games/1/events')) && !s.statsUrls.some(u => u.endsWith('/api/presets')), 'Stats navigation loads stats without events or presets', s.statsUrls);
+s = await ev(`return { statsUrls: window.__trimUrls.slice().map(u => u.replace(location.origin, '')), analysis: HSApp.state.analysis };`);
+check(s.statsUrls.some(u => u.endsWith('/api/games/1/stats')) && !s.statsUrls.some(u => u.endsWith('/api/games/1/events')) && !s.statsUrls.some(u => u.endsWith('/api/presets')) && !s.statsUrls.some(u => u.endsWith('/api/games/1/analysis')) && s.analysis === null, 'Stats navigation loads stats without events, presets or analysis', s);
 s = await ev(`window.__trimUrls = []; return true;`);
 await ev(`document.querySelector('.dd-snavlink[href="#/g/1/review"]').click(); return true;`);
 await waitFor(`location.hash === '#/g/1/review' && document.querySelectorAll('.dd-qcard').length === 6 && window.__hsNet().active === 0`);

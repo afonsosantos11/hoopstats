@@ -65,7 +65,7 @@ namespace HSApp {
       else await api('/events/' + cur.id, { method: 'PATCH', body: JSON.stringify({ player_id: Number(playerId) }) });
       const p = playerInfo(Number(playerId));
       toast('Assigned to ' + (p ? p.name : 'player'), 'ok');
-      await refreshAfterWrite(refreshGame);
+      await refreshAfterWrite(refreshEventState);
       paint();
     } catch (err) { toast(err.message || 'Could not assign the player', 'bad'); paint(); }
   }
@@ -76,7 +76,7 @@ namespace HSApp {
       await api('/tracks/' + trackId + '/player', { method: 'PUT', body: JSON.stringify({ player_id: Number(playerId) }) });
       const p = playerInfo(Number(playerId));
       toast('Track assigned to ' + (p ? p.name : 'player'), 'ok');
-      await refreshAfterWrite(refreshGame);
+      await refreshAfterWrite(refreshIdentity);
       paint();
     } catch (err) { toast(err.message || 'Could not assign the track', 'bad'); }
   }
@@ -87,7 +87,7 @@ namespace HSApp {
       await api('/segments/' + segmentId, { method: 'PUT', body: JSON.stringify({ player_id: Number(playerId) }) });
       const p = playerInfo(Number(playerId));
       toast('Track segment assigned to ' + (p ? p.name : 'player'), 'ok');
-      await refreshAfterWrite(refreshGame);
+      await refreshAfterWrite(refreshIdentity);
       paint();
     } catch (err) { toast(err.message || 'Could not assign the segment', 'bad'); }
   }
@@ -101,7 +101,7 @@ namespace HSApp {
     try {
       await api('/tracks/' + trackId, { method: 'PUT', body: JSON.stringify({ team_id: teamId }) });
       toast('Track team set to ' + (teamId == null ? 'unknown' : teamName(teamId)), 'ok');
-      await refreshAfterWrite(refreshGame);
+      await refreshAfterWrite(refreshIdentity);
     } catch (err) {
       toast(err.message || 'Could not set the track team', 'bad');
     }
@@ -540,7 +540,7 @@ namespace HSApp {
           await api('/segments/' + id + '/split', { method: 'POST', body: JSON.stringify({ at_s: at }) });
           delete state.inflight[key];
           toast('Segment split at ' + fmtTimeExact(at), 'ok');
-          await refreshAfterWrite(refreshGame);
+          await refreshAfterWrite(refreshIdentity);
           paint();
         } catch (err) {
           delete state.inflight[key];

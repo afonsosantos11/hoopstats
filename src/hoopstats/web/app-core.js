@@ -67,8 +67,9 @@ var HSApp;
         const presetsPromise = includeIdentity ? HSApp.api('/presets') : Promise.resolve(null);
         const stateUrl = reviewView ? '/review-state' : includeIdentity ? '/pending' : '/stats';
         const statePromise = HSApp.api('/games/' + id + stateUrl);
+        const analysisPromise = (includeIdentity || reviewView) ? HSApp.api('/games/' + id + '/analysis') : Promise.resolve(null);
         const [game, loaded, analysis, presets, identity] = await Promise.all([
-            gamePromise, statePromise, HSApp.api('/games/' + id + '/analysis'), presetsPromise, identityPromise,
+            gamePromise, statePromise, analysisPromise, presetsPromise, identityPromise,
         ]);
         const stats = reviewView ? loaded.stats : loaded;
         const events = reviewView ? loaded.events || [] : [];
