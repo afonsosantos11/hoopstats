@@ -3,10 +3,14 @@ import json
 import math
 import secrets
 import sqlite3
+import stat
+import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from itertools import islice
+from os import stat_result
 from pathlib import Path
 
 import cv2
@@ -76,6 +80,19 @@ class TrackingArtifact:
     height: int
     frames: int
     tracks: list[ArtifactTrack]
+
+
+@dataclass(frozen=True)
+class _ArtifactCacheEntry:
+    artifact: TrackingArtifact
+    sidecar_path: Path | None
+    sidecar_signature: tuple[int, int, int, int] | None
+
+
+_ARTIFACT_CACHE_MAX_ENTRIES = 2
+_ARTIFACT_CACHE_LOCK = threading.Lock()
+# Cached artifacts are shared read-only; callers must not mutate tracks or boxes.
+_ARTIFACT_CACHE: OrderedDict[tuple[Path, int, int, int, int], _ArtifactCacheEntry] = OrderedDict()
 
 
 def artifact_path(settings: Settings, game_id: int) -> Path:
@@ -1355,22 +1372,82 @@ def _load_v2_artifact(path: Path, raw: dict) -> TrackingArtifact:
     return TrackingArtifact(fps=fps, width=width, height=height, frames=frames, tracks=artifact_tracks)
 
 
+def _file_signature(st: stat_result) -> tuple[int, int, int, int]:
+    return (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
+
+
+def _artifact_cache_drop(path: Path) -> None:
+    with _ARTIFACT_CACHE_LOCK:
+        for key in [k for k in _ARTIFACT_CACHE if k[0] == path]:
+            del _ARTIFACT_CACHE[key]
+
+
+def _artifact_cache_get(key: tuple[Path, int, int, int, int]) -> TrackingArtifact | None:
+    with _ARTIFACT_CACHE_LOCK:
+        entry = _ARTIFACT_CACHE.get(key)
+        if entry is None:
+            return None
+        if entry.sidecar_path is not None:
+            try:
+                sidecar = entry.sidecar_path.stat()
+            except OSError:
+                _ARTIFACT_CACHE.pop(key, None)
+                return None
+            if not stat.S_ISREG(sidecar.st_mode) or _file_signature(sidecar) != entry.sidecar_signature:
+                _ARTIFACT_CACHE.pop(key, None)
+                return None
+        _ARTIFACT_CACHE.move_to_end(key)
+        return entry.artifact
+
+
+def _artifact_cache_put(key: tuple[Path, int, int, int, int], entry: _ArtifactCacheEntry) -> None:
+    with _ARTIFACT_CACHE_LOCK:
+        for old_key in [k for k in _ARTIFACT_CACHE if k[0] == key[0]]:
+            del _ARTIFACT_CACHE[old_key]
+        _ARTIFACT_CACHE[key] = entry
+        while len(_ARTIFACT_CACHE) > _ARTIFACT_CACHE_MAX_ENTRIES:
+            _ARTIFACT_CACHE.popitem(last=False)
+
+
 def load_artifact(settings: Settings, game_id: int) -> TrackingArtifact | None:
     path = artifact_path(settings, game_id)
-    if not path.is_file():
+    resolved = path.resolve()
+    try:
+        st = path.stat()
+    except OSError:
+        _artifact_cache_drop(resolved)
         return None
+    if not stat.S_ISREG(st.st_mode):
+        _artifact_cache_drop(resolved)
+        return None
+    key = (resolved, st.st_mtime_ns, st.st_size, st.st_ino, st.st_dev)
+    cached = _artifact_cache_get(key)
+    if cached is not None:
+        return cached
     try:
         raw = json.loads(path.read_text())
     except (OSError, ValueError) as exc:
+        _artifact_cache_drop(resolved)
         raise Invalid("tracking artifact is corrupt") from exc
     try:
         if not isinstance(raw, dict):
             raise ValueError
         version = raw.get("version")
         if version == 1:
-            return _load_v1_artifact(raw)
-        if version == 2:
-            return _load_v2_artifact(path, raw)
-        raise ValueError
+            artifact = _load_v1_artifact(raw)
+            sidecar_path = None
+            sidecar_signature = None
+        elif version == 2:
+            artifact = _load_v2_artifact(path, raw)
+            sidecar_path = path.with_name(raw["boxes_file"])
+            sidecar_st = sidecar_path.stat()
+            if not stat.S_ISREG(sidecar_st.st_mode):
+                raise ValueError
+            sidecar_signature = _file_signature(sidecar_st)
+        else:
+            raise ValueError
     except (KeyError, TypeError, ValueError, OSError, EOFError) as exc:
+        _artifact_cache_drop(resolved)
         raise Invalid("tracking artifact is corrupt") from exc
+    _artifact_cache_put(key, _ArtifactCacheEntry(artifact, sidecar_path, sidecar_signature))
+    return artifact
