@@ -2,6 +2,13 @@ from hoopstats import games, rosters
 from hoopstats.events import CandidateEvent
 
 
+def linear_period_at(periods, t):
+    for period in periods:
+        if period["start_s"] <= t < period["end_s"]:
+            return period["label"]
+    return None
+
+
 def setup_game(conn):
     h = rosters.create_team(conn, "H")
     a = rosters.create_team(conn, "A")

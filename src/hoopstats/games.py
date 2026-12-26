@@ -4,6 +4,7 @@ import math
 import re
 import shutil
 import sqlite3
+from bisect import bisect_right
 from pathlib import Path
 from typing import BinaryIO
 
@@ -352,7 +353,10 @@ def set_periods(conn: sqlite3.Connection, game_id: int, periods: list[dict]) -> 
 
 
 def period_at(periods: list[dict], t: float) -> str | None:
-    for period in periods:
+    """Return the label of the period containing t; periods must be sorted by start_s and non-overlapping."""
+    position = bisect_right(periods, t, key=lambda period: period["start_s"]) - 1
+    if position >= 0:
+        period = periods[position]
         if period["start_s"] <= t < period["end_s"]:
             return period["label"]
     return None
