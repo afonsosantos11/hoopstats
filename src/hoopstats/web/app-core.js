@@ -42,6 +42,7 @@ var HSApp;
         if (!id)
             return;
         const seq = ++HSApp.runtime.identitySeq;
+        HSApp.runtime.identityPending += 1;
         try {
             const data = await fetchIdentityPage(id, HSApp.state.identityPage);
             if (HSApp.state.gameId !== id || seq !== HSApp.runtime.identitySeq)
@@ -52,6 +53,9 @@ var HSApp;
             if (HSApp.state.gameId !== id || seq !== HSApp.runtime.identitySeq)
                 return;
             applyIdentityError(err && err.message);
+        }
+        finally {
+            HSApp.runtime.identityPending -= 1;
         }
     }
     HSApp.refreshIdentity = refreshIdentity;
@@ -65,13 +69,26 @@ var HSApp;
         const cachedGame = (HSApp.state.games || []).find((g) => g.id === id);
         const gamePromise = cachedGame ? Promise.resolve(cachedGame) : HSApp.api('/games/' + id);
         const presetsPromise = includeIdentity ? HSApp.api('/presets') : Promise.resolve(null);
-        const stateUrl = reviewView ? '/review-state' : includeIdentity ? '/pending' : '/stats';
-        const statePromise = HSApp.api('/games/' + id + stateUrl);
-        const analysisPromise = (includeIdentity || reviewView) ? HSApp.api('/games/' + id + '/analysis') : Promise.resolve(null);
+        const summary = HSApp.state.summaries[id] || { pending: 0, status: 'idle', stage: null, progress: 0, kind: null, error: null };
+        const derivedAnalysis = {
+            game_id: id,
+            kind: summary.kind ?? null,
+            stage: summary.stage ?? null,
+            status: summary.status,
+            progress: summary.progress || 0,
+            error: summary.error ?? null,
+            updated_at: null,
+        };
+        const statePromise = reviewView
+            ? HSApp.api('/games/' + id + '/review-state')
+            : includeIdentity ? Promise.resolve(null) : HSApp.api('/games/' + id + '/stats');
+        const analysisPromise = (includeIdentity || reviewView) ? Promise.resolve(derivedAnalysis) : Promise.resolve(null);
         const [game, loaded, analysis, presets, identity] = await Promise.all([
             gamePromise, statePromise, analysisPromise, presetsPromise, identityPromise,
         ]);
-        const stats = reviewView ? loaded.stats : loaded;
+        const stats = reviewView
+            ? loaded.stats
+            : includeIdentity ? { pending_count: summary.pending } : loaded;
         const events = reviewView ? loaded.events || [] : [];
         if (seq !== undefined && seq !== HSApp.runtime.renderSeq)
             return;
@@ -595,11 +612,11 @@ var HSApp;
                 const prev = HSApp.state.summaries[id];
                 const active = an.status === 'queued' || an.status === 'running';
                 if (active && prev) {
-                    HSApp.state.summaries[id] = { pending: prev.pending, status: an.status, stage: an.stage, progress: an.progress };
+                    HSApp.state.summaries[id] = { pending: prev.pending, status: an.status, stage: an.stage, progress: an.progress, kind: an.kind, error: an.error };
                 }
                 else {
                     const st = await HSApp.api('/games/' + id + '/pending');
-                    HSApp.state.summaries[id] = { pending: st.pending_count, status: an.status, stage: an.stage, progress: an.progress };
+                    HSApp.state.summaries[id] = { pending: st.pending_count, status: an.status, stage: an.stage, progress: an.progress, kind: an.kind, error: an.error };
                 }
             }
             catch (err) { /* keep the previous summary */ }
