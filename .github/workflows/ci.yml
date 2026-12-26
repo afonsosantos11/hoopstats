@@ -37,10 +37,12 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
-      - run: uv sync --locked
+      - run: uv sync --locked --no-build --no-install-project
       - uses: ./.github/actions/setup-ffmpeg
       - name: Python tests with coverage
-        run: uv run --locked --no-build pytest -q -n auto --cov=hoopstats --cov-report=xml:coverage.xml
+        env:
+          PYTHONPATH: src
+        run: uv run --locked --no-build --no-sync pytest -q -n auto --cov=hoopstats --cov-report=xml:coverage.xml
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: python-coverage
