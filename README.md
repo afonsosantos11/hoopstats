@@ -297,8 +297,8 @@ gitignored.
 `.github/workflows/ci.yml` runs four jobs: `check` (pre-commit + mypy + pytest;
 lint/mypy and tests run concurrently), `frontend` (TypeScript build + verifies
 the committed `lib.js`/`app*.js` are up to date + Node unit tests), `e2e`
-(Chrome for Testing via `browser-actions/setup-chrome`, cached in the runner
-tool cache by version, + the browser suite) and `sonar` (generates Python and
+(preinstalled Google Chrome from the runner image, auto-detected by
+`tests/e2e/run.sh`, + the browser suite) and `sonar` (generates Python and
 JS coverage in parallel, then scans). Static `ffmpeg`/`ffprobe` come from the
 local `.github/actions/setup-ffmpeg` composite action (BtbN build, cached with
 `actions/cache`) instead of `apt-get`, which was slow and a third-party action
