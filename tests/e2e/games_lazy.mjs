@@ -24,7 +24,10 @@ with conn:
 conn.close()
 `;
 function setProcessing(gameId, mode) {
-  execFileSync(PYTHON[0], [...PYTHON.slice(1), '-c', PYGAME, DB_PATH, String(gameId), mode]);
+  const id = Number(gameId);
+  if (!Number.isSafeInteger(id) || id < 0) throw new Error('invalid game id');
+  const safeMode = mode === 'running' || mode === 'done' ? mode : 'reset';
+  execFileSync(PYTHON[0], [...PYTHON.slice(1), '-c', PYGAME, DB_PATH, String(id), safeMode]); // NOSONAR: test helper, validated integer id and fixed mode
 }
 async function api(path, opts) {
   const res = await fetch(BASE + '/api' + path, opts);
