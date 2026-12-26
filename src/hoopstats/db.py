@@ -106,7 +106,9 @@ CREATE INDEX IF NOT EXISTS idx_tracks_game ON tracks(game_id);
 CREATE INDEX IF NOT EXISTS idx_tracks_team ON tracks(team_id);
 CREATE INDEX IF NOT EXISTS idx_track_segments_track ON track_segments(track_id, start_s, end_s);
 CREATE INDEX IF NOT EXISTS idx_track_segments_player ON track_segments(player_id);
-CREATE INDEX IF NOT EXISTS idx_jersey_reads_track ON jersey_reads(track_id);
+CREATE INDEX IF NOT EXISTS idx_jersey_reads_track_at ON jersey_reads(track_id, at_s, id);
+-- idx_jersey_reads_track_at supersedes idx_jersey_reads_track (same leading track_id).
+DROP INDEX IF EXISTS idx_jersey_reads_track;
 """
 
 
@@ -155,7 +157,7 @@ def init_db(data_dir: Path) -> None:
     conn.close()
 
 
-def open_db(data_dir: Path, *, initialize: bool = True) -> sqlite3.Connection:
+def open_db(data_dir: Path, *, initialize: bool = True, wal_normal: bool = False) -> sqlite3.Connection:
     data_dir = Path(data_dir)
     data_dir.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(data_dir / "hoopstats.db", check_same_thread=False)
@@ -164,4 +166,9 @@ def open_db(data_dir: Path, *, initialize: bool = True) -> sqlite3.Connection:
     conn.execute("PRAGMA busy_timeout = 5000")
     if initialize:
         _initialize(conn)
+    if wal_normal:
+        mode = str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower()
+        if mode == "wal":
+            # WAL+NORMAL keeps app-crash durability; only power loss may roll back recent commits.
+            conn.execute("PRAGMA synchronous=NORMAL")
     return conn

@@ -40,7 +40,7 @@ class PipelineWorker:
 
     def _run_once(self) -> bool:
         if self._conn is None:
-            self._conn = open_db(self.settings.data_dir)
+            self._conn = open_db(self.settings.data_dir, wal_normal=self.settings.sqlite_wal_normal)
         conn = self._conn
         job = state.claim_next_job(conn)
         if job is None:

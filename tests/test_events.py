@@ -1,8 +1,8 @@
 import pytest
 
-from hoopstats import events, rosters, tracks
+from hoopstats import events, games, rosters, tracks
 from hoopstats.errors import Invalid, NotFound
-from tests.helpers import make_candidate
+from tests.helpers import linear_period_at, make_candidate
 from tests.helpers import setup_game as _setup
 
 
@@ -184,3 +184,19 @@ def test_list_events_preloads_related_rows(conn):
     events.replace_pending_auto_events(conn, g["id"], [auto], {"shot": 0.85})
     shot = events.list_events(conn, g["id"], type="shot")[0]
     assert shot["team_id"] == p1["team_id"]
+
+
+def test_list_events_period_lookup_matches_linear_reference(conn):
+    g, p1, _ = _setup(conn)
+    periods = [{"label": f"P{i}", "start_s": i * 2.0, "end_s": i * 2.0 + 1.0} for i in range(500)]
+    games.set_periods(conn, g["id"], periods)
+    starts = [((i * 37) % 1021) * 0.98 for i in range(1000)]
+    with conn:
+        conn.executemany(
+            "INSERT INTO events (game_id, type, status, source, player_id, start_s, payload_json) "
+            "VALUES (?, 'rebound', 'confirmed', 'manual', ?, ?, '{}')",
+            [(g["id"], p1["id"], start) for start in starts],
+        )
+    listed = events.list_events(conn, g["id"])
+    assert [event["start_s"] for event in listed] == sorted(starts)
+    assert [event["period"] for event in listed] == [linear_period_at(periods, event["start_s"]) for event in listed]

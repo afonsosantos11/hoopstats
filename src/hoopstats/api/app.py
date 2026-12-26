@@ -22,7 +22,11 @@ def create_app(settings: Settings | None = None, *, worker: PipelineWorker | Non
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         init_db(resolved_settings.data_dir)
-        conn = open_db(resolved_settings.data_dir, initialize=False)
+        conn = open_db(
+            resolved_settings.data_dir,
+            initialize=False,
+            wal_normal=resolved_settings.sqlite_wal_normal,
+        )
         try:
             state.recover_interrupted_jobs(conn)
         finally:

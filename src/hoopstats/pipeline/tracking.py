@@ -1,4 +1,5 @@
 import gc
+import io
 import json
 import math
 import os
@@ -6,6 +7,7 @@ import secrets
 import shutil
 import sqlite3
 import stat
+import struct
 import threading
 import time
 from collections import OrderedDict
@@ -39,10 +41,13 @@ JERSEY_SAMPLE_INTERVAL_S = 2.0
 JERSEY_MAX_CROPS = 5
 FAR_PLAYER_MIN_MEDIAN_PX = 40.0
 REFEREE_MIN_DISTANCE = 35.0
-CHECKPOINT_VERSION = 5
+CHECKPOINT_VERSION = 6
+FLAT_CHECKPOINT_VERSION = 5
 LEGACY_CHECKPOINT_VERSION = 4
 CHECKPOINT_INTERVAL_S = 5.0
 CHECKPOINT_SHARD_COMPACT_THRESHOLD = 8
+OPEN_LOG_MAGIC = b"HSOPEN06"
+_OPEN_LOG_HEADER = struct.Struct("<8sQ")
 
 _MIN_HITS = {"player": MIN_PLAYER_HITS, "ball": MIN_BALL_HITS}
 _MAX_MISSES = {"player": MAX_PLAYER_MISSES, "ball": MAX_BALL_MISSES}
@@ -96,6 +101,10 @@ _ARTIFACT_CACHE_MAX_ENTRIES = 1
 _ARTIFACT_CACHE_LOCK = threading.Lock()
 # Cached artifacts are shared read-only; callers must not mutate tracks or boxes.
 _ARTIFACT_CACHE: OrderedDict[tuple[Path, int, int, int, int], _ArtifactCacheEntry] = OrderedDict()
+# open state dict identity for v6 delta saves, keyed by checkpoint path; cleared on load/remove.
+_CHECKPOINT_CACHE: dict[str, dict[int, tuple[dict, int]]] = {}
+# last manifest generation/metadata validated by this process; reuse requires an exact match.
+_CHECKPOINT_VALIDATED: dict[str, tuple[str, int, int, int, tuple]] = {}
 
 
 def artifact_path(settings: Settings, game_id: int) -> Path:
@@ -156,6 +165,18 @@ def _checkpoint_shard_paths(path: Path) -> list[Path]:
     return sorted(path.parent.glob(f"{path.stem}.closed.*.npz"))
 
 
+def _checkpoint_open_log_path(path: Path, generation: str) -> Path:
+    return path.with_name(f"{path.stem}.open.{generation}.log")
+
+
+def _checkpoint_open_log_paths(path: Path) -> list[Path]:
+    return sorted(path.parent.glob(f"{path.stem}.open.*.log"))
+
+
+def _valid_open_generation(value: object) -> bool:
+    return isinstance(value, str) and len(value) == 16 and all(c in "0123456789abcdef" for c in value)
+
+
 def _checkpoint_temp_paths(path: Path) -> list[Path]:
     arrays_path = _checkpoint_arrays_path(path)
     return [
@@ -163,7 +184,66 @@ def _checkpoint_temp_paths(path: Path) -> list[Path]:
         arrays_path.with_name(f".{arrays_path.name}.tmp"),
         arrays_path.with_name(f".{arrays_path.name}.bak"),
         *path.parent.glob(f".{path.stem}.closed.*.npz.tmp"),
+        *path.parent.glob(f".{path.stem}.open.*.log.tmp"),
     ]
+
+
+def _checkpoint_cache_key(path: Path) -> str:
+    return str(path.resolve(strict=False))
+
+
+def _forget_checkpoint(path: Path) -> None:
+    key = _checkpoint_cache_key(path)
+    _CHECKPOINT_CACHE.pop(key, None)
+    _CHECKPOINT_VALIDATED.pop(key, None)
+
+
+def _manifest_states_snapshot(states: dict[int, dict]) -> tuple:
+    return tuple(
+        sorted(
+            (state_id, meta["kind"], meta["boxes"], meta["colors"], meta["crops"]) for state_id, meta in states.items()
+        )
+    )
+
+
+def _remember_checkpoint_manifest(path: Path, open_log: dict, open_meta: dict) -> None:
+    states: dict[int, dict] = {}
+    for kind in ("player", "ball"):
+        for meta in open_meta[kind]:
+            states[meta["id"]] = {
+                "kind": kind,
+                "boxes": meta["box_count"],
+                "colors": meta["color_count"],
+                "crops": meta["crop_count"],
+            }
+    _CHECKPOINT_VALIDATED[_checkpoint_cache_key(path)] = (
+        open_log["generation"],
+        open_log["length"],
+        open_log["records"],
+        open_log["next_id"],
+        _manifest_states_snapshot(states),
+    )
+
+
+def _seed_checkpoint_cache(path: Path, states: list[tuple[dict, int]]) -> None:
+    key = _checkpoint_cache_key(path)
+    previous = _CHECKPOINT_CACHE.get(key, {})
+    cache = {id(state_dict): (state_dict, state_id) for state_dict, state_id in states}
+    by_id = {state_id: state_dict for state_dict, state_id in states}
+    for object_id, (state_obj, state_id) in previous.items():
+        if object_id in cache:
+            continue
+        target = by_id.get(state_id)
+        if target is None or state_obj["kind"] != target["kind"]:
+            continue
+        if (len(state_obj["boxes"]), len(state_obj["color_samples"]), len(state_obj["crops"])) != (
+            len(target["boxes"]),
+            len(target["color_samples"]),
+            len(target["crops"]),
+        ):
+            continue
+        cache[object_id] = (state_obj, state_id)
+    _CHECKPOINT_CACHE[key] = cache
 
 
 def _remove_checkpoint(path: Path) -> None:
@@ -171,8 +251,11 @@ def _remove_checkpoint(path: Path) -> None:
     _checkpoint_arrays_path(path).unlink(missing_ok=True)
     for shard in _checkpoint_shard_paths(path):
         shard.unlink(missing_ok=True)
+    for log in _checkpoint_open_log_paths(path):
+        log.unlink(missing_ok=True)
     for tmp in _checkpoint_temp_paths(path):
         tmp.unlink(missing_ok=True)
+    _forget_checkpoint(path)
 
 
 def _write_npz(fh, arrays: dict[str, np.ndarray], *, compressed: bool) -> None:
@@ -247,6 +330,17 @@ def _remove_unreferenced_shards(path: Path, shards: list[dict]) -> None:
     for tmp in _checkpoint_temp_paths(path):
         try:
             tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _remove_unreferenced_open_logs(path: Path, keep_generation: str | None) -> None:
+    keep = _checkpoint_open_log_path(path, keep_generation) if keep_generation is not None else None
+    for log_path in _checkpoint_open_log_paths(path):
+        if log_path == keep:
+            continue
+        try:
+            log_path.unlink(missing_ok=True)
         except OSError:
             pass
 
@@ -326,7 +420,7 @@ def _flatten_checkpoint_states(states: list[dict]) -> tuple[list[dict], dict[str
     return metas, arrays
 
 
-def _load_flat_states(metas: object, npz) -> list[dict]:
+def _load_flat_states(metas: object, npz, *, allow_empty_boxes: bool = False) -> list[dict]:
     if not isinstance(metas, list):
         raise ValueError
     boxes = npz["boxes"]
@@ -388,7 +482,12 @@ def _load_flat_states(metas: object, npz) -> list[dict]:
         if type(misses) is not int or misses < 0:
             raise ValueError
         box_count = meta["box_count"]
-        if type(box_count) is not int or box_count <= 0 or box_offset + box_count > total_boxes:
+        if (
+            type(box_count) is not int
+            or box_count < 0
+            or (box_count == 0 and not allow_empty_boxes)
+            or box_offset + box_count > total_boxes
+        ):
             raise ValueError
         color_count = meta["color_count"]
         if type(color_count) is not int or color_count < 0 or color_offset + color_count > total_colors:
@@ -461,7 +560,7 @@ def _load_flat_states(metas: object, npz) -> list[dict]:
 def _write_closed_shard(path: Path, index: int, states: list[dict]) -> dict:
     closed_meta, arrays = _flatten_checkpoint_states(states)
     document = json.dumps(
-        {"version": CHECKPOINT_VERSION, "closed": closed_meta}, allow_nan=False, separators=(",", ":")
+        {"version": FLAT_CHECKPOINT_VERSION, "closed": closed_meta}, allow_nan=False, separators=(",", ":")
     )
     arrays["meta"] = np.array(document.encode())
     _write_shard_file(_checkpoint_shard_path(path, index), arrays, compressed=False)
@@ -483,7 +582,7 @@ def _load_closed_shard(path: Path, shard: object) -> list[dict]:
         if not isinstance(raw_bytes, bytes):
             raise ValueError
         document = json.loads(raw_bytes.decode("utf-8"))
-        if not isinstance(document, dict) or document.get("version") != CHECKPOINT_VERSION:
+        if not isinstance(document, dict) or document.get("version") != FLAT_CHECKPOINT_VERSION:
             raise ValueError
         closed_meta = document["closed"]
         if not isinstance(closed_meta, list) or len(closed_meta) != count:
@@ -591,6 +690,317 @@ def _load_closed_shard_v4(path: Path, shard: object) -> list[dict]:
         return [_load_checkpoint_state_v4(meta, local_index, npz) for local_index, meta in enumerate(closed_meta)]
 
 
+def _open_state_meta_v6(st: dict, state_id: int) -> dict:
+    crop_times = []
+    crop_dtypes = []
+    custom_crop_dtype = False
+    for t, crop in st["crops"]:
+        crop_times.append(float(t))
+        arr = np.asarray(crop)
+        if arr.dtype.hasobject:
+            raise ValueError
+        if arr.dtype != np.uint8:
+            custom_crop_dtype = True
+        crop_dtypes.append(arr.dtype.str)
+    meta = {
+        "id": int(state_id),
+        "kind": st["kind"],
+        "misses": st["misses"],
+        "last_color_t": st["last_color_t"],
+        "last_crop_t": st["last_crop_t"],
+        "box_count": len(st["boxes"]),
+        "color_count": len(st["color_samples"]),
+        "crop_count": len(st["crops"]),
+        "crop_times": crop_times,
+    }
+    if custom_crop_dtype:
+        meta["crop_dtypes"] = crop_dtypes
+    return meta
+
+
+def _validate_v6_state_meta(meta: object, kind: str, next_id: int) -> dict:
+    if not isinstance(meta, dict):
+        raise ValueError
+    state_id = meta["id"]
+    if type(state_id) is not int or state_id <= 0 or state_id >= next_id:
+        raise ValueError
+    if meta["kind"] != kind:
+        raise ValueError
+    misses = meta["misses"]
+    if type(misses) is not int or misses < 0:
+        raise ValueError
+    box_count = meta["box_count"]
+    if type(box_count) is not int or box_count <= 0:
+        raise ValueError
+    color_count = meta["color_count"]
+    if type(color_count) is not int or color_count < 0:
+        raise ValueError
+    crop_count = meta["crop_count"]
+    if type(crop_count) is not int or crop_count < 0:
+        raise ValueError
+    crop_times = meta["crop_times"]
+    if not isinstance(crop_times, list) or len(crop_times) != crop_count:
+        raise ValueError
+    for value in crop_times:
+        if (type(value) is not int and type(value) is not float) or not math.isfinite(value):
+            raise ValueError
+    last_color_t = meta["last_color_t"]
+    last_crop_t = meta["last_crop_t"]
+    for value in (last_color_t, last_crop_t):
+        if value is not None and ((type(value) is not int and type(value) is not float) or not math.isfinite(value)):
+            raise ValueError
+    raw_dtypes = meta.get("crop_dtypes")
+    state_dtypes = None
+    if raw_dtypes is not None:
+        if not isinstance(raw_dtypes, list) or len(raw_dtypes) != crop_count:
+            raise ValueError
+        state_dtypes = []
+        for name in raw_dtypes:
+            if not isinstance(name, str):
+                raise ValueError
+            try:
+                dtype = np.dtype(name)
+            except (TypeError, ValueError) as exc:
+                raise ValueError from exc
+            if dtype.hasobject or dtype.itemsize <= 0:
+                raise ValueError
+            state_dtypes.append(dtype)
+    return {
+        "id": state_id,
+        "misses": misses,
+        "last_color_t": last_color_t,
+        "last_crop_t": last_crop_t,
+        "box_count": box_count,
+        "color_count": color_count,
+        "crop_count": crop_count,
+        "crop_times": crop_times,
+        "crop_dtypes": state_dtypes,
+    }
+
+
+def _encode_open_delta(entries: list[tuple[int, dict]]) -> bytes:
+    metas, arrays = _flatten_checkpoint_states([st for _sid, st in entries])
+    for meta, (state_id, _st) in zip(metas, entries, strict=True):
+        meta["id"] = state_id
+    arrays["meta"] = np.array(
+        json.dumps({"version": 1, "states": metas}, allow_nan=False, separators=(",", ":")).encode()
+    )
+    buffer = io.BytesIO()
+    np.savez(buffer, **arrays)  # type: ignore[arg-type]
+    payload = buffer.getvalue()
+    return _OPEN_LOG_HEADER.pack(OPEN_LOG_MAGIC, len(payload)) + payload
+
+
+def _read_open_log_manifest(path: Path, payload: dict) -> dict | None:
+    try:
+        raw = json.loads(path.read_text())
+        if not isinstance(raw, dict) or raw.get("version") != CHECKPOINT_VERSION:
+            return None
+        if raw.get("signature") != payload["signature"]:
+            return None
+        if (
+            raw.get("fps") != float(payload["fps"])
+            or raw.get("width") != int(payload["width"])
+            or raw.get("height") != int(payload["height"])
+        ):
+            return None
+        log = raw["open_log"]
+        if not isinstance(log, dict):
+            return None
+        generation = log["generation"]
+        length = log["length"]
+        records = log["records"]
+        next_id = log["next_id"]
+        if not _valid_open_generation(generation):
+            return None
+        if any(isinstance(v, bool) or not isinstance(v, int) or v < 0 for v in (length, records)):
+            return None
+        if isinstance(next_id, bool) or not isinstance(next_id, int) or next_id < 1:
+            return None
+        if (records == 0) != (length == 0):
+            return None
+        open_meta = raw["open_states"]
+        if not isinstance(open_meta, dict) or set(open_meta) != {"player", "ball"}:
+            return None
+        states: dict[int, dict] = {}
+        for kind in ("player", "ball"):
+            entries = open_meta[kind]
+            if not isinstance(entries, list):
+                return None
+            for meta in entries:
+                if not isinstance(meta, dict) or meta.get("kind") != kind:
+                    return None
+                state_id = meta["id"]
+                if isinstance(state_id, bool) or not isinstance(state_id, int) or state_id <= 0:
+                    return None
+                if state_id >= next_id or state_id in states:
+                    return None
+                counts = (meta["box_count"], meta["color_count"], meta["crop_count"])
+                if any(isinstance(v, bool) or not isinstance(v, int) or v < 0 for v in counts):
+                    return None
+                states[state_id] = {
+                    "kind": kind,
+                    "boxes": counts[0],
+                    "colors": counts[1],
+                    "crops": counts[2],
+                }
+        log_path = _checkpoint_open_log_path(path, generation)
+        if not log_path.is_file() or log_path.stat().st_size < length:
+            return None
+        validated = _CHECKPOINT_VALIDATED.get(_checkpoint_cache_key(path))
+        if validated != (generation, length, records, next_id, _manifest_states_snapshot(states)):
+            return None
+        return {
+            "generation": generation,
+            "length": length,
+            "records": records,
+            "next_id": next_id,
+            "states": states,
+        }
+    except Exception:
+        return None
+
+
+def _write_open_log_base(log_path: Path, data: bytes) -> None:
+    tmp = log_path.with_name(f".{log_path.name}.tmp")
+    try:
+        with tmp.open("wb") as fh:
+            fh.write(data)
+        tmp.replace(log_path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _append_open_log(log_path: Path, committed_length: int, data: bytes) -> None:
+    with log_path.open("r+b") as fh:
+        fh.truncate(committed_length)
+        fh.seek(committed_length)
+        fh.write(data)
+
+
+def _load_open_states_v6(
+    path: Path, open_meta: dict, open_log: object
+) -> tuple[dict[str, list[dict]], list[tuple[dict, int]]]:
+    if not isinstance(open_log, dict) or set(open_log) != {"generation", "length", "records", "next_id"}:
+        raise ValueError
+    generation = open_log["generation"]
+    length = open_log["length"]
+    records = open_log["records"]
+    next_id = open_log["next_id"]
+    if not _valid_open_generation(generation):
+        raise ValueError
+    if any(isinstance(v, bool) or not isinstance(v, int) or v < 0 for v in (length, records)):
+        raise ValueError
+    if isinstance(next_id, bool) or not isinstance(next_id, int) or next_id < 1:
+        raise ValueError
+    if (records == 0) != (length == 0):
+        raise ValueError
+    log_path = _checkpoint_open_log_path(path, generation)
+    if not log_path.is_file():
+        raise ValueError
+    with log_path.open("rb") as fh:
+        data = fh.read(length)
+    if len(data) != length:
+        raise ValueError
+    accum: dict[int, dict] = {}
+    offset = 0
+    record_count = 0
+    header_size = _OPEN_LOG_HEADER.size
+    while offset < length:
+        if offset + header_size > length:
+            raise ValueError
+        magic, payload_length = _OPEN_LOG_HEADER.unpack_from(data, offset)
+        if magic != OPEN_LOG_MAGIC or payload_length == 0:
+            raise ValueError
+        start = offset + header_size
+        end = start + payload_length
+        if end > length:
+            raise ValueError
+        with np.load(io.BytesIO(data[start:end]), allow_pickle=False) as npz:
+            raw = npz["meta"]
+            if raw.ndim != 0 or raw.dtype.kind != "S":
+                raise ValueError
+            raw_bytes = raw.item()
+            if not isinstance(raw_bytes, bytes):
+                raise ValueError
+            document = json.loads(raw_bytes.decode("utf-8"))
+            if not isinstance(document, dict) or document.get("version") != 1:
+                raise ValueError
+            entries = document["states"]
+            if not isinstance(entries, list) or not entries:
+                raise ValueError
+            entry_ids = []
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    raise ValueError
+                state_id = entry["id"]
+                if type(state_id) is not int or state_id <= 0 or state_id >= next_id:
+                    raise ValueError
+                entry_ids.append(state_id)
+            if len(set(entry_ids)) != len(entry_ids):
+                raise ValueError
+            loaded_delta = _load_flat_states(entries, npz, allow_empty_boxes=True)
+        for state_id, delta in zip(entry_ids, loaded_delta, strict=True):
+            kind = delta["kind"]
+            target = accum.get(state_id)
+            if target is None:
+                target = {"kind": kind, "boxes": [], "color_samples": [], "crops": []}
+                accum[state_id] = target
+            elif target["kind"] != kind:
+                raise ValueError
+            target["boxes"].extend(delta["boxes"])
+            target["color_samples"].extend(delta["color_samples"])
+            target["crops"].extend(delta["crops"])
+        offset = end
+        record_count += 1
+    if record_count != records:
+        raise ValueError
+    open_states: dict[str, list[dict]] = {"player": [], "ball": []}
+    state_pairs: list[tuple[dict, int]] = []
+    seen_ids = set()
+    uint8_dtype = np.dtype(np.uint8)
+    for kind in ("player", "ball"):
+        for meta in open_meta[kind]:
+            fields = _validate_v6_state_meta(meta, kind, next_id)
+            state_id = fields["id"]
+            if state_id in seen_ids:
+                raise ValueError
+            seen_ids.add(state_id)
+            accumulated = accum.get(state_id)
+            if accumulated is None or accumulated["kind"] != kind:
+                raise ValueError
+            boxes = accumulated["boxes"]
+            colors = accumulated["color_samples"]
+            crops = accumulated["crops"]
+            if (
+                len(boxes) != fields["box_count"]
+                or len(colors) != fields["color_count"]
+                or len(crops) != fields["crop_count"]
+            ):
+                raise ValueError
+            crop_times = fields["crop_times"]
+            if [t for t, _crop in crops] != crop_times:
+                raise ValueError
+            state_dtypes = fields["crop_dtypes"]
+            for crop_index, (_t, crop) in enumerate(crops):
+                expected = state_dtypes[crop_index] if state_dtypes is not None else uint8_dtype
+                if crop.dtype != expected:
+                    raise ValueError
+            state_dict = {
+                "kind": kind,
+                "boxes": boxes,
+                "misses": fields["misses"],
+                "last_color_t": fields["last_color_t"],
+                "last_crop_t": fields["last_crop_t"],
+                "color_samples": colors,
+                "crops": crops,
+            }
+            open_states[kind].append(state_dict)
+            state_pairs.append((state_dict, state_id))
+    return open_states, state_pairs
+
+
 def _load_checkpoint_files(
     path: Path, arrays_path: Path, *, signature: dict, fps: float, width: int, height: int
 ) -> dict | None:
@@ -601,7 +1011,7 @@ def _load_checkpoint_files(
         version = payload.get("version")
         if isinstance(version, bool) or not isinstance(version, int):
             return None
-        if version not in (CHECKPOINT_VERSION, LEGACY_CHECKPOINT_VERSION):
+        if version not in (CHECKPOINT_VERSION, FLAT_CHECKPOINT_VERSION, LEGACY_CHECKPOINT_VERSION):
             return None
         if payload.get("signature") != signature:
             return None
@@ -626,15 +1036,22 @@ def _load_checkpoint_files(
             return None
         if isinstance(closed_count, bool) or not isinstance(closed_count, int) or closed_count < 0:
             return None
+        state_pairs: list[tuple[dict, int]] = []
         if version == CHECKPOINT_VERSION:
+            open_states, state_pairs = _load_open_states_v6(path, open_meta, payload["open_log"])
+        elif version == FLAT_CHECKPOINT_VERSION:
+            if not arrays_path.is_file():
+                return None
             with np.load(arrays_path, allow_pickle=False) as npz:
                 loaded_open = _load_flat_states(open_meta["player"] + open_meta["ball"], npz)
             split = len(open_meta["player"])
-            open_states: dict[str, list[dict]] = {
+            open_states = {
                 "player": loaded_open[:split],
                 "ball": loaded_open[split:],
             }
         else:
+            if not arrays_path.is_file():
+                return None
             open_states = {"player": [], "ball": []}
             index = 0
             with np.load(arrays_path, allow_pickle=False) as npz:
@@ -648,7 +1065,7 @@ def _load_checkpoint_files(
             if not isinstance(shard, dict) or shard.get("index") in shard_indexes:
                 raise ValueError
             shard_indexes.add(shard["index"])
-            if version == CHECKPOINT_VERSION:
+            if version in (CHECKPOINT_VERSION, FLAT_CHECKPOINT_VERSION):
                 closed.extend(_load_closed_shard(path, shard))
             else:
                 closed.extend(_load_closed_shard_v4(path, shard))
@@ -658,22 +1075,31 @@ def _load_checkpoint_files(
         return None
     payload["open_states"] = open_states
     payload["closed"] = closed
+    if version == CHECKPOINT_VERSION:
+        _seed_checkpoint_cache(path, state_pairs)
+        _remember_checkpoint_manifest(path, payload["open_log"], open_meta)
+    else:
+        _forget_checkpoint(path)
     return payload
 
 
 def _load_checkpoint(path: Path, *, signature: dict, fps: float, width: int, height: int) -> dict | None:
-    arrays_path = _checkpoint_arrays_path(path)
-    if not path.is_file() or not arrays_path.is_file():
+    if not path.is_file():
+        _forget_checkpoint(path)
         return None
+    arrays_path = _checkpoint_arrays_path(path)
     # Loading builds many long-lived containers; pausing cyclic GC avoids repeated heap scans.
     gc_enabled = gc.isenabled()
     if gc_enabled:
         gc.disable()
     try:
-        return _load_checkpoint_files(path, arrays_path, signature=signature, fps=fps, width=width, height=height)
+        loaded = _load_checkpoint_files(path, arrays_path, signature=signature, fps=fps, width=width, height=height)
     finally:
         if gc_enabled:
             gc.enable()
+    if loaded is None:
+        _forget_checkpoint(path)
+    return loaded
 
 
 def _save_checkpoint(
@@ -686,8 +1112,140 @@ def _save_checkpoint(
 ) -> tuple[list[dict], int]:
     if version == LEGACY_CHECKPOINT_VERSION:
         return _save_checkpoint_v4(path, payload, closed_shards=closed_shards, persisted_closed=persisted_closed)
+    if version == FLAT_CHECKPOINT_VERSION:
+        return _save_checkpoint_v5(path, payload, closed_shards=closed_shards, persisted_closed=persisted_closed)
     if version != CHECKPOINT_VERSION:
         raise ValueError
+    closed = payload["closed"]
+    new_closed = closed[persisted_closed:]
+    shards, persisted_closed = _save_closed_shards(
+        path, closed, new_closed, closed_shards, persisted_closed, write_shard=_write_closed_shard
+    )
+    previous = _read_open_log_manifest(path, payload)
+    cache_key = _checkpoint_cache_key(path)
+    cache = _CHECKPOINT_CACHE.get(cache_key, {})
+    if previous is None:
+        generation = secrets.token_hex(8)
+        committed_length = 0
+        records = 0
+        next_id = 1
+        previous_states: dict[int, dict] = {}
+    else:
+        generation = previous["generation"]
+        committed_length = previous["length"]
+        records = previous["records"]
+        next_id = previous["next_id"]
+        previous_states = previous["states"]
+    open_meta: dict[str, list[dict]] = {"player": [], "ball": []}
+    delta_entries: list[tuple[int, dict]] = []
+    state_pairs: list[tuple[dict, int]] = []
+    seen_ids: set[int] = set()
+    for kind in ("player", "ball"):
+        for st in payload["open_states"][kind]:
+            state_id = None
+            previous_counts = (0, 0, 0)
+            cached = cache.get(id(st))
+            if cached is not None and cached[0] is st and cached[1] in previous_states and cached[1] not in seen_ids:
+                candidate = cached[1]
+                previous_meta = previous_states[candidate]
+                counts = (previous_meta["boxes"], previous_meta["colors"], previous_meta["crops"])
+                if (
+                    previous_meta["kind"] == st["kind"]
+                    and counts[0] <= len(st["boxes"])
+                    and counts[1] <= len(st["color_samples"])
+                    and counts[2] <= len(st["crops"])
+                ):
+                    state_id = candidate
+                    previous_counts = counts
+            if state_id is None:
+                state_id = next_id
+                next_id += 1
+            seen_ids.add(state_id)
+            new_boxes = st["boxes"][previous_counts[0] :]
+            new_colors = st["color_samples"][previous_counts[1] :]
+            new_crops = st["crops"][previous_counts[2] :]
+            if new_boxes or new_colors or new_crops:
+                delta_entries.append(
+                    (
+                        state_id,
+                        {
+                            **st,
+                            "boxes": new_boxes,
+                            "color_samples": new_colors,
+                            "crops": new_crops,
+                        },
+                    )
+                )
+            open_meta[kind].append(_open_state_meta_v6(st, state_id))
+            state_pairs.append((st, state_id))
+    record = _encode_open_delta(delta_entries) if delta_entries else b""
+    new_log_path = None
+    if previous is None:
+        new_log_path = _checkpoint_open_log_path(path, generation)
+        new_length = len(record)
+        new_records = 1 if record else 0
+    elif record:
+        _append_open_log(_checkpoint_open_log_path(path, generation), committed_length, record)
+        new_length = committed_length + len(record)
+        new_records = records + 1
+    else:
+        new_length = committed_length
+        new_records = records
+    meta = {
+        "version": CHECKPOINT_VERSION,
+        "signature": payload["signature"],
+        "fps": payload["fps"],
+        "width": payload["width"],
+        "height": payload["height"],
+        "batch_size": payload["batch_size"],
+        "frames_done": payload["frames_done"],
+        "frames_count": payload["frames_count"],
+        "open_states": open_meta,
+        "open_log": {
+            "generation": generation,
+            "length": new_length,
+            "records": new_records,
+            "next_id": next_id,
+        },
+        "closed_shards": shards,
+        "closed_count": persisted_closed,
+    }
+    meta_text = json.dumps(meta, allow_nan=False)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_json = path.with_name(f".{path.name}.tmp")
+    manifest_committed = False
+    try:
+        if new_log_path is not None:
+            _write_open_log_base(new_log_path, record)
+        tmp_json.write_text(meta_text)
+        try:
+            tmp_json.replace(path)
+        except BaseException:
+            try:
+                manifest_committed = path.is_file() and path.read_text() == meta_text
+            except OSError:
+                manifest_committed = False
+            raise
+    except BaseException:
+        if new_log_path is not None and not manifest_committed:
+            new_log_path.unlink(missing_ok=True)
+        tmp_json.unlink(missing_ok=True)
+        raise
+    _remove_unreferenced_shards(path, shards)
+    _remove_unreferenced_open_logs(path, generation)
+    _checkpoint_arrays_path(path).unlink(missing_ok=True)
+    _seed_checkpoint_cache(path, state_pairs)
+    _remember_checkpoint_manifest(path, meta["open_log"], open_meta)
+    return shards, persisted_closed
+
+
+def _save_checkpoint_v5(
+    path: Path,
+    payload: dict,
+    *,
+    closed_shards: list[dict],
+    persisted_closed: int,
+) -> tuple[list[dict], int]:
     closed = payload["closed"]
     new_closed = closed[persisted_closed:]
     shards, persisted_closed = _save_closed_shards(
@@ -698,7 +1256,7 @@ def _save_checkpoint(
     split = len(payload["open_states"]["player"])
     open_meta = {"player": state_metas[:split], "ball": state_metas[split:]}
     meta = {
-        "version": CHECKPOINT_VERSION,
+        "version": FLAT_CHECKPOINT_VERSION,
         "signature": payload["signature"],
         "fps": payload["fps"],
         "width": payload["width"],
@@ -712,6 +1270,8 @@ def _save_checkpoint(
     }
     _write_checkpoint_files(path, meta, arrays, compressed=False)
     _remove_unreferenced_shards(path, shards)
+    _remove_unreferenced_open_logs(path, None)
+    _forget_checkpoint(path)
     return shards, persisted_closed
 
 
@@ -749,6 +1309,8 @@ def _save_checkpoint_v4(
     }
     _write_checkpoint_files(path, meta, arrays, compressed=True)
     _remove_unreferenced_shards(path, shards)
+    _remove_unreferenced_open_logs(path, None)
+    _forget_checkpoint(path)
     return shards, persisted_closed
 
 
@@ -794,7 +1356,12 @@ def _torso_crop(frame: np.ndarray, bbox: tuple[float, float, float, float]) -> n
 
 
 def _lab_mean(crop: np.ndarray) -> np.ndarray:
-    return cv2.cvtColor(crop, cv2.COLOR_BGR2LAB).reshape(-1, 3).mean(axis=0)
+    lab = cv2.cvtColor(crop, cv2.COLOR_BGR2LAB)
+    if lab.dtype != np.uint8:
+        return lab.reshape(-1, 3).mean(axis=0)
+    area = lab.shape[0] * lab.shape[1]
+    # cv2.mean scales by 1/area; recover the exact integer sum before dividing.
+    return np.rint(np.asarray(cv2.mean(lab)[:3], dtype=np.float64) * area) / area
 
 
 def _predicted_center(boxes: list[tuple[float, float, float, float, float]], t: float) -> tuple[float, float]:
