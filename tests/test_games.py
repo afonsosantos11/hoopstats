@@ -461,17 +461,22 @@ def test_save_video_clears_stale_metadata_and_tracking_artifacts(conn, settings)
     temp_manifest = folder / ".tracking.json.tmp"
     temp_sidecar = folder / ".tracking.boxes.abc123.npy.tmp"
     checkpoint = folder / "tracking.partial.pkl"
+    open_log = folder / "tracking.partial.open.0123456789abcdef.log"
+    open_log_temp = folder / ".tracking.partial.open.0123456789abcdef.log.tmp"
     artifact.write_text("{}")
     sidecar.write_bytes(b"boxes")
     temp_manifest.write_text("{")
     temp_sidecar.write_bytes(b"boxes")
     checkpoint.write_bytes(b"partial")
+    open_log.write_bytes(b"open")
+    open_log_temp.write_bytes(b"temp")
     updated = games.save_video(conn, settings, g["id"], "new.mp4", io.BytesIO(b"new"))
     assert updated["status"] == "uploaded"
     assert updated["duration_s"] is None and updated["fps"] is None
     assert updated["calibration"] is None and updated["camera_preset_id"] is None
     assert updated["capabilities"] == {}
     assert not artifact.exists() and not sidecar.exists() and not checkpoint.exists()
+    assert not open_log.exists() and not open_log_temp.exists()
     assert not temp_manifest.exists() and not temp_sidecar.exists()
 
 
