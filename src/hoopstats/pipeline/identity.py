@@ -5,6 +5,7 @@ import math
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import threading
 from collections.abc import Callable, Iterator
@@ -505,6 +506,27 @@ def _finite(value) -> bool:
 
 
 def store_jersey_reads(conn, game_id: int, reads: list[dict]) -> int:
+    track_ids = {
+        track_id
+        for read in reads
+        if isinstance(read, dict)
+        and isinstance((track_id := read.get("track_id")), int)
+        and not isinstance(track_id, bool)
+    }
+    track_games: dict[int, int] = {}
+    if track_ids:
+        try:
+            variable_limit = conn.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)
+        except (AttributeError, sqlite3.Error):
+            variable_limit = 999
+        chunk_size = max(1, min(500, variable_limit))
+        ids = sorted(track_ids)
+        for start in range(0, len(ids), chunk_size):
+            chunk = ids[start : start + chunk_size]
+            placeholders = ",".join("?" for _ in chunk)
+            rows = conn.execute(f"SELECT id, game_id FROM tracks WHERE id IN ({placeholders})", chunk)
+            for row in rows:
+                track_games[row["id"]] = row["game_id"]
     clean = []
     for read in reads:
         if not isinstance(read, dict):
@@ -518,10 +540,9 @@ def store_jersey_reads(conn, game_id: int, reads: list[dict]) -> int:
             raise Invalid("jersey read needs track_id, number, confidence and at_s") from exc
         if isinstance(track_id, bool) or not isinstance(track_id, int):
             raise Invalid("track_id must be an integer")
-        track = conn.execute("SELECT game_id FROM tracks WHERE id = ?", (track_id,)).fetchone()
-        if track is None:
+        if track_id not in track_games:
             raise Invalid(f"track {track_id} not found")
-        if track["game_id"] != game_id:
+        if track_games[track_id] != game_id:
             raise Invalid(f"track {track_id} does not belong to game {game_id}")
         if not _valid_number(number):
             raise Invalid("jersey number must be 1 or 2 digits")
