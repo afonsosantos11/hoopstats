@@ -313,3 +313,169 @@ def test_scoped_context_only_loads_segments_for_returned_tracks(conn):
     assert set(context["tracks"]) <= {used["id"]}
     assert unused["id"] not in context["tracks"]
     assert unused["id"] not in context["segments"]
+
+
+def test_single_event_lookup_matches_full_context_across_attribution_edges(conn):
+    g, p1, p2 = setup_game(conn)
+    games.set_periods(
+        conn, g["id"], [{"label": "Q1", "start_s": 0, "end_s": 50}, {"label": "Q2", "start_s": 50, "end_s": 100}]
+    )
+    extra_team = rosters.create_team(conn, "X")
+    p3 = rosters.add_player(conn, extra_team["id"], "Xavier", "9")
+    clean = tracks.create_track(conn, g["id"], "player", 0, 100, team_id=p1["team_id"])
+    malformed = tracks.create_track(conn, g["id"], "player", 0, 100, team_id=p1["team_id"])
+    empty = tracks.create_track(conn, g["id"], "player", 0, 100, team_id=p1["team_id"])
+    other_game = games.create_game(conn, "Other", p1["team_id"], p2["team_id"])
+    other_track = tracks.create_track(conn, other_game["id"], "player", 0, 100, team_id=p1["team_id"])
+    tracks.assign_segment_player(conn, other_track["segments"][0]["id"], p1["id"])
+    with conn:
+        conn.execute("DELETE FROM track_segments WHERE track_id = ?", (clean["id"],))
+        cursor = 0.0
+        clean_segments = []
+        for i in range(12):
+            width = 5.0 + (i % 3)
+            clean_segments.append((clean["id"], cursor, cursor + width, p1["id"] if i % 2 == 0 else p2["id"]))
+            cursor += width + (2.0 if i % 4 == 0 else 0.0)
+        conn.executemany(
+            "INSERT INTO track_segments (track_id, start_s, end_s, player_id) VALUES (?, ?, ?, ?)",
+            clean_segments,
+        )
+        conn.execute("DELETE FROM track_segments WHERE track_id = ?", (malformed["id"],))
+        conn.executemany(
+            "INSERT INTO track_segments (track_id, start_s, end_s, player_id) VALUES (?, ?, ?, ?)",
+            [
+                (malformed["id"], 20.0, 25.0, p1["id"]),
+                (malformed["id"], 0.0, 30.0, p2["id"]),
+                (malformed["id"], 10.0, 35.0, p1["id"]),
+                (malformed["id"], 60.0, 70.0, None),
+            ],
+        )
+        conn.execute("DELETE FROM track_segments WHERE track_id = ?", (empty["id"],))
+
+    def insert_event(
+        *, track_id=None, start_s=10.0, source="auto", status="pending", player_id=None, team_id=None, team_override=0
+    ):
+        cur = conn.execute(
+            """
+            INSERT INTO events
+                (game_id, type, status, source, track_id, player_id, team_id, start_s, team_override, payload_json)
+            VALUES (?, 'rebound', ?, ?, ?, ?, ?, ?, ?, '{}')
+            """,
+            (g["id"], status, source, track_id, player_id, team_id, start_s, team_override),
+        )
+        assert cur.lastrowid is not None
+        return cur.lastrowid
+
+    with conn:
+        edges = {
+            "clean_start": insert_event(track_id=clean["id"], start_s=0.0, team_id=p2["team_id"]),
+            "clean_gap": insert_event(track_id=clean["id"], start_s=5.0, team_id=p2["team_id"]),
+            "clean_end": insert_event(track_id=clean["id"], start_s=80.0, team_id=p2["team_id"]),
+            "clean_last": insert_event(track_id=clean["id"], start_s=77.999, team_id=p1["team_id"]),
+            "malformed_earliest": insert_event(track_id=malformed["id"], start_s=22.0, team_id=p2["team_id"]),
+            "malformed_middle": insert_event(track_id=malformed["id"], start_s=26.0, team_id=p1["team_id"]),
+            "malformed_late": insert_event(track_id=malformed["id"], start_s=32.0, team_id=p2["team_id"]),
+            "malformed_none": insert_event(track_id=malformed["id"], start_s=65.0, team_id=p2["team_id"]),
+            "malformed_none_override": insert_event(
+                track_id=malformed["id"], start_s=65.0, team_id=p2["team_id"], team_override=1
+            ),
+            "empty_fallback": insert_event(track_id=empty["id"], start_s=10.0, team_id=p2["team_id"]),
+            "empty_override": insert_event(track_id=empty["id"], start_s=10.0, team_id=p1["team_id"], team_override=1),
+            "other_game_track": insert_event(track_id=other_track["id"], start_s=10.0, team_id=p2["team_id"]),
+            "manual_player": insert_event(
+                track_id=clean["id"],
+                start_s=0.0,
+                source="manual",
+                status="confirmed",
+                player_id=p2["id"],
+                team_id=p1["team_id"],
+            ),
+            "manual_team": insert_event(
+                track_id=clean["id"], start_s=0.0, source="manual", status="confirmed", team_id=p2["team_id"]
+            ),
+            "external_player": insert_event(start_s=0.0, player_id=p3["id"], team_id=p2["team_id"]),
+        }
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        with conn:
+            edges["missing_track"] = insert_event(track_id=999999, start_s=10.0, team_id=p2["team_id"])
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+
+    full_context = events._event_context(conn, g["id"])
+    for name, event_id in edges.items():
+        row = conn.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
+        expected = events.effective_event(conn, row, full_context)
+        assert events.get_event(conn, event_id) == expected, name
+    by_id = {event_id: name for name, event_id in edges.items()}
+    got = {
+        by_id[event_id]: events.get_event(conn, event_id)
+        for event_id in (
+            edges["clean_start"],
+            edges["clean_gap"],
+            edges["clean_end"],
+            edges["clean_last"],
+            edges["malformed_earliest"],
+            edges["malformed_middle"],
+            edges["malformed_late"],
+            edges["malformed_none"],
+            edges["malformed_none_override"],
+            edges["empty_override"],
+            edges["other_game_track"],
+            edges["manual_player"],
+            edges["manual_team"],
+            edges["external_player"],
+        )
+    }
+    assert (got["clean_start"]["player_id"], got["clean_start"]["team_id"]) == (p1["id"], p1["team_id"])
+    assert (got["clean_start"]["period"],) == ("Q1",)
+    assert (got["clean_gap"]["player_id"], got["clean_gap"]["team_id"]) == (None, p1["team_id"])
+    assert (got["clean_end"]["player_id"], got["clean_end"]["team_id"]) == (None, p1["team_id"])
+    assert (got["clean_last"]["player_id"], got["clean_last"]["team_id"]) == (
+        p2["id"],
+        p2["team_id"],
+    )
+    assert got["malformed_earliest"]["player_id"] == p1["id"]
+    assert got["malformed_middle"]["player_id"] == p2["id"]
+    assert got["malformed_late"]["player_id"] == p1["id"]
+    assert (got["malformed_none"]["player_id"], got["malformed_none"]["team_id"]) == (None, p1["team_id"])
+    assert (got["malformed_none_override"]["player_id"], got["malformed_none_override"]["team_id"]) == (
+        None,
+        p2["team_id"],
+    )
+    assert (got["empty_override"]["player_id"], got["empty_override"]["team_id"]) == (None, p1["team_id"])
+    assert (got["other_game_track"]["player_id"], got["other_game_track"]["team_id"]) == (
+        None,
+        p2["team_id"],
+    )
+    assert (got["manual_player"]["player_id"], got["manual_player"]["team_id"]) == (p2["id"], p2["team_id"])
+    assert (got["manual_team"]["player_id"], got["manual_team"]["team_id"]) == (None, p2["team_id"])
+    assert (got["external_player"]["player_id"], got["external_player"]["team_id"]) == (
+        p3["id"],
+        p2["team_id"],
+    )
+
+    tracks.set_track_team(conn, empty["id"], p2["team_id"])
+    assert events.get_event(conn, edges["empty_fallback"])["team_id"] == p2["team_id"]
+    assert events.get_event(conn, edges["empty_override"])["team_id"] == p1["team_id"]
+
+    full_context = events._event_context(conn, g["id"])
+    for name, event_id in edges.items():
+        updated = events.update_event(conn, event_id, {"payload": {}})
+        row = conn.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
+        assert updated == events.effective_event(conn, row, full_context), name
+
+    moved = events.update_event(conn, edges["clean_start"], {"start_s": 8.0})
+    assert (moved["player_id"], moved["team_id"], moved["period"]) == (p2["id"], p2["team_id"], "Q1")
+    moved_ref = conn.execute("SELECT * FROM events WHERE id = ?", (edges["clean_start"],)).fetchone()
+    assert moved == events.effective_event(conn, moved_ref, events._event_context(conn, g["id"]))
+
+    confirmed_id = insert_event(track_id=clean["id"], start_s=8.0, status="confirmed")
+    full_context = events._event_context(conn, g["id"])
+    assert events.get_event(conn, confirmed_id) == events.effective_event(
+        conn, conn.execute("SELECT * FROM events WHERE id = ?", (confirmed_id,)).fetchone(), full_context
+    )
+    moved_confirmed = events.update_event(conn, confirmed_id, {"start_s": 0.0})
+    assert (moved_confirmed["player_id"], moved_confirmed["team_id"]) == (p1["id"], p1["team_id"])
+    confirmed_row = conn.execute("SELECT * FROM events WHERE id = ?", (confirmed_id,)).fetchone()
+    assert moved_confirmed == events.effective_event(conn, confirmed_row, events._event_context(conn, g["id"]))
