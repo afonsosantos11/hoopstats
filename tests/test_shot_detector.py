@@ -1,6 +1,5 @@
 import math
 import random
-from typing import cast
 
 import pytest
 
@@ -813,46 +812,49 @@ def test_boundary_overshoot_mapping_to_three_pointer_is_rejected():
     assert shot.detect(_ctx([shooter, _ball(pts)])) == []
 
 
+def _reference_same_call(a, b):
+    if a.type == b.type == "shot":
+        x1, y1, x2, y2 = a.payload.get("x"), a.payload.get("y"), b.payload.get("x"), b.payload.get("y")
+        if (
+            all(isinstance(v, (int, float)) for v in (x1, y1, x2, y2))
+            and math.hypot(float(x1) - float(x2), float(y1) - float(y2)) <= 0.5
+        ):
+            return True
+    return a.track_id is not None and a.track_id == b.track_id
+
+
 def _legacy_dedupe(candidates):
     kept = []
-    for side, visit_start, event in sorted(candidates, key=lambda item: item[1]):
-        duplicate = None
-        for index, (_kept_side, kept_start, _kept_event) in enumerate(kept):
-            if abs(visit_start - kept_start) < shot.COOLDOWN_S:
-                duplicate = index
-                break
-        if duplicate is None:
-            kept.append((side, visit_start, event))
-            continue
-        _kept_side, _kept_start, kept_event = kept[duplicate]
-        if (event.payload["made"], event.confidence) > (kept_event.payload["made"], kept_event.confidence):
-            kept[duplicate] = (side, visit_start, event)
+    for entry in sorted(candidates, key=lambda item: item[1]):
+        _side, visit_start, event = entry
+        matches = [i for i, old in enumerate(kept) if abs(visit_start - old[1]) < shot.COOLDOWN_S]
+        if matches:
+            i = matches[0]
+            if (event.payload["made"], event.confidence) > (kept[i][2].payload["made"], kept[i][2].confidence):
+                kept[i] = entry
+        else:
+            kept.append(entry)
     merged = []
-    for side, visit_start, event in kept:
-        duplicate = None
-        for index, (prev_side, prev_start, prev_event) in enumerate(merged):
-            if prev_side != side or visit_start - prev_start > shot.DUPLICATE_MERGE_WINDOW_S:
-                continue
-            same_track = event.track_id is not None and event.track_id == prev_event.track_id
-            same_spot = False
-            if event.type == prev_event.type == "shot":
-                ex, ey = event.payload.get("x"), event.payload.get("y")
-                px, py = prev_event.payload.get("x"), prev_event.payload.get("y")
-                if all(isinstance(val, (int, float)) for val in (ex, ey, px, py)):
-                    same_spot = math.hypot(cast(float, ex) - cast(float, px), cast(float, ey) - cast(float, py)) <= 0.5
-            if same_track or same_spot:
-                duplicate = index
-                break
-        if duplicate is None:
-            merged.append((side, visit_start, event))
-            continue
-        prev_event = merged[duplicate][2]
-        if (event.payload.get("made", False), event.confidence) > (
-            prev_event.payload.get("made", False),
-            prev_event.confidence,
-        ):
-            merged[duplicate] = (side, visit_start, event)
-    return [event for _side, _visit_start, event in merged]
+    for entry in kept:
+        side, visit_start, event = entry
+        matches = [
+            i
+            for i, old in enumerate(merged)
+            if old[0] == side
+            and not (visit_start - old[1] > shot.DUPLICATE_MERGE_WINDOW_S)
+            and _reference_same_call(event, old[2])
+        ]
+        if matches:
+            i = matches[0]
+            previous = merged[i][2]
+            if (event.payload.get("made", False), event.confidence) > (
+                previous.payload.get("made", False),
+                previous.confidence,
+            ):
+                merged[i] = entry
+        else:
+            merged.append(entry)
+    return [entry[2] for entry in merged]
 
 
 def _dedupe_event(start_s, *, event_type="shot", made=False, confidence=0.5, track_id=None, extra=None):
