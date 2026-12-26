@@ -64,7 +64,7 @@ var HSApp;
     }
     HSApp.shell = shell;
     // ---------- review view ----------
-    function filterBar(cur) {
+    function filterBar(cur, visible) {
         const g = HSApp.currentGame();
         if (!g)
             return '';
@@ -81,9 +81,9 @@ var HSApp;
         const groupOpts = groups.map(([v, l]) => '<option value="' + v + '"' + (f.group === v ? ' selected' : '') + '>' + l + '</option>').join('');
         const home = HSApp.gameSideTeam(g, 'home'), away = HSApp.gameSideTeam(g, 'away');
         const teamOpts = '<option value="">All</option>' + [home, away].filter(Boolean).map((t) => '<option value="' + t.id + '"' + (String(f.team) === String(t.id) ? ' selected' : '') + '>' + HSApp.esc(t.name) + '</option>').join('');
-        const visible = HSApp.filteredQueue();
-        const jump = visible.length ? '<label class="dd-jump"><span>Jump to call</span><select class="dd-select" data-change="jump-call" data-focus-key="jump-call" aria-label="Jump to call">' +
-            visible.map((q) => {
+        const list = visible || HSApp.filteredQueue();
+        const jump = list.length ? '<label class="dd-jump"><span>Jump to call</span><select class="dd-select" data-change="jump-call" data-focus-key="jump-call" aria-label="Jump to call">' +
+            list.map((q) => {
                 const p = HSApp.playerInfo(q.player_id);
                 const who = p ? p.name : HSApp.teamName(HSApp.eventTeamId(q));
                 return '<option value="' + q.id + '"' + (cur && q.id === cur.id ? ' selected' : '') + '>' +
@@ -96,11 +96,11 @@ var HSApp;
             jump + '</div>';
     }
     HSApp.filterBar = filterBar;
-    function queueRow(cur) {
-        const visible = HSApp.filteredQueue();
-        if (!visible.length)
+    function queueRow(cur, visible) {
+        const list = visible || HSApp.filteredQueue();
+        if (!list.length)
             return '';
-        return '<div class="dd-queue" aria-label="Open calls">' + visible.map((q) => {
+        return '<div class="dd-queue" aria-label="Open calls">' + list.map((q) => {
             const on = cur && q.id === cur.id;
             const p = HSApp.playerInfo(q.player_id);
             const who = p ? p.name : HSApp.teamName(HSApp.eventTeamId(q));
@@ -112,7 +112,7 @@ var HSApp;
         }).join('') + '</div>';
     }
     HSApp.queueRow = queueRow;
-    function reviewEvidenceModel(cur) {
+    function reviewEvidenceModel(cur, visible) {
         const g = HSApp.currentGame();
         const p = HSApp.playerInfo(cur.player_id);
         const conf = typeof cur.confidence === 'number' ? cur.confidence : null;
@@ -145,8 +145,8 @@ var HSApp;
             note = 'Waiting in the review queue.';
         }
         const factsHtml = facts.map((f) => '<li>' + HSApp.icon('check') + '<span>' + HSApp.esc(f) + '</span></li>').join('');
-        const visible = HSApp.filteredQueue();
-        const idx = visible.findIndex((q) => q.id === cur.id) + 1;
+        const list = visible || HSApp.filteredQueue();
+        const idx = list.findIndex((q) => q.id === cur.id) + 1;
         let gauge = '';
         if (conf != null) {
             const pctV = Math.round(conf * 100), th = Math.round(threshold * 100), gap = Math.max(0, th - pctV);
@@ -195,7 +195,7 @@ var HSApp;
         const manualKinds = [['ft_made', 'FT made'], ['ft_miss', 'FT miss'], ['rebound', 'Rebound'], ['steal', 'Steal'], ['block', 'Block'], ['turnover', 'Turnover'], ['foul', 'Foul']];
         const canManual = !!p || (HSApp.eventTeamId(cur) != null);
         const tags = manualKinds.map(([k, label]) => '<button type="button" class="dd-tag" data-act="manual" data-kind="' + k + '"' + (canManual ? '' : ' disabled') + ' aria-label="Add ' + HSApp.esc(label) + (p ? ' for ' + HSApp.esc(p.name) : '') + '">' + HSApp.esc(label) + '<span aria-hidden="true">+</span></button>').join('');
-        const head = '<div class="dd-sidehead"><h2><i class="dd-sdot" aria-hidden="true"></i>Details</h2><span>Call ' + idx + ' of ' + visible.length + '</span></div>';
+        const head = '<div class="dd-sidehead"><h2><i class="dd-sdot" aria-hidden="true"></i>Details</h2><span>Call ' + idx + ' of ' + list.length + '</span></div>';
         const why = '<div class="dd-sidesec"><div class="dd-sechead"><h3>Why it surfaced</h3><span>' + (cur.detector ? HSApp.esc(cur.detector + (cur.detector_version ? ' v' + cur.detector_version : '')) : 'review queue') + '</span></div>' +
             '<ul class="dd-facts">' + factsHtml + '</ul><p class="dd-note">' + note + '</p>' + linked + '</div>';
         const add = '<div class="dd-sidesec"><div class="dd-sechead"><h3>Add by hand' + (p ? ' <span>for ' + HSApp.esc(p.name) + '</span>' : '') + '</h3></div>' +
@@ -266,25 +266,25 @@ var HSApp;
         return true;
     }
     HSApp.updateReviewEvidence = updateReviewEvidence;
-    function reviewCallParts(cur, includeSide) {
+    function reviewCallParts(cur, includeSide, visible) {
         const g = HSApp.currentGame();
         const an = HSApp.state.analysis;
         const anActive = an && (an.status === 'queued' || an.status === 'running');
-        const visible = HSApp.filteredQueue();
+        const list = visible || HSApp.filteredQueue();
         const p = HSApp.playerInfo(cur.player_id);
         const team = HSApp.teamOf(HSApp.eventTeamId(cur));
-        const idx = visible.findIndex((q) => q.id === cur.id) + 1;
+        const idx = list.findIndex((q) => q.id === cur.id) + 1;
         const stats = HSApp.state.stats || { pending_count: HSApp.state.queue.length, teams: {} };
         const scoreHome = stats.teams && stats.teams.home ? stats.teams.home.pts : 0;
         const scoreAway = stats.teams && stats.teams.away ? stats.teams.away.pts : 0;
         const home = HSApp.gameSideTeam(g, 'home'), away = HSApp.gameSideTeam(g, 'away');
-        const evidence = reviewEvidenceModel(cur);
+        const evidence = reviewEvidenceModel(cur, list);
         const title = HSApp.eventLabel(cur) + (p ? ' <span>by ' + HSApp.esc(p.name) + '</span>' : (team ? ' <span>· ' + HSApp.esc(team.name) + '</span>' : ' <span>· player needed</span>'));
         const sub = p ? HSApp.esc(team ? team.name : '') + ' · #' + HSApp.esc(p.number) : (team ? HSApp.esc(team.name) + ' · player unassigned' : 'Team not assigned yet');
         const clock = HSApp.fmtTime(cur.start_s);
         const gclock = HSApp.gameClock(cur.start_s, cur.period, g.periods);
         const gclockHtml = gclock ? '<span class="dd-metasep" aria-hidden="true"></span><span class="dd-gclock" aria-label="Game clock ' + HSApp.esc(gclock) + '">' + HSApp.esc(gclock) + '</span>' : '';
-        const meta = '<span class="dd-metaplain"><span>' + clock + '</span>' + gclockHtml + '<span class="dd-metasep" aria-hidden="true"></span><span>Call ' + idx + ' of ' + visible.length + '</span></span>' +
+        const meta = '<span class="dd-metaplain"><span>' + clock + '</span>' + gclockHtml + '<span class="dd-metasep" aria-hidden="true"></span><span>Call ' + idx + ' of ' + list.length + '</span></span>' +
             (anActive ? '<span class="dd-pill warn">Analyzing' + (an.stage ? ' · ' + HSApp.esc(an.stage) : '') + ' · ' + Math.round((an.progress || 0) * 100) + '%</span>' : '') +
             '<span class="dd-metascore" aria-label="Score: ' + HSApp.esc(home ? home.name : 'Home') + ' ' + scoreHome + ', ' + HSApp.esc(away ? away.name : 'Away') + ' ' + scoreAway + '">' + HSApp.esc(teamAbbr(home ? home.name : 'Home')) + ' <b>' + scoreHome + '</b><i>–</i><b>' + scoreAway + '</b> ' + HSApp.esc(teamAbbr(away ? away.name : 'Away')) + '</span>';
         const callrow = evidence.gauge +
@@ -302,10 +302,11 @@ var HSApp;
         const an = HSApp.state.analysis;
         const anActive = an && (an.status === 'queued' || an.status === 'running');
         const anNote = anActive ? '<p class="dd-empty-note"><span class="dd-pill warn">Analyzing' + (an.stage ? ' · ' + HSApp.esc(an.stage) : '') + ' · ' + Math.round((an.progress || 0) * 100) + '%</span> New calls will appear here as the detectors finish.</p>' : '';
-        const cur = HSApp.currentPending();
+        const visible = HSApp.filteredQueue();
+        const cur = HSApp.currentPending(visible);
         if (!cur) {
             if (HSApp.state.queue.length) {
-                return '<div class="dd-flow">' + filterBar(null) +
+                return '<div class="dd-flow">' + filterBar(null, visible) +
                     '<section class="dd-empty"><h1>No calls match these filters</h1><p>Try another period, type or team, or clear the filters to see every pending call.</p>' +
                     '<div class="dd-emptybtns"><button type="button" class="dd-btn ink" data-act="clear-filters">Clear filters</button></div>' + anNote + '</section>' +
                     HSApp.manualAddForm() + HSApp.editPanel() + HSApp.decidedList() + HSApp.manualList() +
@@ -320,7 +321,7 @@ var HSApp;
                 HSApp.manualAddForm() + HSApp.editPanel() + HSApp.decidedList() + HSApp.manualList() +
                 '</div>';
         }
-        const parts = reviewCallParts(cur);
+        const parts = reviewCallParts(cur, true, visible);
         let frame;
         if (g.video_path) {
             frame = '<span class="dd-fchip">' + parts.clock + '</span>';
@@ -335,7 +336,7 @@ var HSApp;
             '<p class="dd-sub">' + parts.sub + '</p>' +
             '<div class="dd-frame"' + (g.video_path ? ' data-video-host' : '') + '>' + frame + '</div>' +
             '<div class="dd-callrow">' + parts.callrow + '</div>' +
-            filterBar(cur) + queueRow(cur) +
+            filterBar(cur, visible) + queueRow(cur, visible) +
             HSApp.decidedList() + HSApp.manualList() +
             '<p class="dd-keys"><kbd>C</kbd> confirm · <kbd>R</kbd> reject · <kbd>N</kbd>/<kbd>P</kbd> step · <kbd>Z</kbd> undo<button type="button" class="dd-textbtn dd-addcallbtn" data-act="manual-toggle">' + HSApp.icon('plus') + 'Add a call by hand</button></p>' +
             HSApp.manualAddForm() + HSApp.editPanel() +

@@ -174,7 +174,8 @@ namespace HSApp {
       paint();
       return;
     }
-    const cur = currentPending();
+    const visible = filteredQueue();
+    const cur = currentPending(visible);
     if (!cur) { paint(); return; }
     const desk = root.querySelector<HTMLElement>('.dd-desk');
     const meta = root.querySelector<HTMLElement>('.dd-meta');
@@ -185,7 +186,7 @@ namespace HSApp {
     const queue = root.querySelector<HTMLElement>('.dd-queue');
     const card = queue ? queue.querySelector<HTMLElement>('.dd-qcard[data-id="' + cur.id + '"]') : null;
     if (!desk || !meta || !title || !sub || !callrow || !side || !queue || !card) { paint(); return; }
-    const parts = reviewCallParts(cur, false);
+    const parts = reviewCallParts(cur, false, visible);
     if (!updateReviewEvidence(side, cur, parts.evidence)) { paint(); return; }
     meta.innerHTML = parts.meta;
     title.innerHTML = parts.title;

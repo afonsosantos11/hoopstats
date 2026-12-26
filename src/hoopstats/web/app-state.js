@@ -4,7 +4,7 @@ var HSApp;
 (function (HSApp) {
     var _a;
     // Pure helpers live in lib.js so Node unit tests can cover them (tests/js).
-    _a = window.HS_LIB, HSApp.esc = _a.esc, HSApp.fmtTime = _a.fmtTime, HSApp.fmtTimeExact = _a.fmtTimeExact, HSApp.parseClock = _a.parseClock, HSApp.fmtMin = _a.fmtMin, HSApp.pct = _a.pct, HSApp.gameClock = _a.gameClock, HSApp.eventLabel = _a.eventLabel, HSApp.reviewQueue = _a.reviewQueue, HSApp.courtDims = _a.courtDims, HSApp.courtFocusSVG = _a.courtFocusSVG, HSApp.courtSVG = _a.courtSVG, HSApp.calLandmarks = _a.calLandmarks, HSApp.calPreviewReady = _a.calPreviewReady, HSApp.calPreviewStatus = _a.calPreviewStatus, HSApp.manualCallDef = _a.manualCallDef;
+    _a = window.HS_LIB, HSApp.esc = _a.esc, HSApp.fmtTime = _a.fmtTime, HSApp.fmtTimeExact = _a.fmtTimeExact, HSApp.parseClock = _a.parseClock, HSApp.fmtMin = _a.fmtMin, HSApp.pct = _a.pct, HSApp.gameClock = _a.gameClock, HSApp.eventLabel = _a.eventLabel, HSApp.reviewQueue = _a.reviewQueue, HSApp.recentDecided = _a.recentDecided, HSApp.courtDims = _a.courtDims, HSApp.courtFocusSVG = _a.courtFocusSVG, HSApp.courtSVG = _a.courtSVG, HSApp.calLandmarks = _a.calLandmarks, HSApp.calPreviewReady = _a.calPreviewReady, HSApp.calPreviewStatus = _a.calPreviewStatus, HSApp.manualCallDef = _a.manualCallDef;
     HSApp.$ = (sel, root) => (root || document).querySelector(sel);
     HSApp.IDENTITY_PAGE_SIZE = 50;
     HSApp.ICON_PATHS = {
@@ -228,8 +228,8 @@ var HSApp;
         return (HSApp.state.queue || []).filter(matchesFilters);
     }
     HSApp.filteredQueue = filteredQueue;
-    function currentPending() {
-        const q = filteredQueue();
+    function currentPending(visible) {
+        const q = visible || filteredQueue();
         if (!q.length)
             return null;
         let cur = q.find((e) => e.id === HSApp.state.selectedId);
@@ -290,8 +290,7 @@ var HSApp;
     }
     HSApp.focusFor = focusFor;
     function decidedCalls() {
-        return (HSApp.state.events || []).filter((e) => e.source === 'auto' && e.status !== 'pending')
-            .sort((a, b) => String(b.decided_at || '').localeCompare(String(a.decided_at || '')) || b.id - a.id);
+        return HSApp.recentDecided(HSApp.state.events, 4, true).rows;
     }
     HSApp.decidedCalls = decidedCalls;
     function lastDecidedTarget() {
@@ -300,16 +299,15 @@ var HSApp;
             if (e)
                 return e;
         }
-        return decidedCalls()[0] || null;
+        return HSApp.recentDecided(HSApp.state.events, 1).rows[0] || null;
     }
     HSApp.lastDecidedTarget = lastDecidedTarget;
     function decidedList() {
-        const all = decidedCalls();
-        if (!all.length)
+        const { total, rows: list } = HSApp.recentDecided(HSApp.state.events, 4, HSApp.state.showAllDecided);
+        if (!total)
             return '';
-        const list = HSApp.state.showAllDecided ? all : all.slice(0, 4);
-        const head = '<div class="dd-decidedhead"><span class="dd-decidedlbl">' + (HSApp.state.showAllDecided ? 'All decided calls' : 'Recently decided') + ' · ' + all.length + '</span>' +
-            (all.length > 4 ? '<button type="button" class="dd-textbtn dd-decidedtoggle" data-act="toggle-decided">' + (HSApp.state.showAllDecided ? 'Show recent' : 'Show all ' + all.length) + '</button>' : '') + '</div>';
+        const head = '<div class="dd-decidedhead"><span class="dd-decidedlbl">' + (HSApp.state.showAllDecided ? 'All decided calls' : 'Recently decided') + ' · ' + total + '</span>' +
+            (total > 4 ? '<button type="button" class="dd-textbtn dd-decidedtoggle" data-act="toggle-decided">' + (HSApp.state.showAllDecided ? 'Show recent' : 'Show all ' + total) + '</button>' : '') + '</div>';
         return '<div class="dd-decided' + (HSApp.state.showAllDecided ? ' all' : '') + '" aria-label="Decided calls">' + head + '<div class="dd-decidedrows">' +
             list.map((e) => {
                 const p = playerInfo(e.player_id);
@@ -322,15 +320,27 @@ var HSApp;
     }
     HSApp.decidedList = decidedList;
     function manualList() {
-        const all = (HSApp.state.events || []).filter((e) => e.source === 'manual').sort((a, b) => a.start_s - b.start_s || a.id - b.id);
-        if (!all.length)
+        const events = HSApp.state.events || [];
+        const show = HSApp.state.manualShow;
+        let all = null;
+        let count = 0;
+        if (show) {
+            all = events.filter((e) => e.source === 'manual').sort((a, b) => a.start_s - b.start_s || a.id - b.id);
+            count = all.length;
+        }
+        else {
+            for (const e of events)
+                if (e.source === 'manual')
+                    count++;
+        }
+        if (!count)
             return '';
-        const head = '<div class="dd-decidedhead"><span class="dd-decidedlbl">Manual calls · ' + all.length + '</span>' +
-            '<button type="button" class="dd-textbtn dd-decidedtoggle" data-act="toggle-manual" aria-expanded="' + (HSApp.state.manualShow ? 'true' : 'false') + '">' + (HSApp.state.manualShow ? 'Hide' : 'Show') + '</button></div>';
-        if (!HSApp.state.manualShow)
+        const head = '<div class="dd-decidedhead"><span class="dd-decidedlbl">Manual calls · ' + count + '</span>' +
+            '<button type="button" class="dd-textbtn dd-decidedtoggle" data-act="toggle-manual" aria-expanded="' + (show ? 'true' : 'false') + '">' + (show ? 'Hide' : 'Show') + '</button></div>';
+        if (!show)
             return '<div class="dd-decided dd-manuallist" aria-label="Manual calls">' + head + '</div>';
         return '<div class="dd-decided dd-manuallist all" aria-label="Manual calls">' + head + '<div class="dd-decidedrows">' +
-            all.map((e) => {
+            (all || []).map((e) => {
                 const p = playerInfo(e.player_id);
                 const who = p ? p.name : teamName(eventTeamId(e));
                 return '<span class="dd-decideditem"><span class="dd-decidedtxt"><span class="dd-qtime">' + HSApp.fmtTime(e.start_s) + '</span> ' + HSApp.esc(HSApp.eventLabel(e)) + ' · ' + HSApp.esc(who) + '</span>' +

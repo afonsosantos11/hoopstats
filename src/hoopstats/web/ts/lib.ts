@@ -59,6 +59,29 @@
     return (events || []).filter((e) => e.status === 'pending')
       .sort((a, b) => (importance(b) - importance(a)) || (a.start_s - b.start_s) || (a.id - b.id));
   }
+  function decidedOrder(a: { decided_at?: string | null; id: number }, b: { decided_at?: string | null; id: number }): number {
+    return String(b.decided_at || '').localeCompare(String(a.decided_at || '')) || b.id - a.id;
+  }
+  function recentDecided(events: HS.Event[] | null | undefined, limit: number, includeAll?: boolean): { total: number; rows: HS.Event[] } {
+    const src = events || [];
+    if (includeAll) {
+      const rows = src.filter((e) => e.source === 'auto' && e.status !== 'pending').sort(decidedOrder);
+      return { total: rows.length, rows };
+    }
+    const rows: HS.Event[] = [];
+    let total = 0;
+    for (const e of src) {
+      if (e.source !== 'auto' || e.status === 'pending') continue;
+      total++;
+      let i = rows.length;
+      while (i > 0 && decidedOrder(e, rows[i - 1]) < 0) i--;
+      if (i < limit) {
+        rows.splice(i, 0, e);
+        if (rows.length > limit) rows.pop();
+      }
+    }
+    return { total, rows };
+  }
 
   function courtDims(standard?: string): HS.CourtDims {
     return standard === 'NBA'
@@ -175,7 +198,7 @@
     return def ? { type: def[0], payload: Object.assign({}, def[1]) } : null;
   }
 
-  const api: HS.Lib = { esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, reviewQueue, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, MANUAL_DEFS };
+  const api: HS.Lib = { esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, reviewQueue, recentDecided, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, MANUAL_DEFS };
   root.HS_LIB = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
