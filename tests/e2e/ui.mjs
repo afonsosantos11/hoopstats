@@ -110,11 +110,11 @@ await waitFor(`/3PT missed/.test(document.querySelector('h1')?.textContent || ''
 pv2 = await ev(`const v = document.querySelector('video.dd-video'); return { same: v === window.__vid, t: v && v.currentTime, h1: document.querySelector('h1').textContent };`);
 check(pv2.same && /3PT missed/.test(pv2.h1) && pv2.t > 6.5, 'Switching calls reuses the video element and seeks to the new call', pv2);
 await ev(`const v = document.querySelector('video.dd-video'); v.muted = true; v.currentTime = 1; await v.play().catch(() => {}); return true;`);
-await waitFor(`window.__vid && window.__vid.paused === false`, 3000);
+const playing = await waitFor(`window.__vid && window.__vid.paused === false`, 3000);
 await ev(`document.querySelector('.dd-snavlink[href="#/g/1/stats"]').click(); return true;`);
 await waitFor(`location.hash === '#/g/1/stats' && !!document.querySelector('.dd-bs')`);
 const pvPaused = await ev(`return window.__vid.paused === true`);
-check(pvPaused, 'Leaving Review pauses the persistent video');
+check(playing && pvPaused, 'Leaving Review pauses the persistent video');
 await ev(`document.querySelector('.dd-snavlink[href="#/g/1/review"]').click(); return true;`);
 await waitFor(`location.hash === '#/g/1/review' && document.querySelector('video.dd-video') === window.__vid && !!document.querySelector('h1')`);
 pv2 = await ev(`return { same: document.querySelector('video.dd-video') === window.__vid, h1: document.querySelector('h1') && document.querySelector('h1').textContent };`);
@@ -443,7 +443,8 @@ await waitFor(`location.hash === '#/g/${offGameId}/setup' && !!document.querySel
 await ev(`window.confirm = () => true; await HSApp.deleteGame(${offGameId}); return true;`);
 await waitFor(`location.hash === '#/games' && !!document.querySelector('.dd-gamesside') && !document.querySelector('[aria-label="Delete game Off Games Temp"]') && window.__hsNet().active === 0`);
 const gamesAfterOff = await apiGet('/games');
-check(!gamesAfterOff.some(g => g.id === offGameId), 'Delete game off Games removes it and renders Games', gamesAfterOff.map(g => g.id));
+const offGamesDom = await ev(`return { rows: document.querySelectorAll('.dd-grow').length, hasOff: !!document.querySelector('[aria-label="Delete game Off Games Temp"]') };`);
+check(!gamesAfterOff.some(g => g.id === offGameId) && !offGamesDom.hasOff && offGamesDom.rows === 1, 'Delete game off Games removes it and renders Games', { ids: gamesAfterOff.map(g => g.id), ...offGamesDom });
 
 // video upload through the UI: XHR progress bar, disabled Upload button, then refresh
 const uploadGameId = await ev(`const teams = await (await fetch('/api/teams')).json(); const g = await (await fetch('/api/games', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'Upload Test', home_team_id: teams[0].id, away_team_id: teams[1].id }) })).json(); return g.id;`);

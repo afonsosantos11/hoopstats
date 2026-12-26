@@ -294,11 +294,11 @@ gitignored.
 
 ### CI, SonarQube and branch protection
 
-`.github/workflows/ci.yml` runs five jobs: `lint` (pre-commit + mypy),
-`check` (pytest with coverage), `frontend` (TypeScript build + verifies the
-committed `lib.js`/`app*.js` are up to date + Node unit tests), `e2e`
-(Chrome for Testing via `browser-actions/setup-chrome`, cached in the runner
-tool cache by version, + the browser suite) and `sonar`. Static
+`.github/workflows/ci.yml` runs four jobs: `check` (pre-commit + mypy + pytest
+with coverage; lint/mypy and tests run concurrently), `frontend` (TypeScript
+build + verifies the committed `lib.js`/`app*.js` are up to date + Node unit
+tests), `e2e` (Chrome for Testing via `browser-actions/setup-chrome`, cached in
+the runner tool cache by version, + the browser suite) and `sonar`. Static
 `ffmpeg`/`ffprobe` come from the local `.github/actions/setup-ffmpeg` composite
 action (BtbN build, cached with `actions/cache`) instead of `apt-get`, which was
 slow and a third-party action whose download was flaky on the 26.04 runners.
@@ -311,7 +311,7 @@ slow and a third-party action whose download was flaky on the 26.04 runners.
   runs. Dependabot (`.github/dependabot.yml`) opens weekly grouped pull
   requests for `uv` dependencies and GitHub Actions, keeping the versions and
   SHA pins fresh.
-- **Python type checking.** The `lint` job runs
+- **Python type checking.** The `check` job runs
   `uv run --locked --no-build mypy src/hoopstats` (locked dependencies, no
   source builds).
   The mypy settings in `pyproject.toml` are pragmatic rather than strict: missing

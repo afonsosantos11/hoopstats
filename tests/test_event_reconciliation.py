@@ -355,7 +355,7 @@ def _seed_exclude_fixture(conn, rng):
     return g["id"], candidates
 
 
-@pytest.mark.parametrize("seed", range(1))
+@pytest.mark.parametrize("seed", range(12))
 def test_exclude_decided_matches_reference_randomized(conn, seed):
     rng = random.Random(seed)
     game_id, candidates = _seed_exclude_fixture(conn, rng)
@@ -609,7 +609,7 @@ def _seed_replace_fixture(conn, rng):
     return g["id"], candidates, thresholds, fixture
 
 
-@pytest.mark.parametrize("seed", range(1))
+@pytest.mark.parametrize("seed", range(12))
 def test_replace_pending_matches_reference_randomized(conn, seed):
     rng = random.Random(seed)
     game_id, candidates, thresholds, _ = _seed_replace_fixture(conn, rng)

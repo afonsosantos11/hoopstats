@@ -834,7 +834,7 @@ def test_retry_failed_partial_analysis_clears_and_does_not_duplicate(conn, setti
     assert box["teams"]["home"]["pts"] == 3 and box["teams"]["away"]["pts"] == 0
 
 
-def test_worker_records_whitespace_error_and_continues(conn, settings):
+def test_worker_records_whitespace_error(conn, settings):
     g, h, a, ana, bea = _fixture_game(conn, settings)
     _manual_calibration(conn, g["id"])
     state.start_analysis(conn, g["id"])
