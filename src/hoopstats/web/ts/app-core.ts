@@ -196,9 +196,32 @@ namespace HSApp {
     const sub = root.querySelector<HTMLElement>('.dd-sub');
     const callrow = root.querySelector<HTMLElement>('.dd-callrow');
     const side = root.querySelector<HTMLElement>('.dd-evidence');
-    const queue = root.querySelector<HTMLElement>('.dd-queue');
-    const card = queue ? queue.querySelector<HTMLElement>('.dd-qcard[data-id="' + cur.id + '"]') : null;
-    if (!desk || !meta || !title || !sub || !callrow || !side || !queue || !card) { paint(); return; }
+    let queue = root.querySelector<HTMLElement>('.dd-queue');
+    const jump = root.querySelector<HTMLSelectElement>('[data-change="jump-call"]');
+    if (!desk || !meta || !title || !sub || !callrow || !side || !queue) { paint(); return; }
+    const w = queueWindowRange(visible, cur);
+    let card: HTMLElement | null;
+    if (w.windowed) {
+      const oldStart = queue.dataset.windowStart;
+      const oldEnd = queue.dataset.windowEnd;
+      const prev = queue.previousElementSibling;
+      const info = prev && prev.classList.contains('dd-queueinfo') ? prev as HTMLElement : null;
+      if (oldStart == null || oldEnd == null || !info || !jump) { paint(); return; }
+      const idx = visible.findIndex((q) => q.id === cur.id);
+      if (idx < Number(oldStart) || idx >= Number(oldEnd)) {
+        const fresh = queueParts(visible, cur);
+        if (!fresh.window.windowed || !fresh.info || !fresh.queue) { paint(); return; }
+        info.outerHTML = fresh.info;
+        queue.outerHTML = fresh.queue;
+        queue = root.querySelector<HTMLElement>('.dd-queue');
+        if (!queue) { paint(); return; }
+      }
+      card = queue.querySelector<HTMLElement>('.dd-qcard[data-id="' + cur.id + '"]');
+      if (!card) { paint(); return; }
+    } else {
+      card = queue.querySelector<HTMLElement>('.dd-qcard[data-id="' + cur.id + '"]');
+      if (!card) { paint(); return; }
+    }
     const parts = reviewCallParts(cur, false, visible);
     if (!updateReviewEvidence(side, cur, parts.evidence)) { paint(); return; }
     meta.innerHTML = parts.meta;
@@ -209,13 +232,16 @@ namespace HSApp {
     queue.querySelectorAll<HTMLElement>('.dd-qcard[aria-current]').forEach((el) => el.removeAttribute('aria-current'));
     card.classList.add('on');
     card.setAttribute('aria-current', 'true');
-    const jump = root.querySelector<HTMLSelectElement>('[data-change="jump-call"]');
     if (jump) {
-      const prevOpt = jump.options[jump.selectedIndex];
-      jump.value = String(cur.id);
-      const nextOpt = jump.options[jump.selectedIndex];
-      if (prevOpt && prevOpt !== nextOpt) prevOpt.removeAttribute('selected');
-      if (nextOpt && !nextOpt.hasAttribute('selected')) nextOpt.setAttribute('selected', '');
+      if (jump.hasAttribute('data-lazy-jump')) {
+        jump.innerHTML = jumpOptionHtml(cur, true);
+      } else {
+        const prevOpt = jump.options[jump.selectedIndex];
+        jump.value = String(cur.id);
+        const nextOpt = jump.options[jump.selectedIndex];
+        if (prevOpt && prevOpt !== nextOpt) prevOpt.removeAttribute('selected');
+        if (nextOpt && !nextOpt.hasAttribute('selected')) nextOpt.setAttribute('selected', '');
+      }
     }
     const chip = root.querySelector<HTMLElement>('.dd-frame .dd-fchip');
     if (chip) chip.textContent = parts.clock;
