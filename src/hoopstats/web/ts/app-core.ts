@@ -63,8 +63,8 @@ namespace HSApp {
           (err) => ({ ok: false as const, error: (err && err.message) || 'Could not load player tracks.' }),
         )
       : Promise.resolve(null);
-    const [game, stats, queue, events, analysis, presets, identity] = await Promise.all([
-      api('/games/' + id), api('/games/' + id + '/stats'), api('/games/' + id + '/review'),
+    const [game, stats, events, analysis, presets, identity] = await Promise.all([
+      api('/games/' + id), api('/games/' + id + '/stats'),
       api('/games/' + id + '/events'), api('/games/' + id + '/analysis'), api('/presets'), identityPromise,
     ]);
     if (seq !== undefined && seq !== runtime.renderSeq) return;
@@ -74,7 +74,7 @@ namespace HSApp {
       state.filters = { period: '', group: 'all', team: '' };
     }
     state.gameId = id;
-    state.game = game; state.stats = stats; state.queue = queue || []; state.events = events || [];
+    state.game = game; state.stats = stats; state.events = events || []; state.queue = reviewQueue(state.events);
     state.analysis = analysis; state.presets = presets || [];
     if (includeIdentity) {
       if (identitySeq === runtime.identitySeq) {
@@ -95,12 +95,12 @@ namespace HSApp {
     const seq = runtime.renderSeq;
     const includeIdentity = state.view === 'setup';
     const identity = includeIdentity ? refreshIdentity() : Promise.resolve();
-    const [game, stats, queue, events, analysis, presets] = await Promise.all([
-      api('/games/' + id), api('/games/' + id + '/stats'), api('/games/' + id + '/review'), api('/games/' + id + '/events'),
+    const [game, stats, events, analysis, presets] = await Promise.all([
+      api('/games/' + id), api('/games/' + id + '/stats'), api('/games/' + id + '/events'),
       api('/games/' + id + '/analysis'), api('/presets'),
     ]);
     if (state.gameId !== id || seq !== runtime.renderSeq) return;
-    state.game = game; state.stats = stats; state.queue = queue || []; state.events = events || [];
+    state.game = game; state.stats = stats; state.events = events || []; state.queue = reviewQueue(state.events);
     state.analysis = analysis; state.presets = presets || [];
     if (state.view !== 'setup') {
       runtime.identitySeq += 1;
@@ -114,11 +114,11 @@ namespace HSApp {
   export async function refreshEventState(): Promise<void> {
     const id = state.gameId;
     if (!id) return;
-    const [stats, queue, events] = await Promise.all([
-      api('/games/' + id + '/stats'), api('/games/' + id + '/review'), api('/games/' + id + '/events'),
+    const [stats, events] = await Promise.all([
+      api('/games/' + id + '/stats'), api('/games/' + id + '/events'),
     ]);
     if (state.gameId !== id) return;
-    state.stats = stats; state.queue = queue || []; state.events = events || [];
+    state.stats = stats; state.events = events || []; state.queue = reviewQueue(state.events);
   }
 
   // ---------- paint ----------

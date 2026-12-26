@@ -54,6 +54,11 @@
     if (LABELS[type as string]) return LABELS[type as string];
     return String(type || 'Event');
   }
+  function reviewQueue(events: HS.Event[]): HS.Event[] {
+    const importance = (e: HS.Event): number => e.type === 'shot' ? ((e.payload || {}).points || 0) : e.type === 'free_throw' ? 1 : 0;
+    return (events || []).filter((e) => e.status === 'pending')
+      .sort((a, b) => (importance(b) - importance(a)) || (a.start_s - b.start_s) || (a.id - b.id));
+  }
 
   function courtDims(standard?: string): HS.CourtDims {
     return standard === 'NBA'
@@ -170,7 +175,7 @@
     return def ? { type: def[0], payload: Object.assign({}, def[1]) } : null;
   }
 
-  const api: HS.Lib = { esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, MANUAL_DEFS };
+  const api: HS.Lib = { esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, eventLabel, reviewQueue, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, MANUAL_DEFS };
   root.HS_LIB = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
