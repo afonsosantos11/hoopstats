@@ -87,9 +87,13 @@ def _require_video(game: dict) -> None:
 
 
 def get_processing(conn: sqlite3.Connection, game_id: int) -> dict:
-    get_game(conn, game_id)
-    row = _processing_row(conn, game_id)
-    if row is not None:
+    row = conn.execute(
+        "SELECT p.* FROM games g LEFT JOIN processing p ON p.game_id = g.id WHERE g.id = ?",
+        (game_id,),
+    ).fetchone()
+    if row is None:
+        raise NotFound(f"game {game_id} not found")
+    if row["status"] is not None:
         return _row_dict(row)
     return {
         "game_id": game_id,
@@ -247,7 +251,6 @@ def claim_next_job(conn: sqlite3.Connection) -> tuple[int, str] | None:
 
 
 def mark_stage(conn: sqlite3.Connection, game_id: int, stage: str, progress: float) -> dict:
-    _require_processing_row(conn, game_id)
     if stage not in PIPELINE_STAGES:
         raise Invalid(f"unknown pipeline stage {stage!r}")
     if (
@@ -258,44 +261,50 @@ def mark_stage(conn: sqlite3.Connection, game_id: int, stage: str, progress: flo
     ):
         raise Invalid("progress must be a finite number between 0 and 1")
     with conn:
-        conn.execute(
-            "UPDATE processing SET stage = ?, progress = ?, updated_at = datetime('now') WHERE game_id = ?",
+        row = conn.execute(
+            "UPDATE processing SET stage = ?, progress = ?, updated_at = datetime('now') WHERE game_id = ? RETURNING *",
             (stage, float(progress), game_id),
-        )
-    return get_processing(conn, game_id)
+        ).fetchone()
+        if row is None:
+            raise NotFound(f"processing for game {game_id} not found")
+    return _row_dict(row)
 
 
 def finish_job(conn: sqlite3.Connection, game_id: int) -> dict:
-    _require_processing_row(conn, game_id)
     with conn:
-        conn.execute(
+        row = conn.execute(
             """
             UPDATE processing
             SET status = 'done', stage = 'done', progress = 1.0, error = NULL, updated_at = datetime('now')
             WHERE game_id = ?
+            RETURNING *
             """,
             (game_id,),
-        )
+        ).fetchone()
+        if row is None:
+            raise NotFound(f"processing for game {game_id} not found")
         conn.execute("UPDATE games SET status = 'ready' WHERE id = ?", (game_id,))
-    return get_processing(conn, game_id)
+    return _row_dict(row)
 
 
 def fail_job(conn: sqlite3.Connection, game_id: int, error: str) -> dict:
-    _require_processing_row(conn, game_id)
     if not isinstance(error, str) or not error.strip():
         raise Invalid("error must not be empty")
     message = error.strip()[:1000]
     with conn:
-        conn.execute(
+        row = conn.execute(
             """
             UPDATE processing
             SET status = 'failed', error = ?, updated_at = datetime('now')
             WHERE game_id = ?
+            RETURNING *
             """,
             (message, game_id),
-        )
+        ).fetchone()
+        if row is None:
+            raise NotFound(f"processing for game {game_id} not found")
         conn.execute("UPDATE games SET status = 'failed' WHERE id = ?", (game_id,))
-    return get_processing(conn, game_id)
+    return _row_dict(row)
 
 
 def recover_interrupted_jobs(conn: sqlite3.Connection) -> int:
