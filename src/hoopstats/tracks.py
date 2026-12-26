@@ -174,22 +174,35 @@ def get_segment(conn: sqlite3.Connection, segment_id: int) -> dict:
 
 
 def assign_segment_player(conn: sqlite3.Connection, segment_id: int, player_id: int) -> dict:
-    segment = get_segment(conn, segment_id)
-    track = conn.execute("SELECT * FROM tracks WHERE id = ?", (segment["track_id"],)).fetchone()
-    if track["kind"] != "player":
+    row = conn.execute(
+        """
+        SELECT ts.*, t.kind AS track_kind, t.game_id AS track_game_id,
+               g.id AS game_row_id, g.home_team_id, g.away_team_id
+        FROM track_segments ts
+        JOIN tracks t ON t.id = ts.track_id
+        LEFT JOIN games g ON g.id = t.game_id
+        WHERE ts.id = ?
+        """,
+        (segment_id,),
+    ).fetchone()
+    if row is None:
+        raise NotFound(f"segment {segment_id} not found")
+    if row["track_kind"] != "player":
         raise Invalid("only player tracks can be assigned a player")
     player = conn.execute("SELECT team_id FROM players WHERE id = ?", (player_id,)).fetchone()
     if player is None:
         raise NotFound(f"player {player_id} not found")
-    game = get_game(conn, track["game_id"])
-    if player["team_id"] not in game_team_ids(game):
-        raise Invalid(f"player {player_id} does not belong to either team in game {track['game_id']}")
+    if row["game_row_id"] is None:
+        raise NotFound(f"game {row['track_game_id']} not found")
+    if player["team_id"] not in (row["home_team_id"], row["away_team_id"]):
+        raise Invalid(f"player {player_id} does not belong to either team in game {row['track_game_id']}")
     with conn:
-        conn.execute(
-            "UPDATE track_segments SET player_id = ? WHERE id = ?",
+        updated = conn.execute(
+            "UPDATE track_segments SET player_id = ? WHERE id = ? RETURNING *",
             (player_id, segment_id),
-        )
-    return get_segment(conn, segment_id)
+        ).fetchone()
+    assert updated is not None
+    return _segment_dict(updated)
 
 
 def split_segment(conn: sqlite3.Connection, segment_id: int, at_s: float) -> list[dict]:
@@ -199,20 +212,28 @@ def split_segment(conn: sqlite3.Connection, segment_id: int, at_s: float) -> lis
     if not segment["start_s"] < at_s < segment["end_s"]:
         raise Invalid("split time must be strictly inside the segment")
     with conn:
-        conn.execute(
-            "UPDATE track_segments SET end_s = ? WHERE id = ?",
+        updated = conn.execute(
+            "UPDATE track_segments SET end_s = ? WHERE id = ? RETURNING *",
             (at_s, segment_id),
-        )
-        cur = conn.execute(
-            "INSERT INTO track_segments (track_id, start_s, end_s, player_id) VALUES (?, ?, ?, ?)",
+        ).fetchone()
+        inserted = conn.execute(
+            "INSERT INTO track_segments (track_id, start_s, end_s, player_id) VALUES (?, ?, ?, ?) RETURNING *",
             (segment["track_id"], at_s, segment["end_s"], segment["player_id"]),
-        )
-    assert cur.lastrowid is not None
-    return [get_segment(conn, segment_id), get_segment(conn, cur.lastrowid)]
+        ).fetchone()
+    assert updated is not None and inserted is not None
+    return [_segment_dict(updated), _segment_dict(inserted)]
 
 
 def assign_track_player(conn: sqlite3.Connection, track_id: int, player_id: int) -> dict:
-    track = conn.execute("SELECT * FROM tracks WHERE id = ?", (track_id,)).fetchone()
+    track = conn.execute(
+        """
+        SELECT t.*, g.id AS game_row_id, g.home_team_id, g.away_team_id
+        FROM tracks t
+        LEFT JOIN games g ON g.id = t.game_id
+        WHERE t.id = ?
+        """,
+        (track_id,),
+    ).fetchone()
     if track is None:
         raise NotFound(f"track {track_id} not found")
     if track["kind"] != "player":
@@ -220,22 +241,30 @@ def assign_track_player(conn: sqlite3.Connection, track_id: int, player_id: int)
     player = conn.execute("SELECT team_id FROM players WHERE id = ?", (player_id,)).fetchone()
     if player is None:
         raise NotFound(f"player {player_id} not found")
-    game = get_game(conn, track["game_id"])
-    if player["team_id"] not in game_team_ids(game):
+    if track["game_row_id"] is None:
+        raise NotFound(f"game {track['game_id']} not found")
+    if player["team_id"] not in (track["home_team_id"], track["away_team_id"]):
         raise Invalid(f"player {player_id} does not belong to either team in game {track['game_id']}")
     with conn:
-        conn.execute("UPDATE track_segments SET player_id = ? WHERE track_id = ?", (player_id, track_id))
-        conn.execute("UPDATE tracks SET team_id = ? WHERE id = ?", (player["team_id"], track_id))
-    updated = conn.execute("SELECT * FROM tracks WHERE id = ?", (track_id,)).fetchone()
-    segments = conn.execute(
-        "SELECT * FROM track_segments WHERE track_id = ? ORDER BY start_s, id", (track_id,)
-    ).fetchall()
+        segments = conn.execute(
+            "UPDATE track_segments SET player_id = ? WHERE track_id = ? RETURNING *",
+            (player_id, track_id),
+        ).fetchall()
+        updated = conn.execute(
+            "UPDATE tracks SET team_id = ? WHERE id = ? RETURNING *",
+            (player["team_id"], track_id),
+        ).fetchone()
+    assert updated is not None
+    ordered = sorted(
+        (_segment_dict(segment) for segment in segments),
+        key=lambda segment: (segment["start_s"], segment["id"]),
+    )
     return {
         "id": updated["id"],
         "game_id": updated["game_id"],
         "kind": updated["kind"],
         "team_id": updated["team_id"],
-        "segments": [_segment_dict(segment) for segment in segments],
+        "segments": ordered,
     }
 
 
@@ -248,12 +277,26 @@ def resolve_segment_player(conn: sqlite3.Connection, track_id: int, t: float) ->
 
 
 def set_track_team(conn: sqlite3.Connection, track_id: int, team_id: int | None) -> dict:
-    row = conn.execute("SELECT * FROM tracks WHERE id = ?", (track_id,)).fetchone()
+    row = conn.execute(
+        """
+        SELECT t.*, g.id AS game_row_id, g.home_team_id, g.away_team_id
+        FROM tracks t
+        LEFT JOIN games g ON g.id = t.game_id
+        WHERE t.id = ?
+        """,
+        (track_id,),
+    ).fetchone()
     if row is None:
         raise NotFound(f"track {track_id} not found")
-    if team_id is not None and team_id not in game_team_ids(get_game(conn, row["game_id"])):
-        raise Invalid(f"team {team_id} does not belong to game {row['game_id']}")
+    if team_id is not None:
+        if row["game_row_id"] is None:
+            raise NotFound(f"game {row['game_id']} not found")
+        if team_id not in (row["home_team_id"], row["away_team_id"]):
+            raise Invalid(f"team {team_id} does not belong to game {row['game_id']}")
     with conn:
-        conn.execute("UPDATE tracks SET team_id = ? WHERE id = ?", (team_id, track_id))
-    updated = conn.execute("SELECT * FROM tracks WHERE id = ?", (track_id,)).fetchone()
+        updated = conn.execute(
+            "UPDATE tracks SET team_id = ? WHERE id = ? RETURNING *",
+            (team_id, track_id),
+        ).fetchone()
+    assert updated is not None
     return _track_dict(conn, updated)
