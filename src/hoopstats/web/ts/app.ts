@@ -4,6 +4,26 @@
 namespace HSApp {
   document.addEventListener('submit', submitHandler);
 
+  function lazyRosterTarget(e: Event): HTMLSelectElement | null {
+    const target = e.target as HTMLElement | null;
+    return target && target.closest ? target.closest<HTMLSelectElement>('select[data-lazy-roster]') : null;
+  }
+  function hydrateLazyRoster(e: Event): void {
+    const el = lazyRosterTarget(e);
+    if (el) hydrateRosterSelect(el);
+  }
+  for (const type of ['pointerdown', 'mousedown', 'touchstart', 'focus', 'focusin']) {
+    document.addEventListener(type, hydrateLazyRoster, true);
+  }
+  document.addEventListener('keydown', (e) => {
+    const el = lazyRosterTarget(e);
+    if (!el) return;
+    const key = e.key;
+    if (key.length === 1 || key === 'ArrowDown' || key === 'ArrowUp' || key === 'Enter' || key === 'Home' || key === 'End' || key === 'PageUp' || key === 'PageDown' || key === 'F4') {
+      hydrateRosterSelect(el);
+    }
+  }, true);
+
   document.addEventListener('click', async (e) => {
     const el = (e.target as Element).closest<HTMLElement>('[data-act]');
     if (!el) return;

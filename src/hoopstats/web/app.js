@@ -3,6 +3,27 @@
 var HSApp;
 (function (HSApp) {
     document.addEventListener('submit', HSApp.submitHandler);
+    function lazyRosterTarget(e) {
+        const target = e.target;
+        return target && target.closest ? target.closest('select[data-lazy-roster]') : null;
+    }
+    function hydrateLazyRoster(e) {
+        const el = lazyRosterTarget(e);
+        if (el)
+            HSApp.hydrateRosterSelect(el);
+    }
+    for (const type of ['pointerdown', 'mousedown', 'touchstart', 'focus', 'focusin']) {
+        document.addEventListener(type, hydrateLazyRoster, true);
+    }
+    document.addEventListener('keydown', (e) => {
+        const el = lazyRosterTarget(e);
+        if (!el)
+            return;
+        const key = e.key;
+        if (key.length === 1 || key === 'ArrowDown' || key === 'ArrowUp' || key === 'Enter' || key === 'Home' || key === 'End' || key === 'PageUp' || key === 'PageDown' || key === 'F4') {
+            HSApp.hydrateRosterSelect(el);
+        }
+    }, true);
     document.addEventListener('click', async (e) => {
         const el = e.target.closest('[data-act]');
         if (!el)
