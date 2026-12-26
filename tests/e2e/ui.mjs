@@ -753,7 +753,16 @@ await ev(`
 await ev(`document.querySelector('.dd-snavlink[href="#/g/1/setup"]').click(); return true;`);
 await waitFor(`location.hash === '#/g/1/setup' && !!document.querySelector('form[data-form="tracking"]') && window.__hsNet().active === 0`);
 s = await ev(`return { setupUrls: window.__trimUrls.slice().map(u => u.replace(location.origin, '')) };`);
-check(s.setupUrls.some(u => u.endsWith('/api/games/1/events')) && s.setupUrls.some(u => u.includes('/api/games/1/identity')) && s.setupUrls.some(u => u.endsWith('/api/presets')) && !s.setupUrls.some(u => /\/api\/games\/1$/.test(u)), 'Setup navigation uses overview game data and loads presets and identity', s.setupUrls);
+check(!s.setupUrls.some(u => u.endsWith('/api/games/1/events')) && s.setupUrls.some(u => u.endsWith('/api/games/1/stats')) && s.setupUrls.some(u => u.includes('/api/games/1/identity')) && s.setupUrls.some(u => u.endsWith('/api/presets')) && !s.setupUrls.some(u => /\/api\/games\/1$/.test(u)), 'Setup navigation uses overview game data, loads presets and identity, and skips events', s.setupUrls);
+s = await ev(`window.__trimUrls = []; const f = document.querySelector('form[data-form="edit-title"]'); f.querySelector('button[type="submit"]').click(); return true;`);
+await waitFor(`window.__trimUrls.some(u => /\\/api\\/games\\/1\\/stats$/.test(u)) && window.__hsNet().active === 0`);
+s = await ev(`return { setupMutationUrls: window.__trimUrls.slice().map(u => u.replace(location.origin, '')) };`);
+check(s.setupMutationUrls.some(u => u.endsWith('/api/games/1/stats')) && !s.setupMutationUrls.some(u => u.endsWith('/api/games/1/events')), 'Setup mutations refresh stats without fetching events', s.setupMutationUrls);
+s = await ev(`window.__trimUrls = []; const tr = document.getElementById('toast-root'); if (tr) tr.innerHTML = ''; return true;`);
+await ev(`document.querySelector('.dd-snavlink[href="#/g/1/stats"]').click(); return true;`);
+await waitFor(`location.hash === '#/g/1/stats' && !!document.querySelector('.dd-bs') && window.__hsNet().active === 0`);
+s = await ev(`return { statsUrls: window.__trimUrls.slice().map(u => u.replace(location.origin, '')) };`);
+check(s.statsUrls.some(u => u.endsWith('/api/games/1/stats')) && !s.statsUrls.some(u => u.endsWith('/api/games/1/events')) && !s.statsUrls.some(u => u.endsWith('/api/presets')), 'Stats navigation loads stats without events or presets', s.statsUrls);
 s = await ev(`window.__trimUrls = []; return true;`);
 await ev(`document.querySelector('.dd-snavlink[href="#/g/1/review"]').click(); return true;`);
 await waitFor(`location.hash === '#/g/1/review' && document.querySelectorAll('.dd-qcard').length === 6 && window.__hsNet().active === 0`);
@@ -777,7 +786,7 @@ await ev(`
       window.__timeline.push(rec);
       return window.__hardeningOrigFetch.apply(this, arguments).then((r) => { rec.end = performance.now(); return r; });
     }
-    if (u.endsWith('/api/games/1/events')) {
+    if (u.endsWith('/api/games/1/stats')) {
       window.__timeline.push(rec);
       const self = this, args = arguments;
       return new Promise((resolve, reject) => setTimeout(() => window.__hardeningOrigFetch.apply(self, args).then((r) => { rec.end = performance.now(); resolve(r); }, reject), 350));
@@ -789,7 +798,7 @@ await ev(`
 await ev(`document.querySelector('.dd-snavlink[href="#/g/1/setup"]').click(); return true;`);
 await waitFor(`location.hash === '#/g/1/setup' && !!document.querySelector('[aria-label="Player identity"] .dd-segrow') && window.__timeline.length >= 2`);
 const tl = await ev(`window.fetch = window.__hardeningOrigFetch; return window.__timeline.map(x => ({ url: x.url.replace(location.origin, ''), start: x.start, end: x.end }))`);
-const tlBase = tl.find((x) => /\/api\/games\/1\/events$/.test(x.url));
+const tlBase = tl.find((x) => /\/api\/games\/1\/stats$/.test(x.url));
 const tlId = tl.find((x) => /\/identity/.test(x.url));
 check(tlBase && tlId && tlId.start < tlBase.end && tlId.start - tlBase.start < 150, 'Setup initial load fetches identity page in parallel with base game requests', tl);
 
