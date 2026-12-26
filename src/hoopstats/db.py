@@ -155,7 +155,7 @@ def init_db(data_dir: Path) -> None:
     conn.close()
 
 
-def open_db(data_dir: Path, *, initialize: bool = True) -> sqlite3.Connection:
+def open_db(data_dir: Path, *, initialize: bool = True, wal_normal: bool = False) -> sqlite3.Connection:
     data_dir = Path(data_dir)
     data_dir.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(data_dir / "hoopstats.db", check_same_thread=False)
@@ -164,7 +164,9 @@ def open_db(data_dir: Path, *, initialize: bool = True) -> sqlite3.Connection:
     conn.execute("PRAGMA busy_timeout = 5000")
     if initialize:
         _initialize(conn)
-    # WAL+NORMAL keeps app-crash durability; only power loss may roll back recent commits.
-    if str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal":
-        conn.execute("PRAGMA synchronous=NORMAL")
+    if wal_normal:
+        mode = str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower()
+        if mode == "wal":
+            # WAL+NORMAL keeps app-crash durability; only power loss may roll back recent commits.
+            conn.execute("PRAGMA synchronous=NORMAL")
     return conn

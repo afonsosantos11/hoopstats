@@ -16,6 +16,7 @@ ENV_NAMES = (
     "HOOPSTATS_BALL_MAX_DIST",
     "HOOPSTATS_BALL_MAX_MISSES",
     "HOOPSTATS_MOTION_BALL",
+    "HOOPSTATS_SQLITE_WAL_NORMAL",
 )
 
 
@@ -31,6 +32,7 @@ def test_settings_defaults(monkeypatch):
     assert s.ball_max_center_dist is None
     assert s.ball_max_misses == 3
     assert s.motion_ball is True
+    assert s.sqlite_wal_normal is False
 
 
 def test_settings_env_overrides(monkeypatch):
@@ -44,6 +46,7 @@ def test_settings_env_overrides(monkeypatch):
     monkeypatch.setenv("HOOPSTATS_BALL_MAX_DIST", "90")
     monkeypatch.setenv("HOOPSTATS_BALL_MAX_MISSES", "5")
     monkeypatch.setenv("HOOPSTATS_MOTION_BALL", "off")
+    monkeypatch.setenv("HOOPSTATS_SQLITE_WAL_NORMAL", "on")
     s = Settings.from_env()
     assert s.data_dir == Path("/tmp/hs") and s.track_fps == 5.0 and s.track_batch_size == 16
     assert s.track_checkpoint_interval_s == 60.0
@@ -53,6 +56,7 @@ def test_settings_env_overrides(monkeypatch):
     assert s.ball_max_center_dist == 90.0
     assert s.ball_max_misses == 5
     assert s.motion_ball is False
+    assert s.sqlite_wal_normal is True
 
 
 @pytest.mark.parametrize("value", ["0", "-1", "nan", "inf", "abc"])
@@ -112,5 +116,15 @@ def test_settings_motion_ball_blank_uses_default(monkeypatch, value):
 @pytest.mark.parametrize("value", ["maybe"])
 def test_settings_motion_ball_rejects_bad(monkeypatch, value):
     monkeypatch.setenv("HOOPSTATS_MOTION_BALL", value)
+    with pytest.raises(Invalid):
+        Settings.from_env()
+
+
+def test_settings_sqlite_wal_normal_env(monkeypatch):
+    monkeypatch.setenv("HOOPSTATS_SQLITE_WAL_NORMAL", "true")
+    assert Settings.from_env().sqlite_wal_normal is True
+    monkeypatch.setenv("HOOPSTATS_SQLITE_WAL_NORMAL", "off")
+    assert Settings.from_env().sqlite_wal_normal is False
+    monkeypatch.setenv("HOOPSTATS_SQLITE_WAL_NORMAL", "maybe")
     with pytest.raises(Invalid):
         Settings.from_env()

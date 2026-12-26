@@ -12,7 +12,7 @@ def test_open_db_creates_schema(settings):
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
     assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
-    assert conn.execute("PRAGMA synchronous").fetchone()[0] == 1
+    assert conn.execute("PRAGMA synchronous").fetchone()[0] == 2
     conn.close()
 
 
@@ -83,7 +83,7 @@ def test_open_db_can_skip_initialization(tmp_path):
     tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert "games" in tables and "processing" in tables
     assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
-    assert conn.execute("PRAGMA synchronous").fetchone()[0] == 1
+    assert conn.execute("PRAGMA synchronous").fetchone()[0] == 2
     conn.close()
 
 
@@ -103,6 +103,10 @@ def test_open_db_keeps_default_synchronous_for_rollback_mode(tmp_path):
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
     conn.close()
+    conn = open_db(data_dir, initialize=False, wal_normal=True)
+    assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+    assert conn.execute("PRAGMA synchronous").fetchone()[0] == 2
+    conn.close()
 
 
 def test_open_db_wal_normal_preserves_data_rollback_and_foreign_keys(tmp_path):
@@ -113,7 +117,7 @@ def test_open_db_wal_normal_preserves_data_rollback_and_foreign_keys(tmp_path):
 
     data_dir = tmp_path / "data"
     init_db(data_dir)
-    conn = open_db(data_dir, initialize=False)
+    conn = open_db(data_dir, wal_normal=True)
     assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     assert conn.execute("PRAGMA synchronous").fetchone()[0] == 1
     team = create_team(conn, "Home")
@@ -128,7 +132,7 @@ def test_open_db_wal_normal_preserves_data_rollback_and_foreign_keys(tmp_path):
     else:
         raise AssertionError("foreign key violation was not rejected")
     conn.close()
-    conn = open_db(data_dir, initialize=False)
+    conn = open_db(data_dir, initialize=False, wal_normal=True)
     assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     assert conn.execute("PRAGMA synchronous").fetchone()[0] == 1
     assert conn.execute("SELECT name FROM teams WHERE id = ?", (team["id"],)).fetchone()[0] == "Home Two"
@@ -146,7 +150,7 @@ def test_open_db_concurrent_wal_normal_writes(tmp_path):
     conn.close()
 
     def write(idx):
-        c = open_db(data_dir, initialize=False)
+        c = open_db(data_dir, initialize=False, wal_normal=True)
         try:
             assert c.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
             assert c.execute("PRAGMA synchronous").fetchone()[0] == 1
@@ -160,6 +164,28 @@ def test_open_db_concurrent_wal_normal_writes(tmp_path):
     names = {row["name"] for row in conn.execute("SELECT name FROM teams")}
     assert names == {f"T{i} updated" for i in range(4)}
     conn.close()
+
+
+def test_app_passes_wal_normal_opt_in_to_connections(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from hoopstats.api import app as app_module
+    from hoopstats.api import deps
+    from hoopstats.config import Settings
+    from hoopstats.db import open_db as real_open_db
+
+    seen = []
+
+    def spy(*args, **kwargs):
+        seen.append(kwargs.get("wal_normal"))
+        return real_open_db(*args, **kwargs)
+
+    monkeypatch.setattr(deps, "open_db", spy)
+    monkeypatch.setattr(app_module, "open_db", spy)
+    settings = Settings(data_dir=tmp_path / "data", sqlite_wal_normal=True)
+    with TestClient(app_module.create_app(settings)) as client:
+        assert client.get("/api/teams").status_code == 200
+    assert seen and all(flag is True for flag in seen)
 
 
 def test_open_db_creates_hot_indexes(settings):
