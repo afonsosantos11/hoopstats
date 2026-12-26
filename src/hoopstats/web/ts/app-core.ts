@@ -601,6 +601,39 @@ namespace HSApp {
     afterPaint();
   }
 
+  // Upload state repaint: toggle only the Setup upload form state and progress box, keeping the cards and Identity DOM.
+  export function paintUploadState(): void {
+    const root = document.getElementById('app');
+    const g = currentGame();
+    if (!root || state.view !== 'setup' || root.dataset.paintedView !== 'setup' || root.dataset.paintedGame !== String(state.gameId) || !g) {
+      paint();
+      return;
+    }
+    const form = root.querySelector<HTMLFormElement>('.dd-card[aria-label="Video and periods"] form[data-form="upload-video"]');
+    const input = form ? form.querySelector<HTMLInputElement>('input[type="file"][name="file"]') : null;
+    const button = form ? form.querySelector<HTMLButtonElement>('button[type="submit"]') : null;
+    const next = form ? form.nextElementSibling : null;
+    const hasBox = !!next && next.classList.contains('dd-upload');
+    const anchor = hasBox ? next!.nextElementSibling : next;
+    if (!form || !input || !button || !anchor || !anchor.matches('form[data-form="court-standard"]')) {
+      paint();
+      return;
+    }
+    const up = state.upload;
+    const disabled = !!up;
+    if (input.disabled !== disabled) input.disabled = disabled;
+    if (button.disabled !== disabled) button.disabled = disabled;
+    const buttonHtml = uploadButtonHtml(up, !!g.video_path);
+    if (button.innerHTML !== buttonHtml) button.innerHTML = buttonHtml;
+    if (up) {
+      if (hasBox) next!.outerHTML = uploadBoxHtml(up);
+      else form.insertAdjacentHTML('afterend', uploadBoxHtml(up));
+    } else if (hasBox) {
+      next!.remove();
+    }
+    afterPaint();
+  }
+
   export function afterPaint() {
     clearTimeout(runtime.pollTimer!);
     runtime.pollTimer = null;
