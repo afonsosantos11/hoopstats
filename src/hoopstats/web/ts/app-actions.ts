@@ -7,6 +7,39 @@ namespace HSApp {
     try { await refresh(); } catch (err) { toast((err && err.message) || 'Could not refresh the game.', 'bad'); }
   }
 
+  // Event write with an authoritative compact delta when the server supports it; older responses/mocks fall back to a full review-state fetch.
+  async function reviewWrite(path: string, init: RequestInit): Promise<{ event: any; data: any; applied: boolean }> {
+    const seq = runtime.renderSeq;
+    runtime.reviewWrites += 1;
+    let data: any;
+    try {
+      const headers = Object.assign({}, init.headers || {}, REVIEW_DELTA_HEADERS);
+      data = await api(path, Object.assign({}, init, { headers }));
+    } catch (err) {
+      runtime.reviewWrites -= 1;
+      // A lost response may still have committed server-side; reconcile on the next reachable fetch.
+      if (err && err.message === 'Cannot reach the HoopStats server.') runtime.reviewRefreshPending = true;
+      flushReviewRefreshPending();
+      throw err;
+    }
+    runtime.reviewWrites -= 1;
+    if (data && data.delta === 1) {
+      if (state.gameId === data.game_id && state.view === 'review' && seq === runtime.renderSeq && applyReviewDelta(data as ReviewDelta)) {
+        flushReviewRefreshPending();
+        return { event: data.event, data, applied: true };
+      }
+      if (state.gameId === data.game_id && state.view === 'review') {
+        if (seq !== runtime.renderSeq) runtime.reviewRefreshPending = true;
+        else await refreshAfterWrite(refreshEventState);
+      }
+      flushReviewRefreshPending();
+      return { event: data.event, data, applied: false };
+    }
+    await refreshAfterWrite(refreshEventState);
+    flushReviewRefreshPending();
+    return { event: data && data.event !== undefined ? data.event : data, data, applied: false };
+  }
+
   function applyGameResponse(gid: number | null, seq: number, game: HS.Game): boolean {
     if (state.gameId !== gid || seq !== runtime.renderSeq) return false;
     state.game = game;
@@ -41,11 +74,10 @@ namespace HSApp {
     const idx = list.findIndex((q) => q.id === cur.id);
     const who = playerInfo(cur.player_id);
     try {
-      await api('/events/' + cur.id, { method: 'PATCH', body: JSON.stringify({ status: decision === 'confirm' ? 'confirmed' : 'rejected' }) });
+      await reviewWrite('/events/' + cur.id, { method: 'PATCH', body: JSON.stringify({ status: decision === 'confirm' ? 'confirmed' : 'rejected' }) });
       state.lastDecidedId = cur.id;
       toast((decision === 'confirm' ? 'Posted ' : 'Scratched ') + eventLabel(cur) + (who ? ' — ' + who.name : ''), decision === 'confirm' ? 'ok' : 'bad', { label: 'Undo', act: 'undo-event', id: cur.id });
       state.selectedId = null;
-      await refreshAfterWrite(refreshEventState);
       const nextList = filteredQueue();
       const next = nextList[Math.min(idx, nextList.length - 1)];
       state.selectedId = next ? next.id : null;
@@ -60,11 +92,11 @@ namespace HSApp {
     if (!id || state.busy) return;
     state.busy = true;
     try {
-      const ev = await api('/events/' + id, { method: 'PATCH', body: JSON.stringify({ status: 'pending' }) });
-      if (state.lastDecidedId === ev.id) state.lastDecidedId = null;
-      state.selectedId = ev.id;
-      toast('Restored ' + eventLabel(ev) + ' to the queue');
-      await refreshAfterWrite(refreshEventState);
+      const { event: ev } = await reviewWrite('/events/' + id, { method: 'PATCH', body: JSON.stringify({ status: 'pending' }) });
+      const restored = ev || (state.events || []).find((e) => e.id === id);
+      if (restored && state.lastDecidedId === restored.id) state.lastDecidedId = null;
+      state.selectedId = restored ? restored.id : id;
+      toast('Restored ' + eventLabel(restored || ({ type: 'Event' } as HS.Event)) + ' to the queue');
       paint();
     } catch (err) {
       toast(err.message || 'Could not undo the decision', 'bad');
@@ -184,9 +216,8 @@ namespace HSApp {
     else if (payload.points != null || ev.type === 'shot') payload.points = Number(value);
     state.busy = true;
     try {
-      await api('/events/' + eventId, { method: 'PATCH', body: JSON.stringify({ payload }) });
+      await reviewWrite('/events/' + eventId, { method: 'PATCH', body: JSON.stringify({ payload }) });
       toast('Updated ' + eventLabel(Object.assign({}, ev, { payload })), 'ok');
-      await refreshAfterWrite(refreshEventState);
       paint();
     } catch (err) { toast(err.message || 'Could not update the call', 'bad'); }
     finally { state.busy = false; }
@@ -199,9 +230,8 @@ namespace HSApp {
     const id = teamId === '' ? null : Number(teamId);
     state.busy = true;
     try {
-      await api('/events/' + eventId, { method: 'PATCH', body: JSON.stringify({ team_id: id }) });
+      await reviewWrite('/events/' + eventId, { method: 'PATCH', body: JSON.stringify({ team_id: id }) });
       toast('Call team set to ' + (id == null ? 'unknown' : teamName(id)), 'ok');
-      await refreshAfterWrite(refreshEventState);
       paint();
     } catch (err) { toast(err.message || 'Could not set the call team', 'bad'); }
     finally { state.busy = false; }
@@ -220,10 +250,9 @@ namespace HSApp {
     try {
       const body: { type: string; start_s: number; payload: HS.EventPayload; player_id?: number; team_id?: number } = { type: def.type, start_s: cur.start_s, payload };
       if (playerId != null) body.player_id = playerId; else body.team_id = teamId!;
-      const created = await api('/games/' + state.gameId + '/events', { method: 'POST', body: JSON.stringify(body) });
+      const { event: created } = await reviewWrite('/games/' + state.gameId + '/events', { method: 'POST', body: JSON.stringify(body) });
       const p = playerInfo(playerId);
       toast('Logged ' + eventLabel({ type: def.type, payload }) + ' for ' + (p ? p.name : teamName(teamId)) + ' (manual)', 'ok', { label: 'Undo', act: 'delete-event', id: created.id });
-      await refreshAfterWrite(refreshEventState);
       paint();
     } catch (err) { toast(err.message || 'Could not add the event', 'bad'); }
     finally { state.busy = false; }
@@ -249,9 +278,8 @@ namespace HSApp {
     }
     state.busy = true;
     try {
-      await api('/events/' + id, { method: 'DELETE' });
+      await reviewWrite('/events/' + id, { method: 'DELETE' });
       toast('Manual event removed', 'ok');
-      await refreshAfterWrite(refreshEventState);
       paint();
     } catch (err) { toast(err.message || 'Could not remove the event', 'bad'); }
     finally { state.busy = false; }
@@ -639,10 +667,9 @@ namespace HSApp {
           }
           body.payload = payload;
         }
-        await api('/events/' + id, { method: 'PATCH', body: JSON.stringify(body) });
+        await reviewWrite('/events/' + id, { method: 'PATCH', body: JSON.stringify(body) });
         state.editId = null;
         toast('Call updated', 'ok');
-        await refreshAfterWrite(refreshEventState);
         paint();
       } else if (kind === 'add-call') {
         const sel = String(fd.get('kind') || '');
@@ -651,10 +678,9 @@ namespace HSApp {
         if (!Number.isFinite(start)) { toast('Enter the time as seconds or m:ss.', 'bad'); return; }
         const def = manualCallDef(sel);
         if (!def) return;
-        const created = await api('/games/' + state.gameId + '/events', { method: 'POST', body: JSON.stringify({ type: def.type, start_s: start, player_id: playerId, payload: def.payload }) });
+        const { event: created } = await reviewWrite('/games/' + state.gameId + '/events', { method: 'POST', body: JSON.stringify({ type: def.type, start_s: start, player_id: playerId, payload: def.payload }) });
         state.manualOpen = false;
         toast('Added ' + eventLabel(created) + ' by hand', 'ok', { label: 'Undo', act: 'delete-event', id: created.id });
-        await refreshAfterWrite(refreshEventState);
         paint();
       } else if (kind === 'split-segment') {
         const id = Number(form.dataset.id);

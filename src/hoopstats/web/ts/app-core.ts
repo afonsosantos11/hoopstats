@@ -59,6 +59,8 @@ namespace HSApp {
   export async function loadGame(id: number, includeIdentity = false, seq?: number, reviewView = true): Promise<void> {
     const identitySeq = ++runtime.identitySeq;
     const changed = state.gameId !== id;
+    const reviewVersion = runtime.reviewVersion;
+    const reviewFetchSeq = reviewView ? ++runtime.reviewFetchSeq : 0;
     const identityPage = changed ? 0 : Math.max(0, state.identityPage);
     const identityPromise = includeIdentity
       ? fetchIdentityPage(id, identityPage).then(
@@ -97,8 +99,19 @@ namespace HSApp {
       state.filters = { period: '', group: 'all', team: '' };
     }
     state.gameId = id;
-    state.game = game; state.stats = stats; state.events = events; state.queue = reviewQueue(events);
+    state.game = game;
     state.analysis = analysis;
+    const staleReview = reviewView && (
+      reviewFetchSeq !== runtime.reviewFetchSeq ||
+      reviewVersion !== runtime.reviewVersion ||
+      (runtime.reviewWrites > 0 && !changed)
+    );
+    if (reviewView && staleReview) {
+      runtime.reviewRefreshPending = true;
+    } else {
+      state.stats = stats; state.events = events; state.queue = reviewQueue(events);
+      if (reviewView) runtime.reviewVersion += 1;
+    }
     if (includeIdentity) state.presets = presets || [];
     if (includeIdentity) {
       if (identitySeq === runtime.identitySeq) {
@@ -119,6 +132,8 @@ namespace HSApp {
     const seq = runtime.renderSeq;
     const includeIdentity = state.view === 'setup';
     const reviewView = state.view === 'review';
+    const reviewVersion = runtime.reviewVersion;
+    const reviewFetchSeq = reviewView ? ++runtime.reviewFetchSeq : 0;
     const identity = includeIdentity ? refreshIdentity() : Promise.resolve();
     const presetsPromise = includeIdentity ? api('/presets') : Promise.resolve(null);
     const stateUrl = reviewView ? '/review-state' : includeIdentity ? '/pending' : '/stats';
@@ -129,9 +144,20 @@ namespace HSApp {
     const stats = reviewView ? loaded.stats : loaded;
     const events = reviewView ? loaded.events || [] : [];
     if (state.gameId !== id || seq !== runtime.renderSeq) return;
-    state.game = game; state.stats = stats; state.events = events; state.queue = reviewQueue(events);
+    state.game = game;
     state.analysis = analysis;
     if (includeIdentity) state.presets = presets || [];
+    if (reviewView) {
+      const stale = reviewFetchSeq !== runtime.reviewFetchSeq || reviewVersion !== runtime.reviewVersion || runtime.reviewWrites > 0;
+      if (stale) {
+        runtime.reviewRefreshPending = true;
+      } else {
+        state.stats = stats; state.events = events; state.queue = reviewQueue(events);
+        runtime.reviewVersion += 1;
+      }
+    } else {
+      state.stats = stats; state.events = events; state.queue = reviewQueue(events);
+    }
     if (state.view !== 'setup') {
       runtime.identitySeq += 1;
       state.tracks = []; state.reads = []; state.identityTotal = 0; state.identityError = null;
@@ -144,9 +170,93 @@ namespace HSApp {
   export async function refreshEventState(): Promise<void> {
     const id = state.gameId;
     if (!id) return;
+    const version = runtime.reviewVersion;
+    const fetchSeq = ++runtime.reviewFetchSeq;
     const res = await api('/games/' + id + '/review-state');
     if (state.gameId !== id) return;
+    if (fetchSeq !== runtime.reviewFetchSeq || version !== runtime.reviewVersion || runtime.reviewWrites > 0) {
+      if (state.view === 'review') runtime.reviewRefreshPending = true;
+      return;
+    }
     state.stats = res.stats; state.events = res.events || []; state.queue = reviewQueue(state.events);
+    runtime.reviewVersion += 1;
+  }
+
+  export interface ReviewStatsDelta {
+    pending_count: number;
+    players: ({ player_id: number } & Record<string, number>)[];
+    teams: { home: Record<string, number>; away: Record<string, number> };
+    shots: { remove: number[]; add: HS.Shot[] };
+  }
+  export interface ReviewDelta {
+    delta: 1;
+    game_id: number;
+    event: HS.Event | null;
+    events: HS.Event[];
+    deleted: number[];
+    stats: ReviewStatsDelta;
+  }
+  export const REVIEW_DELTA_HEADERS: Record<string, string> = { 'X-HoopStats-Review-Delta': '1' };
+
+  // Apply an authoritative server delta locally; returns false without mutation when it cannot be applied safely.
+  export function applyReviewDelta(delta: ReviewDelta): boolean {
+    const stats = state.stats;
+    const sd = delta.stats;
+    if (!stats || !sd || !Array.isArray(state.events) || !Array.isArray(delta.events) || !Array.isArray(delta.deleted)) return false;
+    if (!stats.teams || !stats.teams.home || !stats.teams.away || !Array.isArray(stats.players) || !Array.isArray(stats.shots)) return false;
+    if (typeof sd.pending_count !== 'number') return false;
+    const playerRows = new Map<number, HS.PlayerStats>();
+    for (const row of stats.players) playerRows.set(row.player_id, row);
+    for (const pd of sd.players || []) {
+      if (!playerRows.has(pd.player_id)) return false;
+    }
+    if (!sd.shots || !Array.isArray(sd.shots.remove) || !Array.isArray(sd.shots.add)) return false;
+    const removeIds = new Set<number>(delta.deleted);
+    const changed = delta.events.slice().sort((a, b) => a.start_s - b.start_s || a.id - b.id);
+    for (const e of changed) removeIds.add(e.id);
+    const kept = state.events.filter((e) => !removeIds.has(e.id));
+    const merged: HS.Event[] = [];
+    let i = 0, j = 0;
+    while (i < kept.length && j < changed.length) {
+      const a = kept[i], b = changed[j];
+      if (a.start_s < b.start_s || (a.start_s === b.start_s && a.id < b.id)) { merged.push(a); i++; }
+      else { merged.push(b); j++; }
+    }
+    while (i < kept.length) merged.push(kept[i++]);
+    while (j < changed.length) merged.push(changed[j++]);
+    state.events = merged;
+    state.queue = reviewQueue(state.events);
+    stats.pending_count = sd.pending_count;
+    const applyFields = (target: Record<string, unknown>, fields: Record<string, number>) => {
+      for (const key of Object.keys(fields)) {
+        if (key === 'player_id' || key === 'team_id' || key === 'name' || key === 'number' || key === 'minutes') continue;
+        const val = fields[key];
+        if (typeof val !== 'number') continue;
+        target[key] = (Number(target[key]) || 0) + val;
+      }
+    };
+    applyFields(stats.teams.home as unknown as Record<string, unknown>, sd.teams.home || {});
+    applyFields(stats.teams.away as unknown as Record<string, unknown>, sd.teams.away || {});
+    for (const pd of sd.players || []) {
+      const row = playerRows.get(pd.player_id);
+      if (row) applyFields(row as unknown as Record<string, unknown>, pd);
+    }
+    const shotRemove = new Set<number>(sd.shots.remove);
+    const shotAdd = sd.shots.add;
+    if (shotRemove.size || shotAdd.length) {
+      const nextShots = (shotRemove.size ? stats.shots.filter((s) => s.event_id == null || !shotRemove.has(s.event_id)) : stats.shots.slice())
+        .concat(shotAdd)
+        .sort((a, b) => (Number(a.start_s) || 0) - (Number(b.start_s) || 0) || (Number(a.event_id) || 0) - (Number(b.event_id) || 0));
+      stats.shots = nextShots;
+    }
+    runtime.reviewVersion += 1;
+    return true;
+  }
+
+  export function flushReviewRefreshPending(): void {
+    if (!runtime.reviewRefreshPending || runtime.reviewWrites > 0 || state.view !== 'review' || !state.gameId) return;
+    runtime.reviewRefreshPending = false;
+    void refreshEventState().then(() => { if (state.view === 'review') paint(); }).catch(() => { /* keep last state */ });
   }
 
   // ---------- paint ----------

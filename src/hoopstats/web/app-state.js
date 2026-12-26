@@ -49,6 +49,10 @@ var HSApp;
         identitySeq: 0,
         identityPending: 0,
         pollTimer: null,
+        reviewVersion: 0,
+        reviewFetchSeq: 0,
+        reviewWrites: 0,
+        reviewRefreshPending: false,
     };
     async function api(path, opts) {
         const init = Object.assign({}, opts || {});

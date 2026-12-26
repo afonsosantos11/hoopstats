@@ -1,7 +1,7 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field, field_validator
 
-from hoopstats import events
+from hoopstats import events, stats
 from hoopstats.api.deps import get_conn, get_settings
 
 router = APIRouter(prefix="/api")
@@ -41,9 +41,26 @@ class EventPatch(BaseModel):
         return _reject_bool(value)
 
 
+def _wants_delta(request: Request) -> bool:
+    return request.headers.get("x-hoopstats-review-delta") == "1"
+
+
+def _delta_response(
+    conn, game_id: int, event: dict | None, before: list[dict], after: list[dict], deleted: list[int]
+) -> dict:
+    return {
+        "delta": 1,
+        "game_id": game_id,
+        "event": event,
+        "events": after,
+        "deleted": deleted,
+        "stats": stats.review_stats_delta(conn, game_id, before, after),
+    }
+
+
 @router.post("/games/{game_id}/events", status_code=201)
-def create_event(game_id: int, body: ManualEventIn, conn=Depends(get_conn)):
-    return events.create_manual_event(
+def create_event(game_id: int, body: ManualEventIn, request: Request, conn=Depends(get_conn)):
+    created = events.create_manual_event(
         conn,
         game_id,
         body.type,
@@ -53,6 +70,9 @@ def create_event(game_id: int, body: ManualEventIn, conn=Depends(get_conn)):
         team_id=body.team_id,
         end_s=body.end_s,
     )
+    if not _wants_delta(request):
+        return created
+    return _delta_response(conn, game_id, created, [], [created], [])
 
 
 @router.get("/games/{game_id}/events")
@@ -71,11 +91,40 @@ def review_queue(game_id: int, conn=Depends(get_conn)):
 
 
 @router.patch("/events/{event_id}")
-def update_event(event_id: int, body: EventPatch, conn=Depends(get_conn), settings=Depends(get_settings)):
+def update_event(
+    event_id: int,
+    body: EventPatch,
+    request: Request,
+    conn=Depends(get_conn),
+    settings=Depends(get_settings),
+):
     changes = {k: getattr(body, k) for k in body.model_fields_set}
-    return events.update_event(conn, event_id, changes, thresholds=settings.thresholds)
+    if not _wants_delta(request):
+        return events.update_event(conn, event_id, changes, thresholds=settings.thresholds)
+    row = conn.execute("SELECT game_id FROM events WHERE id = ?", (event_id,)).fetchone()
+    if row is None:
+        return events.update_event(conn, event_id, changes, thresholds=settings.thresholds)
+    game_id = row["game_id"]
+    affected = events.affected_event_ids(conn, event_id)
+    before = events.events_by_ids(conn, game_id, affected)
+    updated = events.update_event(conn, event_id, changes, thresholds=settings.thresholds)
+    after = events.events_by_ids(conn, game_id, affected)
+    return _delta_response(conn, game_id, updated, before, after, [])
 
 
-@router.delete("/events/{event_id}", status_code=204)
-def delete_event(event_id: int, conn=Depends(get_conn)):
+@router.delete("/events/{event_id}")
+def delete_event(event_id: int, request: Request, conn=Depends(get_conn)):
+    if not _wants_delta(request):
+        events.delete_manual_event(conn, event_id)
+        return Response(status_code=204)
+    row = conn.execute("SELECT game_id FROM events WHERE id = ?", (event_id,)).fetchone()
+    if row is None:
+        events.delete_manual_event(conn, event_id)
+        raise AssertionError("unreachable")
+    game_id = row["game_id"]
+    affected = events.affected_event_ids(conn, event_id)
+    before = events.events_by_ids(conn, game_id, affected)
     events.delete_manual_event(conn, event_id)
+    remaining = [event_id_ for event_id_ in affected if event_id_ != event_id]
+    after = events.events_by_ids(conn, game_id, remaining)
+    return _delta_response(conn, game_id, None, before, after, [event_id])
