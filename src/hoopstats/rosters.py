@@ -62,7 +62,11 @@ def get_team(conn: sqlite3.Connection, team_id: int) -> dict:
 
 def list_teams(conn: sqlite3.Connection) -> list[dict]:
     teams = conn.execute("SELECT id, name FROM teams ORDER BY id").fetchall()
-    return [{"id": team["id"], "name": team["name"], "players": _team_players(conn, team["id"])} for team in teams]
+    rows = conn.execute("SELECT id, team_id, name, number FROM players ORDER BY id").fetchall()
+    players: dict[int, list[dict]] = {}
+    for row in rows:
+        players.setdefault(row["team_id"], []).append(_player_dict(row))
+    return [{"id": team["id"], "name": team["name"], "players": players.get(team["id"], [])} for team in teams]
 
 
 def add_player(conn: sqlite3.Connection, team_id: int, name: str, number: str) -> dict:
