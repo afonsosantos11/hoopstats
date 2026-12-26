@@ -1146,8 +1146,8 @@ def test_lab_mean_matches_numpy_reference_bit_exact():
             assert np.array_equal(got, _lab_mean_reference(crop))
             f32 = rng.random((height, width, 3), dtype=np.float32) * 255.0
             got_f32 = tracking._lab_mean(f32)
-            assert got_f32.shape == (3,) and got_f32.dtype == np.float64
-            assert np.array_equal(got_f32, np.asarray(_lab_mean_reference(f32), dtype=np.float64))
+            assert got_f32.shape == (3,) and got_f32.dtype == np.float32
+            assert np.array_equal(got_f32, _lab_mean_reference(f32))
 
     base = rng.integers(0, 256, (90, 130, 3), dtype=np.uint8)
     views = [
@@ -1160,11 +1160,25 @@ def test_lab_mean_matches_numpy_reference_bit_exact():
     ]
     for view in views:
         assert not view.flags["C_CONTIGUOUS"]
-        assert np.array_equal(tracking._lab_mean(view), np.asarray(_lab_mean_reference(view), dtype=np.float64))
+        expected = _lab_mean_reference(view)
+        got = tracking._lab_mean(view)
+        assert got.dtype == expected.dtype
+        assert np.array_equal(got, expected)
 
     for shape in ((0, 0, 3), (0, 5, 3), (5, 0, 3)):
         with pytest.raises(cv2.error):
             tracking._lab_mean(np.zeros(shape, dtype=np.uint8))
+
+
+def test_lab_mean_float32_preserves_dtype_and_exact_values():
+    rng = np.random.default_rng(7)
+    crop = rng.random((10, 12, 3), dtype=np.float32) * 255.0
+    expected = _lab_mean_reference(crop)
+    got = tracking._lab_mean(crop)
+    assert expected.dtype == np.float32
+    assert got.dtype == np.float32
+    assert got.shape == (3,)
+    assert np.array_equal(got, expected)
 
 
 def test_tracking_color_samples_match_numpy_reference():

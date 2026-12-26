@@ -796,7 +796,7 @@ def _torso_crop(frame: np.ndarray, bbox: tuple[float, float, float, float]) -> n
 def _lab_mean(crop: np.ndarray) -> np.ndarray:
     lab = cv2.cvtColor(crop, cv2.COLOR_BGR2LAB)
     if lab.dtype != np.uint8:
-        return np.asarray(lab.reshape(-1, 3).mean(axis=0), dtype=np.float64)
+        return lab.reshape(-1, 3).mean(axis=0)
     area = lab.shape[0] * lab.shape[1]
     # cv2.mean scales by 1/area; recover the exact integer sum before dividing.
     return np.rint(np.asarray(cv2.mean(lab)[:3], dtype=np.float64) * area) / area
