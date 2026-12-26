@@ -197,7 +197,39 @@ def test_open_db_creates_hot_indexes(settings):
         "idx_events_pending_game",
         "idx_tracks_game",
         "idx_track_segments_track",
-        "idx_jersey_reads_track",
+        "idx_jersey_reads_track_at",
         "idx_processing_status",
     } <= indexes
+    assert "idx_jersey_reads_track" not in indexes
+    conn.close()
+
+
+def test_open_db_replaces_old_jersey_reads_index(tmp_path):
+    from hoopstats.db import open_db
+
+    data_dir = tmp_path / "data"
+    conn = open_db(data_dir)
+    with conn:
+        conn.execute("DROP INDEX idx_jersey_reads_track_at")
+        conn.execute("CREATE INDEX idx_jersey_reads_track ON jersey_reads(track_id)")
+        home = conn.execute("INSERT INTO teams (name) VALUES ('H')").lastrowid
+        away = conn.execute("INSERT INTO teams (name) VALUES ('A')").lastrowid
+        game = conn.execute(
+            "INSERT INTO games (title, home_team_id, away_team_id) VALUES ('G', ?, ?)",
+            (home, away),
+        ).lastrowid
+        track = conn.execute("INSERT INTO tracks (game_id, kind) VALUES (?, 'player')", (game,)).lastrowid
+        conn.execute(
+            "INSERT INTO jersey_reads (track_id, number, confidence, at_s) VALUES (?, '23', 0.9, 1.0)",
+            (track,),
+        )
+    conn.close()
+
+    conn = open_db(data_dir)
+    indexes = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+    assert "idx_jersey_reads_track_at" in indexes
+    assert "idx_jersey_reads_track" not in indexes
+    columns = [r["name"] for r in conn.execute("PRAGMA index_info(idx_jersey_reads_track_at)")]
+    assert columns == ["track_id", "at_s", "id"]
+    assert conn.execute("SELECT COUNT(*) FROM jersey_reads").fetchone()[0] == 1
     conn.close()
