@@ -206,25 +206,41 @@ def _scoped_event_context(
         unresolved.append((track_id, start_s, bool(row[override_col])))
     segments: dict[int, list[tuple[float, float, int | None]]] = {}
     if unresolved:
-        track_ids = sorted({track_id for track_id, _, _ in unresolved})
-        segment_rows: list[sqlite3.Row] = []
-        for offset in range(0, len(track_ids), 10000):
-            chunk = track_ids[offset : offset + 10000]
-            placeholders = ",".join("?" * len(chunk))
-            segment_rows.extend(
-                conn.execute(
-                    f"""
-                    SELECT ts.id, ts.track_id, ts.start_s, ts.end_s, ts.player_id
-                    FROM track_segments ts
-                    JOIN tracks t ON t.id = ts.track_id
-                    WHERE t.game_id = ? AND ts.track_id IN ({placeholders})
-                    ORDER BY ts.id
-                    """,
-                    (game_id, *chunk),
-                ).fetchall()
-            )
-        if len(track_ids) > 10000:
-            segment_rows.sort(key=lambda row: row[0])
+        if len(unresolved) == 1:
+            track_id, start_s, _ = unresolved[0]
+            # First matching segment by id wins, matching _resolve_segment's linear scan.
+            segment_rows = conn.execute(
+                """
+                SELECT ts.id, ts.track_id, ts.start_s, ts.end_s, ts.player_id
+                FROM track_segments ts
+                JOIN tracks t ON t.id = ts.track_id
+                WHERE t.game_id = ? AND ts.track_id = ?
+                  AND ts.start_s <= ? AND ? < ts.end_s
+                ORDER BY ts.id
+                LIMIT 1
+                """,
+                (game_id, track_id, start_s, start_s),
+            ).fetchall()
+        else:
+            track_ids = sorted({track_id for track_id, _, _ in unresolved})
+            segment_rows = []
+            for offset in range(0, len(track_ids), 10000):
+                chunk = track_ids[offset : offset + 10000]
+                placeholders = ",".join("?" * len(chunk))
+                segment_rows.extend(
+                    conn.execute(
+                        f"""
+                        SELECT ts.id, ts.track_id, ts.start_s, ts.end_s, ts.player_id
+                        FROM track_segments ts
+                        JOIN tracks t ON t.id = ts.track_id
+                        WHERE t.game_id = ? AND ts.track_id IN ({placeholders})
+                        ORDER BY ts.id
+                        """,
+                        (game_id, *chunk),
+                    ).fetchall()
+                )
+            if len(track_ids) > 10000:
+                segment_rows.sort(key=lambda row: row[0])
         for segment in segment_rows:
             segments.setdefault(segment[1], []).append((segment[2], segment[3], segment[4]))
 

@@ -226,3 +226,49 @@ def test_unresolved_auto_events_use_one_bulk_segment_query(conn):
     segment_queries = [sql for sql in statements if "track_segments" in sql]
     assert len(segment_queries) == 1, statements
     assert len(statements) <= 6, statements
+
+
+def test_single_unresolved_event_queries_only_matching_segment(conn):
+    g, p1, p2 = setup_game(conn)
+    track = tracks.create_track(conn, g["id"], "player", 0, 10000, team_id=p1["team_id"])
+    with conn:
+        conn.execute("DELETE FROM track_segments WHERE track_id = ?", (track["id"],))
+        conn.executemany(
+            "INSERT INTO track_segments (track_id, start_s, end_s, player_id) VALUES (?, ?, ?, ?)",
+            [
+                (track["id"], float(i * 10), float(i * 10 + 8), p1["id"] if i % 2 == 0 else p2["id"])
+                for i in range(1000)
+            ],
+        )
+    events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [make_candidate(track_id=track["id"], confidence=0.2, start_s=9991.0)],
+        {"shot": 0.85},
+    )
+    event = events.list_events(conn, g["id"])[0]
+    row = conn.execute("SELECT * FROM events WHERE id = ?", (event["id"],)).fetchone()
+    expected = events.effective_event(conn, row, events._event_context(conn, g["id"]))
+    assert (expected["player_id"], expected["team_id"]) == (p2["id"], p2["team_id"])
+
+    got, statements = _trace(conn, lambda: events.get_event(conn, event["id"]))
+    assert got == expected
+    segment_queries = [sql for sql in statements if "FROM track_segments" in sql]
+    assert len(segment_queries) == 1, statements
+    assert "ts.start_s <= 9991.0" in segment_queries[0] and "LIMIT 1" in segment_queries[0]
+
+    listed, statements = _trace(conn, lambda: events.list_events(conn, g["id"]))
+    assert listed == [expected]
+    segment_queries = [sql for sql in statements if "FROM track_segments" in sql]
+    assert len(segment_queries) == 1, statements
+    assert "ts.start_s <= 9991.0" in segment_queries[0] and "LIMIT 1" in segment_queries[0]
+
+    full_context = events._event_context(conn, g["id"])
+    updated, statements = _trace(
+        conn, lambda: events.update_event(conn, event["id"], {"payload": {"made": True, "points": 2}})
+    )
+    row = conn.execute("SELECT * FROM events WHERE id = ?", (event["id"],)).fetchone()
+    assert updated == events.effective_event(conn, row, full_context)
+    segment_queries = [sql for sql in statements if "FROM track_segments" in sql]
+    assert len(segment_queries) == 1, statements
+    assert "ts.start_s <= 9991.0" in segment_queries[0] and "LIMIT 1" in segment_queries[0]
