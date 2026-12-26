@@ -806,7 +806,7 @@ def detect(
                         continue
                     extension, first_ext, last_ext, _enter_t = tail
                     extended = [*trajectory, *extension]
-                    extended_sizes = dict(sample_sizes)
+                    extended_sizes = {sample: sample_sizes.get(sample, 0.0) for sample in extended}
                     for sample in extension:
                         extended_sizes[sample] = max(median_size, hoop.ball_diameter_px)
                     first_idx = len(trajectory) + first_ext

@@ -9,7 +9,7 @@ from hoopstats.errors import Invalid
 from hoopstats.pipeline import geometry
 from hoopstats.pipeline.detectors import DetectedEvent, assist, rebound, run_all, shot
 from hoopstats.pipeline.tracking import ArtifactTrack
-from tests.test_shot_detector import OX, OY, SCALE, _ctx, _homography
+from tests.test_shot_detector import OX, OY, SCALE, _ball, _ctx, _homography
 from tests.test_shot_detector import _player as _shot_player
 
 
@@ -971,3 +971,111 @@ def test_deterministic_assist_and_rebound_scenarios_match_reference():
     expected_rebounds = _old_rebound_detect(rebound_ctx, [miss], players=list(rebound_players))
     assert got_rebounds == expected_rebounds
     assert len(got_rebounds) == 1 and got_rebounds[0].track_id == 4
+
+
+def _tail_event_context():
+    shooter = _shot_player(10.0, 7.5, tid=4, team_id=10, times=tuple(i * 0.1 for i in range(13)))
+    ball = _ball(
+        [
+            (0.0, 240, 160),
+            (0.2, 240, 160),
+            (0.4, 240, 160),
+            (0.7, 150, 120),
+            (0.8, 120, 140),
+            (0.9, 90, 170),
+        ]
+    )
+    return _ctx([shooter, ball])
+
+
+def test_tail_extension_sample_sizes_match_full_copy_and_default(monkeypatch):
+    ctx = _tail_event_context()
+    prepared = geometry.ball_positions(ctx.tracks)
+    baseline = shot.detect(ctx, ball_samples=prepared)
+    assert len(baseline) == 1 and baseline[0].payload["made"] is True
+
+    calls = []
+    real_process_visit = shot._process_visit
+
+    def capture(*args, **kwargs):
+        result = real_process_visit(*args, **kwargs)
+        if kwargs.get("extrapolated"):
+            calls.append((args, kwargs, result))
+        return result
+
+    monkeypatch.setattr(shot, "_process_visit", capture)
+    events = shot.detect(ctx, ball_samples=prepared)
+    assert events == baseline
+    assert len(calls) == 1
+    args, kwargs, result = calls[0]
+    hoop = args[1]
+    extended = args[4]
+    restricted_sizes = args[8]
+    attribution_length = kwargs["attribution_length"]
+    original_trajectory = extended[:attribution_length]
+    extension = extended[attribution_length:]
+    median_size = prepared.trajectories[0][1]
+    extension_size = max(median_size, hoop.ball_diameter_px)
+    expected_sizes = {sample: prepared.sample_sizes.get(sample, 0.0) for sample in extended}
+    for sample in extension:
+        expected_sizes[sample] = extension_size
+    assert restricted_sizes == expected_sizes
+    assert set(restricted_sizes) == set(extended)
+    full_sizes = dict(prepared.sample_sizes)
+    for sample in extension:
+        full_sizes[sample] = extension_size
+    full_result = real_process_visit(*args[:8], full_sizes, **kwargs)
+    assert full_result == result
+    assert events == [full_result]
+
+    unrelated = {(2000.0 + index, 300.0, 200.0): 50.0 for index in range(400)}
+    modified_sizes = dict(unrelated)
+    for sample in original_trajectory[2:]:
+        modified_sizes[sample] = 7.0
+    for sample in extension:
+        modified_sizes[sample] = 0.01
+    variant = geometry.BallSamples(list(prepared), prepared.trajectories, prepared.trajectory_bounds, modified_sizes)
+    calls.clear()
+    variant_events = shot.detect(ctx, ball_samples=variant)
+    assert variant_events == events
+    assert len(calls) == 1
+    variant_args, variant_kwargs, variant_result = calls[0]
+    variant_sizes = variant_args[8]
+    expected_variant = {sample: modified_sizes.get(sample, 0.0) for sample in extended}
+    for sample in extension:
+        expected_variant[sample] = extension_size
+    assert variant_sizes == expected_variant
+    assert variant_sizes[original_trajectory[0]] == 0.0
+    assert variant_sizes[original_trajectory[1]] == 0.0
+    assert not (set(variant_sizes) & set(unrelated))
+    full_variant_sizes = dict(modified_sizes)
+    for sample in extension:
+        full_variant_sizes[sample] = extension_size
+    full_variant_result = real_process_visit(*variant_args[:8], full_variant_sizes, **variant_kwargs)
+    assert full_variant_result == variant_result == events[0]
+
+
+def test_detect_many_tail_trajectories_keeps_same_events():
+    ctx = _tail_event_context()
+    prepared = geometry.ball_positions(ctx.tracks)
+    baseline = shot.detect(ctx, ball_samples=prepared)
+    assert len(baseline) == 1 and baseline[0].payload["made"] is True
+
+    trajectories = list(prepared.trajectories)
+    bounds = list(prepared.trajectory_bounds)
+    sizes = dict(prepared.sample_sizes)
+    samples = list(prepared)
+    for index in range(1000):
+        base_t = 100.0 + index
+        trajectory = [
+            (base_t + offset, 71.5 + distance, 190.0) for offset, distance in ((0.0, 56.0), (0.1, 48.0), (0.2, 40.0))
+        ]
+        trajectories.append((trajectory, 6.0))
+        xs = [sample[1] for sample in trajectory]
+        ys = [sample[2] for sample in trajectory]
+        bounds.append((min(xs), max(xs), min(ys), max(ys)))
+        for sample in trajectory:
+            sizes[sample] = 6.0
+        samples.extend(trajectory)
+    many = geometry.BallSamples(samples, trajectories, bounds, sizes)
+    assert shot.detect(ctx, ball_samples=many) == baseline
