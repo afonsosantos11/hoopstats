@@ -277,8 +277,13 @@ namespace HSApp {
     try {
       await api('/teams/' + id, { method: 'DELETE' });
       toast('Team deleted', 'ok');
-      state.teams = await api('/teams');
-      paint();
+      if (t) {
+        state.teams = state.teams.filter((x) => x.id !== id);
+        paintGamesTeamRemoved(id);
+      } else {
+        state.teams = await api('/teams');
+        paint();
+      }
     } catch (err) { toast(err.message || 'Could not delete the team', 'bad'); }
   }
 
@@ -289,8 +294,14 @@ namespace HSApp {
       await api('/players/' + id, { method: 'DELETE' });
       if (state.rosterEditId === id) state.rosterEditId = null;
       toast('Player removed', 'ok');
-      state.teams = await api('/teams');
-      paint();
+      const team = p ? state.teams.find((t) => t.id === p.team.id) : null;
+      if (team) {
+        team.players = (team.players || []).filter((pl) => pl.id !== id);
+        paintGamesPlayerRemoved(team.id, id);
+      } else {
+        state.teams = await api('/teams');
+        paint();
+      }
     } catch (err) { toast(err.message || 'Could not remove the player', 'bad'); }
   }
 
@@ -399,16 +410,25 @@ namespace HSApp {
         if (!name) { toast('Give the team a name.', 'bad'); return; }
         const t = await api('/teams', { method: 'POST', body: JSON.stringify({ name }) });
         toast('Team "' + t.name + '" added', 'ok');
-        state.teams = await api('/teams');
-        paint();
-        const input = document.querySelector<HTMLInputElement>('form[data-form="add-team"] input[name="name"]'); if (input) input.focus();
+        state.teams = state.teams.concat(t);
+        paintGamesTeamAdded(t);
+        const input = document.querySelector<HTMLInputElement>('form[data-form="add-team"] input[name="name"]');
+        if (input) { input.value = ''; input.focus(); }
       } else if (kind === 'add-player') {
-        const teamId = form.dataset.team;
+        const teamId = Number(form.dataset.team);
         const body = { name: String(fd.get('name') || '').trim(), number: String(fd.get('number') || '').trim() };
-        await api('/teams/' + teamId + '/players', { method: 'POST', body: JSON.stringify(body) });
+        const added = await api('/teams/' + teamId + '/players', { method: 'POST', body: JSON.stringify(body) });
         toast('Player added', 'ok');
-        state.teams = await api('/teams');
-        paint();
+        const team = teamOf(teamId);
+        if (team && added && added.id != null) {
+          team.players = (team.players || []).concat(added);
+          paintGamesPlayerAdded(team.id, added);
+        } else {
+          state.teams = await api('/teams');
+          paint();
+        }
+        const addForm = document.querySelector<HTMLFormElement>('form[data-form="add-player"][data-team="' + teamId + '"]');
+        if (addForm) addForm.reset();
       } else if (kind === 'upload-video') {
         const file = fd.get('file') as File | null;
         if (!file || !file.size) { toast('Choose a video file first.', 'bad'); return; }
@@ -492,19 +512,33 @@ namespace HSApp {
         const id = Number(form.dataset.id);
         const name = String(fd.get('name') || '').trim();
         if (!name) { toast('Give the team a name.', 'bad'); return; }
-        await api('/teams/' + id, { method: 'PATCH', body: JSON.stringify({ name }) });
+        const updated = await api('/teams/' + id, { method: 'PATCH', body: JSON.stringify({ name }) });
         toast('Team renamed', 'ok');
-        state.teams = await api('/teams');
-        paint();
+        if (updated && updated.id != null) {
+          let found = false;
+          state.teams = state.teams.map((t) => { if (t.id === updated.id) { found = true; return updated; } return t; });
+          if (found) paintGamesTeamRenamed(updated);
+          else { state.teams = await api('/teams'); paint(); }
+        } else {
+          state.teams = await api('/teams');
+          paint();
+        }
       } else if (kind === 'edit-player') {
         const id = Number(form.dataset.id);
         const body = { name: String(fd.get('name') || '').trim(), number: String(fd.get('number') || '').trim() };
         if (!body.name) { toast('Give the player a name.', 'bad'); return; }
-        await api('/players/' + id, { method: 'PATCH', body: JSON.stringify(body) });
+        const updated = await api('/players/' + id, { method: 'PATCH', body: JSON.stringify(body) });
         state.rosterEditId = null;
         toast('Player updated', 'ok');
-        state.teams = await api('/teams');
-        paint();
+        let found = false;
+        if (updated && updated.id != null) {
+          for (const t of state.teams) {
+            const idx = (t.players || []).findIndex((pl) => pl.id === updated.id);
+            if (idx >= 0) { t.players = (t.players || []).slice(); t.players[idx] = updated; found = true; break; }
+          }
+        }
+        if (found) paintGamesPlayerEditor(updated.id);
+        else { state.teams = await api('/teams'); paint(); }
       } else if (kind === 'save-preset') {
         const name = String(fd.get('name') || '').trim();
         const cal = state.game!.calibration;

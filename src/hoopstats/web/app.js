@@ -60,12 +60,20 @@ var HSApp;
             await HSApp.deletePlayer(Number(el.dataset.id));
         }
         else if (act === 'edit-player') {
-            HSApp.state.rosterEditId = Number(el.dataset.id);
-            HSApp.paint();
+            const id = Number(el.dataset.id);
+            const prev = HSApp.state.rosterEditId;
+            HSApp.state.rosterEditId = id;
+            if (prev != null && prev !== id)
+                HSApp.paintGamesPlayerEditor(prev);
+            HSApp.paintGamesPlayerEditor(id);
         }
         else if (act === 'edit-player-cancel') {
+            const id = HSApp.state.rosterEditId;
             HSApp.state.rosterEditId = null;
-            HSApp.paint();
+            if (id != null)
+                HSApp.paintGamesPlayerEditor(id);
+            else
+                HSApp.paint();
         }
         else if (act === 'delete-preset') {
             await HSApp.deletePreset(Number(el.dataset.id));
@@ -166,7 +174,7 @@ var HSApp;
         }
         else if (act === 'new-game-toggle') {
             HSApp.state.gamesFormOpen = !HSApp.state.gamesFormOpen;
-            HSApp.paint();
+            HSApp.paintGamesFormState();
         }
         else if (act === 'swap-teams') {
             await HSApp.swapTeams();

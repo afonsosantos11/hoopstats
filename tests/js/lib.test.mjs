@@ -13,6 +13,29 @@ test('esc escapes HTML special characters', () => {
   assert.equal(lib.esc(0), '0');
 });
 
+test('fmtDate formats dates like toLocaleDateString, keeps invalid input and caches lookups', () => {
+  assert.equal(lib.fmtDate(null), '');
+  assert.equal(lib.fmtDate(undefined), '');
+  assert.equal(lib.fmtDate(''), '');
+  assert.equal(lib.fmtDate('not-a-date'), 'not-a-date');
+  const iso = '2026-03-05 12:30:00';
+  const expected = new Date('2026-03-05T12:30:00Z').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  const orig = Date.prototype.toLocaleDateString;
+  let calls = 0;
+  Date.prototype.toLocaleDateString = function (...args) { calls += 1; return orig.apply(this, args); };
+  try {
+    assert.equal(lib.fmtDate(iso), expected);
+    assert.equal(lib.fmtDate(iso), expected);
+    assert.equal(calls, 1);
+    assert.equal(lib.fmtDate('2026-03-05T12:30:00Z'), expected);
+    assert.equal(lib.fmtDate('2026-03-05T13:30:00+01:00'), expected);
+  } finally {
+    Date.prototype.toLocaleDateString = orig;
+  }
+  for (let i = 0; i < 1200; i++) assert.equal(lib.fmtDate('nope-' + i + 'x'), 'nope-' + i + 'x');
+  assert.equal(lib.fmtDate(iso), expected);
+});
+
 test('fmtTime formats seconds as mm:ss and handles junk', () => {
   assert.equal(lib.fmtTime(0), '00:00');
   assert.equal(lib.fmtTime(59), '00:59');

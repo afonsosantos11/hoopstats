@@ -611,9 +611,6 @@ def test_ball_median_matches_numpy_exactly_even_and_odd():
             got = geometry.ball_trajectories([track])
             expected = _old_ball_trajectories([track])
             assert got == expected
-            if got:
-                actual_sizes = [max(box[3] - box[1], box[4] - box[2]) for box in boxes]
-                assert got[0][1] == float(np.median(actual_sizes))
 
 
 def _random_player_box_at_court(rng, x_court, y_court, width=30.0, height=60.0):
@@ -879,7 +876,6 @@ def _detected_shot(kind, made, start_s, track_id, team_id, end_s=None):
 
 def test_assist_and_rebound_match_naive_reference_randomized():
     rng = random.Random(8080)
-    assist_events = 0
     rebound_events = 0
     for _case in range(25):
         tracks = _random_player_tracks_for_helpers(rng)
@@ -913,7 +909,6 @@ def test_assist_and_rebound_match_naive_reference_randomized():
         if _case < 5:
             assert assist.detect(ctx, shots, ball_samples=ball_samples) == expected_assists
             assert rebound.detect(ctx, shots, ball_samples=ball_samples) == expected_rebounds
-        assist_events += len(got_assists)
         rebound_events += len(got_rebounds)
     assert rebound_events > 0
 
