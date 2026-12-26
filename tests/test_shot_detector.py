@@ -1,3 +1,6 @@
+import math
+import random
+
 import pytest
 
 from hoopstats import calibration
@@ -807,3 +810,217 @@ def test_boundary_overshoot_mapping_to_three_pointer_is_rejected():
         (1.0, LEFT_HOOP[0], LEFT_HOOP[1] + 20),
     ]
     assert shot.detect(_ctx([shooter, _ball(pts)])) == []
+
+
+def _reference_same_call(a, b):
+    if a.type == b.type == "shot":
+        x1, y1, x2, y2 = a.payload.get("x"), a.payload.get("y"), b.payload.get("x"), b.payload.get("y")
+        if (
+            all(isinstance(v, (int, float)) for v in (x1, y1, x2, y2))
+            and math.hypot(float(x1) - float(x2), float(y1) - float(y2)) <= 0.5
+        ):
+            return True
+    return a.track_id is not None and a.track_id == b.track_id
+
+
+def _legacy_dedupe(candidates):
+    kept = []
+    for entry in sorted(candidates, key=lambda item: item[1]):
+        _side, visit_start, event = entry
+        matches = [i for i, old in enumerate(kept) if abs(visit_start - old[1]) < shot.COOLDOWN_S]
+        if matches:
+            i = matches[0]
+            if (event.payload["made"], event.confidence) > (kept[i][2].payload["made"], kept[i][2].confidence):
+                kept[i] = entry
+        else:
+            kept.append(entry)
+    merged = []
+    for entry in kept:
+        side, visit_start, event = entry
+        matches = [
+            i
+            for i, old in enumerate(merged)
+            if old[0] == side
+            and not (visit_start - old[1] > shot.DUPLICATE_MERGE_WINDOW_S)
+            and _reference_same_call(event, old[2])
+        ]
+        if matches:
+            i = matches[0]
+            previous = merged[i][2]
+            if (event.payload.get("made", False), event.confidence) > (
+                previous.payload.get("made", False),
+                previous.confidence,
+            ):
+                merged[i] = entry
+        else:
+            merged.append(entry)
+    return [entry[2] for entry in merged]
+
+
+def _dedupe_event(start_s, *, event_type="shot", made=False, confidence=0.5, track_id=None, extra=None):
+    payload = {"made": made}
+    if extra:
+        payload.update(extra)
+    return base.DetectedEvent(
+        type=event_type,
+        start_s=start_s,
+        payload=payload,
+        confidence=confidence,
+        detector=shot.DETECTOR_NAME,
+        detector_version=shot.DETECTOR_VERSION,
+        track_id=track_id,
+    )
+
+
+def _assert_dedupe_parity(candidates, label=""):
+    expected = _legacy_dedupe(candidates)
+    got = shot._dedupe_candidates(candidates)
+    assert [id(event) for event in got] == [id(event) for event in expected], label
+
+
+_SPOT_VALUES = [
+    None,
+    "x",
+    True,
+    False,
+    0.0,
+    0.25,
+    0.3,
+    0.4,
+    0.5,
+    0.499999999999,
+    0.500000000001,
+    0.6,
+    -0.5,
+    float("nan"),
+    float("inf"),
+    float("-inf"),
+]
+_MERGE_OFFSETS = [0.0, 0.25, 0.5, 0.999999999, 1.0, 1.000000001, 1.5, 2.0, 2.499999999, 2.5, 2.500000001, 3.0]
+
+
+def _random_dedupe_candidates(rng, n):
+    mode = rng.choice(("random", "clusters", "grid"))
+    if mode == "random":
+        starts = [rng.uniform(-1.0, n * 2.0) for _ in range(n)]
+    elif mode == "clusters":
+        starts = []
+        t = rng.uniform(-3.0, 3.0)
+        for _ in range(n):
+            t += rng.choice(_MERGE_OFFSETS) if rng.random() < 0.35 else rng.uniform(-0.1, 3.0)
+            starts.append(t)
+    else:
+        starts = [rng.choice([0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 5.0, 6.0]) for _ in range(n)]
+    candidates = []
+    for t in starts:
+        event_type = rng.choice(("shot", "shot", "free_throw", "rebound"))
+        extra = {}
+        if event_type == "shot" or rng.random() < 0.3:
+            if rng.random() < 0.9:
+                extra["x"] = rng.choice(_SPOT_VALUES)
+            if rng.random() < 0.9:
+                extra["y"] = rng.choice(_SPOT_VALUES)
+        if rng.random() < 0.2:
+            extra["x"] = rng.choice([0.0, 0.3, 0.5, 0.499999999999, 0.500000000001])
+            extra["y"] = rng.choice([0.0, 0.4, 0.5, 0.499999999999, 0.500000000001])
+        event = _dedupe_event(
+            t,
+            event_type=event_type,
+            made=rng.choice((True, False)),
+            confidence=rng.choice((0.5, 0.5, 0.8, 0.85, 0.98)),
+            track_id=rng.choice((None, None, 1, 2)),
+            extra=extra,
+        )
+        candidates.append((rng.choice(("left", "right")), t, event))
+    return candidates
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 17, 200, 1000, 2000])
+@pytest.mark.parametrize("n", [0, 1, 2, 5, 12, 40, 120])
+def test_shot_dedupe_matches_reference_on_random_and_clustered_candidates(seed, n):
+    rng = random.Random(seed * 1000 + n)
+    _assert_dedupe_parity(_random_dedupe_candidates(rng, n), f"seed={seed} n={n}")
+
+
+def test_shot_dedupe_matches_reference_on_edge_cases():
+    edges = {
+        "empty": [],
+        "cooldown_boundaries_and_ties": [
+            ("left", 0.0, _dedupe_event(0.0, made=False, confidence=0.5, track_id=1)),
+            ("right", 0.0, _dedupe_event(0.0, made=True, confidence=0.9, track_id=2)),
+            ("right", 0.5, _dedupe_event(0.5, made=True, confidence=0.9, track_id=2)),
+            ("left", 0.999999999, _dedupe_event(0.999999999, made=False, confidence=0.5, track_id=1)),
+            ("left", 1.0, _dedupe_event(1.0, made=True, confidence=0.8, track_id=3)),
+            ("left", 1.0, _dedupe_event(1.0, made=True, confidence=0.8, track_id=3)),
+            ("left", 1.5, _dedupe_event(1.5, made=True, confidence=0.7, track_id=3)),
+            ("right", 2.5, _dedupe_event(2.5, made=False, confidence=0.2, track_id=4)),
+            ("right", 3.5, _dedupe_event(3.5, made=True, confidence=0.8, track_id=4)),
+        ],
+        "merge_track_and_replacements": [
+            ("left", 0.0, _dedupe_event(0.0, made=False, confidence=0.5, track_id=1)),
+            ("left", 1.0, _dedupe_event(1.0, made=True, confidence=0.9, track_id=1, extra={"x": 9.0, "y": 9.0})),
+            ("left", 2.5, _dedupe_event(2.5, made=True, confidence=0.9, track_id=1, extra={"x": 9.0, "y": 9.0})),
+            ("left", 2.500000001, _dedupe_event(2.500000001, made=False, confidence=0.1, track_id=1)),
+            ("right", 3.5, _dedupe_event(3.5, made=False, confidence=0.4, track_id=1)),
+            ("right", 4.5, _dedupe_event(4.5, made=True, confidence=0.7, track_id=1)),
+        ],
+        "merge_spot_thresholds_and_types": [
+            ("left", 0.0, _dedupe_event(0.0, extra={"x": 0.0, "y": 0.0})),
+            ("left", 1.0, _dedupe_event(1.0, made=True, confidence=0.9, extra={"x": 0.3, "y": 0.4})),
+            ("left", 2.0, _dedupe_event(2.0, extra={"x": 0.5, "y": 0.0})),
+            ("left", 3.0, _dedupe_event(3.0, extra={"x": 0.500000000001, "y": 0.0})),
+            ("left", 4.0, _dedupe_event(4.0, event_type="free_throw", extra={"x": 0.500000000001, "y": 0.0})),
+            ("right", 5.0, _dedupe_event(5.0, extra={"x": 0.500000000001, "y": 0.0})),
+            ("right", 6.0, _dedupe_event(6.0, event_type="rebound", extra={"x": 0.5, "y": 0.0})),
+        ],
+        "merge_spot_odd_payloads": [
+            ("left", 0.0, _dedupe_event(0.0, extra={"x": True, "y": False, "made": True})),
+            ("left", 1.0, _dedupe_event(1.0, extra={"x": 1.0, "y": 0.0})),
+            ("left", 2.0, _dedupe_event(2.0, extra={"x": "1", "y": 0.0})),
+            ("left", 3.0, _dedupe_event(3.0, extra={"x": None, "y": 0.0})),
+            ("left", 4.0, _dedupe_event(4.0, extra={})),
+            ("left", 5.0, _dedupe_event(5.0, extra={"x": float("nan"), "y": float("nan")})),
+            ("left", 6.0, _dedupe_event(6.0, extra={"x": float("inf"), "y": 0.0})),
+            ("left", 7.0, _dedupe_event(7.0, extra={"x": float("-inf"), "y": 0.0})),
+            ("left", 8.0, _dedupe_event(8.0, extra={"x": float("inf"), "y": 0.0}, track_id=7)),
+            ("left", 9.0, _dedupe_event(9.0, extra={"x": float("nan"), "y": 1.0}, track_id=7)),
+        ],
+        "merge_window_exact_boundary": [
+            ("left", 0.0, _dedupe_event(0.0, track_id=1)),
+            ("left", 1.0, _dedupe_event(1.0, track_id=1)),
+            ("left", 2.5, _dedupe_event(2.5, track_id=1)),
+            ("right", 3.5, _dedupe_event(3.5, track_id=2)),
+            ("right", 6.000000001, _dedupe_event(6.000000001, track_id=2)),
+        ],
+        "non_finite_times": [
+            ("left", float("-inf"), _dedupe_event(float("-inf"), track_id=1)),
+            ("left", float("-inf"), _dedupe_event(float("-inf"), made=True, track_id=1)),
+            ("left", 0.0, _dedupe_event(0.0, track_id=1)),
+            ("left", 1.0, _dedupe_event(1.0, made=True, track_id=1)),
+            ("left", 2.5, _dedupe_event(2.5, track_id=1)),
+            ("right", float("inf"), _dedupe_event(float("inf"), track_id=2)),
+            ("right", float("inf"), _dedupe_event(float("inf"), made=True, track_id=2)),
+        ],
+        "nan_times_fallback": [
+            ("left", float("nan"), _dedupe_event(float("nan"), track_id=1)),
+            ("left", 0.0, _dedupe_event(0.0, track_id=1)),
+            ("left", 0.5, _dedupe_event(0.5, made=True, track_id=1)),
+            ("right", float("nan"), _dedupe_event(float("nan"), made=True, track_id=2)),
+            ("left", 1.2, _dedupe_event(1.2, track_id=2)),
+            ("left", float("nan"), _dedupe_event(float("nan"), track_id=3)),
+            ("left", 2.0, _dedupe_event(2.0, extra={"x": 1.0, "y": 2.0})),
+        ],
+    }
+    for label, candidates in edges.items():
+        _assert_dedupe_parity(candidates, label)
+
+
+def test_shot_dedupe_handles_thousands_of_unique_candidates():
+    events = [
+        _dedupe_event(i * 1.5, made=i % 2 == 0, confidence=0.5, extra={"x": float(i), "y": 0.0}) for i in range(5000)
+    ]
+    candidates = [("left" if i % 2 else "right", i * 1.5, event) for i, event in enumerate(events)]
+    candidates.reverse()
+    got = shot._dedupe_candidates(candidates)
+    assert len(got) == 5000
+    assert [id(event) for event in got] == [id(event) for event in events]
