@@ -174,6 +174,20 @@ def game_stats(conn: sqlite3.Connection, game_id: int) -> dict:
     return _build_stats(conn, game, home, away, confirmed, pending_count)
 
 
+def game_review_state(conn: sqlite3.Connection, game_id: int) -> dict:
+    game = get_game(conn, game_id)
+    teams = get_teams(conn, (game["home_team_id"], game["away_team_id"]))
+    home = teams[game["home_team_id"]]
+    away = teams[game["away_team_id"]]
+    all_events = list_events(conn, game_id, game=game)
+    confirmed = [event for event in all_events if event["status"] == "confirmed"]
+    pending_count = sum(1 for event in all_events if event["status"] == "pending")
+    return {
+        "stats": _build_stats(conn, game, home, away, confirmed, pending_count),
+        "events": all_events,
+    }
+
+
 def _fmt_minutes(minutes: float) -> str:
     total_s = int((minutes or 0) * 60 + 0.5)
     return f"{total_s // 60}:{total_s % 60:02d}"

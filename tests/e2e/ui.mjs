@@ -768,10 +768,18 @@ await ev(`document.querySelector('.dd-snavlink[href="#/g/1/review"]').click(); r
 await waitFor(`location.hash === '#/g/1/review' && document.querySelectorAll('.dd-qcard').length === 6 && window.__hsNet().active === 0`);
 s = await ev(`
   const reviewUrls = window.__trimUrls.map(u => u.replace(location.origin, ''));
-  window.fetch = window.__trimOrigFetch;
   return { reviewUrls };
 `);
-check(s.reviewUrls.some(u => u.endsWith('/api/games/1/events')) && s.reviewUrls.some(u => u.endsWith('/api/games/1/stats')) && !s.reviewUrls.some(u => /\/api\/games\/1$/.test(u)) && !s.reviewUrls.some(u => u.endsWith('/api/presets')), 'Review navigation uses overview game data and skips presets', s.reviewUrls);
+check(s.reviewUrls.some(u => u.endsWith('/api/games/1/review-state')) && !s.reviewUrls.some(u => u.endsWith('/api/games/1/stats') || u.endsWith('/api/games/1/events')) && !s.reviewUrls.some(u => /\/api\/games\/1$/.test(u)) && !s.reviewUrls.some(u => u.endsWith('/api/presets')), 'Review navigation uses overview game data, loads combined state, and skips presets/stats/events', s.reviewUrls);
+s = await ev(`
+  window.__trimUrls = [];
+  await HSApp.refreshEventState();
+  await HSApp.refreshGame();
+  const refreshUrls = window.__trimUrls.map(u => u.replace(location.origin, ''));
+  window.fetch = window.__trimOrigFetch;
+  return { refreshUrls };
+`);
+check(s.refreshUrls.filter(u => u.endsWith('/api/games/1/review-state')).length === 2 && !s.refreshUrls.some(u => u.endsWith('/api/games/1/stats') || u.endsWith('/api/games/1/events')), 'Review refresh uses combined review-state instead of stats/events', s.refreshUrls);
 
 // ---------- identity lazy-page hardening ----------
 console.log('=== Identity lazy-page hardening ===');
@@ -875,7 +883,7 @@ await ev(`
   window.__staleRefreshOrig = window.fetch;
   window.fetch = function (url, opts) {
     const u = String(url);
-    if (u.endsWith('/api/games/1/stats') && !window.__staleRefreshState.started) {
+    if (u.endsWith('/api/games/1/review-state') && !window.__staleRefreshState.started) {
       window.__staleRefreshState.started = true;
       const self = this, args = arguments, orig = window.__staleRefreshOrig;
       return new Promise((resolve, reject) => {

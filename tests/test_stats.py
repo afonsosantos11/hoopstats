@@ -3,7 +3,7 @@ import pytest
 from hoopstats import events, games, rosters, tracks
 from hoopstats.errors import Invalid
 from hoopstats.events import CandidateEvent
-from hoopstats.stats import STAT_FIELDS, game_export_json, game_stats
+from hoopstats.stats import STAT_FIELDS, game_export_json, game_review_state, game_stats
 
 
 def _setup(conn):
@@ -153,6 +153,29 @@ def test_game_stats_batches_game_and_roster_reads(conn):
     assert stats["pending_count"] == 0 and len(stats["players"]) == 2
 
 
+def test_review_state_single_pass_trace(conn):
+    g, p1, p2 = _setup(conn)
+    events.create_manual_event(
+        conn, g["id"], "shot", 10, {"made": True, "points": 3, "x": 5, "y": 6}, player_id=p1["id"]
+    )
+    statements: list[str] = []
+    conn.set_trace_callback(statements.append)
+    try:
+        result = game_review_state(conn, g["id"])
+    finally:
+        conn.set_trace_callback(None)
+    statements = [" ".join(s.split()).upper() for s in statements]
+    assert len(statements) == 6
+    assert sum("FROM EVENTS" in s for s in statements) == 1
+    assert sum("FROM GAMES" in s for s in statements) == 1
+    assert sum("FROM TEAMS" in s for s in statements) == 1
+    assert not any("COUNT(*)" in s and "PENDING" in s for s in statements), statements
+    assert result == {
+        "stats": game_stats(conn, g["id"]),
+        "events": events.list_events(conn, g["id"]),
+    }
+
+
 def test_game_stats_manual_shot_parity(conn):
     g, p1, p2 = _setup(conn)
     events.create_manual_event(
@@ -264,6 +287,15 @@ def test_stats_api(client):
     r = client.get(f"/api/games/{g['id']}/stats")
     assert r.status_code == 200 and r.json()["teams"]["home"]["pts"] == 3
     assert client.get("/api/games/999/stats").status_code == 404
+    review = client.get(f"/api/games/{g['id']}/review-state")
+    assert review.status_code == 200
+    assert review.json() == {
+        "stats": r.json(),
+        "events": client.get(f"/api/games/{g['id']}/events").json(),
+    }
+    export = client.get(f"/api/games/{g['id']}/export.json").json()
+    assert export["stats"] == review.json()["stats"] and export["events"] == review.json()["events"]
+    assert client.get("/api/games/999/review-state").status_code == 404
 
 
 def test_rejected_other_team_identity_does_not_drop_events(conn):
