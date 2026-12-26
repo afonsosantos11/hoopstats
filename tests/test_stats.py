@@ -1,9 +1,9 @@
 import pytest
 
 from hoopstats import events, games, rosters, tracks
-from hoopstats.errors import Invalid
+from hoopstats.errors import Invalid, NotFound
 from hoopstats.events import CandidateEvent
-from hoopstats.stats import STAT_FIELDS, game_export_json, game_review_state, game_stats
+from hoopstats.stats import STAT_FIELDS, game_export_json, game_pending_count, game_review_state, game_stats
 
 
 def _setup(conn):
@@ -273,6 +273,83 @@ def test_pending_excluded_and_counted(conn):
     s = game_stats(conn, g["id"])
     assert s["pending_count"] == 1 and s["shots"] == [] and all(r["pts"] == 0 for r in s["players"])
     assert s["teams"]["home"]["pts"] == 0 and s["teams"]["away"]["pts"] == 0
+
+
+def _add_pending_auto(conn, game_id, count=1):
+    track = tracks.create_track(conn, game_id, "player", 0, 600)
+    candidates = [
+        CandidateEvent(
+            type="shot",
+            start_s=10 * i,
+            confidence=0.2,
+            detector="d",
+            detector_version="1",
+            payload={"made": True, "points": 2},
+            track_id=track["id"],
+        )
+        for i in range(1, count + 1)
+    ]
+    events.replace_pending_auto_events(conn, game_id, candidates, {"shot": 0.85})
+
+
+def test_game_pending_count_states_and_missing(conn):
+    g, p1, p2 = _setup(conn)
+    assert game_pending_count(conn, g["id"]) == {"pending_count": 0}
+    confirmed = events.create_manual_event(conn, g["id"], "shot", 10, {"made": True, "points": 2}, player_id=p1["id"])
+    assert confirmed["status"] == "confirmed" and game_pending_count(conn, g["id"]) == {"pending_count": 0}
+    rejected = events.create_manual_event(conn, g["id"], "shot", 15, {"made": False, "points": 2}, player_id=p2["id"])
+    events.update_event(conn, rejected["id"], {"status": "rejected"})
+    assert game_pending_count(conn, g["id"]) == {"pending_count": 0}
+    _add_pending_auto(conn, g["id"], 2)
+    assert game_pending_count(conn, g["id"]) == {"pending_count": 2}
+    with pytest.raises(NotFound):
+        game_pending_count(conn, 9999)
+
+
+def test_game_pending_count_single_statement_and_covering_index(conn):
+    g, p1, p2 = _setup(conn)
+    statements: list[str] = []
+    conn.set_trace_callback(statements.append)
+    try:
+        result = game_pending_count(conn, g["id"])
+    finally:
+        conn.set_trace_callback(None)
+    assert result == {"pending_count": 0}
+    assert len(statements) == 1
+    plan = [
+        row["detail"]
+        for row in conn.execute(
+            """
+            EXPLAIN QUERY PLAN
+            SELECT g.id, COUNT(e.id) AS pending_count
+            FROM games g
+            LEFT JOIN events e ON e.game_id = g.id AND e.status = 'pending'
+            WHERE g.id = ?
+            GROUP BY g.id
+            """,
+            (g["id"],),
+        )
+    ]
+    assert any("USING COVERING INDEX idx_events_pending_game" in detail for detail in plan)
+    assert not any("SCAN events" in detail or "TEMP B-TREE" in detail for detail in plan)
+
+
+def test_game_pending_api(client, conn):
+    h = client.post("/api/teams", json={"name": "H"}).json()
+    a = client.post("/api/teams", json={"name": "A"}).json()
+    p = client.post(f"/api/teams/{h['id']}/players", json={"name": "Ana", "number": "23"}).json()
+    g = client.post("/api/games", json={"title": "G", "home_team_id": h["id"], "away_team_id": a["id"]}).json()
+    empty = client.get(f"/api/games/{g['id']}/pending")
+    assert empty.status_code == 200 and empty.json() == {"pending_count": 0}
+    client.post(
+        f"/api/games/{g['id']}/events",
+        json={"type": "shot", "start_s": 10, "player_id": p["id"], "payload": {"made": True, "points": 3}},
+    )
+    assert client.get(f"/api/games/{g['id']}/pending").json() == {"pending_count": 0}
+    _add_pending_auto(conn, g["id"])
+    r = client.get(f"/api/games/{g['id']}/pending")
+    assert r.status_code == 200 and r.json() == {"pending_count": 1}
+    assert client.get("/api/games/999/pending").status_code == 404
 
 
 def test_stats_api(client):

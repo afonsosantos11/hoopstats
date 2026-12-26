@@ -66,7 +66,8 @@ namespace HSApp {
     const cachedGame = (state.games || []).find((g) => g.id === id);
     const gamePromise = cachedGame ? Promise.resolve(cachedGame) : api('/games/' + id);
     const presetsPromise = includeIdentity ? api('/presets') : Promise.resolve(null);
-    const statePromise = reviewView ? api('/games/' + id + '/review-state') : api('/games/' + id + '/stats');
+    const stateUrl = reviewView ? '/review-state' : includeIdentity ? '/pending' : '/stats';
+    const statePromise = api('/games/' + id + stateUrl);
     const [game, loaded, analysis, presets, identity] = await Promise.all([
       gamePromise, statePromise, api('/games/' + id + '/analysis'), presetsPromise, identityPromise,
     ]);
@@ -103,7 +104,8 @@ namespace HSApp {
     const reviewView = state.view === 'review';
     const identity = includeIdentity ? refreshIdentity() : Promise.resolve();
     const presetsPromise = includeIdentity ? api('/presets') : Promise.resolve(null);
-    const statePromise = reviewView ? api('/games/' + id + '/review-state') : api('/games/' + id + '/stats');
+    const stateUrl = reviewView ? '/review-state' : includeIdentity ? '/pending' : '/stats';
+    const statePromise = api('/games/' + id + stateUrl);
     const [game, loaded, analysis, presets] = await Promise.all([
       api('/games/' + id), statePromise, api('/games/' + id + '/analysis'), presetsPromise,
     ]);
@@ -445,7 +447,7 @@ namespace HSApp {
         if (active && prev) {
           state.summaries[id] = { pending: prev.pending, status: an.status, stage: an.stage, progress: an.progress };
         } else {
-          const st = await api('/games/' + id + '/stats');
+          const st = await api('/games/' + id + '/pending');
           state.summaries[id] = { pending: st.pending_count, status: an.status, stage: an.stage, progress: an.progress };
         }
       } catch (err) { /* keep the previous summary */ }

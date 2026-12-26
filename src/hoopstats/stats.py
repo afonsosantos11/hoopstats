@@ -4,6 +4,7 @@ import re
 import sqlite3
 import unicodedata
 
+from hoopstats.errors import NotFound
 from hoopstats.events import list_events
 from hoopstats.games import get_game
 from hoopstats.rosters import get_team, get_teams
@@ -159,6 +160,22 @@ def _build_stats(
         "shots": shots,
         "pending_count": pending_count,
     }
+
+
+def game_pending_count(conn: sqlite3.Connection, game_id: int) -> dict:
+    row = conn.execute(
+        """
+        SELECT g.id, COUNT(e.id) AS pending_count
+        FROM games g
+        LEFT JOIN events e ON e.game_id = g.id AND e.status = 'pending'
+        WHERE g.id = ?
+        GROUP BY g.id
+        """,
+        (game_id,),
+    ).fetchone()
+    if row is None:
+        raise NotFound(f"game {game_id} not found")
+    return {"pending_count": row["pending_count"]}
 
 
 def game_stats(conn: sqlite3.Connection, game_id: int) -> dict:

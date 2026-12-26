@@ -65,7 +65,8 @@ var HSApp;
         const cachedGame = (HSApp.state.games || []).find((g) => g.id === id);
         const gamePromise = cachedGame ? Promise.resolve(cachedGame) : HSApp.api('/games/' + id);
         const presetsPromise = includeIdentity ? HSApp.api('/presets') : Promise.resolve(null);
-        const statePromise = reviewView ? HSApp.api('/games/' + id + '/review-state') : HSApp.api('/games/' + id + '/stats');
+        const stateUrl = reviewView ? '/review-state' : includeIdentity ? '/pending' : '/stats';
+        const statePromise = HSApp.api('/games/' + id + stateUrl);
         const [game, loaded, analysis, presets, identity] = await Promise.all([
             gamePromise, statePromise, HSApp.api('/games/' + id + '/analysis'), presetsPromise, identityPromise,
         ]);
@@ -117,7 +118,8 @@ var HSApp;
         const reviewView = HSApp.state.view === 'review';
         const identity = includeIdentity ? refreshIdentity() : Promise.resolve();
         const presetsPromise = includeIdentity ? HSApp.api('/presets') : Promise.resolve(null);
-        const statePromise = reviewView ? HSApp.api('/games/' + id + '/review-state') : HSApp.api('/games/' + id + '/stats');
+        const stateUrl = reviewView ? '/review-state' : includeIdentity ? '/pending' : '/stats';
+        const statePromise = HSApp.api('/games/' + id + stateUrl);
         const [game, loaded, analysis, presets] = await Promise.all([
             HSApp.api('/games/' + id), statePromise, HSApp.api('/games/' + id + '/analysis'), presetsPromise,
         ]);
@@ -595,7 +597,7 @@ var HSApp;
                     HSApp.state.summaries[id] = { pending: prev.pending, status: an.status, stage: an.stage, progress: an.progress };
                 }
                 else {
-                    const st = await HSApp.api('/games/' + id + '/stats');
+                    const st = await HSApp.api('/games/' + id + '/pending');
                     HSApp.state.summaries[id] = { pending: st.pending_count, status: an.status, stage: an.stage, progress: an.progress };
                 }
             }
