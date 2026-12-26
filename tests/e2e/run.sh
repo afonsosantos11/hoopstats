@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start a seeded HoopStats server, run the browser e2e checks against it, then clean up.
+# Start seeded HoopStats servers, run the browser e2e checks against them, then clean up.
 # Requires: CHROME_BIN (Chrome/Chromium), ffmpeg, node, and the project Python env.
 set -euo pipefail
 
@@ -23,38 +23,101 @@ fi
 free_port() {
   node -e "const net=require('node:net');const s=net.createServer();s.listen(0,'127.0.0.1',()=>{console.log(s.address().port);s.close();});"
 }
-PORT="${E2E_PORT:-$(free_port)}"
-export CDP_PORT="${CDP_PORT:-$(free_port)}"
+
+free_port_excluding() {
+  local port skip
+  while :; do
+    port="$(free_port)"
+    for skip in "$@"; do
+      if [ -n "$skip" ] && [ "$port" = "$skip" ]; then continue 2; fi
+    done
+    printf '%s\n' "$port"
+    return
+  done
+}
+
 TMP="$(mktemp -d)"
-SERVER_PID=""
+PIDS=()
 cleanup() {
-  if [ -n "$SERVER_PID" ]; then kill "$SERVER_PID" 2>/dev/null || true; fi
+  local pid signaled=0
+  for pid in "${PIDS[@]}"; do
+    if kill -TERM -- "-$pid" 2>/dev/null; then signaled=1; fi
+  done
+  if [ "$signaled" -eq 1 ]; then sleep 0.2; fi
+  for pid in "${PIDS[@]}"; do
+    kill -KILL -- "-$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  done
   rm -rf "$TMP"
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
-"${PY[@]}" tests/e2e/seed.py "$TMP/data" "$TMP/sample.webm" > "$TMP/seed.log"
-HOOPSTATS_DATA_DIR="$TMP/data" "${PY[@]}" -m uvicorn hoopstats.api.app:app --host 127.0.0.1 --port "$PORT" > "$TMP/server.log" 2>&1 &
-SERVER_PID=$!
+# Run one or more scripts sequentially against a fresh seeded server and database.
+run_group() {
+  local name="$1"
+  shift
+  (
+    set -euo pipefail
+    local dir="$TMP/$name"
+    mkdir -p "$dir"
+    local port cdp_port=""
+    if [ "$name" = ui ]; then
+      port="${E2E_PORT:-$(free_port)}"
+      cdp_port="${CDP_PORT:-$(free_port_excluding "$port")}"
+    else
+      port="$(free_port_excluding "${E2E_PORT:-}" "${CDP_PORT:-}")"
+    fi
+    local server_pid=""
+    group_cleanup() {
+      if [ -n "$server_pid" ]; then
+        kill "$server_pid" 2>/dev/null || true
+        wait "$server_pid" 2>/dev/null || true
+      fi
+    }
+    trap group_cleanup EXIT
 
-for _ in $(seq 1 80); do
-  if curl -fsS "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1; then break; fi
-  sleep 0.05
-done
-if ! curl -fsS "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1; then
-  echo "server did not start; log:" >&2
-  cat "$TMP/server.log" >&2
-  exit 1
-fi
+    "${PY[@]}" tests/e2e/seed.py "$dir/data" "$dir/sample.webm" > "$dir/seed.log"
+    HOOPSTATS_DATA_DIR="$dir/data" "${PY[@]}" -m uvicorn hoopstats.api.app:app --host 127.0.0.1 --port "$port" > "$dir/server.log" 2>&1 &
+    server_pid=$!
 
-PYTHON_JSON="$(node -e 'console.log(JSON.stringify(process.argv.slice(1)))' -- "${PY[@]}")"
-BASE_URL="http://127.0.0.1:$PORT" DB_PATH="$TMP/data/hoopstats.db" PYTHON_JSON="$PYTHON_JSON" CHROME_BIN="$CHROME_BIN" SHOTS_DIR="${SHOTS_DIR:-$TMP/shots}" node tests/e2e/selection_paint.mjs
-BASE_URL="http://127.0.0.1:$PORT" DB_PATH="$TMP/data/hoopstats.db" PYTHON_JSON="$PYTHON_JSON" CHROME_BIN="$CHROME_BIN" SHOTS_DIR="${SHOTS_DIR:-$TMP/shots}" node tests/e2e/review_lists.mjs
-BASE_URL="http://127.0.0.1:$PORT" DB_PATH="$TMP/data/hoopstats.db" PYTHON_JSON="$PYTHON_JSON" CHROME_BIN="$CHROME_BIN" SHOTS_DIR="${SHOTS_DIR:-$TMP/shots}" node tests/e2e/review_panels_paint.mjs
-BASE_URL="http://127.0.0.1:$PORT" DB_PATH="$TMP/data/hoopstats.db" PYTHON_JSON="$PYTHON_JSON" CHROME_BIN="$CHROME_BIN" SHOTS_DIR="${SHOTS_DIR:-$TMP/shots}" node tests/e2e/ui.mjs
-BASE_URL="http://127.0.0.1:$PORT" DB_PATH="$TMP/data/hoopstats.db" PYTHON_JSON="$PYTHON_JSON" CHROME_BIN="$CHROME_BIN" SHOTS_DIR="${SHOTS_DIR:-$TMP/shots}" node tests/e2e/roster_lookup.mjs
-BASE_URL="http://127.0.0.1:$PORT" DB_PATH="$TMP/data/hoopstats.db" PYTHON_JSON="$PYTHON_JSON" CHROME_BIN="$CHROME_BIN" SHOTS_DIR="${SHOTS_DIR:-$TMP/shots}" node tests/e2e/games_lazy.mjs
-BASE_URL="http://127.0.0.1:$PORT" DB_PATH="$TMP/data/hoopstats.db" PYTHON_JSON="$PYTHON_JSON" CHROME_BIN="$CHROME_BIN" SHOTS_DIR="${SHOTS_DIR:-$TMP/shots}" node tests/e2e/roster_incremental.mjs
-BASE_URL="http://127.0.0.1:$PORT" DB_PATH="$TMP/data/hoopstats.db" PYTHON_JSON="$PYTHON_JSON" CHROME_BIN="$CHROME_BIN" SHOTS_DIR="${SHOTS_DIR:-$TMP/shots}" node tests/e2e/games_poll.mjs
-BASE_URL="http://127.0.0.1:$PORT" DB_PATH="$TMP/data/hoopstats.db" PYTHON_JSON="$PYTHON_JSON" CHROME_BIN="$CHROME_BIN" SHOTS_DIR="${SHOTS_DIR:-$TMP/shots}" node tests/e2e/queue_window.mjs
-BASE_URL="http://127.0.0.1:$PORT" DB_PATH="$TMP/data/hoopstats.db" PYTHON_JSON="$PYTHON_JSON" CHROME_BIN="$CHROME_BIN" SHOTS_DIR="${SHOTS_DIR:-$TMP/shots}" node tests/e2e/upload_incremental.mjs
+    for _ in $(seq 1 120); do
+      if curl -fsS "http://127.0.0.1:$port/api/health" >/dev/null 2>&1; then break; fi
+      sleep 0.1
+    done
+    if ! curl -fsS "http://127.0.0.1:$port/api/health" >/dev/null 2>&1; then
+      echo "server did not start; log:" >&2
+      cat "$dir/server.log" >&2
+      exit 1
+    fi
+
+    local python_json
+    python_json="$(node -e 'console.log(JSON.stringify(process.argv.slice(1)))' -- "${PY[@]}")"
+    for script in "$@"; do
+      if [ "$name" = rest ]; then
+        cdp_port="$(free_port_excluding "$port" "${E2E_PORT:-}" "${CDP_PORT:-}")"
+      fi
+      BASE_URL="http://127.0.0.1:$port" DB_PATH="$dir/data/hoopstats.db" PYTHON_JSON="$python_json" CHROME_BIN="$CHROME_BIN" CDP_PORT="$cdp_port" SHOTS_DIR="${SHOTS_DIR:-$dir/shots}" node "tests/e2e/$script"
+    done
+  ) > "$TMP/$name.log" 2>&1
+}
+
+# The main UI script is the long pole; the remaining independent suites share a
+# second server so they finish while it runs.
+set -m
+run_group ui ui.mjs &
+ui_pid=$!
+PIDS+=("$ui_pid")
+run_group rest selection_paint.mjs review_lists.mjs review_panels_paint.mjs roster_lookup.mjs games_lazy.mjs roster_incremental.mjs games_poll.mjs queue_window.mjs upload_incremental.mjs &
+rest_pid=$!
+PIDS+=("$rest_pid")
+set +m
+
+ui_rc=0
+rest_rc=0
+wait "$ui_pid" || ui_rc=$?
+wait "$rest_pid" || rest_rc=$?
+cat "$TMP/ui.log"
+cat "$TMP/rest.log"
+test "$ui_rc" -eq 0 && test "$rest_rc" -eq 0
