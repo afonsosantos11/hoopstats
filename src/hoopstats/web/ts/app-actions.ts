@@ -50,7 +50,11 @@ namespace HSApp {
         const tr = await api('/tracks/' + cur.track_id);
         const segs = (tr && tr.segments) || [];
         seg = segs.find((s: HS.Segment) => s.start_s <= cur.start_s && cur.start_s < s.end_s) || segs[segs.length - 1] || null;
-      } catch (err) { seg = null; }
+      } catch (err) {
+        toast('Could not load track #' + cur.track_id + '. Nothing was assigned — try again.', 'bad');
+        paint();
+        return;
+      }
     }
     try {
       if (seg) await api('/segments/' + seg.id, { method: 'PUT', body: JSON.stringify({ player_id: Number(playerId) }) });
@@ -59,7 +63,7 @@ namespace HSApp {
       toast('Assigned to ' + (p ? p.name : 'player'), 'ok');
       await refreshGame();
       paint();
-    } catch (err) { toast(err.message || 'Could not assign the player', 'bad'); }
+    } catch (err) { toast(err.message || 'Could not assign the player', 'bad'); paint(); }
   }
 
   export async function assignTrackPlayer(trackId: number, playerId: string): Promise<void> {

@@ -110,8 +110,9 @@ namespace HSApp {
     cal: blankCal(),
     identityPage: 0, identityTotal: 0, identityError: null,
   };
-  export const runtime: { renderSeq: number; pollTimer: ReturnType<typeof setTimeout> | null } = {
+  export const runtime: { renderSeq: number; identitySeq: number; pollTimer: ReturnType<typeof setTimeout> | null } = {
     renderSeq: 0,
+    identitySeq: 0,
     pollTimer: null,
   };
 

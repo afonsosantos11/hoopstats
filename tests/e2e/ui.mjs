@@ -775,6 +775,171 @@ const restored14 = (await apiGet('/games/1/review')).some(e => e.id === 14);
 s = await ev(`return { badge: document.querySelector('.dd-snavbadge') && document.querySelector('.dd-snavbadge').textContent, q: document.querySelectorAll('.dd-qcard').length };`);
 check(restored14 && s.badge === '4' && s.q === 2, 'Undo restores event 14 to pending under the active filter', { restored14, ...s });
 
+// ---------- identity lazy-page hardening ----------
+console.log('=== Identity lazy-page hardening ===');
+await go(BASE + '/#/g/1/review');
+await ev(`
+  window.__timeline = [];
+  window.__hardeningOrigFetch = window.fetch;
+  window.fetch = function (url, opts) {
+    const u = String(url);
+    const rec = { url: u, start: performance.now(), end: null };
+    if (u.includes('/identity')) {
+      window.__timeline.push(rec);
+      return window.__hardeningOrigFetch.apply(this, arguments).then((r) => { rec.end = performance.now(); return r; });
+    }
+    if (u.endsWith('/api/games/1')) {
+      window.__timeline.push(rec);
+      const self = this, args = arguments;
+      return new Promise((resolve, reject) => setTimeout(() => window.__hardeningOrigFetch.apply(self, args).then((r) => { rec.end = performance.now(); resolve(r); }, reject), 350));
+    }
+    return window.__hardeningOrigFetch.apply(this, arguments);
+  };
+  return true;
+`);
+await ev(`document.querySelector('.dd-snavlink[href="#/g/1/setup"]').click(); return true;`);
+await waitFor(`location.hash === '#/g/1/setup' && !!document.querySelector('[aria-label="Player identity"] .dd-segrow') && window.__timeline.length >= 2`);
+const tl = await ev(`window.fetch = window.__hardeningOrigFetch; return window.__timeline.map(x => ({ url: x.url.replace(location.origin, ''), start: x.start, end: x.end }))`);
+const tlGame = tl.find((x) => /\/api\/games\/1$/.test(x.url));
+const tlId = tl.find((x) => /\/identity/.test(x.url));
+check(tlGame && tlId && tlId.start < tlGame.end && tlId.start - tlGame.start < 150, 'Setup initial load fetches identity page in parallel with base game requests', tl);
+
+await go(BASE + '/#/g/1/review');
+await ev(`
+  window.__hardeningOrigFetch2 = window.fetch;
+  window.fetch = function (url, opts) {
+    if (String(url).includes('/identity')) return Promise.reject(new TypeError('simulated identity failure'));
+    return window.__hardeningOrigFetch2.apply(this, arguments);
+  };
+  return true;
+`);
+await ev(`document.querySelector('.dd-snavlink[href="#/g/1/setup"]').click(); return true;`);
+await waitFor(`location.hash === '#/g/1/setup' && !!document.querySelector('[aria-label="Player identity"]') && /Could not load player tracks/.test(document.querySelector('[aria-label="Player identity"]').textContent)`);
+s = await ev(`window.fetch = window.__hardeningOrigFetch2; return { h1: document.querySelector('h1') && document.querySelector('h1').textContent, inlineError: document.querySelector('[aria-label="Player identity"] .dd-emptyline') && document.querySelector('[aria-label="Player identity"] .dd-emptyline').textContent, wholeError: document.body.innerText.includes('Could not load HoopStats.') }`);
+check(s.h1 === 'Setup' && /Could not load player tracks/.test(s.inlineError || '') && !s.wholeError, 'Failed identity fetch falls back inline without bricking Setup', s);
+
+await go(BASE + '/#/g/1/review');
+const assignable = (await apiGet('/games/1/review')).find(e => e.track_id != null && e.player_id == null);
+check(!!assignable, 'A pending track call without a player exists for assignment hardening test', assignable);
+const assignEventId = assignable.id, assignTrackId = assignable.track_id;
+await ev(`document.querySelector('.dd-qcard[data-id="${assignEventId}"]').click(); return true;`);
+await idle();
+const preEvent = (await apiGet('/games/1/events')).find(e => e.id === assignEventId);
+const preTrack = await apiGet('/tracks/' + assignTrackId);
+s = await ev(`return { select: !!document.querySelector('[data-change="assign-player"]'), label: document.querySelector('h1') && document.querySelector('h1').textContent }`);
+check(s.select && preEvent && preEvent.player_id == null, 'Unassigned track call exposes Assign player control for hardening test', { preEvent, ...s });
+await ev(`
+  window.__hardeningOrigFetch3 = window.fetch;
+  window.fetch = function (url, opts) {
+    if (String(url).endsWith('/api/tracks/${assignTrackId}') && (!opts || !opts.method || opts.method === 'GET')) {
+      return Promise.reject(new TypeError('simulated track fetch failure'));
+    }
+    return window.__hardeningOrigFetch3.apply(this, arguments);
+  };
+  document.getElementById('toast-root').innerHTML = '';
+  const sel = document.querySelector('[data-change="assign-player"]');
+  sel.value = '3';
+  sel.dispatchEvent(new Event('change', { bubbles: true }));
+  return true;
+`);
+await waitFor(`[...document.querySelectorAll('.toast')].some(t => /Could not load track #${assignTrackId}/.test(t.textContent))`);
+await idle();
+s = await ev(`window.fetch = window.__hardeningOrigFetch3; return { toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | '), selectValue: document.querySelector('[data-change="assign-player"]') && document.querySelector('[data-change="assign-player"]').value, stillSelect: !!document.querySelector('[data-change="assign-player"]') }`);
+const postEvent = (await apiGet('/games/1/events')).find(e => e.id === assignEventId);
+const postTrack = await apiGet('/tracks/' + assignTrackId);
+check(s.toast.includes('Could not load track #' + assignTrackId) && postEvent.player_id === preEvent.player_id && JSON.stringify(postTrack.segments.map(x => x.player_id)) === JSON.stringify(preTrack.segments.map(x => x.player_id)) && s.stillSelect && s.selectValue === '', 'Failed track fetch shows an error toast and never silently assigns only the event', { toast: s.toast, eventPlayer: postEvent.player_id, segmentPlayers: postTrack.segments.map(x => x.player_id), ...s });
+
+await ev(`
+  window.__hardeningOrigFetch4 = window.fetch;
+  window.fetch = function (url, opts) {
+    if (String(url).endsWith('/api/tracks/${assignTrackId}') && (!opts || !opts.method || opts.method === 'GET')) {
+      return Promise.resolve(new Response(JSON.stringify({ id: ${assignTrackId}, game_id: 1, kind: 'player', team_id: 1, segments: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    }
+    return window.__hardeningOrigFetch4.apply(this, arguments);
+  };
+  document.getElementById('toast-root').innerHTML = '';
+  const sel = document.querySelector('[data-change="assign-player"]');
+  sel.value = '3';
+  sel.dispatchEvent(new Event('change', { bubbles: true }));
+  return true;
+`);
+await waitFor(`[...document.querySelectorAll('.toast')].some(t => /Assigned to/.test(t.textContent))`);
+await idle();
+s = await ev(`window.fetch = window.__hardeningOrigFetch4; return { toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') }`);
+const fallbackEvent = (await apiGet('/games/1/events')).find(e => e.id === assignEventId);
+check(fallbackEvent.player_id === 3 && /Assigned to/.test(s.toast), 'Track with no segments keeps event-level fallback when assigning player', { eventPlayer: fallbackEvent.player_id, toast: s.toast });
+
+// ---------- stale response hardening ----------
+console.log('=== Stale response hardening ===');
+await go(BASE + '/#/g/1/review');
+await ev(`
+  window.__staleRefreshState = { started: false, release: null };
+  window.__staleRefreshOrig = window.fetch;
+  window.fetch = function (url, opts) {
+    const u = String(url);
+    if (u.endsWith('/api/games/1/stats') && !window.__staleRefreshState.started) {
+      window.__staleRefreshState.started = true;
+      const self = this, args = arguments, orig = window.__staleRefreshOrig;
+      return new Promise((resolve, reject) => {
+        window.__staleRefreshState.release = () => orig.apply(self, args).then(resolve, reject);
+      });
+    }
+    return window.__staleRefreshOrig.apply(this, arguments);
+  };
+  window.__staleRefresh = HSApp.refreshGame();
+  return true;
+`);
+await waitFor(`window.__staleRefreshState.started && !!window.__staleRefreshState.release`);
+await ev(`document.querySelector('.dd-snavlink[href="#/g/1/setup"]').click(); return true;`);
+await waitFor(`location.hash === '#/g/1/setup' && HSApp.state.view === 'setup' && !!document.querySelector('[aria-label="Player identity"] .dd-segrow') && HSApp.state.tracks.length > 0`);
+s = await ev(`
+  const before = { tracks: HSApp.state.tracks.length, total: HSApp.state.identityTotal, error: HSApp.state.identityError };
+  window.__staleRefreshState.release();
+  await window.__staleRefresh.catch(() => {});
+  window.fetch = window.__staleRefreshOrig;
+  HSApp.paint();
+  return { before, view: HSApp.state.view, tracks: HSApp.state.tracks.length, reads: HSApp.state.reads.length, total: HSApp.state.identityTotal, error: HSApp.state.identityError, segs: document.querySelectorAll('.dd-segrow').length, head: document.querySelector('[aria-label="Player identity"] .dd-cardhead span') && document.querySelector('[aria-label="Player identity"] .dd-cardhead span').textContent };
+`);
+check(s.before.tracks > 0 && s.view === 'setup' && s.tracks === s.before.tracks && s.total === s.before.total && s.error === null && s.segs > 0 && /player track/.test(s.head || ''), 'Stale Review refresh does not overwrite or clear Setup identity state after navigation', s);
+
+await go(BASE + '/#/g/1/review');
+await ev(`
+  window.__staleId = { count: 0, started: false, release: null };
+  window.__staleIdOrig = window.fetch;
+  window.fetch = function (url, opts) {
+    const u = String(url);
+    if (u.includes('/api/games/1/identity')) {
+      window.__staleId.count += 1;
+      if (window.__staleId.count === 1) {
+        window.__staleId.started = true;
+        const self = this, args = arguments, orig = window.__staleIdOrig;
+        return new Promise((resolve, reject) => {
+          window.__staleId.release = () => orig.apply(self, args).then(resolve, reject);
+        });
+      }
+      return window.__staleIdOrig.apply(this, arguments).then(async (res) => {
+        const data = await res.clone().json();
+        data.tracks = data.tracks.slice(0, 1);
+        return new Response(JSON.stringify(data), { status: res.status, headers: { 'Content-Type': 'application/json' } });
+      });
+    }
+    return window.__staleIdOrig.apply(this, arguments);
+  };
+  return true;
+`);
+await ev(`document.querySelector('.dd-snavlink[href="#/g/1/setup"]').click(); return true;`);
+await waitFor(`window.__staleId.started && !!window.__staleId.release`);
+s = await ev(`
+  window.__newerIdentity = HSApp.refreshIdentity();
+  await window.__newerIdentity;
+  return { tracks: HSApp.state.tracks.length, total: HSApp.state.identityTotal, page: HSApp.state.identityPage, error: HSApp.state.identityError };
+`);
+check(s.tracks === 1 && s.total > 1 && s.error === null, 'Newer identity refresh applies before stale loadGame identity response', s);
+await ev(`window.__staleId.release(); return true;`);
+await waitFor(`location.hash === '#/g/1/setup' && HSApp.state.view === 'setup' && !!document.querySelector('#app .dd[data-view="setup"]') && document.querySelectorAll('.dd-segrow').length > 0`);
+s = await ev(`window.fetch = window.__staleIdOrig; return { view: HSApp.state.view, tracks: HSApp.state.tracks.length, total: HSApp.state.identityTotal, page: HSApp.state.identityPage, error: HSApp.state.identityError, segs: document.querySelectorAll('.dd-segrow').length, head: document.querySelector('[aria-label="Player identity"] .dd-cardhead span') && document.querySelector('[aria-label="Player identity"] .dd-cardhead span').textContent };`);
+check(s.view === 'setup' && s.tracks === 1 && s.total > 1 && s.error === null && s.segs > 0 && /player track/.test(s.head || ''), 'Stale loadGame identity response does not overwrite a newer identity refresh', s);
+
 // ---------- deep link + a11y + mobile ----------
 console.log('=== Deep links, a11y, mobile ===');
 for (const [path, h1] of [['/#/g/1/review', /./], ['/#/g/1/stats', /Box score/], ['/#/g/1/setup', /Setup/], ['/#/games', /Games/]]) {

@@ -11,48 +11,63 @@ var HSApp;
         HSApp.state.thresholds = (config && config.thresholds) || {};
     }
     HSApp.loadShell = loadShell;
-    async function loadIdentityPage() {
+    async function fetchIdentityPage(id, page) {
+        const fetchPage = (p) => HSApp.api('/games/' + id + '/identity?offset=' + (p * HSApp.IDENTITY_PAGE_SIZE) + '&limit=' + HSApp.IDENTITY_PAGE_SIZE);
+        let wanted = Math.max(0, page);
+        let data = await fetchPage(wanted);
+        let total = Number(data && data.total) || 0;
+        const pages = Math.max(1, Math.ceil(total / HSApp.IDENTITY_PAGE_SIZE));
+        if (wanted > pages - 1) {
+            wanted = pages - 1;
+            data = await fetchPage(wanted);
+            total = Number(data && data.total) || 0;
+        }
+        return { page: wanted, total, tracks: (data && data.tracks) || [], reads: (data && data.reads) || [] };
+    }
+    function applyIdentityPage(data) {
+        HSApp.state.identityPage = data.page;
+        HSApp.state.identityTotal = data.total;
+        HSApp.state.tracks = data.tracks;
+        HSApp.state.reads = data.reads;
+        HSApp.state.identityError = null;
+    }
+    function applyIdentityError(message) {
+        HSApp.state.identityError = message || 'Could not load player tracks.';
+        HSApp.state.tracks = [];
+        HSApp.state.reads = [];
+        HSApp.state.identityTotal = 0;
+    }
+    async function refreshIdentity() {
         const id = HSApp.state.gameId;
         if (!id)
             return;
-        const fetchPage = (page) => HSApp.api('/games/' + id + '/identity?offset=' + (page * HSApp.IDENTITY_PAGE_SIZE) + '&limit=' + HSApp.IDENTITY_PAGE_SIZE);
-        let page = Math.max(0, HSApp.state.identityPage);
-        let data = await fetchPage(page);
-        if (HSApp.state.gameId !== id)
-            return;
-        const total = Number(data && data.total) || 0;
-        const pages = Math.max(1, Math.ceil(total / HSApp.IDENTITY_PAGE_SIZE));
-        if (page > pages - 1) {
-            page = pages - 1;
-            HSApp.state.identityPage = page;
-            data = await fetchPage(page);
-            if (HSApp.state.gameId !== id)
-                return;
-        }
-        HSApp.state.identityTotal = total;
-        HSApp.state.tracks = (data && data.tracks) || [];
-        HSApp.state.reads = (data && data.reads) || [];
-        HSApp.state.identityError = null;
-    }
-    HSApp.loadIdentityPage = loadIdentityPage;
-    async function refreshIdentity() {
+        const seq = ++HSApp.runtime.identitySeq;
         try {
-            await loadIdentityPage();
+            const data = await fetchIdentityPage(id, HSApp.state.identityPage);
+            if (HSApp.state.gameId !== id || seq !== HSApp.runtime.identitySeq)
+                return;
+            applyIdentityPage(data);
         }
         catch (err) {
-            HSApp.state.identityError = err.message || 'Could not load player tracks.';
-            HSApp.state.tracks = [];
-            HSApp.state.reads = [];
-            HSApp.state.identityTotal = 0;
+            if (HSApp.state.gameId !== id || seq !== HSApp.runtime.identitySeq)
+                return;
+            applyIdentityError(err && err.message);
         }
     }
     HSApp.refreshIdentity = refreshIdentity;
-    async function loadGame(id, includeIdentity = false) {
-        const game = await HSApp.api('/games/' + id);
-        const [stats, queue, events, analysis, presets] = await Promise.all([
-            HSApp.api('/games/' + id + '/stats'), HSApp.api('/games/' + id + '/review'), HSApp.api('/games/' + id + '/events'),
-            HSApp.api('/games/' + id + '/analysis'), HSApp.api('/presets'),
+    async function loadGame(id, includeIdentity = false, seq) {
+        const identitySeq = ++HSApp.runtime.identitySeq;
+        const changed = HSApp.state.gameId !== id;
+        const identityPage = changed ? 0 : Math.max(0, HSApp.state.identityPage);
+        const identityPromise = includeIdentity
+            ? fetchIdentityPage(id, identityPage).then((data) => ({ ok: true, data }), (err) => ({ ok: false, error: (err && err.message) || 'Could not load player tracks.' }))
+            : Promise.resolve(null);
+        const [game, stats, queue, events, analysis, presets, identity] = await Promise.all([
+            HSApp.api('/games/' + id), HSApp.api('/games/' + id + '/stats'), HSApp.api('/games/' + id + '/review'),
+            HSApp.api('/games/' + id + '/events'), HSApp.api('/games/' + id + '/analysis'), HSApp.api('/presets'), identityPromise,
         ]);
+        if (seq !== undefined && seq !== HSApp.runtime.renderSeq)
+            return;
         if (HSApp.state.gameId !== id) {
             HSApp.state.selectedId = null;
             HSApp.state.lastDecidedId = null;
@@ -66,36 +81,58 @@ var HSApp;
         HSApp.state.events = events || [];
         HSApp.state.analysis = analysis;
         HSApp.state.presets = presets || [];
-        HSApp.state.tracks = [];
-        HSApp.state.reads = [];
-        HSApp.state.identityTotal = 0;
-        HSApp.state.identityError = null;
-        if (includeIdentity)
-            await refreshIdentity();
+        if (includeIdentity) {
+            if (identitySeq === HSApp.runtime.identitySeq) {
+                if (identity) {
+                    if (identity.ok)
+                        applyIdentityPage(identity.data);
+                    else
+                        applyIdentityError(identity.error);
+                }
+            }
+            else if (changed) {
+                await refreshIdentity();
+            }
+        }
+        else {
+            HSApp.state.tracks = [];
+            HSApp.state.reads = [];
+            HSApp.state.identityTotal = 0;
+            HSApp.state.identityError = null;
+        }
     }
     HSApp.loadGame = loadGame;
     async function refreshGame() {
         const id = HSApp.state.gameId;
         if (!id)
             return;
-        const identity = HSApp.state.view === 'setup' ? refreshIdentity() : Promise.resolve();
+        const seq = HSApp.runtime.renderSeq;
+        const includeIdentity = HSApp.state.view === 'setup';
+        const identity = includeIdentity ? refreshIdentity() : Promise.resolve();
         const [game, stats, queue, events, analysis, presets] = await Promise.all([
             HSApp.api('/games/' + id), HSApp.api('/games/' + id + '/stats'), HSApp.api('/games/' + id + '/review'), HSApp.api('/games/' + id + '/events'),
             HSApp.api('/games/' + id + '/analysis'), HSApp.api('/presets'),
         ]);
+        if (HSApp.state.gameId !== id || seq !== HSApp.runtime.renderSeq)
+            return;
         HSApp.state.game = game;
         HSApp.state.stats = stats;
         HSApp.state.queue = queue || [];
         HSApp.state.events = events || [];
         HSApp.state.analysis = analysis;
         HSApp.state.presets = presets || [];
-        if (HSApp.state.view === 'setup')
-            await identity;
-        else {
+        if (HSApp.state.view !== 'setup') {
+            HSApp.runtime.identitySeq += 1;
             HSApp.state.tracks = [];
             HSApp.state.reads = [];
             HSApp.state.identityTotal = 0;
             HSApp.state.identityError = null;
+        }
+        else if (includeIdentity) {
+            await identity;
+        }
+        else {
+            await refreshIdentity();
         }
     }
     HSApp.refreshGame = refreshGame;
@@ -349,6 +386,7 @@ var HSApp;
     HSApp.refreshActiveSummaries = refreshActiveSummaries;
     async function render() {
         const seq = ++HSApp.runtime.renderSeq;
+        HSApp.runtime.identitySeq += 1;
         clearTimeout(HSApp.runtime.pollTimer);
         let view = HSApp.state.view || 'games';
         let gid = null;
@@ -373,7 +411,7 @@ var HSApp;
                     gid = null;
                 }
                 else {
-                    await loadGame(gid, view === 'setup');
+                    await loadGame(gid, view === 'setup', seq);
                 }
             }
             HSApp.state.view = view;
