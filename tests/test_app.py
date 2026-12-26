@@ -11,6 +11,8 @@ def test_open_db_creates_schema(settings):
     assert {"teams", "players", "camera_presets", "games", "tracks", "track_segments", "events"} <= tables
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
+    assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+    assert conn.execute("PRAGMA synchronous").fetchone()[0] == 1
     conn.close()
 
 
@@ -73,11 +75,91 @@ def test_open_db_can_skip_initialization(tmp_path):
     data_dir = tmp_path / "data"
     conn = open_db(data_dir, initialize=False)
     assert conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall() == []
+    assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+    assert conn.execute("PRAGMA synchronous").fetchone()[0] == 2
     conn.close()
     init_db(data_dir)
     conn = open_db(data_dir, initialize=False)
     tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert "games" in tables and "processing" in tables
+    assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+    assert conn.execute("PRAGMA synchronous").fetchone()[0] == 1
+    conn.close()
+
+
+def test_open_db_keeps_default_synchronous_for_rollback_mode(tmp_path):
+    import sqlite3
+
+    from hoopstats.db import init_db
+
+    data_dir = tmp_path / "data"
+    init_db(data_dir)
+    raw = sqlite3.connect(data_dir / "hoopstats.db")
+    assert raw.execute("PRAGMA journal_mode=DELETE").fetchone()[0] == "delete"
+    raw.close()
+    conn = open_db(data_dir, initialize=False)
+    assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+    assert conn.execute("PRAGMA synchronous").fetchone()[0] == 2
+    assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
+    conn.close()
+
+
+def test_open_db_wal_normal_preserves_data_rollback_and_foreign_keys(tmp_path):
+    import sqlite3
+
+    from hoopstats.db import init_db
+    from hoopstats.rosters import create_team, update_team
+
+    data_dir = tmp_path / "data"
+    init_db(data_dir)
+    conn = open_db(data_dir, initialize=False)
+    assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+    assert conn.execute("PRAGMA synchronous").fetchone()[0] == 1
+    team = create_team(conn, "Home")
+    update_team(conn, team["id"], "Home Two")
+    conn.execute("UPDATE teams SET name = 'rolled back' WHERE id = ?", (team["id"],))
+    conn.rollback()
+    assert conn.execute("SELECT name FROM teams WHERE id = ?", (team["id"],)).fetchone()[0] == "Home Two"
+    try:
+        conn.execute("INSERT INTO players (team_id, name, number) VALUES (999, 'Ghost', '1')")
+    except sqlite3.IntegrityError:
+        conn.rollback()
+    else:
+        raise AssertionError("foreign key violation was not rejected")
+    conn.close()
+    conn = open_db(data_dir, initialize=False)
+    assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+    assert conn.execute("PRAGMA synchronous").fetchone()[0] == 1
+    assert conn.execute("SELECT name FROM teams WHERE id = ?", (team["id"],)).fetchone()[0] == "Home Two"
+    conn.close()
+
+
+def test_open_db_concurrent_wal_normal_writes(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from hoopstats.rosters import create_team, update_team
+
+    data_dir = tmp_path / "data"
+    conn = open_db(data_dir)
+    teams = [create_team(conn, f"T{i}") for i in range(4)]
+    conn.close()
+
+    def write(idx):
+        c = open_db(data_dir, initialize=False)
+        try:
+            assert c.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+            assert c.execute("PRAGMA synchronous").fetchone()[0] == 1
+            update_team(c, teams[idx]["id"], f"T{idx} updated")
+        finally:
+            c.close()
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(write, range(4)))
+    conn = open_db(data_dir, initialize=False)
+    names = {row["name"] for row in conn.execute("SELECT name FROM teams")}
+    assert names == {f"T{i} updated" for i in range(4)}
+    conn.close()
 
 
 def test_open_db_creates_hot_indexes(settings):

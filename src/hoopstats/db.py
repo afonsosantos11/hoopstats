@@ -164,4 +164,7 @@ def open_db(data_dir: Path, *, initialize: bool = True) -> sqlite3.Connection:
     conn.execute("PRAGMA busy_timeout = 5000")
     if initialize:
         _initialize(conn)
+    # WAL+NORMAL keeps app-crash durability; only power loss may roll back recent commits.
+    if str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal":
+        conn.execute("PRAGMA synchronous=NORMAL")
     return conn
