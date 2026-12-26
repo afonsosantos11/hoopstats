@@ -1,12 +1,24 @@
 import copy
 import json
+import os
+import threading
 
 import numpy as np
 import pytest
 
+from hoopstats import games
 from hoopstats.errors import Invalid
 from hoopstats.pipeline import state, tracking
 from tests.helpers import setup_game
+
+
+@pytest.fixture(autouse=True)
+def _clear_artifact_cache():
+    with tracking._ARTIFACT_CACHE_LOCK:
+        tracking._ARTIFACT_CACHE.clear()
+    yield
+    with tracking._ARTIFACT_CACHE_LOCK:
+        tracking._ARTIFACT_CACHE.clear()
 
 
 def _artifact(tracks=None):
@@ -38,6 +50,33 @@ def _write(settings, game_id, artifact=None):
     manifest = json.loads(path.read_text())
     sidecar = path.parent / manifest["boxes_file"]
     return path, manifest, sidecar
+
+
+def _write_v1(settings, game_id, artifact=None):
+    artifact = artifact or _artifact()
+    path = state.tracking_artifact_path(settings, game_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "fps": artifact.fps,
+                "width": artifact.width,
+                "height": artifact.height,
+                "frames": artifact.frames,
+                "tracks": [
+                    {
+                        "db_track_id": track.db_track_id,
+                        "kind": track.kind,
+                        "team_id": track.team_id,
+                        "boxes": [list(box) for box in track.boxes],
+                    }
+                    for track in artifact.tracks
+                ],
+            }
+        )
+    )
+    return path
 
 
 def _assert_corrupt(settings, game_id):
@@ -231,3 +270,160 @@ def test_large_synthetic_artifact_roundtrip(conn, settings):
     assert manifest["version"] == 2 and len(manifest["tracks"]) == 1000
     loaded = tracking.load_artifact(settings, g["id"])
     assert loaded == artifact
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_load_artifact_cache_hit_reuses_parsed_object(conn, settings, monkeypatch, version):
+    g, *_ = setup_game(conn)
+    if version == 1:
+        _write_v1(settings, g["id"])
+        loader_name = "_load_v1_artifact"
+    else:
+        _write(settings, g["id"])
+        loader_name = "_load_v2_artifact"
+    calls = []
+    original = getattr(tracking, loader_name)
+
+    def spy(*args, **kwargs):
+        calls.append(args)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(tracking, loader_name, spy)
+    first = tracking.load_artifact(settings, g["id"])
+    assert first is not None
+    assert len(calls) == 1
+    for _ in range(3):
+        again = tracking.load_artifact(settings, g["id"])
+        assert again is first
+    assert len(calls) == 1
+    assert len(tracking._ARTIFACT_CACHE) == 1
+
+
+def test_v1_cache_invalidation_mtime_rewrite_delete_and_corrupt(conn, settings):
+    g, *_ = setup_game(conn)
+    path = _write_v1(settings, g["id"])
+    first = tracking.load_artifact(settings, g["id"])
+    assert first is not None
+    assert tracking.load_artifact(settings, g["id"]) is first
+
+    st = path.stat()
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+    touched = tracking.load_artifact(settings, g["id"])
+    assert touched is not None and touched is not first and touched == first
+
+    replacement = _artifact([tracking.ArtifactTrack(9, "player", 8, [(1.0, 0.0, 0.0, 2.0, 2.0)])])
+    _write_v1(settings, g["id"], replacement)
+    assert tracking.load_artifact(settings, g["id"]) == replacement
+
+    path.unlink()
+    assert tracking.load_artifact(settings, g["id"]) is None
+    assert not tracking._ARTIFACT_CACHE
+
+    _write_v1(settings, g["id"], replacement)
+    assert tracking.load_artifact(settings, g["id"]) == replacement
+    path.write_text("{not json")
+    with pytest.raises(Invalid, match="tracking artifact is corrupt"):
+        tracking.load_artifact(settings, g["id"])
+    assert not tracking._ARTIFACT_CACHE
+    _write_v1(settings, g["id"], replacement)
+    assert tracking.load_artifact(settings, g["id"]) == replacement
+
+
+def test_v2_cache_invalidates_on_sidecar_and_manifest_changes(conn, settings):
+    g, *_ = setup_game(conn)
+    path, _, sidecar = _write(settings, g["id"])
+    first = tracking.load_artifact(settings, g["id"])
+    assert first is not None
+    assert tracking.load_artifact(settings, g["id"]) is first
+
+    sidecar.write_bytes(b"not a numpy file")
+    with pytest.raises(Invalid, match="tracking artifact is corrupt"):
+        tracking.load_artifact(settings, g["id"])
+    assert not tracking._ARTIFACT_CACHE
+
+    _write(settings, g["id"], _artifact([tracking.ArtifactTrack(1, "player", 7, [])]))
+    assert tracking.load_artifact(settings, g["id"]) == _artifact([tracking.ArtifactTrack(1, "player", 7, [])])
+
+    sidecar = next(path.parent.glob("tracking.boxes.*.npy"))
+    sidecar.unlink()
+    with pytest.raises(Invalid, match="tracking artifact is corrupt"):
+        tracking.load_artifact(settings, g["id"])
+    assert not tracking._ARTIFACT_CACHE
+
+    replacement = _artifact([tracking.ArtifactTrack(2, "ball", None, [(0.2, 40.0, 40.0, 44.0, 44.0)])])
+    path, _, sidecar = _write(settings, g["id"], replacement)
+    assert tracking.load_artifact(settings, g["id"]) == replacement
+    path.write_text("[]")
+    with pytest.raises(Invalid, match="tracking artifact is corrupt"):
+        tracking.load_artifact(settings, g["id"])
+    assert not tracking._ARTIFACT_CACHE
+
+
+def test_artifact_cache_is_bounded(conn, settings, monkeypatch):
+    monkeypatch.setattr(tracking, "_ARTIFACT_CACHE_MAX_ENTRIES", 2)
+    g, *_ = setup_game(conn)
+    game_ids = [g["id"]]
+    for index in range(1, 4):
+        game_ids.append(games.create_game(conn, f"G{index}", g["home_team_id"], g["away_team_id"])["id"])
+    artifacts = []
+    for index, game_id in enumerate(game_ids):
+        artifact = _artifact([tracking.ArtifactTrack(index + 1, "player", 7, [(0.0, 1.0, 2.0, 3.0, 4.0)])])
+        _write_v1(settings, game_id, artifact)
+        artifacts.append(artifact)
+        assert tracking.load_artifact(settings, game_id) == artifact
+        assert len(tracking._ARTIFACT_CACHE) <= 2
+    assert len(tracking._ARTIFACT_CACHE) == 2
+    calls = []
+    original = tracking._load_v1_artifact
+
+    def spy(*args, **kwargs):
+        calls.append(args)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(tracking, "_load_v1_artifact", spy)
+    assert tracking.load_artifact(settings, game_ids[0]) == artifacts[0]
+    assert len(calls) == 1
+    assert len(tracking._ARTIFACT_CACHE) == 2
+
+
+def test_artifact_cache_threadsafe_hits(conn, settings):
+    g, *_ = setup_game(conn)
+    _write_v1(settings, g["id"])
+    cached = tracking.load_artifact(settings, g["id"])
+    assert cached is not None
+    workers = 8
+    barrier = threading.Barrier(workers)
+    errors = []
+
+    def worker():
+        try:
+            barrier.wait(5)
+            for _ in range(20):
+                if tracking.load_artifact(settings, g["id"]) is not cached:
+                    errors.append("cache miss")
+                    return
+        except Exception as exc:  # pragma: no cover - failure reporting
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker) for _ in range(workers)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+    assert not errors
+    assert all(not thread.is_alive() for thread in threads)
+    assert len(tracking._ARTIFACT_CACHE) == 1
+
+
+def test_cached_artifact_survives_reconcile_metadata(conn, settings):
+    g, *_ = setup_game(conn)
+    _write(settings, g["id"])
+    cached = tracking.load_artifact(settings, g["id"])
+    assert cached is not None
+    snapshot = [(t.db_track_id, t.kind, t.team_id, list(t.boxes)) for t in cached.tracks]
+    reconciled = tracking.reconcile_artifact_teams(conn, g["id"], cached)
+    assert reconciled is not cached
+    assert reconciled.tracks is not cached.tracks
+    assert all(new is not old for new, old in zip(reconciled.tracks, cached.tracks, strict=True))
+    assert tracking.load_artifact(settings, g["id"]) is cached
+    assert [(t.db_track_id, t.kind, t.team_id, list(t.boxes)) for t in cached.tracks] == snapshot
