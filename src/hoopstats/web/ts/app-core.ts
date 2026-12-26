@@ -610,8 +610,11 @@ namespace HSApp {
       if (running && !document.hidden) runtime.pollTimer = setTimeout(async () => {
         runtime.pollTimer = null;
         if (state.view !== 'games' || document.hidden) return;
+        const before = gamesSummaryRows();
         await refreshActiveSummaries();
-        if (state.view === 'games') paint();
+        if (state.view !== 'games') return;
+        if (paintGamesSummaryChanges(before)) afterPaint();
+        else paint();
       }, 2000);
       return;
     }
@@ -699,6 +702,48 @@ namespace HSApp {
       const fill = bar.querySelector<HTMLElement>('i');
       if (fill) fill.style.transform = 'scaleX(' + prog.toFixed(3) + ')';
     }
+  }
+
+  interface GamesSummaryRow {
+    status: string | null;
+    cls: string;
+    label: string;
+    href: string;
+  }
+  function gamesSummaryRows(): Record<number, GamesSummaryRow> {
+    const rows: Record<number, GamesSummaryRow> = {};
+    for (const g of state.games) {
+      const sm = state.summaries[g.id];
+      const [cls, label] = gameBadge(g);
+      rows[g.id] = { status: sm ? sm.status : null, cls, label, href: gameRowHref(g) };
+    }
+    return rows;
+  }
+  // Patch only game rows whose badge/href changed; false requests a full paint on transitions or missing DOM.
+  function paintGamesSummaryChanges(before: Record<number, GamesSummaryRow>): boolean {
+    const ctx = gamesIncrementalRoot();
+    if (!ctx) return false;
+    const patches: { link: HTMLElement; badge: HTMLElement; cls: string; label: string; href: string }[] = [];
+    for (const g of state.games) {
+      const prev = before[g.id];
+      const sm = state.summaries[g.id];
+      if (!prev || prev.status !== (sm ? sm.status : null)) return false;
+      const [cls, label] = gameBadge(g);
+      const href = gameRowHref(g);
+      if (cls === prev.cls && label === prev.label && href === prev.href) continue;
+      const row = ctx.glist.querySelector<HTMLElement>('li.dd-growwrap[data-game-id="' + g.id + '"]');
+      const link = row ? row.querySelector<HTMLElement>('a.dd-grow') : null;
+      const badge = link ? link.querySelector<HTMLElement>('.dd-badge') : null;
+      if (!row || !link || !badge || !badge.querySelector('i') || !badge.lastChild || badge.lastChild.nodeType !== Node.TEXT_NODE) return false;
+      patches.push({ link, badge, cls, label, href });
+    }
+    for (const p of patches) {
+      const cls = 'dd-badge ' + p.cls;
+      if (p.badge.className !== cls) p.badge.className = cls;
+      if (p.badge.textContent !== p.label) (p.badge.lastChild as Text).nodeValue = p.label;
+      if (p.link.getAttribute('href') !== p.href) p.link.setAttribute('href', p.href);
+    }
+    return true;
   }
 
   export async function refreshActiveSummaries(): Promise<void> {

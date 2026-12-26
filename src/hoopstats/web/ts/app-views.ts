@@ -708,11 +708,14 @@ namespace HSApp {
     const home = teamOf(g.home_team_id), away = teamOf(g.away_team_id);
     return '<p>' + esc(home ? home.name : 'Home') + ' vs ' + esc(away ? away.name : 'Away') + ' · ' + esc(fmtDate(g.created_at)) + ' · ' + esc(g.court_standard) + '</p>';
   }
-  export function gameRow(g: HS.Game): string {
-    const [cls, label] = gameBadge(g);
+  export function gameRowHref(g: HS.Game): string {
     const sm = state.summaries[g.id];
     const ready = (sm && (sm.status === 'done' || sm.pending > 0)) || g.status === 'ready' || g.status === 'processing';
-    const href = '#/g/' + g.id + (ready ? '/review' : '/setup');
+    return '#/g/' + g.id + (ready ? '/review' : '/setup');
+  }
+  export function gameRow(g: HS.Game): string {
+    const [cls, label] = gameBadge(g);
+    const href = gameRowHref(g);
     return '<li class="dd-growwrap" data-game-id="' + g.id + '"><a class="dd-grow" href="' + href + '">' +
       '<span class="dd-gthumb ph" aria-hidden="true">' + icon('film') + '</span>' +
       '<span class="dd-gmain"><h3>' + esc(g.title) + '</h3>' + gameRowLine(g) +

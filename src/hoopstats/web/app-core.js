@@ -816,8 +816,13 @@ var HSApp;
                     HSApp.runtime.pollTimer = null;
                     if (HSApp.state.view !== 'games' || document.hidden)
                         return;
+                    const before = gamesSummaryRows();
                     await refreshActiveSummaries();
-                    if (HSApp.state.view === 'games')
+                    if (HSApp.state.view !== 'games')
+                        return;
+                    if (paintGamesSummaryChanges(before))
+                        afterPaint();
+                    else
                         paint();
                 }, 2000);
             return;
@@ -946,6 +951,48 @@ var HSApp;
         }
     }
     HSApp.updateAnalysisProgress = updateAnalysisProgress;
+    function gamesSummaryRows() {
+        const rows = {};
+        for (const g of HSApp.state.games) {
+            const sm = HSApp.state.summaries[g.id];
+            const [cls, label] = HSApp.gameBadge(g);
+            rows[g.id] = { status: sm ? sm.status : null, cls, label, href: HSApp.gameRowHref(g) };
+        }
+        return rows;
+    }
+    // Patch only game rows whose badge/href changed; false requests a full paint on transitions or missing DOM.
+    function paintGamesSummaryChanges(before) {
+        const ctx = gamesIncrementalRoot();
+        if (!ctx)
+            return false;
+        const patches = [];
+        for (const g of HSApp.state.games) {
+            const prev = before[g.id];
+            const sm = HSApp.state.summaries[g.id];
+            if (!prev || prev.status !== (sm ? sm.status : null))
+                return false;
+            const [cls, label] = HSApp.gameBadge(g);
+            const href = HSApp.gameRowHref(g);
+            if (cls === prev.cls && label === prev.label && href === prev.href)
+                continue;
+            const row = ctx.glist.querySelector('li.dd-growwrap[data-game-id="' + g.id + '"]');
+            const link = row ? row.querySelector('a.dd-grow') : null;
+            const badge = link ? link.querySelector('.dd-badge') : null;
+            if (!row || !link || !badge || !badge.querySelector('i') || !badge.lastChild || badge.lastChild.nodeType !== Node.TEXT_NODE)
+                return false;
+            patches.push({ link, badge, cls, label, href });
+        }
+        for (const p of patches) {
+            const cls = 'dd-badge ' + p.cls;
+            if (p.badge.className !== cls)
+                p.badge.className = cls;
+            if (p.badge.textContent !== p.label)
+                p.badge.lastChild.nodeValue = p.label;
+            if (p.link.getAttribute('href') !== p.href)
+                p.link.setAttribute('href', p.href);
+        }
+        return true;
+    }
     async function refreshActiveSummaries() {
         const ids = (HSApp.state.games || []).filter((g) => {
             const sm = HSApp.state.summaries[g.id];
