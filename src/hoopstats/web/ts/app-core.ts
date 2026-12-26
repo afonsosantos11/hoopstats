@@ -69,13 +69,26 @@ namespace HSApp {
     const cachedGame = (state.games || []).find((g) => g.id === id);
     const gamePromise = cachedGame ? Promise.resolve(cachedGame) : api('/games/' + id);
     const presetsPromise = includeIdentity ? api('/presets') : Promise.resolve(null);
-    const stateUrl = reviewView ? '/review-state' : includeIdentity ? '/pending' : '/stats';
-    const statePromise = api('/games/' + id + stateUrl);
-    const analysisPromise = (includeIdentity || reviewView) ? api('/games/' + id + '/analysis') : Promise.resolve(null);
+    const summary = state.summaries[id] || { pending: 0, status: 'idle', stage: null, progress: 0, kind: null, error: null };
+    const derivedAnalysis: HS.Analysis = {
+      game_id: id,
+      kind: summary.kind ?? null,
+      stage: summary.stage ?? null,
+      status: summary.status,
+      progress: summary.progress || 0,
+      error: summary.error ?? null,
+      updated_at: null,
+    };
+    const statePromise = reviewView
+      ? api('/games/' + id + '/review-state')
+      : includeIdentity ? Promise.resolve(null) : api('/games/' + id + '/stats');
+    const analysisPromise = (includeIdentity || reviewView) ? Promise.resolve(derivedAnalysis) : Promise.resolve(null);
     const [game, loaded, analysis, presets, identity] = await Promise.all([
       gamePromise, statePromise, analysisPromise, presetsPromise, identityPromise,
     ]);
-    const stats = reviewView ? loaded.stats : loaded;
+    const stats = reviewView
+      ? loaded.stats
+      : includeIdentity ? ({ pending_count: summary.pending } as HS.Stats) : loaded;
     const events = reviewView ? loaded.events || [] : [];
     if (seq !== undefined && seq !== runtime.renderSeq) return;
     if (state.gameId !== id) {
@@ -449,10 +462,10 @@ namespace HSApp {
         const prev = state.summaries[id];
         const active = an.status === 'queued' || an.status === 'running';
         if (active && prev) {
-          state.summaries[id] = { pending: prev.pending, status: an.status, stage: an.stage, progress: an.progress };
+          state.summaries[id] = { pending: prev.pending, status: an.status, stage: an.stage, progress: an.progress, kind: an.kind, error: an.error };
         } else {
           const st = await api('/games/' + id + '/pending');
-          state.summaries[id] = { pending: st.pending_count, status: an.status, stage: an.stage, progress: an.progress };
+          state.summaries[id] = { pending: st.pending_count, status: an.status, stage: an.stage, progress: an.progress, kind: an.kind, error: an.error };
         }
       } catch (err) { /* keep the previous summary */ }
     }));

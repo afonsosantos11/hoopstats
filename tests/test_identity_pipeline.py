@@ -1,5 +1,6 @@
 import os
 import shutil
+import sqlite3
 import stat
 import subprocess
 import threading
@@ -212,7 +213,9 @@ def test_store_jersey_reads_batches_track_validation(conn):
     finally:
         conn.set_trace_callback(None)
     selects = [s for s in statements if s.lstrip().upper().startswith("SELECT")]
+    inserts = [s for s in statements if s.lstrip().upper().startswith("INSERT")]
     assert len(selects) <= 5
+    assert len(inserts) <= 5
     assert len(identity.list_jersey_reads(conn, g["id"])) == 1000
 
 
@@ -376,6 +379,44 @@ def test_auto_assign_batches_queries_and_updates(conn):
         conn.set_trace_callback(None)
     assert counts == {"assigned": 8, "unresolved": 0}
     assert len([s for s in statements if s.lstrip().upper().startswith("SELECT")]) <= 5
+    assert len([s for s in statements if s.lstrip().upper().startswith(("UPDATE", "WITH"))]) <= 2
+    assert all(
+        s["player_id"] == p1["id"]
+        for t in tracks.list_tracks(conn, g["id"])
+        for s in t["segments"]
+        if t["kind"] == "player"
+    )
+
+
+def test_identity_writes_respect_low_variable_limit(conn):
+    g, h, a, p1, p2 = _setup(conn)
+    if not hasattr(conn, "setlimit"):
+        pytest.skip("SQLite variable limit control unavailable")
+    conn.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 20)
+    track_ids = []
+    for i in range(25):
+        tr = tracks.create_track(conn, g["id"], "player", i * 10, i * 10 + 10, team_id=h["id"])
+        tracks.split_segment(conn, tr["segments"][0]["id"], i * 10 + 5)
+        track_ids.append(tr["id"])
+    reads = []
+    for i, track_id in enumerate(track_ids):
+        reads.append({"track_id": track_id, "number": "23", "confidence": 0.9, "at_s": float(i)})
+        if i < 20:
+            reads.append({"track_id": track_id, "number": "23", "confidence": 0.9, "at_s": float(i) + 0.5})
+    assert len(reads) == 45
+    statements = []
+    conn.set_trace_callback(statements.append)
+    try:
+        assert identity.store_jersey_reads(conn, g["id"], reads) == 45
+        inserts = [s for s in statements if s.lstrip().upper().startswith("INSERT")]
+        assert len(inserts) == 9
+        statements.clear()
+        counts = identity.auto_assign_identities(conn, g["id"])
+        updates = [s for s in statements if s.lstrip().upper().startswith(("UPDATE", "WITH"))]
+    finally:
+        conn.set_trace_callback(None)
+    assert counts == {"assigned": 25, "unresolved": 0}
+    assert len(updates) == 5  # 2 track chunks and 3 segment chunks at limit 20
     assert all(
         s["player_id"] == p1["id"]
         for t in tracks.list_tracks(conn, g["id"])
