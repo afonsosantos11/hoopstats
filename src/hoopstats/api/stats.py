@@ -12,6 +12,11 @@ def game_stats(game_id: int, conn=Depends(get_conn)):
     return stats.game_stats(conn, game_id)
 
 
+@router.get("/games/{game_id}/review-state")
+def game_review_state(game_id: int, conn=Depends(get_conn)):
+    return stats.game_review_state(conn, game_id)
+
+
 @router.get("/games/{game_id}/export.csv")
 def export_game_csv(game_id: int, conn=Depends(get_conn)):
     game = games.get_game(conn, game_id)

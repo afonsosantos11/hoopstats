@@ -53,7 +53,7 @@ namespace HSApp {
       applyIdentityError(err && err.message);
     }
   }
-  export async function loadGame(id: number, includeIdentity = false, seq?: number, includeEvents = true): Promise<void> {
+  export async function loadGame(id: number, includeIdentity = false, seq?: number, reviewView = true): Promise<void> {
     const identitySeq = ++runtime.identitySeq;
     const changed = state.gameId !== id;
     const identityPage = changed ? 0 : Math.max(0, state.identityPage);
@@ -66,11 +66,12 @@ namespace HSApp {
     const cachedGame = (state.games || []).find((g) => g.id === id);
     const gamePromise = cachedGame ? Promise.resolve(cachedGame) : api('/games/' + id);
     const presetsPromise = includeIdentity ? api('/presets') : Promise.resolve(null);
-    const eventsPromise = includeEvents ? api('/games/' + id + '/events') : Promise.resolve(null);
-    const [game, stats, events, analysis, presets, identity] = await Promise.all([
-      gamePromise, api('/games/' + id + '/stats'),
-      eventsPromise, api('/games/' + id + '/analysis'), presetsPromise, identityPromise,
+    const statePromise = reviewView ? api('/games/' + id + '/review-state') : api('/games/' + id + '/stats');
+    const [game, loaded, analysis, presets, identity] = await Promise.all([
+      gamePromise, statePromise, api('/games/' + id + '/analysis'), presetsPromise, identityPromise,
     ]);
+    const stats = reviewView ? loaded.stats : loaded;
+    const events = reviewView ? loaded.events || [] : [];
     if (seq !== undefined && seq !== runtime.renderSeq) return;
     if (state.gameId !== id) {
       state.selectedId = null; state.lastDecidedId = null;
@@ -78,7 +79,7 @@ namespace HSApp {
       state.filters = { period: '', group: 'all', team: '' };
     }
     state.gameId = id;
-    state.game = game; state.stats = stats; state.events = events || []; state.queue = reviewQueue(state.events);
+    state.game = game; state.stats = stats; state.events = events; state.queue = reviewQueue(events);
     state.analysis = analysis;
     if (includeIdentity) state.presets = presets || [];
     if (includeIdentity) {
@@ -99,16 +100,17 @@ namespace HSApp {
     if (!id) return;
     const seq = runtime.renderSeq;
     const includeIdentity = state.view === 'setup';
-    const includeEvents = state.view === 'review';
+    const reviewView = state.view === 'review';
     const identity = includeIdentity ? refreshIdentity() : Promise.resolve();
     const presetsPromise = includeIdentity ? api('/presets') : Promise.resolve(null);
-    const eventsPromise = includeEvents ? api('/games/' + id + '/events') : Promise.resolve(null);
-    const [game, stats, events, analysis, presets] = await Promise.all([
-      api('/games/' + id), api('/games/' + id + '/stats'), eventsPromise,
-      api('/games/' + id + '/analysis'), presetsPromise,
+    const statePromise = reviewView ? api('/games/' + id + '/review-state') : api('/games/' + id + '/stats');
+    const [game, loaded, analysis, presets] = await Promise.all([
+      api('/games/' + id), statePromise, api('/games/' + id + '/analysis'), presetsPromise,
     ]);
+    const stats = reviewView ? loaded.stats : loaded;
+    const events = reviewView ? loaded.events || [] : [];
     if (state.gameId !== id || seq !== runtime.renderSeq) return;
-    state.game = game; state.stats = stats; state.events = events || []; state.queue = reviewQueue(state.events);
+    state.game = game; state.stats = stats; state.events = events; state.queue = reviewQueue(events);
     state.analysis = analysis;
     if (includeIdentity) state.presets = presets || [];
     if (state.view !== 'setup') {
@@ -123,12 +125,9 @@ namespace HSApp {
   export async function refreshEventState(): Promise<void> {
     const id = state.gameId;
     if (!id) return;
-    const eventsPromise = state.view === 'review' ? api('/games/' + id + '/events') : Promise.resolve(null);
-    const [stats, events] = await Promise.all([
-      api('/games/' + id + '/stats'), eventsPromise,
-    ]);
+    const res = await api('/games/' + id + '/review-state');
     if (state.gameId !== id) return;
-    state.stats = stats; state.events = events || []; state.queue = reviewQueue(state.events);
+    state.stats = res.stats; state.events = res.events || []; state.queue = reviewQueue(state.events);
   }
 
   // ---------- paint ----------

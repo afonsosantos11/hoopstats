@@ -260,6 +260,9 @@ def test_scoped_list_get_and_stats_match_full_context_attribution(conn, seed):
         conn, game, home, away, _old_list(conn, game_id, full_context, status="confirmed"), pending_count
     )
     assert stats.game_stats(conn, game_id) == expected_stats
+    review_state = stats.game_review_state(conn, game_id)
+    assert review_state["stats"] == stats.game_stats(conn, game_id)
+    assert review_state["events"] == events.list_events(conn, game_id)
 
 
 def _linear_resolve(segments, t):
