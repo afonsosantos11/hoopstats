@@ -191,7 +191,7 @@ s = await ev(`
     held: window.__upHeld.length,
   };
 `);
-check(s.pct === 0.42 && s.sameRefs && s.identitySameHtml && s.aria === '42' && s.fill === 'scaleX(0.42)' &&
+check(Math.abs(s.pct - 0.42) < 1e-9 && s.sameRefs && s.identitySameHtml && s.aria === '42' && s.fill === 'scaleX(0.42)' &&
   s.label === '42%' && /Uploading incremental-big\.mp4 · 42%/.test(s.text) && s.fetches === 0 && s.held === 1,
   'Upload progress updates only the progress box in place with no requests and no rebuild', s);
 
