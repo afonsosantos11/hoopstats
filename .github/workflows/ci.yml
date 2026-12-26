@@ -74,6 +74,14 @@ jobs:
           node-version: 22
       - run: uv sync --locked
       - uses: ./.github/actions/setup-ffmpeg
+      - name: Debug Chrome
+        run: |
+          command -v google-chrome google-chrome-stable chromium chrome || true
+          google-chrome --version || true
+          timeout 10 google-chrome --headless=new --no-sandbox --disable-gpu --remote-debugging-port=19999 about:blank > /tmp/chrome.log 2>&1 &
+          for _ in $(seq 1 20); do curl -fsS http://127.0.0.1:19999/json >/dev/null 2>&1 && break; sleep 0.25; done
+          cat /tmp/chrome.log || true
+          curl -fsS http://127.0.0.1:19999/json | head -c 500 || true
       - name: Run browser e2e suite
         run: bash tests/e2e/run.sh
 
