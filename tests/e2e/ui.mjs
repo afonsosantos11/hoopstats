@@ -49,8 +49,11 @@ await send('Runtime.enable'); await send('Page.enable'); await send('Log.enable'
 await send('Page.addScriptToEvaluateOnNewDocument', { source: `
 (() => {
   let active = 0;
+  let analysis = 0;
   const realFetch = window.fetch.bind(window);
   window.fetch = function (...args) {
+    const url = typeof args[0] === 'string' ? args[0] : ((args[0] && args[0].url) || '');
+    if (/\\/api\\/games\\/\\d+\\/analysis(?:\\?|$)/.test(url)) analysis += 1;
     active += 1;
     let result;
     try { result = realFetch(...args); } catch (err) { active -= 1; throw err; }
@@ -62,7 +65,23 @@ await send('Page.addScriptToEvaluateOnNewDocument', { source: `
     this.addEventListener('loadend', () => { active -= 1; }, { once: true });
     try { return origSend.apply(this, args); } catch (err) { active -= 1; throw err; }
   };
+  const realSetTimeout = window.setTimeout.bind(window);
+  const realClearTimeout = window.clearTimeout.bind(window);
+  const pollTimers = new Set();
+  window.setTimeout = function (fn, delay, ...args) {
+    if (delay === 2000 && typeof fn === 'function') {
+      let id;
+      const wrap = function (...a) { pollTimers.delete(id); return fn.apply(this, a); };
+      id = realSetTimeout(wrap, delay, ...args);
+      pollTimers.add(id);
+      return id;
+    }
+    return realSetTimeout(fn, delay, ...args);
+  };
+  window.clearTimeout = function (id) { pollTimers.delete(id); return realClearTimeout(id); };
   window.__hsNet = () => ({ active });
+  window.__hsAnalysisCount = () => analysis;
+  window.__hsGamesPollTimers = () => pollTimers.size;
 })();
 ` });
 async function go(url, w = 1440, h = 900) {
@@ -730,10 +749,32 @@ await shot('review-analyzing');
 await go(BASE + '/#/games');
 s = await ev(`return { badge: document.querySelector('.dd-grow .dd-badge') && document.querySelector('.dd-grow .dd-badge').textContent, cls: document.querySelector('.dd-grow .dd-badge') && document.querySelector('.dd-grow .dd-badge').className };`);
 check(/Analyzing · 40%/.test(s.badge || '') && /processing/.test(s.cls || ''), 'Games summary shows the running job progress', s);
+
+// Games polling keeps exactly one chain across repeated interactions, view switches, dropped polls and job completion
+const pollBase = await ev(`const before = window.__hsAnalysisCount(); for (let i = 0; i < 10; i++) document.querySelector('[data-act="new-game-toggle"]').click(); await Promise.resolve(); return { before, timers: window.__hsGamesPollTimers() };`);
+await waitFor(`window.__hsAnalysisCount() >= ${pollBase.before + 2} && window.__hsGamesPollTimers() === 1`, 10000);
+s = await ev(`return { count: window.__hsAnalysisCount(), timers: window.__hsGamesPollTimers() };`);
+check(pollBase.timers === 1 && s.timers === 1 && s.count - pollBase.before === 2, 'Games polling keeps one timer chain after 10 interactions', { base: pollBase, after: s });
+
+await ev(`location.hash = '#/g/1/stats'; return true;`);
+await waitFor(`location.hash === '#/g/1/stats' && !!document.querySelector('.dd-bs') && window.__hsNet().active === 0`);
+s = await ev(`return { timers: window.__hsGamesPollTimers() };`);
+check(s.timers === 0, 'Leaving Games clears the Games poll timer during an active job', s);
+await ev(`location.hash = '#/games'; return true;`);
+await waitFor(`location.hash === '#/games' && !!document.querySelector('.dd-gamesside') && window.__hsNet().active === 0`);
+s = await ev(`return { timers: window.__hsGamesPollTimers() };`);
+check(s.timers === 1, 'Returning to Games with a running job starts one poll chain', s);
+
+const failBase = await ev(`window.__hsDrop = { count: 0, orig: window.fetch }; window.fetch = function (...args) { const u = typeof args[0] === 'string' ? args[0] : ((args[0] && args[0].url) || ''); if (!window.__hsDrop.count && /\\/api\\/games\\/\\d+\\/analysis(?:\\?|$)/.test(u)) { window.__hsDrop.count += 1; return Promise.reject(new Error('simulated dropped poll')); } return window.__hsDrop.orig.apply(this, args); }; return { before: window.__hsAnalysisCount(), timers: window.__hsGamesPollTimers() };`);
+await waitFor(`window.__hsAnalysisCount() >= ${failBase.before + 1} && window.__hsGamesPollTimers() === 1`, 10000);
+s = await ev(`return { count: window.__hsAnalysisCount(), timers: window.__hsGamesPollTimers(), dropped: window.__hsDrop.count, badge: (document.querySelector('a.dd-grow[href^="#/g/1/"] .dd-badge') || {}).textContent };`);
+check(s.dropped === 1 && s.count - failBase.before === 1 && s.timers === 1 && /Analyzing/.test(s.badge || ''), 'A dropped poll is retried by the same single chain on the next tick', { base: failBase, after: s });
+await ev(`window.fetch = window.__hsDrop.orig; delete window.__hsDrop; return true;`);
+
 dbState('clear');
-await go(BASE + '/#/games');
-s = await ev(`return { badge: document.querySelector('.dd-grow .dd-badge') && document.querySelector('.dd-grow .dd-badge').textContent };`);
-check(/Ready · 4 pending/.test(s.badge || ''), 'Games badge returns to ready + pending count after the job clears', s);
+await waitFor(`/Ready/.test((document.querySelector('a.dd-grow[href^="#/g/1/"] .dd-badge') || {}).textContent || '')`, 10000);
+s = await ev(`return { timers: window.__hsGamesPollTimers(), badge: (document.querySelector('a.dd-grow[href^="#/g/1/"] .dd-badge') || {}).textContent };`);
+check(s.timers === 0 && /Ready · 4 pending/.test(s.badge || ''), 'Processing finishing mid-chain clears the Games poll timer and badge returns to ready', s);
 
 // restart confirmation: cancelling leaves the job alone; Show all lists every decided call
 dbState('done');
