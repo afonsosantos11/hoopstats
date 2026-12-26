@@ -1470,3 +1470,105 @@ def test_replace_pending_large_fixture_statement_count_and_links(conn):
     for i, repair_id in enumerate(repair_ids):
         related = conn.execute("SELECT related_event_id FROM events WHERE id = ?", (repair_id,)).fetchone()[0]
         assert related == new_shots[i]["id"]
+
+
+def test_replace_pending_segment_index_matches_linear_fallback(conn, monkeypatch):
+    g, p1, p2 = setup_game(conn)
+    clean_segments = []
+    cursor = 0.0
+    for i in range(12):
+        width = 8.0 + (i % 3)
+        clean_segments.append((cursor, cursor + width, p1["id"] if i % 2 == 0 else p2["id"]))
+        cursor += width + (2.0 if i % 4 == 0 else 0.0)
+    malformed_segments = [
+        (20.0, 40.0, p1["id"]),
+        (0.0, 25.0, p2["id"]),
+        (10.0, 15.0, p1["id"]),
+        (12.0, 35.0, p2["id"]),
+        (50.0, 30.0, p1["id"]),
+        (70.0, 80.0, None),
+        (65.0, 75.0, p2["id"]),
+        (60.0, 60.0, p1["id"]),
+        (80.0, 90.0, p2["id"]),
+    ]
+    short_segments = [(0.0, 10.0, p1["id"]), (10.0, 20.0, None), (20.0, 30.0, p2["id"])]
+    with conn:
+        clean = _insert_track(conn, g["id"], None, clean_segments)
+        malformed = _insert_track(conn, g["id"], None, malformed_segments)
+        short = _insert_track(conn, g["id"], None, short_segments)
+    track_times = {
+        clean: sorted({t for s, e, _ in clean_segments for t in (s, (s + e) / 2.0, e)} | {0.0, cursor + 1.0}),
+        malformed: sorted(
+            {t for s, e, _ in malformed_segments for t in (s, (s + e) / 2.0, e)}
+            | {0.0, 5.0, 10.0, 12.0, 20.0, 25.0, 30.0, 35.0, 40.0, 50.0, 65.0, 70.0, 75.0, 80.0, 90.0}
+        ),
+        short: [0.0, 5.0, 10.0, 15.0, 20.0, 25.0, 30.0],
+    }
+    candidates = [
+        _candidate("shot", {"made": True, "points": 2}, start_s=t, confidence=0.9, track_id=track_id)
+        for track_id, times in track_times.items()
+        for t in times
+    ]
+
+    indexed_flags = []
+    resolve_calls = []
+    original_resolve = events._resolve_segment
+
+    def record_resolve(context, track_id, t):
+        result = original_resolve(context, track_id, t)
+        resolve_calls.append((track_id, t, result))
+        indexed_flags.append(bool(context.get("_segment_index")))
+        return result
+
+    built_indexes = []
+    original_build = events._build_segment_index
+
+    def spy_build(segments):
+        result = original_build(segments)
+        built_indexes.append(result)
+        return result
+
+    monkeypatch.setattr(events, "_build_segment_index", spy_build)
+    monkeypatch.setattr(events, "_resolve_segment", record_resolve)
+    indexed_conn = _clone_conn(conn)
+    indexed_counts = events.replace_pending_auto_events(indexed_conn, g["id"], candidates, {"shot": 0.85})
+    assert built_indexes and set(built_indexes[0]) == {clean}
+    assert indexed_flags and all(indexed_flags)
+    indexed_calls = list(resolve_calls)
+    assert any(result is not None for _, _, result in indexed_calls)
+    assert any(result is None for _, _, result in indexed_calls)
+    assert indexed_counts["confirmed"] > 0 and indexed_counts["pending"] > 0
+
+    indexed_flags.clear()
+    resolve_calls.clear()
+    monkeypatch.setattr(events, "_build_segment_index", lambda segments: {})
+    linear_conn = _clone_conn(conn)
+    linear_counts = events.replace_pending_auto_events(linear_conn, g["id"], candidates, {"shot": 0.85})
+    assert indexed_flags and not any(indexed_flags)
+    assert resolve_calls == indexed_calls
+    assert linear_counts == indexed_counts
+    assert _snapshot(linear_conn) == _snapshot(indexed_conn)
+
+
+def test_replace_pending_large_contiguous_segment_index_correctness(conn):
+    g, p1, p2 = setup_game(conn)
+    n = 20_000
+    with conn:
+        tr = _insert_track(
+            conn,
+            g["id"],
+            None,
+            [(i * 10.0, i * 10.0 + 8.0, p1["id"] if i % 2 == 0 else p2["id"]) for i in range(n)],
+        )
+    candidates = [
+        _candidate("shot", {"made": True, "points": 2}, start_s=i * 10.0 + 2.0, confidence=0.9, track_id=tr)
+        for i in range(n)
+    ]
+    candidates.extend(
+        [
+            _candidate("shot", {"made": True, "points": 2}, start_s=8.0, confidence=0.9, track_id=tr),
+            _candidate("shot", {"made": True, "points": 2}, start_s=n * 10.0 + 1.0, confidence=0.9, track_id=tr),
+        ]
+    )
+    counts = events.replace_pending_auto_events(conn, g["id"], candidates, {"shot": 0.85})
+    assert counts == {"confirmed": n, "pending": 2}
