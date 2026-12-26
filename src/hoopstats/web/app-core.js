@@ -224,7 +224,11 @@ var HSApp;
             paint();
             return;
         }
-        const parts = HSApp.reviewCallParts(cur);
+        const parts = HSApp.reviewCallParts(cur, false);
+        if (!HSApp.updateReviewEvidence(side, cur, parts.evidence)) {
+            paint();
+            return;
+        }
         meta.innerHTML = parts.meta;
         title.innerHTML = parts.title;
         sub.innerHTML = parts.sub;
@@ -233,10 +237,16 @@ var HSApp;
         queue.querySelectorAll('.dd-qcard[aria-current]').forEach((el) => el.removeAttribute('aria-current'));
         card.classList.add('on');
         card.setAttribute('aria-current', 'true');
-        side.outerHTML = parts.side;
         const jump = root.querySelector('[data-change="jump-call"]');
-        if (jump)
+        if (jump) {
+            const prevOpt = jump.options[jump.selectedIndex];
             jump.value = String(cur.id);
+            const nextOpt = jump.options[jump.selectedIndex];
+            if (prevOpt && prevOpt !== nextOpt)
+                prevOpt.removeAttribute('selected');
+            if (nextOpt && !nextOpt.hasAttribute('selected'))
+                nextOpt.setAttribute('selected', '');
+        }
         const chip = root.querySelector('.dd-frame .dd-fchip');
         if (chip)
             chip.textContent = parts.clock;

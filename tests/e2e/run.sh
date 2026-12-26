@@ -45,4 +45,5 @@ if ! curl -fsS "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1; then
   exit 1
 fi
 
+BASE_URL="http://127.0.0.1:$PORT" DB_PATH="$TMP/data/hoopstats.db" PYTHON="$PY" CHROME_BIN="$CHROME_BIN" SHOTS_DIR="${SHOTS_DIR:-$TMP/shots}" node tests/e2e/selection_paint.mjs
 BASE_URL="http://127.0.0.1:$PORT" DB_PATH="$TMP/data/hoopstats.db" PYTHON="$PY" CHROME_BIN="$CHROME_BIN" SHOTS_DIR="${SHOTS_DIR:-$TMP/shots}" node tests/e2e/ui.mjs
