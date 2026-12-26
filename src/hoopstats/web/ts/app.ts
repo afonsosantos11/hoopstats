@@ -22,21 +22,21 @@ namespace HSApp {
       await deleteEvent(Number(el.dataset.id), el.dataset.confirm === '1');
     } else if (act === 'toggle-decided') {
       state.showAllDecided = !state.showAllDecided;
-      paint();
+      paintReviewPanels(['decided']);
     } else if (act === 'toggle-manual') {
       state.manualShow = !state.manualShow;
-      paint();
+      paintReviewPanels(['manual']);
     } else if (act === 'edit-event') {
       state.editId = Number(el.dataset.id); state.manualOpen = false;
-      paint();
+      paintReviewPanels(['addcall', 'edit']);
     } else if (act === 'edit-close') {
       state.editId = null;
-      paint();
+      paintReviewPanels(['edit']);
     } else if (act === 'manual') {
       await addManual(el.dataset.kind);
     } else if (act === 'manual-toggle') {
       state.manualOpen = !state.manualOpen; state.editId = null;
-      paint();
+      paintReviewPanels(['addcall', 'edit']);
     } else if (act === 'delete-game') {
       await deleteGame(Number(el.dataset.id));
     } else if (act === 'delete-team') {

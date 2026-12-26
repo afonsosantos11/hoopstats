@@ -284,6 +284,93 @@ var HSApp;
         afterPaint();
     }
     HSApp.paintSelection = paintSelection;
+    const REVIEW_PANEL_SELECTOR = {
+        decided: '.dd-decided[aria-label="Decided calls"]',
+        manual: '.dd-manuallist',
+        addcall: '.dd-addcall',
+        edit: '.dd-edit',
+    };
+    const REVIEW_FLOW_PANELS = ['addcall', 'edit', 'decided', 'manual'];
+    function reviewPanelHtml(panel) {
+        if (panel === 'decided')
+            return HSApp.decidedList();
+        if (panel === 'manual')
+            return HSApp.manualList();
+        if (panel === 'addcall')
+            return HSApp.manualAddForm();
+        return HSApp.editPanel();
+    }
+    function paintReviewPanels(panels) {
+        const root = document.getElementById('app');
+        const game = HSApp.currentGame();
+        if (!root || HSApp.state.view !== 'review' || root.dataset.paintedView !== 'review' || root.dataset.paintedGame !== String(HSApp.state.gameId) || !game) {
+            paint();
+            return;
+        }
+        const cur = HSApp.currentPending();
+        let host;
+        let keys = null;
+        if (cur) {
+            const desk = root.querySelector('.dd-desk');
+            const left = desk ? desk.querySelector(':scope > .dd-left') : null;
+            const keyrow = left ? left.querySelector(':scope > .dd-keys') : null;
+            const frame = left ? left.querySelector(':scope > .dd-frame') : null;
+            const complete = !!desk && !!left && !!keyrow && !!frame && !!desk.querySelector(':scope > .dd-evidence') &&
+                !!left.querySelector(':scope > .dd-meta') && !!left.querySelector(':scope > .dd-title') &&
+                !!left.querySelector(':scope > .dd-sub') && !!left.querySelector(':scope > .dd-callrow') &&
+                !!left.querySelector(':scope > .dd-filters') && !!left.querySelector(':scope > .dd-queue') &&
+                (!game.video_path || frame.hasAttribute('data-video-host'));
+            if (!complete || !left) {
+                paint();
+                return;
+            }
+            host = left;
+            keys = keyrow;
+        }
+        else {
+            const flow = root.querySelector('.dd-flow');
+            if (!flow || !flow.querySelector(':scope > .dd-empty') || (HSApp.state.queue.length && !flow.querySelector(':scope > .dd-filters'))) {
+                paint();
+                return;
+            }
+            host = flow;
+        }
+        const nodeFor = (panel) => host.querySelector(':scope > ' + REVIEW_PANEL_SELECTOR[panel]);
+        for (const panel of panels) {
+            const html = reviewPanelHtml(panel);
+            const node = nodeFor(panel);
+            if (node) {
+                if (html)
+                    node.outerHTML = html;
+                else
+                    node.remove();
+                continue;
+            }
+            if (!html)
+                continue;
+            if (panel === 'decided' || panel === 'manual') {
+                paint();
+                return;
+            }
+            if (keys) {
+                if (panel === 'addcall')
+                    keys.insertAdjacentHTML('afterend', html);
+                else
+                    (nodeFor('addcall') || keys).insertAdjacentHTML('afterend', html);
+            }
+            else {
+                let next = null;
+                for (let i = REVIEW_FLOW_PANELS.indexOf(panel) + 1; i < REVIEW_FLOW_PANELS.length && !next; i++)
+                    next = nodeFor(REVIEW_FLOW_PANELS[i]);
+                if (next)
+                    next.insertAdjacentHTML('beforebegin', html);
+                else
+                    host.insertAdjacentHTML('beforeend', html);
+            }
+        }
+        afterPaint();
+    }
+    HSApp.paintReviewPanels = paintReviewPanels;
     const calHtmlCache = new WeakMap();
     function syncCalHtml(el, html) {
         if (calHtmlCache.get(el) === html)

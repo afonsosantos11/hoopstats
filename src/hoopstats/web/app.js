@@ -27,20 +27,20 @@ var HSApp;
         }
         else if (act === 'toggle-decided') {
             HSApp.state.showAllDecided = !HSApp.state.showAllDecided;
-            HSApp.paint();
+            HSApp.paintReviewPanels(['decided']);
         }
         else if (act === 'toggle-manual') {
             HSApp.state.manualShow = !HSApp.state.manualShow;
-            HSApp.paint();
+            HSApp.paintReviewPanels(['manual']);
         }
         else if (act === 'edit-event') {
             HSApp.state.editId = Number(el.dataset.id);
             HSApp.state.manualOpen = false;
-            HSApp.paint();
+            HSApp.paintReviewPanels(['addcall', 'edit']);
         }
         else if (act === 'edit-close') {
             HSApp.state.editId = null;
-            HSApp.paint();
+            HSApp.paintReviewPanels(['edit']);
         }
         else if (act === 'manual') {
             await HSApp.addManual(el.dataset.kind);
@@ -48,7 +48,7 @@ var HSApp;
         else if (act === 'manual-toggle') {
             HSApp.state.manualOpen = !HSApp.state.manualOpen;
             HSApp.state.editId = null;
-            HSApp.paint();
+            HSApp.paintReviewPanels(['addcall', 'edit']);
         }
         else if (act === 'delete-game') {
             await HSApp.deleteGame(Number(el.dataset.id));

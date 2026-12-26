@@ -221,6 +221,73 @@ namespace HSApp {
     afterPaint();
   }
 
+  // Panel-local review repaint: patch decided/manual/edit/add-call panels in place and keep shell, queue, evidence and video.
+  export type ReviewPanel = 'decided' | 'manual' | 'addcall' | 'edit';
+  const REVIEW_PANEL_SELECTOR: Record<ReviewPanel, string> = {
+    decided: '.dd-decided[aria-label="Decided calls"]',
+    manual: '.dd-manuallist',
+    addcall: '.dd-addcall',
+    edit: '.dd-edit',
+  };
+  const REVIEW_FLOW_PANELS: ReviewPanel[] = ['addcall', 'edit', 'decided', 'manual'];
+  function reviewPanelHtml(panel: ReviewPanel): string {
+    if (panel === 'decided') return decidedList();
+    if (panel === 'manual') return manualList();
+    if (panel === 'addcall') return manualAddForm();
+    return editPanel();
+  }
+  export function paintReviewPanels(panels: ReviewPanel[]): void {
+    const root = document.getElementById('app');
+    const game = currentGame();
+    if (!root || state.view !== 'review' || root.dataset.paintedView !== 'review' || root.dataset.paintedGame !== String(state.gameId) || !game) {
+      paint();
+      return;
+    }
+    const cur = currentPending();
+    let host: HTMLElement;
+    let keys: HTMLElement | null = null;
+    if (cur) {
+      const desk = root.querySelector<HTMLElement>('.dd-desk');
+      const left = desk ? desk.querySelector<HTMLElement>(':scope > .dd-left') : null;
+      const keyrow = left ? left.querySelector<HTMLElement>(':scope > .dd-keys') : null;
+      const frame = left ? left.querySelector<HTMLElement>(':scope > .dd-frame') : null;
+      const complete = !!desk && !!left && !!keyrow && !!frame && !!desk.querySelector(':scope > .dd-evidence') &&
+        !!left.querySelector(':scope > .dd-meta') && !!left.querySelector(':scope > .dd-title') &&
+        !!left.querySelector(':scope > .dd-sub') && !!left.querySelector(':scope > .dd-callrow') &&
+        !!left.querySelector(':scope > .dd-filters') && !!left.querySelector(':scope > .dd-queue') &&
+        (!game.video_path || frame.hasAttribute('data-video-host'));
+      if (!complete || !left) { paint(); return; }
+      host = left;
+      keys = keyrow;
+    } else {
+      const flow = root.querySelector<HTMLElement>('.dd-flow');
+      if (!flow || !flow.querySelector(':scope > .dd-empty') || (state.queue.length && !flow.querySelector(':scope > .dd-filters'))) { paint(); return; }
+      host = flow;
+    }
+    const nodeFor = (panel: ReviewPanel): HTMLElement | null => host.querySelector<HTMLElement>(':scope > ' + REVIEW_PANEL_SELECTOR[panel]);
+    for (const panel of panels) {
+      const html = reviewPanelHtml(panel);
+      const node = nodeFor(panel);
+      if (node) {
+        if (html) node.outerHTML = html;
+        else node.remove();
+        continue;
+      }
+      if (!html) continue;
+      if (panel === 'decided' || panel === 'manual') { paint(); return; }
+      if (keys) {
+        if (panel === 'addcall') keys.insertAdjacentHTML('afterend', html);
+        else (nodeFor('addcall') || keys).insertAdjacentHTML('afterend', html);
+      } else {
+        let next: HTMLElement | null = null;
+        for (let i = REVIEW_FLOW_PANELS.indexOf(panel) + 1; i < REVIEW_FLOW_PANELS.length && !next; i++) next = nodeFor(REVIEW_FLOW_PANELS[i]);
+        if (next) next.insertAdjacentHTML('beforebegin', html);
+        else host.insertAdjacentHTML('beforeend', html);
+      }
+    }
+    afterPaint();
+  }
+
   const calHtmlCache = new WeakMap<Element, string>();
   function syncCalHtml(el: Element, html: string): void {
     if (calHtmlCache.get(el) === html) return;
