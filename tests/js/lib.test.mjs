@@ -56,6 +56,24 @@ test('eventLabel describes every event type', () => {
   assert.equal(lib.eventLabel({}), 'Event');
 });
 
+test('reviewQueue selects pending events and matches backend ordering', () => {
+  const events = [
+    { id: 1, type: 'rebound', status: 'pending', start_s: 1, payload: {} },
+    { id: 2, type: 'shot', status: 'pending', start_s: 20, payload: { made: true, points: 2 } },
+    { id: 3, type: 'shot', status: 'pending', start_s: 30, payload: { made: true, points: 3 } },
+    { id: 4, type: 'free_throw', status: 'pending', start_s: 10, payload: { made: false } },
+    { id: 5, type: 'shot', status: 'confirmed', start_s: 1, payload: { made: true, points: 3 } },
+    { id: 6, type: 'shot', status: 'pending', start_s: 20, payload: { made: false, points: 2 } },
+    { id: 7, type: 'shot', status: 'pending', start_s: 20, payload: { made: true, points: 2 } },
+    { id: 8, type: 'free_throw', status: 'pending', start_s: 5, payload: { made: true } },
+    { id: 9, type: 'turnover', status: 'rejected', start_s: 0, payload: {} },
+    { id: 10, type: 'shot', status: 'pending', start_s: 15, payload: { made: false } },
+    { id: 11, type: 'shot', status: 'pending', start_s: 12, payload: { made: true, points: 3 } },
+  ];
+  // 3PT (by start_s), 2PT (by start_s, then id), free throw, then 0-importance events
+  assert.deepEqual(lib.reviewQueue(events).map((e) => e.id), [11, 3, 2, 6, 7, 8, 4, 1, 10]);
+});
+
 test('manualCallDef maps the picker values to API payloads', () => {
   assert.deepEqual(lib.manualCallDef('shot_3_made'), { type: 'shot', payload: { made: true, points: 3 } });
   assert.deepEqual(lib.manualCallDef('shot_2_miss'), { type: 'shot', payload: { made: false, points: 2 } });
