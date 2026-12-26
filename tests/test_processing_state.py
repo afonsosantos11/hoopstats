@@ -320,6 +320,47 @@ def test_claim_next_job_uses_index_and_orders_queued_jobs(conn, settings):
     assert state.claim_next_job(conn) is None
 
 
+def test_claim_next_job_empty_queue_starts_no_transaction(conn):
+    statements: list[str] = []
+    conn.set_trace_callback(statements.append)
+    try:
+        assert state.claim_next_job(conn) is None
+    finally:
+        conn.set_trace_callback(None)
+    assert not conn.in_transaction
+    assert not any(stmt.strip().upper().startswith(("BEGIN", "UPDATE", "INSERT", "DELETE")) for stmt in statements)
+
+
+def test_concurrent_claim_next_job_has_single_winner(conn, settings):
+    import threading
+
+    from hoopstats.db import open_db
+
+    g, *_ = _game_with_video(conn, settings)
+    state.start_analysis(conn, g["id"])
+    conns = [open_db(settings.data_dir), open_db(settings.data_dir)]
+    barrier = threading.Barrier(2)
+    results: list[object] = []
+
+    def run(c):
+        barrier.wait()
+        results.append(state.claim_next_job(c))
+
+    threads = [threading.Thread(target=run, args=(c,)) for c in conns]
+    try:
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+        assert not any(thread.is_alive() for thread in threads)
+    finally:
+        for c in conns:
+            c.close()
+    assert len(results) == 2
+    assert results.count(None) == 1
+    assert [r for r in results if r is not None] == [(g["id"], "full")]
+
+
 def test_concurrent_start_analysis_cannot_overwrite_active_job(conn, settings):
     import threading
 

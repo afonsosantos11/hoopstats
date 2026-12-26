@@ -65,7 +65,7 @@ class PipelineWorker:
                 self._stop.wait(0.2)
                 continue
             if idle:
-                self._wake.wait(0.2)
+                self._wake.wait(5.0)
 
     def start(self) -> None:
         with self._lock:

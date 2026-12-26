@@ -226,11 +226,12 @@ def schedule_redetect(conn: sqlite3.Connection, settings: Settings, game_id: int
 
 
 def claim_next_job(conn: sqlite3.Connection) -> tuple[int, str] | None:
+    query = "SELECT game_id, kind FROM processing WHERE status = 'queued' ORDER BY updated_at, game_id LIMIT 1"
+    if conn.execute(query).fetchone() is None:
+        return None
     with conn:
         _begin_immediate(conn)
-        row = conn.execute(
-            "SELECT game_id, kind FROM processing WHERE status = 'queued' ORDER BY updated_at, game_id LIMIT 1"
-        ).fetchone()
+        row = conn.execute(query).fetchone()
         if row is None:
             return None
         game_id, kind = row["game_id"], row["kind"]
