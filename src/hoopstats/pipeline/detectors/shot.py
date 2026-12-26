@@ -705,6 +705,95 @@ def _process_visit(
     )
 
 
+def _dedupe_candidates_slow(candidates: list[tuple[str, float, DetectedEvent]]) -> list[DetectedEvent]:
+    kept: list[tuple[str, float, DetectedEvent]] = []
+    for side, visit_start, event in sorted(candidates, key=lambda item: item[1]):
+        duplicate = None
+        for index, (_kept_side, kept_start, _kept_event) in enumerate(kept):
+            if abs(visit_start - kept_start) < COOLDOWN_S:
+                duplicate = index
+                break
+        if duplicate is None:
+            kept.append((side, visit_start, event))
+            continue
+        _kept_side, _kept_start, kept_event = kept[duplicate]
+        if (event.payload["made"], event.confidence) > (kept_event.payload["made"], kept_event.confidence):
+            kept[duplicate] = (side, visit_start, event)
+    merged: list[tuple[str, float, DetectedEvent]] = []
+    for side, visit_start, event in kept:
+        duplicate = None
+        for index, (prev_side, prev_start, prev_event) in enumerate(merged):
+            if prev_side != side or visit_start - prev_start > DUPLICATE_MERGE_WINDOW_S:
+                continue
+            same_track = event.track_id is not None and event.track_id == prev_event.track_id
+            same_spot = False
+            if event.type == prev_event.type == "shot":
+                ex, ey = event.payload.get("x"), event.payload.get("y")
+                px, py = prev_event.payload.get("x"), prev_event.payload.get("y")
+                if all(isinstance(val, (int, float)) for val in (ex, ey, px, py)):
+                    same_spot = math.hypot(cast(float, ex) - cast(float, px), cast(float, ey) - cast(float, py)) <= 0.5
+            if same_track or same_spot:
+                duplicate = index
+                break
+        if duplicate is None:
+            merged.append((side, visit_start, event))
+            continue
+        prev_event = merged[duplicate][2]
+        if (event.payload.get("made", False), event.confidence) > (
+            prev_event.payload.get("made", False),
+            prev_event.confidence,
+        ):
+            merged[duplicate] = (side, visit_start, event)
+    return [event for _side, _visit_start, event in merged]
+
+
+def _dedupe_candidates(candidates: list[tuple[str, float, DetectedEvent]]) -> list[DetectedEvent]:
+    # Python's sort is not ordered across NaNs, so keep the reference path for that edge case.
+    if any(visit_start != visit_start for _side, visit_start, _event in candidates):
+        return _dedupe_candidates_slow(candidates)
+    kept: list[tuple[str, float, DetectedEvent]] = []
+    # Candidates arrive sorted, so each newly kept entry starts at least COOLDOWN_S after the previous
+    # kept entry and only the last kept entry can still match a future visit.
+    for side, visit_start, event in sorted(candidates, key=lambda item: item[1]):
+        if kept and abs(visit_start - kept[-1][1]) < COOLDOWN_S:
+            kept_event = kept[-1][2]
+            if (event.payload["made"], event.confidence) > (kept_event.payload["made"], kept_event.confidence):
+                kept[-1] = (side, visit_start, event)
+            continue
+        kept.append((side, visit_start, event))
+    merged: list[tuple[str, float, DetectedEvent]] = []
+    active: list[int] = []
+    for side, visit_start, event in kept:
+        # kept entries are at least COOLDOWN_S apart, so only a few merged entries fall in the merge window.
+        active = [index for index in active if not (visit_start - merged[index][1] > DUPLICATE_MERGE_WINDOW_S)]
+        duplicate = None
+        for index in active:
+            prev_side, _prev_start, prev_event = merged[index]
+            if prev_side != side:
+                continue
+            same_track = event.track_id is not None and event.track_id == prev_event.track_id
+            same_spot = False
+            if event.type == prev_event.type == "shot":
+                ex, ey = event.payload.get("x"), event.payload.get("y")
+                px, py = prev_event.payload.get("x"), prev_event.payload.get("y")
+                if all(isinstance(val, (int, float)) for val in (ex, ey, px, py)):
+                    same_spot = math.hypot(cast(float, ex) - cast(float, px), cast(float, ey) - cast(float, py)) <= 0.5
+            if same_track or same_spot:
+                duplicate = index
+                break
+        if duplicate is None:
+            merged.append((side, visit_start, event))
+            active.append(len(merged) - 1)
+            continue
+        prev_event = merged[duplicate][2]
+        if (event.payload.get("made", False), event.confidence) > (
+            prev_event.payload.get("made", False),
+            prev_event.confidence,
+        ):
+            merged[duplicate] = (side, visit_start, event)
+    return [event for _side, _visit_start, event in merged]
+
+
 def detect(
     ctx: DetectorContext,
     *,
@@ -827,42 +916,4 @@ def detect(
                     if event is not None:
                         candidates.append((hoop.side, event.start_s, event))
 
-    kept: list[tuple[str, float, DetectedEvent]] = []
-    for side, visit_start, event in sorted(candidates, key=lambda item: item[1]):
-        duplicate = None
-        for index, (_kept_side, kept_start, _kept_event) in enumerate(kept):
-            if abs(visit_start - kept_start) < COOLDOWN_S:
-                duplicate = index
-                break
-        if duplicate is None:
-            kept.append((side, visit_start, event))
-            continue
-        _kept_side, _kept_start, kept_event = kept[duplicate]
-        if (event.payload["made"], event.confidence) > (kept_event.payload["made"], kept_event.confidence):
-            kept[duplicate] = (side, visit_start, event)
-    merged: list[tuple[str, float, DetectedEvent]] = []
-    for side, visit_start, event in kept:
-        duplicate = None
-        for index, (prev_side, prev_start, prev_event) in enumerate(merged):
-            if prev_side != side or visit_start - prev_start > DUPLICATE_MERGE_WINDOW_S:
-                continue
-            same_track = event.track_id is not None and event.track_id == prev_event.track_id
-            same_spot = False
-            if event.type == prev_event.type == "shot":
-                ex, ey = event.payload.get("x"), event.payload.get("y")
-                px, py = prev_event.payload.get("x"), prev_event.payload.get("y")
-                if all(isinstance(val, (int, float)) for val in (ex, ey, px, py)):
-                    same_spot = hypot(cast(float, ex) - cast(float, px), cast(float, ey) - cast(float, py)) <= 0.5
-            if same_track or same_spot:
-                duplicate = index
-                break
-        if duplicate is None:
-            merged.append((side, visit_start, event))
-            continue
-        prev_event = merged[duplicate][2]
-        if (event.payload.get("made", False), event.confidence) > (
-            prev_event.payload.get("made", False),
-            prev_event.confidence,
-        ):
-            merged[duplicate] = (side, visit_start, event)
-    return [event for _side, _visit_start, event in merged]
+    return _dedupe_candidates(candidates)
