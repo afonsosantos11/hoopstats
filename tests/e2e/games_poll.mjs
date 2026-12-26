@@ -21,7 +21,13 @@ console.log('=== Incremental Games summary polling ===');
 dbState('running');
 setProgress(0.42);
 await go(BASE + '/#/games');
-await ev(`while (document.querySelector('[data-act="games-show-more"]')) document.querySelector('[data-act="games-show-more"]').click(); return true;`);
+for (let page = 0; page < 20; page++) {
+  const more = await ev(`return !!document.querySelector('[data-act="games-show-more"]')`);
+  if (!more) break;
+  const before = await ev(`return document.querySelectorAll('.dd-grow').length`);
+  await ev(`document.querySelector('[data-act="games-show-more"]').click(); return true;`);
+  await waitFor(`document.querySelectorAll('.dd-grow').length > ${before}`);
+}
 await waitFor(`location.hash === '#/games' && document.getElementById('app').dataset.paintedView === 'games' && document.querySelectorAll('.dd-grow').length >= 500 && (document.querySelector('.dd-glist li.dd-growwrap[data-game-id="1"] .dd-badge')?.textContent || '') === 'Analyzing · 42%'`, 30000);
 
 await ev(`

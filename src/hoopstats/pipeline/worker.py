@@ -20,12 +20,19 @@ class PipelineWorker:
         self.settings = settings
         self._detector_factory = detector_factory
         self._jersey_reader_factory = jersey_reader_factory
+        self._jersey_reader = None
         self._lock = threading.Lock()
         self._run_lock = threading.Lock()
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
         self._conn: sqlite3.Connection | None = None
+
+    def _get_jersey_reader(self):
+        # Reuse one reader/pool per worker so Tesseract initializes once across games.
+        if self._jersey_reader is None:
+            self._jersey_reader = self._jersey_reader_factory()
+        return self._jersey_reader
 
     def run_once(self) -> bool:
         with self._run_lock:
@@ -46,7 +53,7 @@ class PipelineWorker:
                     self.settings,
                     game_id,
                     detector_factory=self._detector_factory,
-                    jersey_reader_factory=self._jersey_reader_factory,
+                    jersey_reader_factory=self._get_jersey_reader,
                 )
             else:
                 runner.run_redetect(conn, self.settings, game_id)
@@ -95,6 +102,15 @@ class PipelineWorker:
         with self._lock:
             if self._thread is thread and not (thread is not None and thread.is_alive()):
                 self._thread = None
+                reader = self._jersey_reader
+                self._jersey_reader = None
+                if reader is not None:
+                    close = getattr(reader, "close", None)
+                    if callable(close):
+                        try:
+                            close()
+                        except Exception:
+                            logger.exception("could not close jersey reader")
                 if self._conn is not None:
                     self._conn.close()
                     self._conn = None
