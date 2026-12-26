@@ -677,6 +677,16 @@ await waitFor(`location.hash === '#/games' && !!document.querySelector('.dd-game
 s = await ev(`return { timers: window.__hsGamesPollTimers() };`);
 check(s.timers === 1, 'Returning to Games with a running job starts one poll chain', s);
 
+const hiddenBase = await ev(`Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); const before = window.__hsAnalysisCount(); document.dispatchEvent(new Event('visibilitychange')); return { before, timers: window.__hsGamesPollTimers() };`);
+await ev(`await new Promise(r => setTimeout(r, 6500)); return true;`);
+s = await ev(`return { count: window.__hsAnalysisCount(), timers: window.__hsGamesPollTimers() };`);
+check(hiddenBase.timers === 0 && s.timers === 0 && s.count === hiddenBase.before, 'Hidden tab pauses Games polling and sends no analysis requests', { base: hiddenBase, after: s });
+s = await ev(`delete document.hidden; delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange')); return { timers: window.__hsGamesPollTimers() };`);
+check(s.timers === 1, 'Becoming visible resumes exactly one Games poll chain', s);
+await waitFor(`window.__hsAnalysisCount() >= ${hiddenBase.before + 1} && window.__hsGamesPollTimers() === 1`, 10000);
+s = await ev(`return { count: window.__hsAnalysisCount(), timers: window.__hsGamesPollTimers() };`);
+check(s.timers === 1 && s.count > hiddenBase.before, 'Resumed Games poll fetches analysis through the single chain', { base: hiddenBase, after: s });
+
 const failBase = await ev(`window.__hsDrop = { count: 0, orig: window.fetch }; window.fetch = function (...args) { const u = typeof args[0] === 'string' ? args[0] : ((args[0] && args[0].url) || ''); if (!window.__hsDrop.count && /\\/api\\/games\\/\\d+\\/analysis(?:\\?|$)/.test(u)) { window.__hsDrop.count += 1; return Promise.reject(new Error('simulated dropped poll')); } return window.__hsDrop.orig.apply(this, args); }; return { before: window.__hsAnalysisCount(), timers: window.__hsGamesPollTimers() };`);
 await waitFor(`window.__hsAnalysisCount() >= ${failBase.before + 1} && window.__hsGamesPollTimers() === 1`, 10000);
 s = await ev(`return { count: window.__hsAnalysisCount(), timers: window.__hsGamesPollTimers(), dropped: window.__hsDrop.count, badge: (document.querySelector('a.dd-grow[href^="#/g/1/"] .dd-badge') || {}).textContent };`);
