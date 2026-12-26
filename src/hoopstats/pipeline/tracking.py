@@ -89,7 +89,7 @@ class _ArtifactCacheEntry:
     sidecar_signature: tuple[int, int, int, int] | None
 
 
-_ARTIFACT_CACHE_MAX_ENTRIES = 2
+_ARTIFACT_CACHE_MAX_ENTRIES = 1
 _ARTIFACT_CACHE_LOCK = threading.Lock()
 # Cached artifacts are shared read-only; callers must not mutate tracks or boxes.
 _ARTIFACT_CACHE: OrderedDict[tuple[Path, int, int, int, int], _ArtifactCacheEntry] = OrderedDict()
