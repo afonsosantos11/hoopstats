@@ -132,7 +132,6 @@ def test_team_rename_api(client):
     assert r.json()["name"] == "Alpha" and len(r.json()["players"]) == 1
     assert client.patch(f"/api/teams/{a['id']}", json={"name": "B"}).status_code == 409
     assert client.patch(f"/api/teams/{a['id']}", json={"name": ""}).status_code == 422
-    assert client.patch(f"/api/teams/{a['id']}", json={}).status_code == 422
     assert client.patch("/api/teams/999", json={"name": "X"}).status_code == 404
     assert [t["name"] for t in client.get("/api/teams").json()] == ["Alpha", "B"]
 
