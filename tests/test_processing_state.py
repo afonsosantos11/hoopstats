@@ -245,14 +245,70 @@ def test_reset_and_restart_remove_tracking_checkpoint(conn, settings):
     checkpoint.write_bytes(b"partial")
     shard = checkpoint.parent / "tracking.partial.closed.000000.npz"
     shard.write_bytes(b"closed")
+    open_log = checkpoint.parent / "tracking.partial.open.0123456789abcdef.log"
+    open_log.write_bytes(b"open")
+    temps = [
+        checkpoint.parent / ".tracking.partial.open.0123456789abcdef.log.tmp",
+        checkpoint.parent / ".tracking.partial.json.tmp",
+        checkpoint.parent / ".tracking.partial.npz.bak",
+    ]
+    for temp in temps:
+        temp.write_bytes(b"temp")
     state.reset_analysis(conn, g["id"])
-    assert checkpoint.exists() and shard.exists()
+    assert checkpoint.exists() and shard.exists() and open_log.exists() and all(temp.exists() for temp in temps)
     state.reset_analysis(conn, g["id"], settings)
-    assert not checkpoint.exists() and not shard.exists()
+    assert not checkpoint.exists() and not shard.exists() and not open_log.exists()
+    assert all(not temp.exists() for temp in temps)
     checkpoint.write_bytes(b"partial")
     shard.write_bytes(b"closed")
+    open_log.write_bytes(b"open")
+    for temp in temps:
+        temp.write_bytes(b"temp")
     started = state.restart_analysis(conn, g["id"], settings)
     assert started["status"] == "queued" and not checkpoint.exists() and not shard.exists()
+    assert not open_log.exists() and all(not temp.exists() for temp in temps)
+
+
+def test_delete_tracking_checkpoint_clears_tracking_writer_cache(conn, settings):
+    g, *_ = _game_with_video(conn, settings)
+    from hoopstats.pipeline import tracking
+
+    checkpoint = state.tracking_checkpoint_path(settings, g["id"])
+    checkpoint.parent.mkdir(parents=True, exist_ok=True)
+    tracking._save_checkpoint(
+        checkpoint,
+        {
+            "signature": {"video": "game.avi"},
+            "fps": 10.0,
+            "width": 320,
+            "height": 240,
+            "batch_size": 4,
+            "frames_done": 4,
+            "frames_count": 4,
+            "open_states": {
+                "player": [
+                    {
+                        "kind": "player",
+                        "boxes": [(0.0, 1.0, 2.0, 3.0, 4.0)],
+                        "misses": 0,
+                        "last_color_t": None,
+                        "last_crop_t": None,
+                        "color_samples": [],
+                        "crops": [],
+                    }
+                ],
+                "ball": [],
+            },
+            "closed": [],
+        },
+        closed_shards=[],
+        persisted_closed=0,
+    )
+    cache_key = tracking._checkpoint_cache_key(checkpoint)
+    assert cache_key in tracking._CHECKPOINT_CACHE and cache_key in tracking._CHECKPOINT_VALIDATED
+    state.delete_tracking_checkpoint(settings, g["id"])
+    assert cache_key not in tracking._CHECKPOINT_CACHE and cache_key not in tracking._CHECKPOINT_VALIDATED
+    assert not list(checkpoint.parent.glob("tracking.partial*"))
 
 
 def test_start_analysis_retry_failed_keeps_tracking_checkpoint(conn, settings):

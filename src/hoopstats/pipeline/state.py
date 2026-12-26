@@ -1,6 +1,7 @@
 import json
 import math
 import sqlite3
+import sys
 from pathlib import Path
 
 from hoopstats.config import Settings
@@ -54,8 +55,22 @@ def delete_tracking_checkpoint(settings: Settings, game_id: int) -> None:
         LEGACY_TRACKING_CHECKPOINT_FILENAME,
     ):
         (folder / name).unlink(missing_ok=True)
-    for shard in folder.glob("tracking.partial.closed.*.npz"):
-        shard.unlink(missing_ok=True)
+    for pattern in (
+        "tracking.partial.closed.*.npz",
+        "tracking.partial.open.*.log",
+        ".tracking.partial.json.tmp",
+        ".tracking.partial.npz.tmp",
+        ".tracking.partial.npz.bak",
+        ".tracking.partial.closed.*.npz.tmp",
+        ".tracking.partial.open.*.log.tmp",
+    ):
+        for path in folder.glob(pattern):
+            path.unlink(missing_ok=True)
+    tracking_module = sys.modules.get("hoopstats.pipeline.tracking")
+    if tracking_module is not None:
+        forget = getattr(tracking_module, "_forget_checkpoint", None)
+        if callable(forget):
+            forget(tracking_checkpoint_path(settings, game_id))
 
 
 def _row_dict(row: sqlite3.Row) -> dict:
