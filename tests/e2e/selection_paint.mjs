@@ -1,6 +1,6 @@
 // Browser regression checks for incremental review selection paint parity.
 // Driven by tests/e2e/run.sh (env: CHROME_BIN, BASE_URL, PYTHON, DB_PATH, SHOTS_DIR).
-import { BASE, ev, go, check, waitFor, errors, fails, shutdown } from './harness.mjs';
+import { BASE, ev, go, check, waitFor, errors, getFails, shutdown } from './harness.mjs';
 
 async function goReview() {
   await go(BASE + '/#/g/1/review');
@@ -293,5 +293,6 @@ for (const [label, mutate] of fallbackCases) {
 
 console.log('\nSelection-paint parity errors: ' + errors.length);
 errors.slice(0, 12).forEach((e) => console.log('  ' + e));
-console.log(fails ? `\nFAILURES: ${fails}` : '\nALL SELECTION PARITY CHECKS PASSED');
-shutdown(fails || errors.length ? 1 : 0);
+const failCount = getFails();
+console.log(failCount ? `\nFAILURES: ${failCount}` : '\nALL SELECTION PARITY CHECKS PASSED');
+shutdown(failCount || errors.length ? 1 : 0);

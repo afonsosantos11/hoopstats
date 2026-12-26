@@ -1,6 +1,6 @@
 // Browser e2e checks for the HoopStats web UI against a seeded local server.
 // Driven by tests/e2e/run.sh (env: CHROME_BIN, BASE_URL, DB_PATH, PYTHON, SHOTS_DIR).
-import { BASE, send, ev, go, shot, check, apiGet, waitFor, waitQueue, idle, change, focusedChange, key, dbState, errors, fails, shutdown } from './harness.mjs';
+import { BASE, send, ev, go, shot, check, apiGet, waitFor, waitQueue, idle, change, focusedChange, key, dbState, errors, getFails, shutdown } from './harness.mjs';
 
 // ---------- Review ----------
 console.log('=== Review ===');
@@ -704,5 +704,6 @@ for (const [path, name] of [['/#/g/1/review', 'm-review'], ['/#/g/1/stats', 'm-s
 }
 console.log('\nConsole errors captured: ' + errors.length);
 errors.slice(0, 12).forEach((e) => console.log('  ' + e));
-console.log(fails ? `\nFAILURES: ${fails}` : '\nALL CHECKS PASSED');
-shutdown(fails || errors.length ? 1 : 0);
+const failCount = getFails();
+console.log(failCount ? `\nFAILURES: ${failCount}` : '\nALL CHECKS PASSED');
+shutdown(failCount || errors.length ? 1 : 0);

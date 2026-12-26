@@ -1,21 +1,34 @@
 // Shared headless-Chrome/CDP harness for the HoopStats browser e2e scripts.
 // Driven by tests/e2e/run.sh (env: CHROME_BIN, BASE_URL, DB_PATH, PYTHON, SHOTS_DIR).
 import { spawn, execSync } from 'node:child_process';
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const BASE = process.env.BASE_URL || 'http://127.0.0.1:8137';
-export const OUT = process.env.SHOTS_DIR || '/tmp/hoopstats-e2e-shots';
+const configuredShotsDir = process.env.SHOTS_DIR;
+function prepareShotsDir() {
+  if (configuredShotsDir) {
+    mkdirSync(configuredShotsDir, { recursive: true, mode: 0o700 });
+    return configuredShotsDir;
+  }
+  return mkdtempSync(join(tmpdir(), 'hoopstats-e2e-shots-'));
+}
+export const OUT = prepareShotsDir();
+const ownsShotsDir = !configuredShotsDir;
 export const DB_PATH = process.env.DB_PATH || '';
 export const PYTHON = process.env.PYTHON || 'python3';
 const DB_STATE = fileURLToPath(new URL('./db_state.py', import.meta.url));
 export const dbState = (mode) => execSync(`${PYTHON} ${DB_STATE} ${DB_PATH} ${mode}`);
 
-mkdirSync(OUT, { recursive: true });
 const CHROME = process.env.CHROME_BIN || 'chrome';
 const PORT = Number(process.env.CDP_PORT || 20000 + Math.floor(Math.random() * 20000));
 const chrome = spawn(CHROME, ['--headless=new', '--no-sandbox', '--disable-gpu', '--autoplay-policy=no-user-gesture-required', `--remote-debugging-port=${PORT}`, '--window-size=1440,987', '--hide-scrollbars', 'about:blank'], { stdio: 'ignore' });
-const cleanup = () => { try { chrome.kill(); } catch {} };
+const cleanup = () => {
+  try { chrome.kill(); } catch {}
+  if (ownsShotsDir) { try { rmSync(OUT, { recursive: true, force: true }); } catch {} }
+};
 process.on('exit', cleanup);
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { cleanup(); process.exit(130); });
 process.on('uncaughtException', (err) => { cleanup(); console.error(err); process.exit(1); });
@@ -75,8 +88,9 @@ export async function go(url, w = 1440, h = 900) {
   await send('Page.navigate', { url });
   await waitFor(`location.href === ${JSON.stringify(url)} && document.readyState === 'complete' && !!document.querySelector('#app .dd') && window.__hsNet && window.__hsNet().active === 0`);
 }
-export async function shot(name) { const r = await send('Page.captureScreenshot', { format: 'png' }); if (r.result?.data) writeFileSync(`${OUT}/${name}.png`, Buffer.from(r.result.data, 'base64')); }
-export let fails = 0;
+export async function shot(name) { const r = await send('Page.captureScreenshot', { format: 'png' }); if (r.result?.data) writeFileSync(join(OUT, `${name}.png`), Buffer.from(r.result.data, 'base64')); }
+let fails = 0;
+export const getFails = () => fails;
 export function check(cond, label, extra) { if (!cond) { fails++; console.log('  FAIL', label, extra !== undefined ? JSON.stringify(extra) : ''); } else console.log('  ok  ', label); }
 export const apiGet = async (p) => (await fetch(BASE + '/api' + p)).json();
 export async function waitFor(expr, timeout = 15000) {
