@@ -77,7 +77,8 @@ def _reference_replace_pending_auto_events(conn, game_id, candidates, thresholds
                 raise events.Invalid("invalid related_index")
             if candidate.type not in ("assist", "rebound"):
                 raise events.Invalid("only assist and rebound candidates can reference another event")
-            if validated[idx][0].type != "shot":
+            parent_types = ("shot",) if candidate.type == "assist" else ("shot", "free_throw")
+            if validated[idx][0].type not in parent_types:
                 raise events.Invalid("assist/rebound candidates must reference a shot")
         related_id = candidate.related_event_id
         if related_id is not None:
@@ -88,7 +89,8 @@ def _reference_replace_pending_auto_events(conn, game_id, candidates, thresholds
             target = conn.execute("SELECT game_id, type, status FROM events WHERE id = ?", (related_id,)).fetchone()
             if target is None or target["game_id"] != game_id:
                 raise events.Invalid(f"event {related_id} does not belong to game {game_id}")
-            if target["type"] != "shot":
+            parent_types = ("shot",) if candidate.type == "assist" else ("shot", "free_throw")
+            if target["type"] not in parent_types:
                 raise events.Invalid("assist/rebound candidates must reference a shot")
             if target["status"] not in ("confirmed", "rejected"):
                 raise events.Invalid(f"event {related_id} is not decided")

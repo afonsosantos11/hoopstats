@@ -13,6 +13,11 @@ from hoopstats.games import game_team_ids, get_game, period_at
 from hoopstats.tracks import resolve_segment_player
 
 EVENT_TYPES = ("shot", "free_throw", "rebound", "assist", "steal", "block", "turnover", "foul")
+RELATED_PARENT_TYPES = {"assist": ("shot",), "rebound": ("shot", "free_throw")}
+
+
+def _valid_related_parent(child_type: str, parent_type: object) -> bool:
+    return isinstance(parent_type, str) and parent_type in RELATED_PARENT_TYPES.get(child_type, ())
 
 
 @dataclass
@@ -546,7 +551,7 @@ def update_event(
                 """,
                 (event_id,),
             )
-        if status_changed and row["type"] == "shot":
+        if status_changed and row["type"] in ("shot", "free_throw"):
             if status == "pending" and row["status"] != "pending":
                 rows = _linked_auto_events(conn, event_id, "status = ?", (row["status"],))
                 _set_linked_status(conn, [r["id"] for r in rows], "pending")
@@ -581,7 +586,7 @@ def delete_manual_event(conn: sqlite3.Connection, event_id: int) -> None:
     if row["source"] != "manual":
         raise Invalid("only manual events can be deleted")
     with conn:
-        if row["type"] == "shot":
+        if row["type"] in ("shot", "free_throw"):
             conn.execute(
                 """
                 UPDATE events
@@ -692,7 +697,7 @@ def replace_pending_auto_events(
                 raise Invalid("invalid related_index")
             if candidate.type not in ("assist", "rebound"):
                 raise Invalid("only assist and rebound candidates can reference another event")
-            if validated[idx][0].type != "shot":
+            if not _valid_related_parent(candidate.type, validated[idx][0].type):
                 raise Invalid("assist/rebound candidates must reference a shot")
         related_id = candidate.related_event_id
         if related_id is not None:
@@ -707,7 +712,7 @@ def replace_pending_auto_events(
                 target = None if row is None else (row["game_id"], row["type"], row["status"])
             if target is None or target[0] != game_id:
                 raise Invalid(f"event {related_id} does not belong to game {game_id}")
-            if target[1] != "shot":
+            if not _valid_related_parent(candidate.type, target[1]):
                 raise Invalid("assist/rebound candidates must reference a shot")
             if target[2] not in ("confirmed", "rejected"):
                 raise Invalid(f"event {related_id} is not decided")
