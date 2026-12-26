@@ -441,6 +441,7 @@ check(gameTrack.tracking_fps === 10 && gameTrack.tracking_batch_size === 8 && ga
 // save preset
 await ev(`const f = document.querySelector('form[data-form="save-preset"]'); f.querySelector('input[name="name"]').value = 'Tripod A'; f.querySelector('button[type="submit"]').click(); return true;`);
 await idle();
+await waitFor(`document.querySelectorAll('.dd-presetrow').length === 1 && !!document.querySelector('form[data-form="apply-preset"] button[type="submit"]')`);
 const presets = await apiGet('/presets');
 check(presets.some(p => p.name === 'Tripod A'), 'Calibration saved as a preset', presets.map(p => p.name));
 s = await ev(`return { rows: document.querySelectorAll('.dd-presetrow').length, applyDisabled: document.querySelector('form[data-form="apply-preset"] button[type="submit"]').disabled };`);
@@ -449,6 +450,7 @@ check(s.rows === 1 && s.applyDisabled === false, 'Saved preset appears as a row 
 // rename the preset inline through the UI
 await ev(`const f = document.querySelector('form[data-form="rename-preset"]'); f.querySelector('input[name="name"]').value = 'Tripod Main'; f.querySelector('button[type="submit"]').click(); return true;`);
 await idle();
+await waitFor(`document.querySelector('form[data-form="rename-preset"] input[name="name"]')?.value === 'Tripod Main'`);
 const renamedPresets = await apiGet('/presets');
 s = await ev(`return { rows: document.querySelectorAll('.dd-presetrow').length, val: document.querySelector('form[data-form="rename-preset"] input[name="name"]').value, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };`);
 check(renamedPresets.length === 1 && renamedPresets[0].name === 'Tripod Main' && s.rows === 1 && s.val === 'Tripod Main' && /Preset renamed/.test(s.toast), 'Preset rename updates API and inline list', { names: renamedPresets.map(p => p.name), ...s });
@@ -456,8 +458,10 @@ check(renamedPresets.length === 1 && renamedPresets[0].name === 'Tripod Main' &&
 // apply the preset, then delete it via the UI: the game keeps its calibration
 await ev(`document.querySelector('form[data-form="apply-preset"] button[type="submit"]').click(); return true;`);
 await idle();
+await waitFor(`window.HSApp?.state?.game?.camera_preset_id != null`);
 await ev(`window.confirm = () => true; document.querySelector('[data-act="delete-preset"]').click(); return true;`);
 await idle();
+await waitFor(`document.querySelectorAll('.dd-presetrow').length === 0`);
 const presetsAfter = await apiGet('/presets');
 const gameAfterPresetDelete = await apiGet('/games/1');
 s = await ev(`const b = [...document.querySelectorAll('.dd-card button')].find(x => /Apply preset/.test(x.textContent)); return { rows: document.querySelectorAll('.dd-presetrow').length, applyDisabled: b ? b.disabled : null, toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };`);
