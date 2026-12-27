@@ -153,6 +153,15 @@ def test_frame_cache_bounds_entries(client, settings, monkeypatch):
     assert games_api._POSTER_CACHE_BYTES == 2 * len(JPEG)
 
 
+def test_frame_cache_keeps_more_than_64_frames_within_byte_budget():
+    keys = [("/tmp/video.mp4", 1, 1000, f"{i:.2f}") for i in range(70)]
+    for key in keys:
+        games_api._poster_cache_put(key, JPEG)
+    assert len(games_api._POSTER_CACHE) == 70
+    assert games_api._POSTER_CACHE_BYTES == 70 * len(JPEG)
+    assert all(games_api._poster_cache_get(key) == JPEG for key in keys)
+
+
 def test_frame_cache_bounds_bytes(client, settings, monkeypatch):
     gid, _ = _game_with_video(client, settings)
     max_bytes = len(JPEG) * 2 + 5
