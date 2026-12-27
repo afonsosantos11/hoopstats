@@ -202,6 +202,64 @@ check(res.filterHome.len === 300 && res.filterHome.cards === 50 && res.filterHom
 check(res.filterAway.len === 1 && res.filterAway.cards === 1 && res.filterAway.first === 'Team 999', 'Huge roster team filter resolves team-only call by fallback team_id', res.filterAway);
 check(res.filterMissing.len === 0 && res.filterMissing.cards === 0 && /No calls match these filters/.test(res.filterMissing.empty || ''), 'Huge roster team filter shows the empty state for a missing team', res.filterMissing);
 
+console.log('=== Lazy roster selects in Review ===');
+const lazy = await ev(`
+  const makeTeam = (id, name, start, count) => ({
+    id, name,
+    players: Array.from({ length: count }, (_, i) => ({ id: start + i, team_id: id, name: 'Roster ' + (start + i), number: String((i % 99) + 1) })),
+  });
+  const teams = [makeTeam(1000, 'Team 1000', 1, 2000), makeTeam(999, 'Team 999', 2001, 2000)];
+  HSApp.setTeams(teams);
+  const state = HSApp.state;
+  const pendingEv = {
+    id: 301, game_id: 1, type: 'rebound', status: 'pending', source: 'auto', confidence: 0.72, detector: 'stress', detector_version: '1',
+    track_id: null, player_id: null, team_id: 999, start_s: 10, end_s: null, payload: {}, related_event_id: null, period: 'Q1', decided_at: null, reopened_at: null,
+  };
+  const manualEv = {
+    id: 302, game_id: 1, type: 'free_throw', status: 'confirmed', source: 'manual', confidence: null, detector: null, detector_version: null,
+    track_id: null, player_id: 1, team_id: 1000, start_s: 20, end_s: null, payload: { made: true }, related_event_id: null, period: 'Q1', decided_at: '2026-01-01T00:00:00', reopened_at: null,
+  };
+  state.events = [pendingEv, manualEv];
+  state.queue = [pendingEv];
+  state.selectedId = pendingEv.id;
+  state.filters = { period: '', group: 'all', team: '' };
+  state.showAllDecided = false; state.manualShow = false; state.manualOpen = false; state.editId = null;
+  state.manualOpen = false;
+  HSApp.paint();
+  const probe = (selector) => {
+    const el = document.querySelector(selector);
+    const before = { exists: !!el, options: el ? el.options.length : -1, lazy: el ? el.hasAttribute('data-lazy-roster') : false, value: el ? el.value : null, first: el && el.options[0] ? el.options[0].textContent : null };
+    if (el) el.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    const after = { options: el ? el.options.length : -1, lazy: el ? el.hasAttribute('data-lazy-roster') : true, value: el ? el.value : null, first: el && el.options[0] ? el.options[0].textContent : null };
+    return { before, after };
+  };
+  const evidence = probe('[data-change="assign-player"]');
+  state.manualOpen = true;
+  HSApp.paint();
+  const manualAdd = probe('form[data-form="add-call"] select[name="player_id"]');
+  state.manualOpen = false;
+  state.editId = pendingEv.id;
+  HSApp.paint();
+  const editAuto = probe('form[data-form="edit-event"] select[name="player_id"]');
+  state.editId = manualEv.id;
+  HSApp.paint();
+  const editManual = probe('form[data-form="edit-event"] select[name="player_id"]');
+  state.editId = null;
+  return { evidence, manualAdd, editAuto, editManual };
+`);
+for (const [name, result, placeholder] of [
+  ['ev', lazy.evidence, 'Assign player…'],
+  ['name', lazy.manualAdd, 'Select player'],
+  ['auto', lazy.editAuto, 'Track segment default'],
+  ['manual', lazy.editManual, 'Select player'],
+]) {
+  const valid = name === 'manual'
+    ? result.before.options === 2 && result.before.lazy && result.before.value === '1' && result.after.options === 4001 && result.after.value === '1'
+    : result.before.options === 1 && result.before.lazy && result.before.value === '' && result.after.options === 4001 && result.after.value === '';
+  check(valid && result.before.first === placeholder && result.after.first === placeholder,
+    'Review ' + name + ' roster select starts lazy and hydrates every player on focus', result);
+}
+
 console.log('\nRoster-lookup errors: ' + errors.length);
 errors.slice(0, 12).forEach((e) => console.log('  ' + e));
 const failCount = getFails();

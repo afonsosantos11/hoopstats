@@ -189,7 +189,7 @@ var HSApp;
         }
         const identity = cur.player_id == null
             ? '<div class="dd-sidesec"><div class="dd-sechead"><h3>Who is this?</h3><span>Auto call without a player</span></div>' +
-                '<div class="dd-identity"><select class="dd-select" data-change="assign-player" aria-label="Assign a player to this call"><option value="">Assign player…</option>' + HSApp.rosterOptions(null) + '</select>' +
+                '<div class="dd-identity"><select class="dd-select" data-change="assign-player" data-lazy-roster="1" aria-label="Assign a player to this call">' + HSApp.lazyRosterOptions('Assign player…', null) + '</select>' +
                 '<small>Assigning the track segment resolves this call and every other auto call on the same stretch of video.</small></div></div>'
             : '<div class="dd-sidesec"><div class="dd-sechead"><h3>Identity</h3><span>Resolved automatically</span></div>' +
                 '<div class="dd-identity"><small>Tracked as <strong>' + HSApp.esc(p ? p.name : 'player #' + cur.player_id) + '</strong>' + (cur.track_id != null ? ' on track #' + cur.track_id : '') + '. Change it on the Setup screen.</small></div></div>';
