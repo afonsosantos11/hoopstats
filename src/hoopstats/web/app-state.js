@@ -450,8 +450,8 @@ var HSApp;
         const p = ev.payload || {};
         const who = playerInfo(ev.player_id);
         const playerField = ev.source === 'manual'
-            ? '<label class="dd-field"><span>Player</span><select name="player_id" required>' + rosterOptions(ev.player_id) + '</select></label>'
-            : '<label class="dd-field"><span>Player</span><select name="player_id"><option value="">Track segment default</option>' + rosterOptions(ev.player_id) + '</select></label>';
+            ? '<label class="dd-field"><span>Player</span><select name="player_id" required data-lazy-roster="1">' + lazyRosterOptions('Select player', ev.player_id) + '</select></label>'
+            : '<label class="dd-field"><span>Player</span><select name="player_id" data-lazy-roster="1">' + lazyRosterOptions('Track segment default', ev.player_id) + '</select></label>';
         let fields = '';
         if (ev.type === 'shot') {
             fields = '<label class="dd-field"><span>Result</span><select name="made"><option value="true"' + (p.made ? ' selected' : '') + '>Made</option><option value="false"' + (!p.made ? ' selected' : '') + '>Missed</option></select></label>' +
@@ -491,7 +491,7 @@ var HSApp;
             '<form class="dd-form" data-form="add-call">' +
             '<div class="dd-formrow">' +
             '<label class="dd-field"><span>Call</span><select name="kind">' + opts + '</select></label>' +
-            '<label class="dd-field"><span>Player</span><select name="player_id" required>' + rosterOptions(null) + '</select></label>' +
+            '<label class="dd-field"><span>Player</span><select name="player_id" required data-lazy-roster="1">' + lazyRosterOptions('Select player', null) + '</select></label>' +
             '<label class="dd-field"><span>Time in video (m:ss)</span><input name="start_s" value="0:00" required></label>' +
             '</div>' +
             '<div class="dd-checkrow"><button class="dd-btn ink small" type="submit">' + HSApp.icon('plus') + 'Add call</button>' +

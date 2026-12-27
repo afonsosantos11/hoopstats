@@ -132,7 +132,7 @@ s = await ev(`return { h1: document.querySelector('h1').textContent, fill: docum
 check(pick && /2PT missed/.test(s.h1) && s.fill === '72%' && s.sub.includes('below the 0.85') && s.identity && s.on === 1 && s.aria === 1, 'Selecting 0.72 call updates gauge, headline and shows "Who is this?"', s);
 
 // assign a player to the call through the segment
-const asg = await ev(`const sel = document.querySelector('[data-change="assign-player"]'); sel.value = '3'; sel.dispatchEvent(new Event('change', { bubbles: true })); return true;`);
+const asg = await ev(`const sel = document.querySelector('[data-change="assign-player"]'); sel.dispatchEvent(new FocusEvent('focusin', { bubbles: true })); sel.value = '3'; sel.dispatchEvent(new Event('change', { bubbles: true })); return true;`);
 await waitFor(`/Dee Santos/.test(document.querySelector('h1')?.textContent || '') && !document.querySelector('[data-change="assign-player"]') && window.__hsNet && window.__hsNet().active === 0`);
 s = await ev(`const evt = await (await fetch('/api/games/1/review')).json(); const cur = evt.find(e => e.id === 15); return { player: cur && cur.player_id, h1: document.querySelector('h1').textContent, hasSelect: !!document.querySelector('[data-change="assign-player"]') };`);
 check(asg && s.player === 3 && /Dee Santos/.test(s.h1) && !s.hasSelect, 'Assigning player resolves the call through its track segment', s);
@@ -538,7 +538,7 @@ await ev(`document.querySelector('.dd-addcallbtn').click(); return true;`);
 await waitFor(`!!document.querySelector('form[data-form="add-call"] select[name="kind"]')`);
 s = await ev(`return { form: !!document.querySelector('form[data-form="add-call"]'), options: document.querySelectorAll('form[data-form="add-call"] select[name="kind"] option').length };`);
 check(s.form && s.options > 0, 'Add a call by hand opens a call-type picker', s);
-await ev(`const f = document.querySelector('form[data-form="add-call"]'); f.querySelector('[name="kind"]').value = 'steal'; f.querySelector('[name="player_id"]').value = '1'; f.querySelector('[name="start_s"]').value = '0:12'; f.querySelector('button[type="submit"]').click(); return true;`);
+await ev(`const f = document.querySelector('form[data-form="add-call"]'); f.querySelector('[name="kind"]').value = 'steal'; const pl = f.querySelector('[name="player_id"]'); pl.dispatchEvent(new FocusEvent('focusin', { bubbles: true })); pl.value = '1'; f.querySelector('[name="start_s"]').value = '0:12'; f.querySelector('button[type="submit"]').click(); return true;`);
 await waitFor(`!document.querySelector('form[data-form="add-call"]') && (async () => { const evs = await (await fetch('/api/games/1/events')).json(); return evs.some(e => e.source === 'manual' && e.type === 'steal' && e.start_s === 12); })()`);
 let evs = await apiGet('/games/1/events');
 const added = evs.filter(e => e.source === 'manual');
@@ -971,6 +971,7 @@ await ev(`
   };
   document.getElementById('toast-root').innerHTML = '';
   const sel = document.querySelector('[data-change="assign-player"]');
+  sel.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
   sel.value = '3';
   sel.dispatchEvent(new Event('change', { bubbles: true }));
   return true;
@@ -991,6 +992,7 @@ await ev(`
   };
   document.getElementById('toast-root').innerHTML = '';
   const sel = document.querySelector('[data-change="assign-player"]');
+  sel.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
   sel.value = '3';
   sel.dispatchEvent(new Event('change', { bubbles: true }));
   return true;
