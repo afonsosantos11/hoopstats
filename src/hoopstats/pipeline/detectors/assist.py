@@ -21,7 +21,8 @@ def detect(
 ) -> list[DetectedEvent]:
     if ball_samples is None:
         ball_samples = geometry.ball_positions(ctx.tracks)
-    if len(ball_samples) < 2:
+    samples = ball_samples.all_samples if isinstance(ball_samples, geometry.BallSamples) else ball_samples
+    if len(samples) < 2:
         return []
 
     if players is None:
@@ -50,7 +51,7 @@ def detect(
         lookback_start = shot.start_s - LOOKBACK_S
         possession_start = shot.start_s - SHOT_POSSESSION_WINDOW_S
 
-        window = geometry.window_samples(ball_samples, lookback_start, shot.start_s)
+        window = geometry.window_samples(samples, lookback_start, shot.start_s)
         shooter_hits = []
         for t, cx, cy in window:
             box = box_at(shooter_times, shooter_boxes, t)

@@ -231,3 +231,91 @@ def test_rebound_fallback_scans_only_active_players(monkeypatch):
     ball_samples = [(5.5, 100.0, 100.0), (6.0, 100.0, 100.0)]
     assert rebound.detect(_ctx([]), [_shot_ev(made=False)], ball_samples=ball_samples, players=players) == []
     assert seen == [[4, 5, 6]]
+
+
+def test_concurrent_ball_clutter_does_not_mask_assist_or_double_count_rebound():
+    teammate = _track(2, "player", [(t, *_box(300)) for t in (4.2, 4.6)], team=10)
+    shooter = _track(1, "player", [(t, *_box(400)) for t in (4.4, 4.6, 4.8, 5.0)], team=10)
+    # An earlier clutter track shares timestamps with the real ball track.
+    clutter = _track(10, "ball", [(4.2, 10, 10, 14, 14), (4.6, 10, 10, 14, 14), (4.8, 10, 10, 14, 14)])
+    real_ball = _track(
+        20,
+        "ball",
+        [
+            (4.2, 298, 198, 302, 202),
+            (4.6, 300, 198, 304, 202),
+            (4.8, 398, 198, 402, 202),
+            (4.9, 400, 150, 404, 154),
+        ],
+    )
+    assists = assist.detect(_ctx([teammate, shooter, clutter, real_ball]), [_shot_ev()])
+    assert len(assists) == 1 and assists[0].track_id == 2
+
+    # Two concurrent ball boxes at the exact same timestamp must not count as MIN_SAMPLES=2.
+    rebounder = _track(4, "player", [(t, *_box(200)) for t in (5.0, 5.2, 5.4)], team=20)
+    same_t_a = _track(30, "ball", [(5.2, 196, 196, 200, 200)])
+    same_t_b = _track(31, "ball", [(5.2, 200, 196, 204, 200)])
+    assert rebound.detect(_ctx([rebounder, same_t_a, same_t_b]), [_shot_ev(made=False)]) == []
+
+
+def _rebound_cal():
+    from hoopstats import calibration
+
+    scale, ox, oy = 20.0, 40.0, 40.0
+    H = calibration.compute_homography(
+        [
+            {"u": ox, "v": oy, "x": 0.0, "y": 0.0},
+            {"u": ox + 28 * scale, "v": oy, "x": 28.0, "y": 0.0},
+            {"u": ox + 28 * scale, "v": oy + 15 * scale, "x": 28.0, "y": 15.0},
+            {"u": ox, "v": oy + 15 * scale, "x": 0.0, "y": 15.0},
+        ]
+    )
+    return {"source": "manual", "homography": H}, scale, ox, oy
+
+
+def test_rebound_far_from_hoop_or_out_of_bounds_is_capped_for_review():
+    cal, scale, ox, oy = _rebound_cal()
+    # Rebounder at court (25.0, 7.5) is ~23.4 m away from a missed shot at the left hoop (1.575, 7.5).
+    far_x = ox + 25.0 * scale
+    far_y = oy + 7.5 * scale
+    far_player = _track(4, "player", [(t, far_x - 15, far_y - 60, far_x + 15, far_y) for t in (5.0, 5.2, 5.4)], team=20)
+    ball = _track(
+        3,
+        "ball",
+        [(5.2, far_x - 2, far_y - 30, far_x + 2, far_y - 26), (5.4, far_x - 2, far_y - 30, far_x + 2, far_y - 26)],
+    )
+    ctx = DetectorContext(
+        game_id=1,
+        duration_s=20.0,
+        court_standard="FIBA",
+        calibration=cal,
+        width=640,
+        height=420,
+        tracks=[far_player, ball],
+    )
+    got = rebound.detect(ctx, [_shot_ev(made=False, end_s=5.0)])
+    assert len(got) == 1
+    assert got[0].confidence == pytest.approx(rebound.UNTRUSTED_REBOUND_CONFIDENCE_CAP)
+    assert got[0].confidence < 0.80
+
+    # A rebounder projected past the sideline margin is capped even when near the left hoop.
+    oob_x = ox + 29.0 * scale
+    oob_player = _track(4, "player", [(t, oob_x - 15, far_y - 60, oob_x + 15, far_y) for t in (5.2, 5.4, 5.6)], team=20)
+    oob_ball = _track(
+        3,
+        "ball",
+        [(5.4, oob_x - 2, far_y - 30, oob_x + 2, far_y - 26), (5.6, oob_x - 2, far_y - 30, oob_x + 2, far_y - 26)],
+    )
+    oob_ctx = DetectorContext(
+        game_id=1,
+        duration_s=20.0,
+        court_standard="FIBA",
+        calibration=cal,
+        width=640,
+        height=420,
+        tracks=[oob_player, oob_ball],
+    )
+    oob = rebound.detect(oob_ctx, [_shot_ev(made=False, end_s=5.0)])
+    assert len(oob) == 1
+    assert oob[0].confidence == pytest.approx(rebound.UNTRUSTED_REBOUND_CONFIDENCE_CAP)
+    assert oob[0].confidence < 0.80
