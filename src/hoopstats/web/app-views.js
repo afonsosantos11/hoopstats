@@ -357,14 +357,21 @@ var HSApp;
         const home = HSApp.gameSideTeam(g, 'home'), away = HSApp.gameSideTeam(g, 'away');
         const homeName = home ? home.name : 'Home', awayName = away ? away.name : 'Away';
         const abbr = teamAbbr;
-        const rowsFor = (teamId, side) => {
-            const rows = st.players.filter((r) => r.team_id === teamId);
+        const rowsFor = (teamId, side, rows) => {
             const top = rows.reduce((m, r) => Math.max(m, r.pts), 0);
-            return rows.map((r) => '<tr>' +
+            const expanded = !!HSApp.state.statsExpanded[teamId];
+            const visible = expanded ? rows : rows.slice(0, HSApp.STATS_TEAM_ROW_LIMIT);
+            const body = visible.map((r) => '<tr>' +
                 '<td><span class="dd-pl"><i class="' + side + '" aria-hidden="true">' + HSApp.esc(r.number) + '</i><b>' + HSApp.esc(r.name) + '</b></span></td>' +
                 '<td>' + HSApp.fmtMin(r.minutes) + '</td><td class="' + (r.pts === top && top > 0 ? 'lead' : '') + '">' + r.pts + '</td>' +
                 '<td>' + r.fgm + '/' + r.fga + '</td><td>' + r.tpm + '/' + r.tpa + '</td><td>' + r.ftm + '/' + r.fta + '</td>' +
                 '<td>' + r.reb + '</td><td>' + r.ast + '</td><td>' + r.stl + '</td><td>' + r.blk + '</td><td>' + r.tov + '</td><td>' + r.pf + '</td></tr>').join('');
+            if (rows.length <= HSApp.STATS_TEAM_ROW_LIMIT)
+                return body;
+            return body +
+                '<tr class="dd-statsmore"><td colspan="12"><div class="dd-checkrow"><span class="dd-formnote">Showing ' + visible.length + ' of ' + rows.length + ' players</span>' +
+                '<button type="button" class="dd-btn line small" data-act="stats-toggle" data-team="' + teamId + '" data-focus-key="stats-toggle-' + teamId + '" aria-expanded="' + (expanded ? 'true' : 'false') + '">' +
+                (expanded ? 'Show first ' + HSApp.STATS_TEAM_ROW_LIMIT : 'Show all ' + rows.length + ' players') + '</button></div></td></tr>';
         };
         const teamRow = (teamId, side) => {
             const t = HSApp.teamOf(teamId);
@@ -372,7 +379,7 @@ var HSApp;
             const rows = st.players.filter((r) => r.team_id === teamId);
             return '<tr class="dd-teamrow"><td colspan="12"><div class="dd-teamline"><span class="dd-teamtl ' + side + '"><i aria-hidden="true"></i>' + HSApp.esc(t ? t.name : tot.name) + '</span>' +
                 '<span class="dd-teamsum">' + tot.pts + ' pts · FG ' + tot.fgm + '/' + tot.fga + ' · REB ' + tot.reb + ' · AST ' + tot.ast + '</span></div></td></tr>' +
-                (rows.length ? rowsFor(teamId, side) : '<tr><td colspan="12"><span class="dd-emptyline">No players on this roster yet.</span></td></tr>');
+                (rows.length ? rowsFor(teamId, side, rows) : '<tr><td colspan="12"><span class="dd-emptyline">No players on this roster yet.</span></td></tr>');
         };
         const leader = (teamId, side) => {
             const rows = st.players.filter((r) => r.team_id === teamId).sort((a, b) => b.pts - a.pts);

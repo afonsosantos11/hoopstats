@@ -166,6 +166,9 @@ namespace HSApp {
     } else if (act === 'segments-toggle') {
       const trackId = Number(el.dataset.track);
       if (trackId) { state.segmentsExpanded[trackId] = !state.segmentsExpanded[trackId]; paint(); }
+    } else if (act === 'stats-toggle') {
+      const teamId = Number(el.dataset.team);
+      if (teamId) { state.statsExpanded[teamId] = !state.statsExpanded[teamId]; paint(); }
     } else if (act === 'new-game-toggle') {
       state.gamesFormOpen = !state.gamesFormOpen;
       paintGamesFormState();
