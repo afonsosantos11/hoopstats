@@ -1,6 +1,6 @@
 // Browser checks for saved-preset list windowing and lazy Apply select hydration.
 // Driven by tests/e2e/run.sh (env: CHROME_BIN, BASE_URL, DB_PATH, PYTHON_JSON, SHOTS_DIR).
-import { BASE, ev, go, check, waitFor, errors, getFails, shutdown } from './harness.mjs';
+import { BASE, ev, go, check, waitFor, errors, getFails, shutdown, send } from './harness.mjs';
 
 const SQUARE = [
   { u: 100, v: 500, x: 0, y: 0 },
@@ -47,6 +47,7 @@ try {
   await ev(`document.querySelector('[data-act="presets-toggle"]').click(); return true;`);
   await waitFor(`document.querySelectorAll('.dd-presetrow').length === 20 && document.querySelector('[data-act="presets-toggle"]')?.textContent === 'Show all 25'`);
 
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await ev(`
     const select = document.querySelector('form[data-form="apply-preset"] select[name="preset_id"]');
     select.focus();
@@ -65,7 +66,9 @@ try {
     document.querySelector('form[data-form="apply-preset"] button[type="submit"]').click();
     return true;
   `);
-  await waitFor(`HSApp.state.game?.camera_preset_id === ${created[24].id} && [...document.querySelectorAll('.toast')].some((t) => /Camera preset applied/.test(t.textContent || '')) && window.__hsNet().active === 0`, 15000);
+  const applied = await waitFor(`HSApp.state.game?.camera_preset_id === ${created[24].id} && [...document.querySelectorAll('.toast')].some((t) => /Camera preset applied/.test(t.textContent || '')) && window.__hsNet().active === 0`, 15000);
+  check(applied, 'Applying the newest preset after hydration updates game state without errors');
+  await send('Emulation.setFocusEmulationEnabled', { enabled: false });
 
   await ev(`window.confirm = () => true; const btn = document.querySelector('[data-act="delete-preset"][data-id="${created[24].id}"]'); if (btn) btn.click(); return true;`);
   await waitFor(`document.querySelectorAll('.dd-presetrow').length === 20 && !document.querySelector('[data-act="delete-preset"][data-id="${created[24].id}"]') && document.querySelector('[data-act="presets-toggle"]')?.textContent === 'Show all 24' && window.__hsNet().active === 0`);
@@ -82,6 +85,7 @@ try {
     s.label === 'Showing 20 of 24 presets' && s.identity && s.video,
     'Deleting an applied preset repaints only calibration card while keeping Identity/video and newest 20 rows', s);
 } finally {
+  await send('Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => {});
   await ev(`window.confirm = () => true; return true;`).catch(() => {});
   for (const preset of created) {
     await fetch(BASE + '/api/presets/' + preset.id, { method: 'DELETE' }).catch(() => {});
