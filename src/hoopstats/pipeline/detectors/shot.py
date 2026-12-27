@@ -80,6 +80,8 @@ def _calibration_views(
     segments = calibration.get("segments")
     if isinstance(segments, list) and segments:
         views = []
+        # Split views commonly reuse one homography; project each distinct matrix/offset pair once.
+        projections: dict[object, list[geometry.HoopROI] | None] = {}
         for raw in segments:
             if not isinstance(raw, dict):
                 continue
@@ -106,10 +108,31 @@ def _calibration_views(
                         )
                     ):
                         hoop_offsets[side] = (float(value[0]), float(value[1]))
-            try:
-                hoops = geometry.project_hoops(homography, court_standard, width, height, hoop_offsets=hoop_offsets)
-            except Invalid:
-                continue
+            projection_key: object | None = None
+            shaped_homography = homography
+            if (
+                isinstance(shaped_homography, (list, tuple))
+                and len(shaped_homography) == 3
+                and all(isinstance(row, (list, tuple)) and len(row) == 3 for row in shaped_homography)
+            ):
+                try:
+                    projection_key = (
+                        tuple(tuple(float(v) for v in row) for row in shaped_homography),
+                        tuple(sorted((side, tuple(value)) for side, value in hoop_offsets.items()))
+                        if hoop_offsets
+                        else None,
+                    )
+                except (TypeError, ValueError):
+                    projection_key = None
+            if projection_key is not None and projection_key in projections:
+                hoops = projections[projection_key]
+            else:
+                try:
+                    hoops = geometry.project_hoops(homography, court_standard, width, height, hoop_offsets=hoop_offsets)
+                except Invalid:
+                    hoops = None
+                if projection_key is not None:
+                    projections[projection_key] = hoops
             if hoops:
                 views.append((homography, hoops, start_s, end_s))
         if views:
