@@ -132,6 +132,73 @@ def _old_ball_data(tracks):
     return geometry.BallSamples(_old_ball_positions(tracks), trajectories, bounds, _old_sample_sizes(tracks))
 
 
+def _old_radius_runs(trajectory, u, v, radius, hypot):
+    runs = []
+    start = None
+    for index, (_t, cx, cy) in enumerate(trajectory):
+        inside = not (hypot(cx - u, cy - v) > radius)
+        if inside:
+            if start is None:
+                start = index
+        elif start is not None:
+            runs.append((start, index - 1))
+            start = None
+    if start is not None:
+        runs.append((start, len(trajectory) - 1))
+    return runs
+
+
+def _old_tail_candidates(
+    ctx,
+    hoop,
+    homography,
+    players,
+    trajectory,
+    median_size,
+    all_samples,
+    sample_sizes,
+    tail_point,
+    view_start,
+    view_end,
+    radius,
+):
+    if tail_point is None:
+        return []
+    x2, y2 = tail_point
+    distance = math.hypot(hoop.u - x2, hoop.v - y2)
+    if not (radius < distance <= shot.FREE_THROW_TAIL_APPROACH_RADIUS_FACTOR * hoop.radius_px):
+        return []
+    tail = shot._extrapolate_tail(trajectory, hoop, view_start, view_end)
+    if tail is None:
+        return []
+    recovered = shot._recover_free_throw_tail(
+        ctx, hoop, homography, players, trajectory, view_start, view_end, tail=tail
+    )
+    if recovered is not None:
+        return [recovered]
+    extension, first_ext, last_ext, _enter_t = tail
+    first_idx = len(trajectory) + first_ext
+    last_idx = len(trajectory) + last_ext
+    extended = list(trajectory) + list(extension)
+    extended_sizes = dict(sample_sizes)
+    for sample in extension:
+        extended_sizes[sample] = max(median_size, hoop.ball_diameter_px)
+    event = shot._process_visit(
+        ctx,
+        hoop,
+        homography,
+        players,
+        extended,
+        all_samples,
+        first_idx,
+        last_idx,
+        extended_sizes,
+        extrapolated=True,
+        attribution_length=len(trajectory),
+    )
+    return [] if event is None else [event]
+
+
 def _old_shot_detect(ctx, *, ball_samples=None, players=None):
     if not isinstance(ctx.calibration, dict):
         return []
@@ -176,76 +243,39 @@ def _old_shot_detect(ctx, *, ball_samples=None, players=None):
             for trajectory_index, (trajectory, median_size) in enumerate(trajectories):
                 if median_size < min_hoop_size:
                     continue
-                n = len(trajectory)
-                saw_visit = False
                 min_x, max_x, min_y, max_y = trajectory_bounds[trajectory_index]
-                if not (
+                overlaps_hoop = not (
                     max_x < hoop.u - radius - bound_margin
                     or min_x > hoop.u + radius + bound_margin
                     or max_y < hoop.v - radius - bound_margin
                     or min_y > hoop.v + radius + bound_margin
-                ):
-                    i = 0
-                    while i < n:
-                        _t, cx, cy = trajectory[i]
-                        if hypot(cx - hoop.u, cy - hoop.v) > radius:
-                            i += 1
-                            continue
-                        saw_visit = True
-                        first = i
-                        while i < n:
-                            _ti, cxi, cyi = trajectory[i]
-                            if hypot(cxi - hoop.u, cyi - hoop.v) > radius:
-                                break
-                            i += 1
-                        last = i - 1
-                        visit_start = trajectory[first][0]
-                        if visit_start < view_start or (view_end is not None and visit_start >= view_end):
-                            continue
-                        event = shot._process_visit(
-                            ctx, hoop, homography, players, trajectory, all_samples, first, last, sample_sizes
-                        )
-                        if event is not None:
-                            candidates.append((hoop.side, visit_start, event))
-                if not saw_visit:
-                    tail_point = trajectory_tails[trajectory_index]
-                    if tail_point is None:
+                )
+                visits = _old_radius_runs(trajectory, hoop.u, hoop.v, radius, hypot) if overlaps_hoop else []
+                for first, last in visits:
+                    visit_start = trajectory[first][0]
+                    if visit_start < view_start or (view_end is not None and visit_start >= view_end):
                         continue
-                    x2, y2 = tail_point
-                    distance = hypot(hoop.u - x2, hoop.v - y2)
-                    if not (radius < distance <= shot.FREE_THROW_TAIL_APPROACH_RADIUS_FACTOR * hoop.radius_px):
-                        continue
-                    tail = shot._extrapolate_tail(trajectory, hoop, view_start, view_end)
-                    if tail is None:
-                        continue
-                    recovered = shot._recover_free_throw_tail(
-                        ctx, hoop, homography, players, trajectory, view_start, view_end, tail=tail
-                    )
-                    if recovered is not None:
-                        candidates.append((hoop.side, recovered.start_s, recovered))
-                        continue
-                    extension, first_ext, last_ext, _enter_t = tail
-                    extended = [*trajectory, *extension]
-                    extended_sizes = {sample: sample_sizes.get(sample, 0.0) for sample in extended}
-                    for sample in extension:
-                        extended_sizes[sample] = max(median_size, hoop.ball_diameter_px)
-                    first_idx = len(trajectory) + first_ext
-                    last_idx = len(trajectory) + last_ext
                     event = shot._process_visit(
+                        ctx, hoop, homography, players, trajectory, all_samples, first, last, sample_sizes
+                    )
+                    if event is not None:
+                        candidates.append((hoop.side, visit_start, event))
+                if not visits:
+                    tail_events = _old_tail_candidates(
                         ctx,
                         hoop,
                         homography,
                         players,
-                        extended,
+                        trajectory,
+                        median_size,
                         all_samples,
-                        first_idx,
-                        last_idx,
-                        extended_sizes,
-                        extrapolated=True,
-                        attribution_length=len(trajectory),
+                        sample_sizes,
+                        trajectory_tails[trajectory_index],
+                        view_start,
+                        view_end,
+                        radius,
                     )
-                    if event is not None:
-                        candidates.append((hoop.side, event.start_s, event))
+                    candidates.extend((hoop.side, event.start_s, event) for event in tail_events)
     return shot._dedupe_candidates(candidates)
 
 
