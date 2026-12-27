@@ -146,15 +146,16 @@ def _build_segment_index(
     for track_id, track_segments in segments.items():
         if len(track_segments) < 8:
             continue
+        ordered = sorted(track_segments, key=lambda segment: segment[0])
         previous_end: float | None = None
-        for start_s, end_s, _ in track_segments:
+        for start_s, end_s, _ in ordered:
             if not (math.isfinite(start_s) and math.isfinite(end_s)) or start_s >= end_s:
                 break
             if previous_end is not None and start_s < previous_end:
                 break
             previous_end = end_s
         else:
-            index[track_id] = ([segment[0] for segment in track_segments], track_segments)
+            index[track_id] = ([segment[0] for segment in ordered], ordered)
     return index
 
 

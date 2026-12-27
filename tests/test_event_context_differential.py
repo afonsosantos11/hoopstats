@@ -281,6 +281,27 @@ def test_segment_index_fast_path_matches_linear_and_falls_back_on_malformed_segm
             assert events._resolve_segment(context, track_id, t) == _linear_resolve(track_segments, t)
 
 
+def test_segment_index_sorts_non_overlapping_out_of_order_segments():
+    ordered = [(i * 10.0, i * 10.0 + 8.0, (i % 3) + 1) for i in range(20)]
+    reversed_ids = list(reversed(ordered))
+    shuffled = ordered[1::2] + ordered[::2]
+    overlapping = [(50.0, 70.0, 1), *ordered[:10], (5.0, 15.0, 2)]
+    segments = {
+        1: ordered,
+        2: reversed_ids,
+        3: shuffled,
+        4: overlapping,
+    }
+    index = events._build_segment_index(segments)
+    assert set(index) == {1, 2, 3}
+    assert index[2][0] == [segment[0] for segment in ordered]
+    assert index[3][0] == [segment[0] for segment in ordered]
+    context = {"segments": segments, "_segment_index": index}
+    for t in [-1.0, 0.0, 7.999, 8.0, 10.0, 25.0, 59.5, 199.0, 200.0, float("inf")]:
+        for track_id, track_segments in segments.items():
+            assert events._resolve_segment(context, track_id, t) == _linear_resolve(track_segments, t)
+
+
 def test_scoped_context_only_loads_segments_for_returned_tracks(conn):
     g, p1, p2 = setup_game(conn)
     used = tracks.create_track(conn, g["id"], "player", 0, 100, team_id=p1["team_id"])
