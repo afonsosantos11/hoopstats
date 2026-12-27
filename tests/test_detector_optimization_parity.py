@@ -550,7 +550,7 @@ def _old_event(event_type, start_s, confidence, player, related):
 
 def _old_rebound_location_trustworthy(ctx, views, shot_ev, timeline, gain_t, delay):
     if not views:
-        return True
+        return not isinstance(ctx.calibration, dict)
     homography = None
     for h, _hoops, start_s, end_s in views:
         if gain_t >= start_s and (end_s is None or gain_t < end_s):
@@ -586,7 +586,7 @@ def _old_rebound_location_trustworthy(ctx, views, shot_ev, timeline, gain_t, del
                 and math.isfinite(sx)
                 and math.isfinite(sy)
             ):
-                return True
+                return False
             hoops = geometry.hoop_court_points(ctx.court_standard)
             hx, hy = min(hoops, key=lambda hp: math.hypot(sx - hp[0], sy - hp[1]))
         dist = math.hypot(rx - hx, ry - hy)
@@ -633,7 +633,7 @@ def _old_rebound_detect(ctx, shots, *, ball_samples=None, players=None):
             if fallback is None:
                 continue
             gain_t, player, gap_ratio = fallback
-            timeline = next((p for p in active if p[0].db_track_id == player.db_track_id), None)
+            timeline = next((p for p in active if p[0] is player), None)
             delay = max(0.0, gain_t - window_start)
             confidence = round(
                 min(0.95, 0.74 + 0.14 * (1.0 - min(1.0, gap_ratio)) + 0.06 * max(0.0, 1.0 - delay / rebound.WINDOW_S)),
@@ -644,7 +644,7 @@ def _old_rebound_detect(ctx, shots, *, ball_samples=None, players=None):
             player = timeline[0]
             delay = max(0.0, gain_t - window_start)
             confidence = round(min(0.96, 0.88 + 0.07 * max(0.0, 1.0 - delay / rebound.WINDOW_S)), 2)
-        if timeline is not None and not _old_rebound_location_trustworthy(ctx, views, shot_ev, timeline, gain_t, delay):
+        if timeline is None or not _old_rebound_location_trustworthy(ctx, views, shot_ev, timeline, gain_t, delay):
             confidence = min(confidence, rebound.UNTRUSTED_REBOUND_CONFIDENCE_CAP)
         events.append(_old_event("rebound", float(gain_t), confidence, player, shot_ev))
     return events

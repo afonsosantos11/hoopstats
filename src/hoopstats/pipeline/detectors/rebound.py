@@ -87,7 +87,7 @@ def _rebound_location_trustworthy(
     delay: float,
 ) -> bool:
     if not views:
-        return True
+        return not isinstance(ctx.calibration, dict)
     homography = None
     for h, _hoops, start_s, end_s in views:
         if gain_t >= start_s and (end_s is None or gain_t < end_s):
@@ -120,7 +120,7 @@ def _rebound_location_trustworthy(
                 and math.isfinite(sx)
                 and math.isfinite(sy)
             ):
-                return True
+                return False
             hoops = geometry.hoop_court_points(ctx.court_standard)
             hx, hy = min(hoops, key=lambda hp: math.hypot(sx - hp[0], sy - hp[1]))
         dist = math.hypot(rx - hx, ry - hy)
@@ -197,7 +197,7 @@ def detect(
             if fallback is None:
                 continue
             gain_t, player, gap_ratio = fallback
-            player_timeline = next((p for p in active_players if p[0].db_track_id == player.db_track_id), None)
+            player_timeline = next((p for p in active_players if p[0] is player), None)
             delay = max(0.0, gain_t - window_start)
             confidence = round(
                 min(0.95, 0.74 + 0.14 * (1.0 - min(1.0, gap_ratio)) + 0.06 * max(0.0, 1.0 - delay / WINDOW_S)), 2
@@ -207,7 +207,7 @@ def detect(
             player = player_timeline[0]
             delay = max(0.0, gain_t - window_start)
             confidence = round(min(0.96, 0.88 + 0.07 * max(0.0, 1.0 - delay / WINDOW_S)), 2)
-        if player_timeline is not None and not _rebound_location_trustworthy(
+        if player_timeline is None or not _rebound_location_trustworthy(
             ctx, views, shot, player_timeline, gain_t, delay
         ):
             confidence = min(confidence, UNTRUSTED_REBOUND_CONFIDENCE_CAP)

@@ -3,6 +3,7 @@ import random
 import pytest
 
 from hoopstats.events import CandidateEvent
+from hoopstats.pipeline import geometry
 from hoopstats.pipeline.detectors import DetectedEvent, DetectorContext, assist, rebound
 from hoopstats.pipeline.tracking import ArtifactTrack
 
@@ -407,3 +408,106 @@ def test_rebound_location_gate_is_fail_closed_on_view_gap_or_invalid_projection(
     )
     invalid = rebound.detect(singular_ctx, [shot_ev])
     assert len(invalid) == 1 and invalid[0].confidence == pytest.approx(rebound.UNTRUSTED_REBOUND_CONFIDENCE_CAP)
+
+
+def test_rebound_malformed_shot_or_unusable_calibration_fails_closed():
+    cal, scale, ox, oy = _rebound_cal()
+    near_x = ox + 2.5 * scale
+    near_y = oy + 7.5 * scale
+    rebounder = _track(
+        4, "player", [(t, near_x - 15, near_y - 60, near_x + 15, near_y) for t in (5.0, 5.2, 5.4)], team=20
+    )
+    ball = _track(
+        3,
+        "ball",
+        [
+            (5.2, near_x - 2, near_y - 30, near_x + 2, near_y - 26),
+            (5.4, near_x - 2, near_y - 30, near_x + 2, near_y - 26),
+        ],
+    )
+    ctx = DetectorContext(
+        game_id=1,
+        duration_s=20.0,
+        court_standard="FIBA",
+        calibration=cal,
+        width=640,
+        height=420,
+        tracks=[rebounder, ball],
+    )
+    malformed = DetectedEvent(
+        type="shot",
+        start_s=5.0,
+        payload={"made": False, "points": 2},
+        confidence=0.95,
+        detector="test",
+        detector_version="1",
+        track_id=1,
+        team_id=10,
+    )
+    got = rebound.detect(ctx, [malformed])
+    assert len(got) == 1 and got[0].confidence == pytest.approx(rebound.UNTRUSTED_REBOUND_CONFIDENCE_CAP)
+
+    unusable_ctx = DetectorContext(
+        game_id=1,
+        duration_s=20.0,
+        court_standard="FIBA",
+        calibration={"source": "manual"},
+        width=640,
+        height=420,
+        tracks=[rebounder, ball],
+    )
+    unusable = rebound.detect(unusable_ctx, [_shot_ev(made=False, end_s=5.0, hoop=(1.575, 7.5))])
+    assert len(unusable) == 1 and unusable[0].confidence == pytest.approx(rebound.UNTRUSTED_REBOUND_CONFIDENCE_CAP)
+
+
+def test_rebound_location_gate_missing_box_at_gain_is_fail_closed():
+    cal, scale, ox, oy = _rebound_cal()
+    near_x = ox + 2.5 * scale
+    near_y = oy + 7.5 * scale
+    ctx = DetectorContext(
+        game_id=1,
+        duration_s=20.0,
+        court_standard="FIBA",
+        calibration=cal,
+        width=640,
+        height=420,
+        tracks=[],
+    )
+    track = _track(4, "player", [(4.0, near_x - 15, near_y - 60, near_x + 15, near_y)], team=20)
+    timeline = (track, [4.0], [(4.0, near_x - 15, near_y - 60, near_x + 15, near_y)])
+    views = geometry.calibration_views(cal, "FIBA", 640, 420)
+    shot_ev = _shot_ev(made=False, end_s=5.0, hoop=(1.575, 7.5))
+    assert rebound._rebound_location_trustworthy(ctx, views, shot_ev, timeline, 5.2, 0.2) is False
+
+
+def test_rebound_fallback_matches_player_timeline_by_identity(monkeypatch):
+    cal, scale, ox, oy = _rebound_cal()
+    near_x = ox + 2.5 * scale
+    near_y = oy + 7.5 * scale
+    far_x = ox + 29.0 * scale
+    far_track = _track(
+        None, "player", [(t, far_x - 15, near_y - 60, far_x + 15, near_y) for t in (5.0, 5.2, 5.4)], team=10
+    )
+    near_track = _track(
+        None, "player", [(t, near_x - 15, near_y - 60, near_x + 15, near_y) for t in (5.0, 5.2, 5.4)], team=20
+    )
+    ctx = DetectorContext(
+        game_id=1,
+        duration_s=20.0,
+        court_standard="FIBA",
+        calibration=cal,
+        width=640,
+        height=420,
+        tracks=[far_track, near_track],
+    )
+    players = geometry.player_timelines(ctx.tracks)
+    monkeypatch.setattr(rebound, "_nearest_gain", lambda active, window: (5.2, near_track, 0.0))
+    got = rebound.detect(
+        ctx,
+        [_shot_ev(made=False, end_s=5.0, hoop=(1.575, 7.5))],
+        ball_samples=[(5.2, 10.0, 10.0), (5.4, 10.0, 10.0)],
+        players=players,
+    )
+    assert len(got) == 1
+    assert got[0].team_id == 20
+    assert got[0].confidence >= 0.80
