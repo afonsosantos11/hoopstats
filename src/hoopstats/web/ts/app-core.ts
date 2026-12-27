@@ -4,19 +4,21 @@
 namespace HSApp {
   // ---------- data loading ----------
   let shellLoaded = false;
+  let shellVersion = 0;
   // Server-side shell/config/team changes go through these write paths; force one fresh shell fetch on the next route.
-  export function invalidateShell(): void { shellLoaded = false; }
+  export function invalidateShell(): void { shellVersion += 1; shellLoaded = false; }
   export async function loadShell(): Promise<void> {
     if (shellLoaded) {
       const route = parseHash();
       if (!route || route.view === 'games' || (route.gameId != null && state.games.some((g) => g.id === route.gameId))) return;
     }
+    const version = shellVersion;
     const [teams, overview, config] = await Promise.all([api('/teams'), api('/games/overview'), api('/config')]);
     setTeams(teams);
     state.games = (overview && overview.games) || [];
     state.summaries = (overview && overview.summaries) || {};
     state.thresholds = (config && config.thresholds) || {};
-    shellLoaded = true;
+    if (version === shellVersion) shellLoaded = true;
   }
   interface IdentityPageData {
     page: number;
@@ -1177,6 +1179,11 @@ namespace HSApp {
       flushReviewRefreshPending();
     } catch (err) {
       if (seq !== runtime.renderSeq) return;
+      invalidateShell();
+      if (view !== 'games' && gid != null && err && err.message === 'game ' + gid + ' not found') {
+        try { history.replaceState(null, '', '#/games'); } catch (e) { /* ignore */ }
+        return render();
+      }
       const root = document.getElementById('app');
       if (root) root.innerHTML = shell(view, '<div class="dd-page"><div class="dd-empty"><h1>Could not load HoopStats.</h1><p>' + esc(err.message || String(err)) + '</p><div class="dd-emptybtns"><button type="button" class="dd-btn ink" data-act="reload">Try again</button></div></div></div>');
       toast(err.message || 'Could not load', 'bad');

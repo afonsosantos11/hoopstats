@@ -41,6 +41,8 @@ var HSApp;
         }
         catch (err) {
             HSApp.runtime.reviewWrites -= 1;
+            if (err && err.message === 'Cannot reach the HoopStats server.')
+                HSApp.invalidateShell();
             const stillReview = seq === HSApp.runtime.renderSeq
                 ? (gid != null && HSApp.state.gameId === gid && HSApp.state.view === 'review')
                 : (gid != null && reviewRouteGame() === gid);
@@ -536,6 +538,7 @@ var HSApp;
         const seq = HSApp.runtime.renderSeq;
         try {
             await HSApp.api('/presets/' + id, { method: 'DELETE' });
+            HSApp.invalidateShell();
             if (HSApp.state.gameId === gid && seq === HSApp.runtime.renderSeq) {
                 HSApp.state.presets = (HSApp.state.presets || []).filter((x) => x.id !== id);
                 if (HSApp.state.game && HSApp.state.game.id === gid && HSApp.state.game.camera_preset_id === id)
@@ -720,6 +723,7 @@ var HSApp;
                 }
                 catch (err) {
                     HSApp.state.upload = null;
+                    HSApp.invalidateShell();
                     HSApp.toast(err.message || 'Could not upload the video', 'bad');
                     await HSApp.render();
                     return;

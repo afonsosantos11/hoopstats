@@ -30,6 +30,7 @@ namespace HSApp {
       data = await api(path, Object.assign({}, init, { headers }));
     } catch (err) {
       runtime.reviewWrites -= 1;
+      if (err && err.message === 'Cannot reach the HoopStats server.') invalidateShell();
       const stillReview = seq === runtime.renderSeq
         ? (gid != null && state.gameId === gid && state.view === 'review')
         : (gid != null && reviewRouteGame() === gid);
@@ -398,6 +399,7 @@ namespace HSApp {
     const seq = runtime.renderSeq;
     try {
       await api('/presets/' + id, { method: 'DELETE' });
+      invalidateShell();
       if (state.gameId === gid && seq === runtime.renderSeq) {
         state.presets = (state.presets || []).filter((x) => x.id !== id);
         if (state.game && state.game.id === gid && state.game.camera_preset_id === id) state.game.camera_preset_id = null;
@@ -531,6 +533,7 @@ namespace HSApp {
           updated = await uploadVideo(gid, file, updateUploadProgress);
         } catch (err) {
           state.upload = null;
+          invalidateShell();
           toast(err.message || 'Could not upload the video', 'bad');
           await render();
           return;
