@@ -95,8 +95,8 @@ const fx = await ev(`
     htmlBytes: document.getElementById('app').innerHTML.length,
   };
 `);
-check(fx.nodes > 10000 && fx.tracks === 50 && fx.segRows === 1500 && fx.hasIdentity && fx.hasVideo,
-  'Large Setup fixture renders 50 tracks and 1500 segments with shell/Identity/video', fx);
+check(fx.nodes > 5000 && fx.tracks === 50 && fx.segRows === 1000 && fx.hasIdentity && fx.hasVideo,
+  'Large Setup fixture renders 50 tracks and 20 visible segments each with shell/Identity/video', fx);
 
 await ev(`
   const dt = new DataTransfer();
@@ -257,7 +257,7 @@ s = await ev(`
 `);
 check(s.form && s.inputDisabled && s.buttonDisabled && s.box && s.boxNow === '25' &&
   /Uploading fallback\.mp4 · 25%/.test(s.boxText) && s.identity && s.paintedView === 'setup' &&
-  s.paintedGame === String(uploadGameId) && s.rows === 1500 && s.equal && s.fetches === 0,
+  s.paintedGame === String(uploadGameId) && s.rows === 1000 && s.equal && s.fetches === 0,
   'Missing upload form falls back to full paint with active upload state', s);
 
 s = await ev(`
