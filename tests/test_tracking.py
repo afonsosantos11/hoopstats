@@ -2310,3 +2310,10 @@ def test_player_tracking_bridges_short_occlusion_using_smoothed_velocity():
     players = [t for t in result.tracks if t.kind == "player"]
     assert len(players) == 1
     assert [round(b[1]) for b in players[0].boxes] == [100, 125, 150, 225, 250]
+
+
+def test_predicted_box_clamps_each_axis_and_respects_gap_cutoff():
+    boxes = [(0.0, 100.0, 0.0, 140.0, 120.0), (0.1, 160.0, 200.0, 200.0, 320.0)]
+    assert tracking._predicted_box(boxes, 0.2) == pytest.approx((200.0, 320.0, 240.0, 440.0))
+    assert tracking._predicted_box(boxes, 0.6) is not None
+    assert tracking._predicted_box(boxes, 0.61) is None

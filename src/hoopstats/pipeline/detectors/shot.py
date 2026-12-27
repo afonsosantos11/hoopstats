@@ -655,6 +655,8 @@ def _process_visit(
         detector_version=DETECTOR_VERSION,
         track_id=track.db_track_id,
         team_id=track.team_id,
+        hoop_x=float(hoop.court_x),
+        hoop_y=float(hoop.court_y),
     )
 
 

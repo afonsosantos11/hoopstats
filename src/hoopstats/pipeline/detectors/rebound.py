@@ -94,30 +94,40 @@ def _rebound_location_trustworthy(
             homography = h
             break
     if homography is None:
-        return True
+        return False
     _track, times, boxes = player_timeline
     box = geometry.box_at(times, boxes, gain_t)
     if box is None:
-        return True
+        return False
     try:
         rx, ry = calibration.project(homography, (box[0] + box[2]) * 0.5, box[3])
     except Invalid:
-        return True
+        return False
     if not (math.isfinite(rx) and math.isfinite(ry)):
         return False
     length, width = COURT_STANDARDS[ctx.court_standard]
     if not (-COURT_MARGIN_M <= rx <= length + COURT_MARGIN_M and -COURT_MARGIN_M <= ry <= width + COURT_MARGIN_M):
         return False
     if shot.type == "shot":
-        sx, sy = shot.payload.get("x"), shot.payload.get("y")
-        if isinstance(sx, (int, float)) and isinstance(sy, (int, float)):
+        hx, hy = shot.hoop_x, shot.hoop_y
+        if not (hx is not None and hy is not None and math.isfinite(hx) and math.isfinite(hy)):
+            sx, sy = shot.payload.get("x"), shot.payload.get("y")
+            if not (
+                isinstance(sx, (int, float))
+                and not isinstance(sx, bool)
+                and isinstance(sy, (int, float))
+                and not isinstance(sy, bool)
+                and math.isfinite(sx)
+                and math.isfinite(sy)
+            ):
+                return True
             hoops = geometry.hoop_court_points(ctx.court_standard)
             hx, hy = min(hoops, key=lambda hp: math.hypot(sx - hp[0], sy - hp[1]))
-            dist = math.hypot(rx - hx, ry - hy)
-            if dist > MAX_PLAUSIBLE_REBOUND_DISTANCE_M:
-                return False
-            if delay < IMPLAUSIBLE_FAST_REBOUND_S and dist > IMPLAUSIBLE_FAST_REBOUND_DISTANCE_M:
-                return False
+        dist = math.hypot(rx - hx, ry - hy)
+        if dist > MAX_PLAUSIBLE_REBOUND_DISTANCE_M:
+            return False
+        if delay < IMPLAUSIBLE_FAST_REBOUND_S and dist > IMPLAUSIBLE_FAST_REBOUND_DISTANCE_M:
+            return False
     return True
 
 

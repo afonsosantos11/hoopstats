@@ -1395,13 +1395,9 @@ def _predicted_box(
     dx = ((lx0 + lx1) - (px0 + px1)) * 0.5 / dt * gap
     dy = ((ly0 + ly1) - (py0 + py1)) * 0.5 / dt * gap
     w, h = lx1 - lx0, ly1 - ly0
-    # Bound extrapolation so a single jittery box cannot jump across unrelated players.
-    max_shift = max(w, h)
-    shift = math.hypot(dx, dy)
-    if shift > max_shift and shift > 0:
-        scale = max_shift / shift
-        dx *= scale
-        dy *= scale
+    # Bound each axis by its own box dimension so a tall box cannot slide sideways by its height.
+    dx = min(max(dx, -w), w)
+    dy = min(max(dy, -h), h)
     return (lx0 + dx, ly0 + dy, lx1 + dx, ly1 + dy)
 
 

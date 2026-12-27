@@ -88,6 +88,7 @@ def test_made_three_pointer_with_clear_shooter():
     ev = got[0]
     assert ev.type == "shot" and ev.payload["made"] is True and ev.payload["points"] == 3
     assert ev.payload["x"] == pytest.approx(18.0, abs=0.5) and ev.payload["y"] == pytest.approx(7.5, abs=0.5)
+    assert ev.hoop_x == pytest.approx(26.425) and ev.hoop_y == pytest.approx(7.5)
     assert ev.track_id == 1 and ev.team_id == 10
     assert ev.confidence == pytest.approx(0.98)
     assert ev.start_s == pytest.approx(0.5) and ev.end_s == pytest.approx(1.0)

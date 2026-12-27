@@ -19,17 +19,20 @@ def _ctx(tracks):
     )
 
 
-def _shot_ev(made=True, track_id=1, team_id=10, start_s=5.0, end_s=None):
+def _shot_ev(made=True, track_id=1, team_id=10, start_s=5.0, end_s=None, *, x=5.0, y=7.0, hoop=None):
+    hoop_x, hoop_y = hoop if hoop is not None else (None, None)
     return DetectedEvent(
         type="shot",
         start_s=start_s,
         end_s=end_s,
-        payload={"made": made, "points": 2, "x": 5.0, "y": 7.0},
+        payload={"made": made, "points": 2, "x": x, "y": y},
         confidence=0.95,
         detector="trajectory-shot",
         detector_version="1",
         track_id=track_id,
         team_id=team_id,
+        hoop_x=hoop_x,
+        hoop_y=hoop_y,
     )
 
 
@@ -319,3 +322,88 @@ def test_rebound_far_from_hoop_or_out_of_bounds_is_capped_for_review():
     assert len(oob) == 1
     assert oob[0].confidence == pytest.approx(rebound.UNTRUSTED_REBOUND_CONFIDENCE_CAP)
     assert oob[0].confidence < 0.80
+
+
+def test_rebound_uses_attacked_hoop_instead_of_nearest_hoop_to_shooter():
+    cal, scale, ox, oy = _rebound_cal()
+    near_x = ox + 2.5 * scale
+    near_y = oy + 7.5 * scale
+    rebounder = _track(
+        4, "player", [(t, near_x - 15, near_y - 60, near_x + 15, near_y) for t in (5.0, 5.2, 5.4)], team=20
+    )
+    ball = _track(
+        3,
+        "ball",
+        [
+            (5.2, near_x - 2, near_y - 30, near_x + 2, near_y - 26),
+            (5.4, near_x - 2, near_y - 30, near_x + 2, near_y - 26),
+        ],
+    )
+    ctx = DetectorContext(
+        game_id=1,
+        duration_s=20.0,
+        court_standard="FIBA",
+        calibration=cal,
+        width=640,
+        height=420,
+        tracks=[rebounder, ball],
+    )
+    # Deep heave from x=20 attacking the left hoop (1.575, 7.5); nearest hoop to the shooter is the right hoop.
+    got = rebound.detect(ctx, [_shot_ev(made=False, end_s=5.0, x=20.0, y=7.5, hoop=(1.575, 7.5))])
+    assert len(got) == 1 and got[0].confidence >= 0.80
+    # Legacy events without hoop coordinates still fall back to the shooter's nearest hoop.
+    legacy = rebound.detect(ctx, [_shot_ev(made=False, end_s=5.0, x=20.0, y=7.5)])
+    assert len(legacy) == 1
+    assert legacy[0].confidence == pytest.approx(rebound.UNTRUSTED_REBOUND_CONFIDENCE_CAP)
+
+
+def test_rebound_location_gate_is_fail_closed_on_view_gap_or_invalid_projection():
+    cal, scale, ox, oy = _rebound_cal()
+    near_x = ox + 2.5 * scale
+    near_y = oy + 7.5 * scale
+    rebounder = _track(
+        4, "player", [(t, near_x - 15, near_y - 60, near_x + 15, near_y) for t in (5.0, 5.2, 5.4)], team=20
+    )
+    ball = _track(
+        3,
+        "ball",
+        [
+            (5.2, near_x - 2, near_y - 30, near_x + 2, near_y - 26),
+            (5.4, near_x - 2, near_y - 30, near_x + 2, near_y - 26),
+        ],
+    )
+    shot_ev = _shot_ev(made=False, end_s=5.0, hoop=(1.575, 7.5))
+
+    gap_cal = {
+        **cal,
+        "segments": [
+            {"start_s": 0.0, "end_s": 4.0, "homography": cal["homography"]},
+            {"start_s": 6.0, "end_s": 10.0, "homography": cal["homography"]},
+        ],
+    }
+    gap_ctx = DetectorContext(
+        game_id=1,
+        duration_s=20.0,
+        court_standard="FIBA",
+        calibration=gap_cal,
+        width=640,
+        height=420,
+        tracks=[rebounder, ball],
+    )
+    gap = rebound.detect(gap_ctx, [shot_ev])
+    assert len(gap) == 1 and gap[0].confidence == pytest.approx(rebound.UNTRUSTED_REBOUND_CONFIDENCE_CAP)
+
+    # Valid homography for rim projection, but the rebounder's foot pixel projects to infinity.
+    singular = [list(row) for row in cal["homography"]]
+    singular[2] = [1.0, 0.0, -near_x]
+    singular_ctx = DetectorContext(
+        game_id=1,
+        duration_s=20.0,
+        court_standard="FIBA",
+        calibration={"source": "manual", "homography": singular},
+        width=640,
+        height=420,
+        tracks=[rebounder, ball],
+    )
+    invalid = rebound.detect(singular_ctx, [shot_ev])
+    assert len(invalid) == 1 and invalid[0].confidence == pytest.approx(rebound.UNTRUSTED_REBOUND_CONFIDENCE_CAP)

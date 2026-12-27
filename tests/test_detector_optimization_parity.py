@@ -446,10 +446,15 @@ def _old_nearest_gain(players, window):
     return None if best is None else (best[0], best[2], best[3])
 
 
+def _old_samples(ball_samples):
+    return ball_samples.all_samples if isinstance(ball_samples, geometry.BallSamples) else ball_samples
+
+
 def _old_assist_detect(ctx, shots, *, ball_samples=None, players=None):
     if ball_samples is None:
         ball_samples = geometry.ball_positions(ctx.tracks)
-    if len(ball_samples) < 2:
+    samples = _old_samples(ball_samples)
+    if len(samples) < 2:
         return []
     if players is None:
         players = geometry.player_timelines(ctx.tracks)
@@ -464,7 +469,7 @@ def _old_assist_detect(ctx, shots, *, ball_samples=None, players=None):
         _shooter_track, shooter_times, shooter_boxes = shooter
         lookback_start = shot_ev.start_s - assist.LOOKBACK_S
         possession_start = shot_ev.start_s - assist.SHOT_POSSESSION_WINDOW_S
-        window = geometry.window_samples(ball_samples, lookback_start, shot_ev.start_s)
+        window = geometry.window_samples(samples, lookback_start, shot_ev.start_s)
         best = None
         for track, times, boxes in players:
             if track.team_id is None or track.team_id != shot_ev.team_id:
@@ -543,10 +548,60 @@ def _old_event(event_type, start_s, confidence, player, related):
     )
 
 
+def _old_rebound_location_trustworthy(ctx, views, shot_ev, timeline, gain_t, delay):
+    if not views:
+        return True
+    homography = None
+    for h, _hoops, start_s, end_s in views:
+        if gain_t >= start_s and (end_s is None or gain_t < end_s):
+            homography = h
+            break
+    if homography is None:
+        return False
+    _track, times, boxes = timeline
+    box = _old_box_at(times, boxes, gain_t)
+    if box is None:
+        return False
+    try:
+        rx, ry = calibration.project(homography, (box[0] + box[2]) * 0.5, box[3])
+    except Invalid:
+        return False
+    if not (math.isfinite(rx) and math.isfinite(ry)):
+        return False
+    length, width = rebound.COURT_STANDARDS[ctx.court_standard]
+    if not (
+        -rebound.COURT_MARGIN_M <= rx <= length + rebound.COURT_MARGIN_M
+        and -rebound.COURT_MARGIN_M <= ry <= width + rebound.COURT_MARGIN_M
+    ):
+        return False
+    if shot_ev.type == "shot":
+        hx, hy = shot_ev.hoop_x, shot_ev.hoop_y
+        if not (hx is not None and hy is not None and math.isfinite(hx) and math.isfinite(hy)):
+            sx, sy = shot_ev.payload.get("x"), shot_ev.payload.get("y")
+            if not (
+                isinstance(sx, (int, float))
+                and not isinstance(sx, bool)
+                and isinstance(sy, (int, float))
+                and not isinstance(sy, bool)
+                and math.isfinite(sx)
+                and math.isfinite(sy)
+            ):
+                return True
+            hoops = geometry.hoop_court_points(ctx.court_standard)
+            hx, hy = min(hoops, key=lambda hp: math.hypot(sx - hp[0], sy - hp[1]))
+        dist = math.hypot(rx - hx, ry - hy)
+        if dist > rebound.MAX_PLAUSIBLE_REBOUND_DISTANCE_M:
+            return False
+        if delay < rebound.IMPLAUSIBLE_FAST_REBOUND_S and dist > rebound.IMPLAUSIBLE_FAST_REBOUND_DISTANCE_M:
+            return False
+    return True
+
+
 def _old_rebound_detect(ctx, shots, *, ball_samples=None, players=None):
     if ball_samples is None:
         ball_samples = geometry.ball_positions(ctx.tracks)
-    if not ball_samples:
+    samples = _old_samples(ball_samples)
+    if not samples:
         return []
     if players is None:
         players = geometry.player_timelines(ctx.tracks)
@@ -561,7 +616,7 @@ def _old_rebound_detect(ctx, shots, *, ball_samples=None, players=None):
             continue
         window_start = shot_ev.end_s if shot_ev.end_s is not None else shot_ev.start_s
         window_end = window_start + rebound.WINDOW_S
-        window = geometry.window_samples(ball_samples, window_start, window_end, include_start=False)
+        window = geometry.window_samples(samples, window_start, window_end, include_start=False)
         if len(window) < rebound.MIN_SAMPLES:
             continue
         active = [
@@ -589,9 +644,7 @@ def _old_rebound_detect(ctx, shots, *, ball_samples=None, players=None):
             player = timeline[0]
             delay = max(0.0, gain_t - window_start)
             confidence = round(min(0.96, 0.88 + 0.07 * max(0.0, 1.0 - delay / rebound.WINDOW_S)), 2)
-        if timeline is not None and not rebound._rebound_location_trustworthy(
-            ctx, views, shot_ev, timeline, gain_t, delay
-        ):
+        if timeline is not None and not _old_rebound_location_trustworthy(ctx, views, shot_ev, timeline, gain_t, delay):
             confidence = min(confidence, rebound.UNTRUSTED_REBOUND_CONFIDENCE_CAP)
         events.append(_old_event("rebound", float(gain_t), confidence, player, shot_ev))
     return events
@@ -1046,7 +1099,21 @@ def test_assist_and_rebound_match_naive_reference_randomized():
         ctx = _ctx(tracks)
         players = geometry.player_timelines(tracks)
         players_list = list(players)
-        ball_samples = _random_ball_samples(rng, players_list)
+        raw_samples = _random_ball_samples(rng, players_list)
+        # Add concurrent clutter at the same timestamps as real samples; all_samples must preserve both.
+        full_samples = sorted(
+            [
+                *raw_samples,
+                *[(t, 0.0 if x >= 320 else 639.0, 0.0 if y >= 210 else 419.0) for t, x, y in raw_samples[::2]],
+            ]
+        )
+        deduped = []
+        last_t = None
+        for sample in full_samples:
+            if sample[0] != last_t:
+                deduped.append(sample)
+                last_t = sample[0]
+        ball_samples = geometry.BallSamples(deduped, [], [], {}, all_samples=full_samples)
         shots = []
         for _i in range(rng.randint(1, 8)):
             kind = rng.choice(["shot", "shot", "shot", "free_throw", "rebound"])
@@ -1061,13 +1128,15 @@ def test_assist_and_rebound_match_naive_reference_randomized():
             else:
                 made = False
             shots.append(_detected_shot(kind, made, start, track_id, team_id, end_s))
+        expected_assists = _old_assist_detect(ctx, shots, ball_samples=full_samples, players=players_list)
         got_assists = assist.detect(ctx, shots, ball_samples=ball_samples, players=players)
-        expected_assists = _old_assist_detect(ctx, shots, ball_samples=ball_samples, players=players_list)
         assert got_assists == expected_assists
+        expected_rebounds = _old_rebound_detect(ctx, shots, ball_samples=full_samples, players=players_list)
         got_rebounds = rebound.detect(ctx, shots, ball_samples=ball_samples, players=players)
-        expected_rebounds = _old_rebound_detect(ctx, shots, ball_samples=ball_samples, players=players_list)
         assert got_rebounds == expected_rebounds
         # Also exercise the plain-list fallback path and lazy default player timelines.
+        assert assist.detect(ctx, shots, ball_samples=full_samples, players=players_list) == expected_assists
+        assert rebound.detect(ctx, shots, ball_samples=full_samples, players=players_list) == expected_rebounds
         assert assist.detect(ctx, shots, ball_samples=ball_samples, players=players_list) == expected_assists
         assert rebound.detect(ctx, shots, ball_samples=ball_samples, players=players_list) == expected_rebounds
         if _case < 5:

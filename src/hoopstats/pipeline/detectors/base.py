@@ -15,6 +15,8 @@ class DetectedEvent:
     track_id: int | None = None
     team_id: int | None = None
     related: "DetectedEvent | None" = None
+    hoop_x: float | None = None
+    hoop_y: float | None = None
 
 
 @dataclass(frozen=True)
