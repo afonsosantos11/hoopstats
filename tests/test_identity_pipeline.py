@@ -360,6 +360,26 @@ def test_null_reader_skips_crop_work_and_worker_pool(conn, monkeypatch):
         identity.record_reads_from_tracks(conn, g["id"], result, identity.NullJerseyReader(), max_workers=0)
 
 
+def test_auto_assign_all_assigned_skips_read_queries(conn):
+    g, h, a, p1, p2 = _setup(conn)
+    track = tracks.create_track(conn, g["id"], "player", 0, 10, team_id=h["id"])
+    tracks.assign_segment_player(conn, track["segments"][0]["id"], p1["id"])
+    identity.store_jersey_reads(
+        conn,
+        g["id"],
+        [{"track_id": track["id"], "number": "23", "confidence": 0.95, "at_s": 1.0}],
+    )
+    statements = []
+    conn.set_trace_callback(statements.append)
+    try:
+        counts = identity.auto_assign_identities(conn, g["id"])
+    finally:
+        conn.set_trace_callback(None)
+    assert counts == {"assigned": 0, "unresolved": 0}
+    assert not any("jersey_reads" in s for s in statements), statements
+    assert len([s for s in statements if s.lstrip().upper().startswith("SELECT")]) <= 3
+
+
 def test_auto_assign_batches_queries_and_updates(conn):
     g, h, a, p1, p2 = _setup(conn)
     for i in range(8):
