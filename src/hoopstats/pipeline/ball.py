@@ -13,6 +13,15 @@ from hoopstats.pipeline.detect import Detection
 
 MOTION_DETECTOR_VERSION = "2"
 _REFERENCE_AREA = 1920.0 * 1080.0
+# Oversubscribing OpenCV's thread pool hurts these small-mask operations on many-core hosts.
+_OPENCV_MAX_THREADS = 4
+
+
+def _limit_opencv_threads() -> None:
+    if cv2.getNumThreads() > _OPENCV_MAX_THREADS:
+        cv2.setNumThreads(_OPENCV_MAX_THREADS)
+
+
 # Orange/brown basketball in OpenCV HSV (hue 0..179). Wood, skin and clothing
 # may also match; the temporal filter rejects them unless they move.
 _HSV_LOWER = np.array([5, 70, 50], dtype=np.uint8)
@@ -101,6 +110,7 @@ class MotionBallDetector:
     """
 
     def __init__(self, base) -> None:
+        _limit_opencv_threads()
         self._base = base
         self._tracks: list[_Track] = []
         self._frame_shape: tuple[int, ...] | None = None

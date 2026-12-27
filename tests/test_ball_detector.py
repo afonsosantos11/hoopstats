@@ -254,3 +254,17 @@ def test_ball_candidate_inside_player_box_is_ignored():
     frames = [with_ball(court_frame(), 200 + 35 * i, 400, 11) for i in range(5)]
     results = detector.detect_batch(frames)
     assert all(res == [person] for res in results)
+
+
+def test_motion_detector_caps_opencv_threads(monkeypatch):
+    import hoopstats.pipeline.ball as ball
+
+    calls = []
+    monkeypatch.setattr(ball.cv2, "getNumThreads", lambda: 16)
+    monkeypatch.setattr(ball.cv2, "setNumThreads", calls.append)
+    MotionBallDetector(FakeBase())
+    assert calls == [4]
+    calls.clear()
+    monkeypatch.setattr(ball.cv2, "getNumThreads", lambda: 2)
+    MotionBallDetector(FakeBase())
+    assert calls == []
