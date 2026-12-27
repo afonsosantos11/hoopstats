@@ -288,7 +288,7 @@ def test_box_at_picks_nearest_box_within_tolerance():
     assert geometry.box_at(times, boxes, 0.2) is None
 
 
-def test_corner_shot_inside_straight_line_is_two_pointer():
+def test_corner_shot_outside_straight_line_is_three_pointer():
     shooter = _player(2.5, 14.5)
     sx = OX + 2.5 * SCALE  # (90, 330); box x 75..105, y 270..330
     pts = [
@@ -304,10 +304,19 @@ def test_corner_shot_inside_straight_line_is_two_pointer():
     ]
     got = shot.detect(_ctx([shooter, _ball(pts)]))
     assert len(got) == 1
-    assert got[0].payload["made"] is True and got[0].payload["points"] == 2
-    # The same spot is a 3 in the NBA only if beyond the longer straight segment; 0.925 m is inside it.
-    assert geometry.is_three_point("FIBA", 1.575, 7.5, 3.5, 14.5) is True
-    assert geometry.is_three_point("NBA", 1.6, 7.62, 2.5, 14.8) is False
+    assert got[0].payload["made"] is True and got[0].payload["points"] == 3
+    # The straight corner segment runs from the baseline to the arc, so anywhere beyond
+    # corner_half_width from the hoop centerline (y < 0.90 / y > 14.10 FIBA; 0.91 / 14.33 NBA) is a 3.
+    assert geometry.is_three_point("FIBA", 1.575, 7.5, 1.575, 0.89) is True
+    assert geometry.is_three_point("FIBA", 1.575, 7.5, 1.575, 0.91) is False
+    assert geometry.is_three_point("FIBA", 1.575, 7.5, 2.5, 14.5) is True
+    assert geometry.is_three_point("FIBA", 1.575, 7.5, 2.5, 13.8) is False
+    assert geometry.is_three_point("FIBA", 26.425, 7.5, 26.425, 0.89) is True
+    assert geometry.is_three_point("FIBA", 26.425, 7.5, 26.425, 0.91) is False
+    assert geometry.is_three_point("NBA", 1.6, 7.62, 1.6, 0.90) is True
+    assert geometry.is_three_point("NBA", 1.6, 7.62, 1.6, 0.92) is False
+    assert geometry.is_three_point("NBA", 1.6, 7.62, 2.5, 14.8) is True
+    assert geometry.is_three_point("NBA", 1.6, 7.62, 2.5, 14.0) is False
     assert geometry.is_three_point("NBA", 1.6, 7.62, 4.5, 14.8) is True
 
 
