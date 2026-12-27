@@ -809,22 +809,108 @@ def detect(
     if not trajectories:
         return []
     all_samples = ball_samples
+    # For only one or two views, scanning trajectories as before is cheaper than building an index.
+    use_view_index = len(views) > 2
     trajectory_tails: list[tuple[float, float] | None] = []
+    trajectory_spans: list[tuple[float, float] | None] = []
+    isfinite = math.isfinite
     for trajectory, _median_size in trajectories:
         if len(trajectory) < 3:
             trajectory_tails.append(None)
-            continue
-        (t0, _x0, _y0), (t1, _x1, _y1), (t2, x2, y2) = trajectory[-3:]
-        gap_a = t1 - t0
-        gap_b = t2 - t1
-        if (
-            0.02 <= gap_a <= FREE_THROW_TAIL_MAX_SAMPLE_GAP_S
-            and 0.02 <= gap_b <= FREE_THROW_TAIL_MAX_SAMPLE_GAP_S
-            and abs(gap_a - gap_b) <= FREE_THROW_TAIL_GAP_TOLERANCE * max(gap_a, gap_b)
-        ):
-            trajectory_tails.append((x2, y2))
         else:
-            trajectory_tails.append(None)
+            (t0, _x0, _y0), (t1, _x1, _y1), (t2, x2, y2) = trajectory[-3:]
+            gap_a = t1 - t0
+            gap_b = t2 - t1
+            if (
+                0.02 <= gap_a <= FREE_THROW_TAIL_MAX_SAMPLE_GAP_S
+                and 0.02 <= gap_b <= FREE_THROW_TAIL_MAX_SAMPLE_GAP_S
+                and abs(gap_a - gap_b) <= FREE_THROW_TAIL_GAP_TOLERANCE * max(gap_a, gap_b)
+            ):
+                trajectory_tails.append((x2, y2))
+            else:
+                trajectory_tails.append(None)
+        if not use_view_index:
+            continue
+        # A non-finite time (or empty track) stays unindexed so comparisons keep their original meaning.
+        if not trajectory or not isfinite(trajectory[0][0]):
+            trajectory_spans.append(None)
+            continue
+        min_t = trajectory[0][0]
+        max_t = min_t
+        finite = True
+        for sample in trajectory:
+            t = sample[0]
+            if not isfinite(t):
+                finite = False
+                break
+            if t < min_t:
+                min_t = t
+            elif t > max_t:
+                max_t = t
+        trajectory_spans.append((min_t, max_t) if finite else None)
+
+    bucket_s = 1.0
+    max_buckets = 256
+    buckets: dict[int, list[int]] = {}
+    wide: list[int] = []
+    unindexed: list[int] = []
+    floor = math.floor
+    if use_view_index:
+        for trajectory_index, (trajectory_samples, _median_size) in enumerate(trajectories):
+            if not trajectory_samples:
+                continue
+            span = trajectory_spans[trajectory_index]
+            if span is None:
+                unindexed.append(trajectory_index)
+                continue
+            min_t, max_t = span
+            end_t = max_t + FREE_THROW_TAIL_MAX_PREDICTION_S
+            if not isfinite(end_t):
+                wide.append(trajectory_index)
+                continue
+            start_key = floor(min_t / bucket_s)
+            end_key = floor(end_t / bucket_s)
+            if end_key - start_key > max_buckets:
+                wide.append(trajectory_index)
+                continue
+            for key in range(start_key, end_key + 1):
+                bucket = buckets.get(key)
+                if bucket is None:
+                    buckets[key] = [trajectory_index]
+                else:
+                    bucket.append(trajectory_index)
+    max_bucket = max(buckets, default=0)
+    full_scan_limit = max_buckets * 4
+
+    def view_trajectory_indices(view_start: float, view_end: float | None) -> list[int] | range:
+        if not use_view_index:
+            return range(len(trajectories))
+        start_key = floor(view_start / bucket_s)
+        if view_end is None:
+            end_key = max_bucket if max_bucket > start_key else start_key
+        else:
+            end_key = floor(view_end / bucket_s)
+        if end_key < start_key:
+            end_key = start_key
+        if end_key - start_key > full_scan_limit:
+            return range(len(trajectories))
+        indexed: set[int] = set(unindexed)
+        for key in range(start_key, end_key + 1):
+            bucket = buckets.get(key)
+            if bucket:
+                indexed.update(bucket)
+        indexed.update(wide)
+        candidates: list[int] = []
+        for index in sorted(indexed):
+            span = trajectory_spans[index]
+            if span is not None:
+                min_t, max_t = span
+                if view_end is not None and not (min_t < view_end):
+                    continue
+                if not (max_t + FREE_THROW_TAIL_MAX_PREDICTION_S >= view_start):
+                    continue
+            candidates.append(index)
+        return candidates
 
     if players is None:
         players = geometry.player_timelines(ctx.tracks)
@@ -832,11 +918,13 @@ def detect(
     candidates: list[tuple[str, float, DetectedEvent]] = []
     hypot = math.hypot
     for homography, hoops, view_start, view_end in views:
+        view_trajectories = view_trajectory_indices(view_start, view_end)
         for hoop in hoops:
             min_hoop_size = max(min_size, hoop.ball_diameter_px * MIN_BALL_SIZE_HOOP_FRACTION)
             radius = VISIT_RADIUS_FACTOR * hoop.radius_px
             bound_margin = 1e-9 * max(1.0, abs(hoop.u), abs(hoop.v), radius)
-            for trajectory_index, (trajectory, median_size) in enumerate(trajectories):
+            for trajectory_index in view_trajectories:
+                trajectory, median_size = trajectories[trajectory_index]
                 if median_size < min_hoop_size:
                     continue
                 n = len(trajectory)
