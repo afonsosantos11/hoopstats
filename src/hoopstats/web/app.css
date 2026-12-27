@@ -566,6 +566,7 @@ body { font-family: 'Inter', system-ui, -apple-system, sans-serif; -webkit-font-
 .dd-decidedtoggle { font-size: 11.5px; }
 .dd-decided.all .dd-decidedrows { max-height: 238px; overflow-y: auto; padding-right: 2px; }
 .dd-decidedrows { display: flex; flex-direction: column; min-width: 0; }
+.dd-decidedmore { align-self: flex-start; margin-top: 6px; }
 .dd-manuallist { margin-top: 8px; }
 .dd-dangerline { color: var(--red); border-color: #e7c9c4; }
 @media (hover: hover) and (pointer: fine) { .dd-dangerline:hover { background: var(--red-soft); border-color: #e0b4ad; } }

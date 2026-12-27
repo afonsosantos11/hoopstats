@@ -8,6 +8,7 @@ namespace HSApp {
   export const $ = <T extends Element = HTMLElement>(sel: string, root?: ParentNode | null): T | null => (root || document).querySelector<T>(sel);
   export const IDENTITY_PAGE_SIZE = 50;
   export const GAMES_PAGE_SIZE = 50;
+  export const REVIEW_LIST_PAGE_SIZE = 1000;
   export const ROSTER_COLLAPSE_LIMIT = 20;
 
   export const ICON_PATHS: Record<string, string> = {
@@ -82,7 +83,9 @@ namespace HSApp {
     manualOpen: boolean;
     summaries: Record<number, HS.Summary | null>;
     showAllDecided: boolean;
+    decidedLimit: number;
     manualShow: boolean;
+    manualLimit: number;
     rosterEditId: number | null;
     upload: { pct: number; name: string } | null;
     filters: { period: string; group: string; team: string };
@@ -100,7 +103,7 @@ namespace HSApp {
     game: null, stats: null, queue: [], events: [], analysis: null,
     tracks: [], reads: [], presets: [], selectedId: null, lastDecidedId: null,
     gamesFormOpen: false, gamesVisible: GAMES_PAGE_SIZE, rosterExpanded: {}, busy: false, editId: null, manualOpen: false, summaries: {},
-    showAllDecided: false, manualShow: false, rosterEditId: null, upload: null,
+    showAllDecided: false, decidedLimit: REVIEW_LIST_PAGE_SIZE, manualShow: false, manualLimit: REVIEW_LIST_PAGE_SIZE, rosterEditId: null, upload: null,
     filters: { period: '', group: 'all', team: '' },
     inflight: {},
     videoEl: null, videoKey: null, videoSeekKey: null,
@@ -369,10 +372,14 @@ namespace HSApp {
     return recentDecided(state.events, 1).rows[0] || null;
   }
   export function decidedList(): string {
-    const { total, rows: list } = recentDecided(state.events, 4, state.showAllDecided);
+    const { total, rows } = recentDecided(state.events, 4, state.showAllDecided);
     if (!total) return '';
     const head = '<div class="dd-decidedhead"><span class="dd-decidedlbl">' + (state.showAllDecided ? 'All decided calls' : 'Recently decided') + ' · ' + total + '</span>' +
       (total > 4 ? '<button type="button" class="dd-textbtn dd-decidedtoggle" data-act="toggle-decided">' + (state.showAllDecided ? 'Show recent' : 'Show all ' + total) + '</button>' : '') + '</div>';
+    const limit = Math.max(REVIEW_LIST_PAGE_SIZE, state.decidedLimit || REVIEW_LIST_PAGE_SIZE);
+    const list = state.showAllDecided ? rows.slice(0, limit) : rows;
+    const remaining = state.showAllDecided ? total - list.length : 0;
+    const more = remaining > 0 ? '<button type="button" class="dd-btn line small dd-decidedmore" data-act="show-more-decided">Show ' + REVIEW_LIST_PAGE_SIZE + ' more (' + remaining + ' remaining)</button>' : '';
     return '<div class="dd-decided' + (state.showAllDecided ? ' all' : '') + '" aria-label="Decided calls">' + head + '<div class="dd-decidedrows">' +
       list.map((e) => {
         const p = playerInfo(e.player_id);
@@ -381,7 +388,7 @@ namespace HSApp {
           ' <em class="' + (e.status === 'confirmed' ? 'posted' : 'scratched') + '">' + (e.status === 'confirmed' ? 'Posted' : 'Scratched') + '</em></span>' +
           '<span class="dd-decidedbtns"><button type="button" class="dd-btn line small" data-act="edit-event" data-id="' + e.id + '" aria-label="Edit ' + esc(eventLabel(e)) + ' by ' + esc(who) + '">Edit</button>' +
           '<button type="button" class="dd-btn line small" data-act="undo-event" data-id="' + e.id + '" aria-label="Undo ' + esc(eventLabel(e)) + ' by ' + esc(who) + '">Undo</button></span></span>';
-      }).join('') + '</div></div>';
+      }).join('') + '</div>' + more + '</div>';
   }
 
   export function manualList(): string {
@@ -399,14 +406,18 @@ namespace HSApp {
     const head = '<div class="dd-decidedhead"><span class="dd-decidedlbl">Manual calls · ' + count + '</span>' +
       '<button type="button" class="dd-textbtn dd-decidedtoggle" data-act="toggle-manual" aria-expanded="' + (show ? 'true' : 'false') + '">' + (show ? 'Hide' : 'Show') + '</button></div>';
     if (!show) return '<div class="dd-decided dd-manuallist" aria-label="Manual calls">' + head + '</div>';
+    const limit = Math.max(REVIEW_LIST_PAGE_SIZE, state.manualLimit || REVIEW_LIST_PAGE_SIZE);
+    const visible = (all || []).slice(0, limit);
+    const remaining = count - visible.length;
+    const more = remaining > 0 ? '<button type="button" class="dd-btn line small dd-decidedmore" data-act="show-more-manual">Show ' + REVIEW_LIST_PAGE_SIZE + ' more (' + remaining + ' remaining)</button>' : '';
     return '<div class="dd-decided dd-manuallist all" aria-label="Manual calls">' + head + '<div class="dd-decidedrows">' +
-      (all || []).map((e) => {
+      visible.map((e) => {
         const p = playerInfo(e.player_id);
         const who = p ? p.name : teamName(eventTeamId(e));
         return '<span class="dd-decideditem"><span class="dd-decidedtxt"><span class="dd-qtime">' + fmtTime(e.start_s) + '</span> ' + esc(eventLabel(e)) + ' · ' + esc(who) + '</span>' +
           '<span class="dd-decidedbtns"><button type="button" class="dd-btn line small" data-act="edit-event" data-id="' + e.id + '" aria-label="Edit manual ' + esc(eventLabel(e)) + ' by ' + esc(who) + '">Edit</button>' +
           '<button type="button" class="dd-btn line small dd-dangerline" data-act="delete-event" data-confirm="1" data-id="' + e.id + '" aria-label="Delete manual ' + esc(eventLabel(e)) + ' by ' + esc(who) + '">Delete</button></span></span>';
-      }).join('') + '</div></div>';
+      }).join('') + '</div>' + more + '</div>';
   }
 
   // ---------- edit a decided call ----------

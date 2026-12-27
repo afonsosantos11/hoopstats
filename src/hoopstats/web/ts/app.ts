@@ -52,9 +52,17 @@ namespace HSApp {
       await deleteEvent(Number(el.dataset.id), el.dataset.confirm === '1');
     } else if (act === 'toggle-decided') {
       state.showAllDecided = !state.showAllDecided;
+      if (state.showAllDecided) state.decidedLimit = REVIEW_LIST_PAGE_SIZE;
+      paintReviewPanels(['decided']);
+    } else if (act === 'show-more-decided') {
+      state.decidedLimit = Math.max(REVIEW_LIST_PAGE_SIZE, state.decidedLimit || REVIEW_LIST_PAGE_SIZE) + REVIEW_LIST_PAGE_SIZE;
       paintReviewPanels(['decided']);
     } else if (act === 'toggle-manual') {
       state.manualShow = !state.manualShow;
+      if (state.manualShow) state.manualLimit = REVIEW_LIST_PAGE_SIZE;
+      paintReviewPanels(['manual']);
+    } else if (act === 'show-more-manual') {
+      state.manualLimit = Math.max(REVIEW_LIST_PAGE_SIZE, state.manualLimit || REVIEW_LIST_PAGE_SIZE) + REVIEW_LIST_PAGE_SIZE;
       paintReviewPanels(['manual']);
     } else if (act === 'edit-event') {
       state.editId = Number(el.dataset.id); state.manualOpen = false;

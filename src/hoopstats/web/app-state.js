@@ -8,6 +8,7 @@ var HSApp;
     HSApp.$ = (sel, root) => (root || document).querySelector(sel);
     HSApp.IDENTITY_PAGE_SIZE = 50;
     HSApp.GAMES_PAGE_SIZE = 50;
+    HSApp.REVIEW_LIST_PAGE_SIZE = 1000;
     HSApp.ROSTER_COLLAPSE_LIMIT = 20;
     HSApp.ICON_PATHS = {
         film: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4"/>',
@@ -37,7 +38,7 @@ var HSApp;
         game: null, stats: null, queue: [], events: [], analysis: null,
         tracks: [], reads: [], presets: [], selectedId: null, lastDecidedId: null,
         gamesFormOpen: false, gamesVisible: HSApp.GAMES_PAGE_SIZE, rosterExpanded: {}, busy: false, editId: null, manualOpen: false, summaries: {},
-        showAllDecided: false, manualShow: false, rosterEditId: null, upload: null,
+        showAllDecided: false, decidedLimit: HSApp.REVIEW_LIST_PAGE_SIZE, manualShow: false, manualLimit: HSApp.REVIEW_LIST_PAGE_SIZE, rosterEditId: null, upload: null,
         filters: { period: '', group: 'all', team: '' },
         inflight: {},
         videoEl: null, videoKey: null, videoSeekKey: null,
@@ -371,11 +372,15 @@ var HSApp;
     }
     HSApp.lastDecidedTarget = lastDecidedTarget;
     function decidedList() {
-        const { total, rows: list } = HSApp.recentDecided(HSApp.state.events, 4, HSApp.state.showAllDecided);
+        const { total, rows } = HSApp.recentDecided(HSApp.state.events, 4, HSApp.state.showAllDecided);
         if (!total)
             return '';
         const head = '<div class="dd-decidedhead"><span class="dd-decidedlbl">' + (HSApp.state.showAllDecided ? 'All decided calls' : 'Recently decided') + ' · ' + total + '</span>' +
             (total > 4 ? '<button type="button" class="dd-textbtn dd-decidedtoggle" data-act="toggle-decided">' + (HSApp.state.showAllDecided ? 'Show recent' : 'Show all ' + total) + '</button>' : '') + '</div>';
+        const limit = Math.max(HSApp.REVIEW_LIST_PAGE_SIZE, HSApp.state.decidedLimit || HSApp.REVIEW_LIST_PAGE_SIZE);
+        const list = HSApp.state.showAllDecided ? rows.slice(0, limit) : rows;
+        const remaining = HSApp.state.showAllDecided ? total - list.length : 0;
+        const more = remaining > 0 ? '<button type="button" class="dd-btn line small dd-decidedmore" data-act="show-more-decided">Show ' + HSApp.REVIEW_LIST_PAGE_SIZE + ' more (' + remaining + ' remaining)</button>' : '';
         return '<div class="dd-decided' + (HSApp.state.showAllDecided ? ' all' : '') + '" aria-label="Decided calls">' + head + '<div class="dd-decidedrows">' +
             list.map((e) => {
                 const p = playerInfo(e.player_id);
@@ -384,7 +389,7 @@ var HSApp;
                     ' <em class="' + (e.status === 'confirmed' ? 'posted' : 'scratched') + '">' + (e.status === 'confirmed' ? 'Posted' : 'Scratched') + '</em></span>' +
                     '<span class="dd-decidedbtns"><button type="button" class="dd-btn line small" data-act="edit-event" data-id="' + e.id + '" aria-label="Edit ' + HSApp.esc(HSApp.eventLabel(e)) + ' by ' + HSApp.esc(who) + '">Edit</button>' +
                     '<button type="button" class="dd-btn line small" data-act="undo-event" data-id="' + e.id + '" aria-label="Undo ' + HSApp.esc(HSApp.eventLabel(e)) + ' by ' + HSApp.esc(who) + '">Undo</button></span></span>';
-            }).join('') + '</div></div>';
+            }).join('') + '</div>' + more + '</div>';
     }
     HSApp.decidedList = decidedList;
     function manualList() {
@@ -407,14 +412,18 @@ var HSApp;
             '<button type="button" class="dd-textbtn dd-decidedtoggle" data-act="toggle-manual" aria-expanded="' + (show ? 'true' : 'false') + '">' + (show ? 'Hide' : 'Show') + '</button></div>';
         if (!show)
             return '<div class="dd-decided dd-manuallist" aria-label="Manual calls">' + head + '</div>';
+        const limit = Math.max(HSApp.REVIEW_LIST_PAGE_SIZE, HSApp.state.manualLimit || HSApp.REVIEW_LIST_PAGE_SIZE);
+        const visible = (all || []).slice(0, limit);
+        const remaining = count - visible.length;
+        const more = remaining > 0 ? '<button type="button" class="dd-btn line small dd-decidedmore" data-act="show-more-manual">Show ' + HSApp.REVIEW_LIST_PAGE_SIZE + ' more (' + remaining + ' remaining)</button>' : '';
         return '<div class="dd-decided dd-manuallist all" aria-label="Manual calls">' + head + '<div class="dd-decidedrows">' +
-            (all || []).map((e) => {
+            visible.map((e) => {
                 const p = playerInfo(e.player_id);
                 const who = p ? p.name : teamName(eventTeamId(e));
                 return '<span class="dd-decideditem"><span class="dd-decidedtxt"><span class="dd-qtime">' + HSApp.fmtTime(e.start_s) + '</span> ' + HSApp.esc(HSApp.eventLabel(e)) + ' · ' + HSApp.esc(who) + '</span>' +
                     '<span class="dd-decidedbtns"><button type="button" class="dd-btn line small" data-act="edit-event" data-id="' + e.id + '" aria-label="Edit manual ' + HSApp.esc(HSApp.eventLabel(e)) + ' by ' + HSApp.esc(who) + '">Edit</button>' +
                     '<button type="button" class="dd-btn line small dd-dangerline" data-act="delete-event" data-confirm="1" data-id="' + e.id + '" aria-label="Delete manual ' + HSApp.esc(HSApp.eventLabel(e)) + ' by ' + HSApp.esc(who) + '">Delete</button></span></span>';
-            }).join('') + '</div></div>';
+            }).join('') + '</div>' + more + '</div>';
     }
     HSApp.manualList = manualList;
     // ---------- edit a decided call ----------

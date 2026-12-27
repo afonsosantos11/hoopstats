@@ -63,10 +63,22 @@ var HSApp;
         }
         else if (act === 'toggle-decided') {
             HSApp.state.showAllDecided = !HSApp.state.showAllDecided;
+            if (HSApp.state.showAllDecided)
+                HSApp.state.decidedLimit = HSApp.REVIEW_LIST_PAGE_SIZE;
+            HSApp.paintReviewPanels(['decided']);
+        }
+        else if (act === 'show-more-decided') {
+            HSApp.state.decidedLimit = Math.max(HSApp.REVIEW_LIST_PAGE_SIZE, HSApp.state.decidedLimit || HSApp.REVIEW_LIST_PAGE_SIZE) + HSApp.REVIEW_LIST_PAGE_SIZE;
             HSApp.paintReviewPanels(['decided']);
         }
         else if (act === 'toggle-manual') {
             HSApp.state.manualShow = !HSApp.state.manualShow;
+            if (HSApp.state.manualShow)
+                HSApp.state.manualLimit = HSApp.REVIEW_LIST_PAGE_SIZE;
+            HSApp.paintReviewPanels(['manual']);
+        }
+        else if (act === 'show-more-manual') {
+            HSApp.state.manualLimit = Math.max(HSApp.REVIEW_LIST_PAGE_SIZE, HSApp.state.manualLimit || HSApp.REVIEW_LIST_PAGE_SIZE) + HSApp.REVIEW_LIST_PAGE_SIZE;
             HSApp.paintReviewPanels(['manual']);
         }
         else if (act === 'edit-event') {
