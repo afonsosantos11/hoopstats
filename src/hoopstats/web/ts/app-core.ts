@@ -3,12 +3,20 @@
 
 namespace HSApp {
   // ---------- data loading ----------
+  let shellLoaded = false;
+  // Server-side shell/config/team changes go through these write paths; force one fresh shell fetch on the next route.
+  export function invalidateShell(): void { shellLoaded = false; }
   export async function loadShell(): Promise<void> {
+    if (shellLoaded) {
+      const route = parseHash();
+      if (!route || route.view === 'games' || (route.gameId != null && state.games.some((g) => g.id === route.gameId))) return;
+    }
     const [teams, overview, config] = await Promise.all([api('/teams'), api('/games/overview'), api('/config')]);
     setTeams(teams);
     state.games = (overview && overview.games) || [];
     state.summaries = (overview && overview.summaries) || {};
     state.thresholds = (config && config.thresholds) || {};
+    shellLoaded = true;
   }
   interface IdentityPageData {
     page: number;
@@ -174,6 +182,7 @@ namespace HSApp {
     const [game, loaded, analysis, presets] = await Promise.all([
       api('/games/' + id), statePromise, api('/games/' + id + '/analysis'), presetsPromise,
     ]);
+    invalidateShell();
     const stats = reviewView ? loaded.stats : loaded;
     const events = reviewView ? loaded.events || [] : [];
     if (state.gameId !== id || seq !== runtime.renderSeq) return;

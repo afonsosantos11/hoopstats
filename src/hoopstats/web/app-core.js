@@ -3,12 +3,22 @@
 var HSApp;
 (function (HSApp) {
     // ---------- data loading ----------
+    let shellLoaded = false;
+    // Server-side shell/config/team changes go through these write paths; force one fresh shell fetch on the next route.
+    function invalidateShell() { shellLoaded = false; }
+    HSApp.invalidateShell = invalidateShell;
     async function loadShell() {
+        if (shellLoaded) {
+            const route = HSApp.parseHash();
+            if (!route || route.view === 'games' || (route.gameId != null && HSApp.state.games.some((g) => g.id === route.gameId)))
+                return;
+        }
         const [teams, overview, config] = await Promise.all([HSApp.api('/teams'), HSApp.api('/games/overview'), HSApp.api('/config')]);
         HSApp.setTeams(teams);
         HSApp.state.games = (overview && overview.games) || [];
         HSApp.state.summaries = (overview && overview.summaries) || {};
         HSApp.state.thresholds = (config && config.thresholds) || {};
+        shellLoaded = true;
     }
     HSApp.loadShell = loadShell;
     async function fetchIdentityPage(id, page) {
@@ -202,6 +212,7 @@ var HSApp;
         const [game, loaded, analysis, presets] = await Promise.all([
             HSApp.api('/games/' + id), statePromise, HSApp.api('/games/' + id + '/analysis'), presetsPromise,
         ]);
+        invalidateShell();
         const stats = reviewView ? loaded.stats : loaded;
         const events = reviewView ? loaded.events || [] : [];
         if (HSApp.state.gameId !== id || seq !== HSApp.runtime.renderSeq)
