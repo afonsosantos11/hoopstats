@@ -778,12 +778,12 @@ namespace HSApp {
   }
   export function teamRosterHtml(t: HS.Team): string {
     const list = t.players || [];
-    const players = list.map((p) => {
+    const playersHtml = () => list.map((p) => {
       if (state.rosterEditId === p.id) return playerEditFormHtml(p);
       return playerChipHtml(p, t);
     }).join('');
     if (list.length <= ROSTER_COLLAPSE_LIMIT) {
-      return '<div class="dd-rosterc">' + (players || '<span class="none">No players yet</span>') + '</div>';
+      return '<div class="dd-rosterc">' + (playersHtml() || '<span class="none">No players yet</span>') + '</div>';
     }
     const label = teamPlayersLabel(t);
     const toggle = (expanded: boolean) =>
@@ -793,7 +793,7 @@ namespace HSApp {
         '<span class="none">' + label + ' ·</span>' + toggle(false) +
       '</div>';
     }
-    return '<div class="dd-rosterc" data-roster-expanded="1">' + toggle(true) + players + '</div>';
+    return '<div class="dd-rosterc" data-roster-expanded="1">' + toggle(true) + playersHtml() + '</div>';
   }
   export function teamBlockHtml(t: HS.Team): string {
     return '<div class="dd-teamblock" data-team-id="' + t.id + '">' +
