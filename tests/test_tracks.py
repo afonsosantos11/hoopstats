@@ -425,6 +425,24 @@ def test_track_mutations_keep_validation_order_for_missing_game(conn):
         tracks.assign_segment_player(conn, orphan_seg, p["id"])
 
 
+def test_identity_page_uses_track_game_kind_index(conn):
+    h, a, g = _game(conn)
+    for _ in range(10):
+        tracks.create_track(conn, g["id"], "ball", 0, 60)
+    for _ in range(2):
+        tracks.create_track(conn, g["id"], "player", 0, 60)
+    page = tracks.list_identity_page(conn, g["id"], 0, 50)
+    assert page["total"] == 2 and [t["kind"] for t in page["tracks"]] == ["player", "player"]
+    plan = [
+        row["detail"]
+        for row in conn.execute(
+            "EXPLAIN QUERY PLAN SELECT * FROM tracks WHERE game_id = ? AND kind = 'player' ORDER BY id LIMIT 50 OFFSET 0",
+            (g["id"],),
+        )
+    ]
+    assert any("idx_tracks_game_kind" in detail for detail in plan), plan
+
+
 def test_assign_track_player_rolls_back_when_track_update_fails(conn):
     h, a, g = _game(conn)
     p = rosters.add_player(conn, h["id"], "Ana", "23")
