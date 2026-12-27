@@ -631,33 +631,41 @@ def record_reads_from_tracks(
 
 def auto_assign_identities(conn, game_id: int) -> dict:
     variable_limit = _variable_limit(conn)
+    chunk_ids = max(1, min(500, variable_limit - 1))
     game = games.get_game(conn, game_id)
     team_ids = games.game_team_ids(game)
-    rows = conn.execute("SELECT * FROM tracks WHERE game_id = ? AND kind = 'player' ORDER BY id", (game_id,)).fetchall()
-    segments_by_track: dict[int, list] = {}
+    unassigned_by_track: dict[int, list[int]] = {}
+    track_team_by_id: dict[int, int | None] = {}
     for segment in conn.execute(
         """
-        SELECT ts.id, ts.track_id, ts.player_id
+        SELECT ts.id, ts.track_id, t.team_id
         FROM track_segments ts
         JOIN tracks t ON t.id = ts.track_id
-        WHERE t.game_id = ? AND t.kind = 'player'
+        WHERE t.game_id = ? AND t.kind = 'player' AND ts.player_id IS NULL
         ORDER BY ts.track_id, ts.start_s, ts.id
         """,
         (game_id,),
     ):
-        segments_by_track.setdefault(segment["track_id"], []).append(segment)
+        track_id = segment["track_id"]
+        unassigned_by_track.setdefault(track_id, []).append(segment["id"])
+        track_team_by_id[track_id] = segment["team_id"]
+    if not unassigned_by_track:
+        return {"assigned": 0, "unresolved": 0}
     reads_by_track: dict[int, list] = {}
-    for read in conn.execute(
-        """
-        SELECT r.track_id, r.number, r.confidence
-        FROM jersey_reads r
-        JOIN tracks t ON t.id = r.track_id
-        WHERE t.game_id = ? AND t.kind = 'player'
-        ORDER BY r.track_id, r.id
-        """,
-        (game_id,),
-    ):
-        reads_by_track.setdefault(read["track_id"], []).append(read)
+    candidate_tracks = list(unassigned_by_track)
+    for start in range(0, len(candidate_tracks), chunk_ids):
+        chunk = candidate_tracks[start : start + chunk_ids]
+        placeholders = ",".join("?" for _ in chunk)
+        for read in conn.execute(
+            f"""
+            SELECT r.track_id, r.number, r.confidence
+            FROM jersey_reads r
+            WHERE r.track_id IN ({placeholders})
+            ORDER BY r.track_id, r.id
+            """,
+            chunk,
+        ):
+            reads_by_track.setdefault(read["track_id"], []).append(read)
     players_by_number: dict[str, list] = {}
     for player in conn.execute("SELECT id, team_id, number FROM players WHERE team_id IN (?, ?) ORDER BY id", team_ids):
         players_by_number.setdefault(player["number"], []).append(player)
@@ -665,11 +673,8 @@ def auto_assign_identities(conn, game_id: int) -> dict:
     segment_updates: dict[int, list[int]] = {}
     assigned = 0
     unresolved = 0
-    for track in rows:
-        unassigned = [s for s in segments_by_track.get(track["id"], ()) if s["player_id"] is None]
-        if not unassigned:
-            continue
-        reads = reads_by_track.get(track["id"], [])
+    for track_id, unassigned_ids in unassigned_by_track.items():
+        reads = reads_by_track.get(track_id, [])
         if not reads:
             unresolved += 1
             continue
@@ -684,15 +689,14 @@ def auto_assign_identities(conn, game_id: int) -> dict:
             continue
         matches = players_by_number.get(top_number, [])
         if len(matches) > 1:
-            matches = [m for m in matches if m["team_id"] == track["team_id"]]
+            matches = [m for m in matches if m["team_id"] == track_team_by_id[track_id]]
         if len(matches) != 1:
             unresolved += 1
             continue
         player = matches[0]
-        track_updates.setdefault(player["team_id"], []).append(track["id"])
-        segment_updates.setdefault(player["id"], []).extend(segment["id"] for segment in unassigned)
+        track_updates.setdefault(player["team_id"], []).append(track_id)
+        segment_updates.setdefault(player["id"], []).extend(unassigned_ids)
         assigned += 1
-    chunk_ids = max(1, min(500, variable_limit - 1))
     with conn:
         for team_id, track_ids in track_updates.items():
             for start in range(0, len(track_ids), chunk_ids):

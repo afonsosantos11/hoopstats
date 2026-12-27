@@ -196,6 +196,7 @@ def test_open_db_creates_hot_indexes(settings):
         "idx_events_related",
         "idx_events_pending_game",
         "idx_tracks_game",
+        "idx_tracks_game_kind",
         "idx_track_segments_track",
         "idx_jersey_reads_track_at",
         "idx_processing_status",
