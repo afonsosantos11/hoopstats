@@ -245,6 +245,13 @@ var HSApp;
                 HSApp.paint();
             }
         }
+        else if (act === 'segments-toggle') {
+            const trackId = Number(el.dataset.track);
+            if (trackId) {
+                HSApp.state.segmentsExpanded[trackId] = !HSApp.state.segmentsExpanded[trackId];
+                HSApp.paint();
+            }
+        }
         else if (act === 'new-game-toggle') {
             HSApp.state.gamesFormOpen = !HSApp.state.gamesFormOpen;
             HSApp.paintGamesFormState();

@@ -1158,8 +1158,8 @@ namespace HSApp {
         state.filters = { period: '', group: 'all', team: '' };
       }
       if (view !== 'games') state.rosterEditId = null;
-      if (gameChanged || view !== 'setup') { state.cal = blankCal(); state.presetsShowAll = false; }
-      if (view === 'games') { state.gamesVisible = GAMES_PAGE_SIZE; state.rosterExpanded = {}; state.game = null; state.stats = null; state.queue = []; state.events = []; state.analysis = null; state.tracks = []; state.reads = []; state.identityTotal = 0; state.identityError = null; state.selectedId = null; }
+      if (gameChanged || view !== 'setup') { state.cal = blankCal(); state.presetsShowAll = false; state.segmentsExpanded = {}; }
+      if (view === 'games') { state.gamesVisible = GAMES_PAGE_SIZE; state.rosterExpanded = {}; state.segmentsExpanded = {}; state.game = null; state.stats = null; state.queue = []; state.events = []; state.analysis = null; state.tracks = []; state.reads = []; state.identityTotal = 0; state.identityError = null; state.selectedId = null; }
       const want = view === 'games' ? '#/games' : '#/g/' + gid + '/' + view;
       if (location.hash !== want) { try { history.replaceState(null, '', want); } catch (err) { /* ignore */ } }
       runtime.renderedSeq = seq;
