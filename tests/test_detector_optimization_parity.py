@@ -1438,6 +1438,50 @@ def test_shot_view_index_handles_unusual_direct_ball_samples():
     check(shot_ctx, shot_players, shot_sizes, [(list(shot_trajectory), 0.1)])
 
 
+def test_calibration_views_reuses_projection_for_repeated_homography(monkeypatch):
+    homography = _homography()
+    scaled = [[value * 2.0 for value in row] for row in homography]
+    singular = [[0.0, 0.0, 0.0] for _ in range(3)]
+    calls = []
+    real_project = geometry.project_hoops
+
+    def counted_project(*args, **kwargs):
+        calls.append(1)
+        return real_project(*args, **kwargs)
+
+    monkeypatch.setattr(geometry, "project_hoops", counted_project)
+    calibration_data = {
+        "segments": [
+            {"start_s": 0.0, "end_s": 1.0, "homography": homography},
+            {"start_s": 1.0, "end_s": 2.0, "homography": [row[:] for row in homography]},
+            {
+                "start_s": 2.0,
+                "end_s": 3.0,
+                "homography": homography,
+                "hoop_offsets_px": {"left": [-12.0, 0.0]},
+            },
+            {
+                "start_s": 3.0,
+                "end_s": 4.0,
+                "homography": homography,
+                "hoop_offsets_px": {"left": [-12.0, 0.0]},
+            },
+            {"start_s": 4.0, "end_s": 5.0, "homography": scaled},
+            {"start_s": 5.0, "end_s": 6.0, "homography": singular},
+            {"start_s": 6.0, "end_s": 7.0, "homography": [row[:] for row in singular]},
+            {"start_s": 7.0, "end_s": 7.0, "homography": homography},
+        ]
+    }
+    views = shot._calibration_views(calibration_data, "FIBA", W, H)
+    expected = real_project(homography, "FIBA", W, H)
+    offset_expected = real_project(homography, "FIBA", W, H, hoop_offsets={"left": (-12.0, 0.0)})
+    assert len(views) == 5
+    assert len(calls) == 4
+    assert views[0][1] == expected and views[1][1] == expected
+    assert views[2][1] == offset_expected and views[3][1] == offset_expected
+    assert views[4][1] == real_project(scaled, "FIBA", W, H)
+
+
 def test_shot_view_index_randomized_segments_match_brute_force():
     rng = random.Random(424242)
     total_events = 0
