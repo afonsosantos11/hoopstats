@@ -1378,13 +1378,45 @@ def _predicted_center(boxes: list[tuple[float, float, float, float, float]], t: 
     return lx + (lx - px) / dt * gap, ly + (ly - py) / dt * gap
 
 
+def _predicted_box(
+    boxes: list[tuple[float, float, float, float, float]], t: float
+) -> tuple[float, float, float, float] | None:
+    if len(boxes) < 2:
+        return None
+    last = boxes[-1]
+    # Smooth velocity across a few recent observations so a single jittery or merged box does not zero it out.
+    prev = boxes[-min(len(boxes), 4)]
+    dt = last[0] - prev[0]
+    gap = t - last[0]
+    if dt <= 0 or gap <= 0 or gap > 0.5:
+        return None
+    lx0, ly0, lx1, ly1 = last[1:]
+    px0, py0, px1, py1 = prev[1:]
+    dx = ((lx0 + lx1) - (px0 + px1)) * 0.5 / dt * gap
+    dy = ((ly0 + ly1) - (py0 + py1)) * 0.5 / dt * gap
+    w, h = lx1 - lx0, ly1 - ly0
+    # Bound extrapolation so a single jittery box cannot jump across unrelated players.
+    max_shift = max(w, h)
+    shift = math.hypot(dx, dy)
+    if shift > max_shift and shift > 0:
+        scale = max_shift / shift
+        dx *= scale
+        dy *= scale
+    return (lx0 + dx, ly0 + dy, lx1 + dx, ly1 + dy)
+
+
 def _player_score(
     state_dict: dict,
     last_box: tuple[float, float, float, float],
     bbox: tuple[float, float, float, float],
     feature: np.ndarray | None,
+    t: float | None = None,
 ) -> float | None:
     iou = _iou(last_box, bbox)
+    if t is not None:
+        predicted = _predicted_box(state_dict["boxes"], t)
+        if predicted is not None:
+            iou = max(iou, _iou(predicted, bbox))
     if iou < PLAYER_MIN_IOU:
         return None
     if feature is not None and state_dict["color_samples"]:
@@ -1512,7 +1544,7 @@ def track_video(
                     for si, st in enumerate(kind_states):
                         last = st["boxes"][-1][1:]
                         if kind == "player":
-                            score = _player_score(st, last, bbox, player_features[di])
+                            score = _player_score(st, last, bbox, player_features[di], t)
                             if score is None:
                                 continue
                         else:
