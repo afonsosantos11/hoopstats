@@ -1538,6 +1538,8 @@ var HSApp;
                 HSApp.state.presetsShowAll = false;
                 HSApp.state.segmentsExpanded = {};
             }
+            if (gameChanged || view !== 'stats')
+                HSApp.state.statsExpanded = {};
             if (view === 'games') {
                 HSApp.state.gamesVisible = HSApp.GAMES_PAGE_SIZE;
                 HSApp.state.rosterExpanded = {};

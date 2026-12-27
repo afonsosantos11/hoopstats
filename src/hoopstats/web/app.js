@@ -252,6 +252,13 @@ var HSApp;
                 HSApp.paint();
             }
         }
+        else if (act === 'stats-toggle') {
+            const teamId = Number(el.dataset.team);
+            if (teamId) {
+                HSApp.state.statsExpanded[teamId] = !HSApp.state.statsExpanded[teamId];
+                HSApp.paint();
+            }
+        }
         else if (act === 'new-game-toggle') {
             HSApp.state.gamesFormOpen = !HSApp.state.gamesFormOpen;
             HSApp.paintGamesFormState();
