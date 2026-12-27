@@ -256,19 +256,15 @@ def test_ball_candidate_inside_player_box_is_ignored():
     assert all(res == [person] for res in results)
 
 
-def test_opencv_threads_are_capped_for_motion_detection(monkeypatch):
-    import cv2
-
+def test_motion_detector_caps_opencv_threads(monkeypatch):
     import hoopstats.pipeline.ball as ball
 
     calls = []
     monkeypatch.setattr(ball.cv2, "getNumThreads", lambda: 16)
     monkeypatch.setattr(ball.cv2, "setNumThreads", calls.append)
-    ball._limit_opencv_threads()
+    MotionBallDetector(FakeBase())
     assert calls == [4]
     calls.clear()
     monkeypatch.setattr(ball.cv2, "getNumThreads", lambda: 2)
-    ball._limit_opencv_threads()
+    MotionBallDetector(FakeBase())
     assert calls == []
-    monkeypatch.undo()
-    assert cv2.getNumThreads() <= 4

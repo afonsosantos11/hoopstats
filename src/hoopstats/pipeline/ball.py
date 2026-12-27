@@ -22,7 +22,6 @@ def _limit_opencv_threads() -> None:
         cv2.setNumThreads(_OPENCV_MAX_THREADS)
 
 
-_limit_opencv_threads()
 # Orange/brown basketball in OpenCV HSV (hue 0..179). Wood, skin and clothing
 # may also match; the temporal filter rejects them unless they move.
 _HSV_LOWER = np.array([5, 70, 50], dtype=np.uint8)
