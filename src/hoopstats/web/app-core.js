@@ -1432,11 +1432,31 @@ var HSApp;
         }
         return true;
     }
+    const ACTIVE_SUMMARY_OVERVIEW_THRESHOLD = 8;
     async function refreshActiveSummaries() {
         const ids = (HSApp.state.games || []).filter((g) => {
             const sm = HSApp.state.summaries[g.id];
             return !sm || sm.status === 'queued' || sm.status === 'running';
         }).map((g) => g.id);
+        if (!ids.length)
+            return;
+        if (ids.length >= ACTIVE_SUMMARY_OVERVIEW_THRESHOLD) {
+            try {
+                const overview = await HSApp.api('/games/overview');
+                const summaries = overview && overview.summaries;
+                if (summaries && typeof summaries === 'object') {
+                    for (const g of HSApp.state.games) {
+                        const sm = summaries[g.id];
+                        if (sm)
+                            HSApp.state.summaries[g.id] = sm;
+                    }
+                    return;
+                }
+            }
+            catch (err) {
+                return;
+            }
+        }
         await Promise.all(ids.map(async (id) => {
             try {
                 const an = await HSApp.api('/games/' + id + '/analysis');
