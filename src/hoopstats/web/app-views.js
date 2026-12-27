@@ -669,7 +669,9 @@ var HSApp;
                 const head = '<div class="dd-trackhead"><b>Track #' + t.id + '</b>' +
                     '<select class="dd-select" data-change="track-team" data-track="' + t.id + '"' + (HSApp.state.inflight['track:' + t.id] ? ' disabled' : '') + ' aria-label="Team for track ' + t.id + '">' + teamOptions(t.team_id) + '</select>' +
                     '<select class="dd-select" data-change="track-player" data-lazy-roster="1" data-track="' + t.id + '" aria-label="Assign whole track ' + t.id + ' to player">' + HSApp.lazyRosterOptions('Whole track player', sharedPlayer) + '</select></div>';
-                const segs = t.segments.map((s) => {
+                const expandedSegments = !!HSApp.state.segmentsExpanded[t.id];
+                const visibleSegments = expandedSegments ? t.segments : t.segments.slice(0, HSApp.SEGMENT_COLLAPSE_LIMIT);
+                const segs = visibleSegments.map((s) => {
                     const mid = (Number(s.start_s) + Number(s.end_s)) / 2;
                     const midText = HSApp.fmtTimeExact(mid);
                     const splitting = !!HSApp.state.inflight['split:' + s.id];
@@ -681,7 +683,12 @@ var HSApp;
                         '<input name="at_s" value="' + midText + '"' + (splitting ? ' disabled' : '') + ' aria-label="Split time for track ' + t.id + ' segment ' + HSApp.fmtTime(s.start_s) + ' to ' + HSApp.fmtTime(s.end_s) + '" placeholder="m:ss" required>' +
                         '<button type="submit" class="dd-btn line small"' + (splitting ? ' disabled' : '') + '>Split</button></form></div>';
                 }).join('');
-                return head + segs;
+                const segMore = t.segments.length > HSApp.SEGMENT_COLLAPSE_LIMIT
+                    ? '<div class="dd-checkrow dd-segmore"><span class="dd-formnote">Showing ' + visibleSegments.length + ' of ' + t.segments.length + ' segments</span>' +
+                        '<button type="button" class="dd-btn line small" data-act="segments-toggle" data-track="' + t.id + '" data-focus-key="segments-toggle-' + t.id + '" aria-expanded="' + (expandedSegments ? 'true' : 'false') + '">' +
+                        (expandedSegments ? 'Show first ' + HSApp.SEGMENT_COLLAPSE_LIMIT : 'Show all ' + t.segments.length) + '</button></div>'
+                    : '';
+                return head + segs + segMore;
             }).join('');
         }
         const swapped = !!g.swap_teams;

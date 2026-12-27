@@ -1536,10 +1536,12 @@ var HSApp;
             if (gameChanged || view !== 'setup') {
                 HSApp.state.cal = HSApp.blankCal();
                 HSApp.state.presetsShowAll = false;
+                HSApp.state.segmentsExpanded = {};
             }
             if (view === 'games') {
                 HSApp.state.gamesVisible = HSApp.GAMES_PAGE_SIZE;
                 HSApp.state.rosterExpanded = {};
+                HSApp.state.segmentsExpanded = {};
                 HSApp.state.game = null;
                 HSApp.state.stats = null;
                 HSApp.state.queue = [];
