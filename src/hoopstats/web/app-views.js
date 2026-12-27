@@ -811,13 +811,13 @@ var HSApp;
     HSApp.isRosterExpanded = isRosterExpanded;
     function teamRosterHtml(t) {
         const list = t.players || [];
-        const players = list.map((p) => {
+        const playersHtml = () => list.map((p) => {
             if (HSApp.state.rosterEditId === p.id)
                 return playerEditFormHtml(p);
             return playerChipHtml(p, t);
         }).join('');
         if (list.length <= HSApp.ROSTER_COLLAPSE_LIMIT) {
-            return '<div class="dd-rosterc">' + (players || '<span class="none">No players yet</span>') + '</div>';
+            return '<div class="dd-rosterc">' + (playersHtml() || '<span class="none">No players yet</span>') + '</div>';
         }
         const label = teamPlayersLabel(t);
         const toggle = (expanded) => '<button type="button" class="dd-textbtn dd-rosterbtn" data-act="roster-toggle" data-team="' + t.id + '" data-focus-key="roster-toggle-' + t.id + '" aria-expanded="' + (expanded ? 'true' : 'false') + '" aria-label="' + (expanded ? 'Hide' : 'Show') + ' roster for ' + HSApp.esc(t.name) + ' (' + label + ')">' + (expanded ? 'Hide roster' : 'Show roster') + '</button>';
@@ -826,7 +826,7 @@ var HSApp;
                 '<span class="none">' + label + ' ·</span>' + toggle(false) +
                 '</div>';
         }
-        return '<div class="dd-rosterc" data-roster-expanded="1">' + toggle(true) + players + '</div>';
+        return '<div class="dd-rosterc" data-roster-expanded="1">' + toggle(true) + playersHtml() + '</div>';
     }
     HSApp.teamRosterHtml = teamRosterHtml;
     function teamBlockHtml(t) {
