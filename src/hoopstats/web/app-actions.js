@@ -536,7 +536,7 @@ var HSApp;
                     HSApp.state.game.camera_preset_id = null;
             }
             HSApp.toast('Preset deleted', 'ok');
-            HSApp.paint();
+            HSApp.paintCalibrationCard();
         }
         catch (err) {
             HSApp.toast(err.message || 'Could not delete the preset', 'bad');
@@ -796,7 +796,7 @@ var HSApp;
                 if (HSApp.state.gameId === gid && seq === HSApp.runtime.renderSeq)
                     HSApp.state.presets = (HSApp.state.presets || []).map((p) => p.id === id ? updated : p);
                 HSApp.toast('Preset renamed', 'ok');
-                HSApp.paint();
+                HSApp.paintCalibrationCard();
             }
             else if (kind === 'rename-team') {
                 const id = Number(form.dataset.id);
@@ -875,7 +875,7 @@ var HSApp;
                 if (HSApp.state.gameId === gid && seq === HSApp.runtime.renderSeq)
                     HSApp.state.presets = (HSApp.state.presets || []).concat(preset);
                 HSApp.toast('Preset "' + name + '" saved', 'ok');
-                HSApp.paint();
+                HSApp.paintCalibrationCard();
             }
             else if (kind === 'edit-title') {
                 const title = String(fd.get('title') || '').trim();
