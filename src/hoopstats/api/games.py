@@ -21,7 +21,7 @@ router = JSONAPIRouter(prefix="/api")
 _POSTER_MAX_WIDTH = 960
 _POSTER_TIMEOUT_S = 3.0
 _POSTER_TIME_STEP_S = 0.05
-_POSTER_MAX_ENTRIES = 64
+_POSTER_MAX_ENTRIES = 512
 _POSTER_MAX_BYTES = 8 * 1024 * 1024
 _POSTER_SEMAPHORE = threading.BoundedSemaphore(2)
 _POSTER_LOCK = threading.Lock()
