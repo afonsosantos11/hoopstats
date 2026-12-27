@@ -103,6 +103,7 @@ CREATE TABLE IF NOT EXISTS jersey_reads (
   at_s REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_tracks_game ON tracks(game_id);
+CREATE INDEX IF NOT EXISTS idx_tracks_game_kind ON tracks(game_id, kind, id);
 CREATE INDEX IF NOT EXISTS idx_tracks_team ON tracks(team_id);
 CREATE INDEX IF NOT EXISTS idx_track_segments_track ON track_segments(track_id, start_s, end_s);
 CREATE INDEX IF NOT EXISTS idx_track_segments_player ON track_segments(player_id);
