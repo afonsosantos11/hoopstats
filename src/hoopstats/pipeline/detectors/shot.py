@@ -39,7 +39,7 @@ FREE_THROW_TAIL_MAX_PERP_FACTOR = 4.0
 FREE_THROW_TAIL_MIN_DIRECTION_COS = 0.8
 FREE_THROW_TAIL_MAX_PREDICTION_S = 0.6
 FREE_THROW_TAIL_PREDICTION_STEP_S = 0.02
-GROUNDED_FOOT_WINDOW_S = 1.0
+GROUNDED_FOOT_WINDOW_S = 0.4
 MIN_BALL_MEDIAN_SIZE_PX = 4.0
 BALL_SIZE_REFERENCE_WIDTH = 1920.0
 MIN_BALL_SIZE_HOOP_FRACTION = 0.4
@@ -74,79 +74,7 @@ def _calibration_views(
     width: int,
     height: int,
 ) -> list[tuple[list[list[float]], list[geometry.HoopROI], float, float | None]]:
-    def valid_time(value) -> bool:
-        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
-
-    segments = calibration.get("segments")
-    if isinstance(segments, list) and segments:
-        views = []
-        # Split views commonly reuse one homography; project each distinct matrix/offset pair once.
-        projections: dict[object, list[geometry.HoopROI] | None] = {}
-        for raw in segments:
-            if not isinstance(raw, dict):
-                continue
-            homography = raw.get("homography")
-            start_val = raw.get("start_s", 0.0)
-            end_val = raw.get("end_s")
-            if not homography or not valid_time(start_val) or (end_val is not None and not valid_time(end_val)):
-                continue
-            start_s = float(start_val)
-            end_s = float(end_val) if end_val is not None else None
-            if end_s is not None and end_s <= start_s:
-                continue
-            hoop_offsets = None
-            raw_offsets = raw.get("hoop_offsets_px")
-            if isinstance(raw_offsets, dict):
-                hoop_offsets = {}
-                for side in ("left", "right"):
-                    value = raw_offsets.get(side)
-                    if (
-                        isinstance(value, (list, tuple))
-                        and len(value) == 2
-                        and all(
-                            isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in value
-                        )
-                    ):
-                        hoop_offsets[side] = (float(value[0]), float(value[1]))
-            projection_key: object | None = None
-            shaped_homography = homography
-            if (
-                isinstance(shaped_homography, (list, tuple))
-                and len(shaped_homography) == 3
-                and all(isinstance(row, (list, tuple)) and len(row) == 3 for row in shaped_homography)
-            ):
-                try:
-                    projection_key = (
-                        tuple(tuple(float(v) for v in row) for row in shaped_homography),
-                        tuple(sorted((side, tuple(value)) for side, value in hoop_offsets.items()))
-                        if hoop_offsets
-                        else None,
-                    )
-                except (TypeError, ValueError):
-                    projection_key = None
-            if projection_key is not None and projection_key in projections:
-                hoops = projections[projection_key]
-            else:
-                try:
-                    hoops = geometry.project_hoops(homography, court_standard, width, height, hoop_offsets=hoop_offsets)
-                except Invalid:
-                    hoops = None
-                if projection_key is not None:
-                    projections[projection_key] = hoops
-            if hoops:
-                views.append((homography, hoops, start_s, end_s))
-        if views:
-            return views
-    valid_from = calibration.get("valid_from_s")
-    start_s = float(valid_from) if valid_time(valid_from) and valid_from is not None else 0.0
-    homography = calibration.get("homography")
-    if not homography:
-        return []
-    try:
-        hoops = geometry.project_hoops(homography, court_standard, width, height)
-    except Invalid:
-        return []
-    return [(homography, hoops, start_s, None)] if hoops else []
+    return geometry.calibration_views(calibration, court_standard, width, height)
 
 
 def _find_shooter(
@@ -672,7 +600,8 @@ def _process_visit(
     length, width = COURT_STANDARDS[ctx.court_standard]
     if not (math.isfinite(x) and math.isfinite(y)):
         return None
-    if not (0.0 <= x <= length and 0.0 <= y <= width):
+    raw_oob = not (0.0 <= x <= length and 0.0 <= y <= width)
+    if raw_oob:
         # Tail-recovered attribution must be an on-court player; sideline spectators are not shooters.
         if extrapolated:
             return None
@@ -699,7 +628,8 @@ def _process_visit(
     weak_attribution = (
         stage == "global"
         or (stage == "nearest" and gap_ratio > NEAREST_GAP_RATIO_LIMIT)
-        or (not shooter_clear and math.hypot(x - hoop.court_x, y - hoop.court_y) > MAX_PLAUSIBLE_SHOT_DISTANCE_M)
+        or raw_oob
+        or math.hypot(x - hoop.court_x, y - hoop.court_y) > MAX_PLAUSIBLE_SHOT_DISTANCE_M
     )
     ceiling = WEAK_ATTRIBUTION_CONFIDENCE_CAP if weak_attribution or extrapolated else 0.98
     confidence = round(min(ceiling, confidence), 2)

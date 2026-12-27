@@ -765,25 +765,66 @@ def test_free_throw_fallback_requires_stationary_lane_lineup():
 
 
 def test_small_boundary_overshoot_recovers_two_pointer():
-    shooter = _player(2.5, 15.4, tid=3, team_id=10)
-    sx = OX + 2.5 * SCALE
-    sy = OY + 15.4 * SCALE
+    # A small overshoot behind the baseline under the rim clamps to (0.0, 7.5), a 2-pointer,
+    # and its confidence is capped for review because the spot had to be clamped.
+    shooter = _player(-0.4, 7.5, tid=3, team_id=10)
+    sx = OX + -0.4 * SCALE
+    sy = OY + 7.5 * SCALE
     pts = [
         (0.0, sx, sy - 8),
         (0.2, sx, sy - 8),
         (0.4, sx, sy - 8),
         (0.5, sx, sy - 8),
-        (0.6, 95, 300),
-        (0.7, 88, 250),
-        (0.8, 76, 210),
+        (0.6, 45, 180),
+        (0.7, 55, 175),
+        (0.8, 65, 180),
         (0.9, LEFT_HOOP[0], LEFT_HOOP[1] - 6),
         (1.0, LEFT_HOOP[0], LEFT_HOOP[1] + 20),
     ]
     got = shot.detect(_ctx([shooter, _ball(pts)]))
     assert len(got) == 1
     assert got[0].type == "shot" and got[0].payload["points"] == 2
-    assert got[0].payload["x"] == pytest.approx(2.5, abs=0.5)
-    assert got[0].payload["y"] == pytest.approx(15.0, abs=0.01)
+    assert got[0].payload["x"] == pytest.approx(0.0, abs=0.01)
+    assert got[0].payload["y"] == pytest.approx(7.5, abs=0.5)
+    assert got[0].confidence == pytest.approx(shot.WEAK_ATTRIBUTION_CONFIDENCE_CAP)
+    assert got[0].confidence < 0.85
+
+
+def test_implausibly_distant_clear_shooter_is_capped_for_review():
+    # Shooter holds the ball clearly inside their box, but stands > 12 m from the right hoop.
+    shooter = _player(10.0, 7.5, tid=4, team_id=10, times=(0.0, 0.2, 0.4, 0.5))
+    sx = OX + 10.0 * SCALE
+    pts = [
+        (0.0, sx, 160),
+        (0.2, sx, 160),
+        (0.4, sx, 160),
+        (0.5, sx, 160),
+        (0.6, 320, 130),
+        (0.7, 420, 110),
+        (0.8, 500, 120),
+        (0.9, 550, 165),
+        (1.0, RIGHT_HOOP[0], RIGHT_HOOP[1]),
+        (1.1, RIGHT_HOOP[0], RIGHT_HOOP[1] + 20),
+    ]
+    got = shot.detect(_ctx([shooter, _ball(pts)]))
+    assert len(got) == 1
+    assert got[0].payload["made"] is True and got[0].payload["points"] == 3
+    assert got[0].confidence == pytest.approx(shot.WEAK_ATTRIBUTION_CONFIDENCE_CAP)
+    assert got[0].confidence < 0.85
+
+
+def test_grounded_foot_box_ignores_far_sprint_drift():
+    # Release at t=1.0; a much lower box at t=1.9 (0.9s later) must not pull the shot spot down-court.
+    times = [0.0, 0.8, 1.0, 1.2, 1.9]
+    boxes = [
+        (0.0, 90.0, 140.0, 120.0, 200.0),
+        (0.8, 90.0, 145.0, 120.0, 205.0),
+        (1.0, 90.0, 140.0, 120.0, 200.0),
+        (1.2, 90.0, 148.0, 120.0, 208.0),
+        (1.9, 90.0, 240.0, 120.0, 300.0),
+    ]
+    chosen = shot._grounded_foot_box(times, boxes, 1.0)
+    assert chosen == (90.0, 148.0, 120.0, 208.0)
 
 
 def test_boundary_overshoot_mapping_to_three_pointer_is_rejected():
