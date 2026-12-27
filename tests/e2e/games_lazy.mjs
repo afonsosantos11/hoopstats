@@ -286,7 +286,26 @@ try {
   check(s.nodes < 6000 && s.appHtml < 350000, 'Big fixture DOM nodes and HTML stay within the reduced initial budget', { nodes: s.nodes, appHtml: s.appHtml });
   const totalBigGames = s.totalGames;
   const totalBigPlayers = s.totalPlayers;
-
+  s = await ev(`
+    const originalTeams = HSApp.state.teams;
+    let playerReads = 0;
+    const probeTeam = {
+      id: 999999,
+      name: 'Lazy Probe Team',
+      players: Array.from({ length: 21 }, (_, i) => {
+        const player = { id: 900000 + i, team_id: 999999, number: String(i + 1) };
+        Object.defineProperty(player, 'name', { enumerable: true, get() { playerReads++; return 'Lazy Probe ' + i; } });
+        return player;
+      }),
+    };
+    HSApp.setTeams([probeTeam]);
+    HSApp.paint();
+    const collapsed = !!document.querySelector('.dd-teamblock[data-team-id="999999"] .dd-rostercollapsed');
+    HSApp.setTeams(originalTeams);
+    HSApp.paint();
+    return { collapsed, playerReads };
+  `);
+  check(s.collapsed && s.playerReads === 0, 'Collapsed large roster skips rendering player rows', s);
   // all games reachable, focus kept, existing rows preserved, full render resets the window
   await trackFetch();
   await ev(`const rows = [...document.querySelectorAll('.dd-glist > li.dd-growwrap')]; window.__firstBigRow = rows[0]; window.__lazyUrls = []; document.querySelector('[data-act="games-show-more"]').click(); return true;`);
