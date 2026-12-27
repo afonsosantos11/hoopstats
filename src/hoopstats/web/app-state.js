@@ -450,7 +450,7 @@ var HSApp;
         const p = ev.payload || {};
         const who = playerInfo(ev.player_id);
         const playerField = ev.source === 'manual'
-            ? '<label class="dd-field"><span>Player</span><select name="player_id" required data-lazy-roster="1">' + lazyRosterOptions('Select player', ev.player_id) + '</select></label>'
+            ? '<label class="dd-field"><span>Player</span><select name="player_id" data-lazy-roster="1">' + lazyRosterOptions('Select player', ev.player_id) + '</select></label>'
             : '<label class="dd-field"><span>Player</span><select name="player_id" data-lazy-roster="1">' + lazyRosterOptions('Track segment default', ev.player_id) + '</select></label>';
         let fields = '';
         if (ev.type === 'shot') {
