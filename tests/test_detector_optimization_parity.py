@@ -7,9 +7,9 @@ import numpy as np
 from hoopstats import calibration
 from hoopstats.errors import Invalid
 from hoopstats.pipeline import geometry
-from hoopstats.pipeline.detectors import DetectedEvent, assist, rebound, run_all, shot
+from hoopstats.pipeline.detectors import DetectedEvent, assist, base, rebound, run_all, shot
 from hoopstats.pipeline.tracking import ArtifactTrack
-from tests.test_shot_detector import OX, OY, SCALE, _ball, _ctx, _homography
+from tests.test_shot_detector import OX, OY, SCALE, H, W, _ball, _ctx, _homography, _three_pt_made
 from tests.test_shot_detector import _player as _shot_player
 
 
@@ -130,6 +130,123 @@ def _old_ball_data(tracks):
         ys = [c[1] for c in centers]
         bounds.append((min(xs), max(xs), min(ys), max(ys)))
     return geometry.BallSamples(_old_ball_positions(tracks), trajectories, bounds, _old_sample_sizes(tracks))
+
+
+def _old_shot_detect(ctx, *, ball_samples=None, players=None):
+    if not isinstance(ctx.calibration, dict):
+        return []
+    views = shot._calibration_views(ctx.calibration, ctx.court_standard, ctx.width, ctx.height)
+    if not views:
+        return []
+    min_size = shot.MIN_BALL_MEDIAN_SIZE_PX * ctx.width / shot.BALL_SIZE_REFERENCE_WIDTH
+    if ball_samples is None:
+        ball_samples = geometry.ball_positions(ctx.tracks)
+    prepared = ball_samples if isinstance(ball_samples, geometry.BallSamples) else geometry._ball_data(ctx.tracks)
+    trajectories = prepared.trajectories
+    trajectory_bounds = prepared.trajectory_bounds
+    sample_sizes = prepared.sample_sizes
+    if not trajectories:
+        return []
+    all_samples = ball_samples
+    trajectory_tails = []
+    for trajectory, _median_size in trajectories:
+        if len(trajectory) < 3:
+            trajectory_tails.append(None)
+            continue
+        (t0, _x0, _y0), (t1, _x1, _y1), (t2, x2, y2) = trajectory[-3:]
+        gap_a = t1 - t0
+        gap_b = t2 - t1
+        if (
+            0.02 <= gap_a <= shot.FREE_THROW_TAIL_MAX_SAMPLE_GAP_S
+            and 0.02 <= gap_b <= shot.FREE_THROW_TAIL_MAX_SAMPLE_GAP_S
+            and abs(gap_a - gap_b) <= shot.FREE_THROW_TAIL_GAP_TOLERANCE * max(gap_a, gap_b)
+        ):
+            trajectory_tails.append((x2, y2))
+        else:
+            trajectory_tails.append(None)
+    if players is None:
+        players = geometry.player_timelines(ctx.tracks)
+    candidates = []
+    hypot = math.hypot
+    for homography, hoops, view_start, view_end in views:
+        for hoop in hoops:
+            min_hoop_size = max(min_size, hoop.ball_diameter_px * shot.MIN_BALL_SIZE_HOOP_FRACTION)
+            radius = shot.VISIT_RADIUS_FACTOR * hoop.radius_px
+            bound_margin = 1e-9 * max(1.0, abs(hoop.u), abs(hoop.v), radius)
+            for trajectory_index, (trajectory, median_size) in enumerate(trajectories):
+                if median_size < min_hoop_size:
+                    continue
+                n = len(trajectory)
+                saw_visit = False
+                min_x, max_x, min_y, max_y = trajectory_bounds[trajectory_index]
+                if not (
+                    max_x < hoop.u - radius - bound_margin
+                    or min_x > hoop.u + radius + bound_margin
+                    or max_y < hoop.v - radius - bound_margin
+                    or min_y > hoop.v + radius + bound_margin
+                ):
+                    i = 0
+                    while i < n:
+                        _t, cx, cy = trajectory[i]
+                        if hypot(cx - hoop.u, cy - hoop.v) > radius:
+                            i += 1
+                            continue
+                        saw_visit = True
+                        first = i
+                        while i < n:
+                            _ti, cxi, cyi = trajectory[i]
+                            if hypot(cxi - hoop.u, cyi - hoop.v) > radius:
+                                break
+                            i += 1
+                        last = i - 1
+                        visit_start = trajectory[first][0]
+                        if visit_start < view_start or (view_end is not None and visit_start >= view_end):
+                            continue
+                        event = shot._process_visit(
+                            ctx, hoop, homography, players, trajectory, all_samples, first, last, sample_sizes
+                        )
+                        if event is not None:
+                            candidates.append((hoop.side, visit_start, event))
+                if not saw_visit:
+                    tail_point = trajectory_tails[trajectory_index]
+                    if tail_point is None:
+                        continue
+                    x2, y2 = tail_point
+                    distance = hypot(hoop.u - x2, hoop.v - y2)
+                    if not (radius < distance <= shot.FREE_THROW_TAIL_APPROACH_RADIUS_FACTOR * hoop.radius_px):
+                        continue
+                    tail = shot._extrapolate_tail(trajectory, hoop, view_start, view_end)
+                    if tail is None:
+                        continue
+                    recovered = shot._recover_free_throw_tail(
+                        ctx, hoop, homography, players, trajectory, view_start, view_end, tail=tail
+                    )
+                    if recovered is not None:
+                        candidates.append((hoop.side, recovered.start_s, recovered))
+                        continue
+                    extension, first_ext, last_ext, _enter_t = tail
+                    extended = [*trajectory, *extension]
+                    extended_sizes = {sample: sample_sizes.get(sample, 0.0) for sample in extended}
+                    for sample in extension:
+                        extended_sizes[sample] = max(median_size, hoop.ball_diameter_px)
+                    first_idx = len(trajectory) + first_ext
+                    last_idx = len(trajectory) + last_ext
+                    event = shot._process_visit(
+                        ctx,
+                        hoop,
+                        homography,
+                        players,
+                        extended,
+                        all_samples,
+                        first_idx,
+                        last_idx,
+                        extended_sizes,
+                        extrapolated=True,
+                        attribution_length=len(trajectory),
+                    )
+                    if event is not None:
+                        candidates.append((hoop.side, event.start_s, event))
+    return shot._dedupe_candidates(candidates)
 
 
 def _old_find_shooter(players, ball_samples, start_s, end_s):
@@ -1138,3 +1255,180 @@ def test_run_all_related_index_handles_ten_thousand_events(monkeypatch):
     assert len(out) == 2 * count
     assert all(c.related_index is None for c in out[:count])
     assert [c.related_index for c in out[count:]] == list(range(count))
+
+
+def _view_ctx(tracks, segments, *, duration_s=10.0):
+    homography = _homography()
+    return base.DetectorContext(
+        game_id=1,
+        duration_s=duration_s,
+        court_standard="FIBA",
+        calibration={
+            "source": "manual",
+            "homography": homography,
+            "segments": [{"start_s": start_s, "end_s": end_s, "homography": homography} for start_s, end_s in segments],
+        },
+        width=W,
+        height=H,
+        tracks=tracks,
+    )
+
+
+def _check_shot_index(ctx, *, ball_samples=None, players=None):
+    got = shot.detect(ctx, ball_samples=ball_samples, players=players)
+    expected = _old_shot_detect(ctx, ball_samples=ball_samples, players=players)
+    assert got == expected
+    return got
+
+
+def test_shot_view_index_matches_brute_force_across_views_and_partitions():
+    rng = random.Random(314159)
+    total_events = 0
+    for case in range(8):
+        ctx = _random_play_context(rng)
+        prepared = geometry.ball_positions(ctx.tracks)
+        players = geometry.player_timelines(ctx.tracks)
+        baseline = _check_shot_index(ctx, ball_samples=prepared, players=players)
+        total_events += len(baseline)
+        event_times = sorted({e.start_s for e in baseline} | {e.end_s for e in baseline if e.end_s is not None})
+        split = event_times[len(event_times) // 2] if event_times else 5.0
+        segment_cases = [
+            [(0.0, 10.0)],
+            [(0.0, None)],
+            [(-3.0, None)],
+            [(0.0, split), (split, 10.0)],
+            [(-5.0, -1.0), (-1.0, split), (split, 10.0)],
+            [(0.0, 10.0), (0.0, 10.0)],
+            [(0.0, 7.0), (5.0, 10.0), (2.0, None)],
+            [(0.0, 10.0), (3.0, 3.0), (4.0, 2.0)],
+            [(-2000.0, 2000.0), (0.0, 10.0), (1.0, 2.0)],
+            [(-2000.0, None), (0.0, 5.0), (5.0, 10.0)],
+        ]
+        for nseg in (2, 3, 5, 10, 50):
+            edges = [0.0] + sorted(rng.uniform(0.0, 10.0) for _ in range(nseg - 1)) + [10.0]
+            segment_cases.append([(edges[i], edges[i + 1]) for i in range(nseg)])
+        if case == 0:
+            edges = [0.0] + [10.0 * i / 200 for i in range(1, 200)] + [10.0]
+            segment_cases.append([(edges[i], edges[i + 1]) for i in range(200)])
+        for segments in segment_cases:
+            view_ctx = _view_ctx(ctx.tracks, segments)
+            got = _check_shot_index(view_ctx, ball_samples=prepared, players=players)
+            if segments == [(0.0, 10.0), (0.0, 10.0)]:
+                assert got == baseline
+        invalid_ctx = _view_ctx(ctx.tracks, [(3.0, 3.0), (4.0, 2.0)])
+        assert _check_shot_index(invalid_ctx, ball_samples=prepared, players=players) == baseline
+    assert total_events > 0
+
+
+def test_shot_view_index_tail_recovery_and_strict_view_boundaries():
+    ctx = _tail_event_context()
+    prepared = geometry.ball_positions(ctx.tracks)
+    players = geometry.player_timelines(ctx.tracks)
+    baseline = _check_shot_index(ctx, ball_samples=prepared, players=players)
+    assert len(baseline) == 1 and baseline[0].payload["made"] is True
+    views = shot._calibration_views(ctx.calibration, ctx.court_standard, ctx.width, ctx.height)
+    enter_t = None
+    for hoop in views[0][1]:
+        tail = shot._extrapolate_tail(prepared.trajectories[0][0], hoop, 0.0, None)
+        if tail is not None:
+            enter_t = tail[3]
+            break
+    assert enter_t is not None
+    last_t = prepared.trajectories[0][0][-1][0]
+    after_enter_t = math.nextafter(enter_t, math.inf)
+    cases = [
+        [(0.0, enter_t)],
+        [(0.0, after_enter_t)],
+        [(enter_t, None)],
+        [(last_t, None)],
+        [(last_t, enter_t)],
+        [(last_t, after_enter_t)],
+        [(enter_t + 0.01, None)],
+        [(-1.0, 0.5), (0.5, enter_t - 0.01)],
+        [(0.8, enter_t + 0.1), (0.9, enter_t + 0.2), (enter_t, None)],
+    ]
+    results = []
+    extra_views = [(20.0, 21.0), (21.0, 22.0)]
+    for segments in cases:
+        view_ctx = _view_ctx(ctx.tracks, [*segments, *extra_views])
+        results.append(_check_shot_index(view_ctx, ball_samples=prepared, players=players))
+    assert results[0] == []
+    assert len(results[1]) == 1
+    assert len(results[2]) == 1
+    assert len(results[3]) == 1
+    assert results[4] == []
+
+
+def test_shot_view_index_handles_unusual_direct_ball_samples():
+    def bounds_for(trajectory):
+        if not trajectory:
+            return (0.0, 0.0, 0.0, 0.0)
+        xs = [sample[1] for sample in trajectory]
+        ys = [sample[2] for sample in trajectory]
+        return (min(xs), max(xs), min(ys), max(ys))
+
+    def check(ctx, players, base_sizes, trajectories):
+        bounds = [bounds_for(trajectory) for trajectory, _size in trajectories]
+        samples = [sample for trajectory, _size in trajectories for sample in trajectory]
+        ball = geometry.BallSamples(samples, trajectories, bounds, dict(base_sizes))
+        return _check_shot_index(ctx, ball_samples=ball, players=players)
+
+    tail_ctx = _view_ctx(_tail_event_context().tracks, [(0.0, 3.0), (3.0, 6.0), (6.0, 10.0)])
+    tail_prepared = geometry.ball_positions(tail_ctx.tracks)
+    tail_players = geometry.player_timelines(tail_ctx.tracks)
+    tail_trajectory, tail_size = tail_prepared.trajectories[0]
+    tail_sizes = tail_prepared.sample_sizes
+    base_tail = check(tail_ctx, tail_players, tail_sizes, [(list(tail_trajectory), tail_size)])
+    assert len(base_tail) == 1
+    unsorted_tail = [tail_trajectory[2], tail_trajectory[0], tail_trajectory[1], *tail_trajectory[3:]]
+    assert len(check(tail_ctx, tail_players, tail_sizes, [(unsorted_tail, tail_size)])) == 1
+    long_span_tail = [(-300.0, 9999.0, 9999.0), *tail_trajectory]
+    assert len(check(tail_ctx, tail_players, tail_sizes, [(long_span_tail, tail_size)])) == 1
+    future_head_tail = [(100.0, 9999.0, 9999.0), *tail_trajectory]
+    assert len(check(tail_ctx, tail_players, tail_sizes, [(future_head_tail, tail_size)])) == 1
+    assert len(check(tail_ctx, tail_players, tail_sizes, [([], tail_size), (list(tail_trajectory), tail_size)])) == 1
+    assert check(tail_ctx, tail_players, tail_sizes, [(list(tail_trajectory), 0.1)]) == []
+    empty = geometry.BallSamples([], [], [], {})
+    assert _check_shot_index(tail_ctx, ball_samples=empty, players=tail_players) == []
+
+    shot_tracks = list(_three_pt_made())
+    shot_ctx = _view_ctx(shot_tracks, [(0.0, 3.0), (3.0, 6.0), (6.0, 10.0)])
+    shot_prepared = geometry.ball_positions(shot_tracks)
+    shot_players = geometry.player_timelines(shot_tracks)
+    shot_trajectory, shot_size = shot_prepared.trajectories[0]
+    shot_sizes = shot_prepared.sample_sizes
+    base_shot = check(shot_ctx, shot_players, shot_sizes, [(list(shot_trajectory), shot_size)])
+    assert len(base_shot) > 0
+    nan_tail = [*shot_trajectory, (math.nan, 9999.0, 9999.0)]
+    assert len(check(shot_ctx, shot_players, shot_sizes, [(nan_tail, shot_size)])) == len(base_shot)
+    nan_head = [(math.nan, 9999.0, 9999.0), *shot_trajectory]
+    assert len(check(shot_ctx, shot_players, shot_sizes, [(nan_head, shot_size)])) == len(base_shot)
+    unsorted_shot = [shot_trajectory[-1], *shot_trajectory[:-1]]
+    check(shot_ctx, shot_players, shot_sizes, [(unsorted_shot, shot_size)])
+    check(shot_ctx, shot_players, shot_sizes, [(list(shot_trajectory), 0.1)])
+
+
+def test_shot_view_index_randomized_segments_match_brute_force():
+    rng = random.Random(424242)
+    total_events = 0
+    for case in range(12):
+        ctx = _random_play_context(rng)
+        prepared = geometry.ball_positions(ctx.tracks)
+        players = geometry.player_timelines(ctx.tracks)
+        baseline = _check_shot_index(ctx, ball_samples=prepared, players=players)
+        total_events += len(baseline)
+        nseg = (1, 2, 3, 5, 10, 50, 200)[case % 7]
+        if nseg == 1:
+            start_s = rng.choice([-5.0, 0.0, 1.0])
+            end_s = rng.choice([None, 10.0, 20.0])
+            segments = [(start_s, end_s)]
+        else:
+            edges = [0.0] + sorted(rng.uniform(-1.0, 11.0) for _ in range(nseg - 1)) + [10.0]
+            segments = [(edges[i], edges[i + 1]) for i in range(nseg)]
+            if case % 3 == 0:
+                segments.append((rng.uniform(-2.0, 5.0), rng.uniform(5.0, 12.0)))
+            if case % 4 == 0:
+                segments.extend([(4.0, 4.0), (5.0, 2.0)])
+        view_ctx = _view_ctx(ctx.tracks, segments)
+        _check_shot_index(view_ctx, ball_samples=prepared, players=players)
+    assert total_events > 0
