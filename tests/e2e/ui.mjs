@@ -803,6 +803,7 @@ await ev(`document.querySelector('.dd-snavlink[href="#/g/1/setup"]').click(); re
 await waitFor(`location.hash === '#/g/1/setup' && !!document.querySelector('form[data-form="tracking"]') && window.__hsNet().active === 0`);
 s = await ev(`return { setupUrls: window.__trimUrls.slice().map(u => u.replace(location.origin, '')) };`);
 check(!s.setupUrls.some(u => u.endsWith('/api/games/1/events')) && !s.setupUrls.some(u => u.endsWith('/api/games/1/pending')) && !s.setupUrls.some(u => u.endsWith('/api/games/1/analysis')) && !s.setupUrls.some(u => u.endsWith('/api/games/1/stats')) && s.setupUrls.some(u => u.includes('/api/games/1/identity')) && s.setupUrls.some(u => u.endsWith('/api/presets')) && !s.setupUrls.some(u => /\/api\/games\/1$/.test(u)), 'Setup navigation uses overview game/analysis data, loads presets and identity, and skips events/pending/analysis', s.setupUrls);
+check(!s.setupUrls.some(u => ['/api/teams', '/api/games/overview', '/api/config'].includes(u)), 'Route navigation reuses the loaded shell without refetching teams, overview or config', s.setupUrls);
 
 // Setup writes apply the write response (or targeted game + analysis refresh) without full GET fan-out
 const trimWrite = async (click, done) => {
@@ -925,6 +926,7 @@ await ev(`document.querySelector('.dd-snavlink[href="#/g/1/stats"]').click(); re
 await waitFor(`location.hash === '#/g/1/stats' && !!document.querySelector('.dd-bs') && window.__hsNet().active === 0`);
 s = await ev(`return { statsUrls: window.__trimUrls.slice().map(u => u.replace(location.origin, '')), analysis: HSApp.state.analysis };`);
 check(s.statsUrls.some(u => u.endsWith('/api/games/1/stats')) && !s.statsUrls.some(u => u.endsWith('/api/games/1/events')) && !s.statsUrls.some(u => u.endsWith('/api/presets')) && !s.statsUrls.some(u => u.endsWith('/api/games/1/analysis')) && s.analysis === null, 'Stats navigation loads stats without events, presets or analysis', s);
+check(s.statsUrls.some(u => u.endsWith('/api/games/overview')) && s.statsUrls.some(u => u.endsWith('/api/teams')) && s.statsUrls.some(u => u.endsWith('/api/config')), 'Writes invalidate the shell so the next navigation refreshes teams, overview and config', s.statsUrls);
 s = await ev(`window.__trimUrls = []; return true;`);
 await ev(`document.querySelector('.dd-snavlink[href="#/g/1/review"]').click(); return true;`);
 await waitFor(`location.hash === '#/g/1/review' && (document.querySelectorAll('.dd-qcard').length > 0 || !!document.querySelector('.dd-empty h1')) && window.__hsNet().active === 0`);

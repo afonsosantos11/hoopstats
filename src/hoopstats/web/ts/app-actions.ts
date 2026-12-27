@@ -30,6 +30,7 @@ namespace HSApp {
       data = await api(path, Object.assign({}, init, { headers }));
     } catch (err) {
       runtime.reviewWrites -= 1;
+      if (err && err.message === 'Cannot reach the HoopStats server.') invalidateShell();
       const stillReview = seq === runtime.renderSeq
         ? (gid != null && state.gameId === gid && state.view === 'review')
         : (gid != null && reviewRouteGame() === gid);
@@ -39,6 +40,7 @@ namespace HSApp {
       throw err;
     }
     runtime.reviewWrites -= 1;
+    invalidateShell();
     const currentSeq = runtime.renderSeq;
     if (data && data.delta === 1) {
       const dataGid = Number(data.game_id);
@@ -85,12 +87,14 @@ namespace HSApp {
   }
 
   function applyGameResponse(gid: number | null, seq: number, game: HS.Game): boolean {
+    invalidateShell();
     if (state.gameId !== gid || seq !== runtime.renderSeq) return false;
     state.game = game;
     return true;
   }
 
   async function applyIdentityPatch(patch: () => boolean): Promise<boolean> {
+    invalidateShell();
     const pending = runtime.identityPending > 0;
     runtime.identitySeq += 1;
     const applied = patch();
@@ -167,6 +171,7 @@ namespace HSApp {
     try {
       if (seg) await api('/segments/' + seg.id, { method: 'PUT', body: JSON.stringify({ player_id: Number(playerId) }) });
       else await api('/events/' + cur.id, { method: 'PATCH', body: JSON.stringify({ player_id: Number(playerId) }) });
+      invalidateShell();
       const p = playerInfo(Number(playerId));
       toast('Assigned to ' + (p ? p.name : 'player'), 'ok');
       await refreshAfterWrite(refreshEventState);
@@ -313,6 +318,7 @@ namespace HSApp {
     const prev = state.analysis;
     try {
       state.analysis = await api('/games/' + state.gameId + (restart ? '/analysis/restart' : '/analysis'), { method: 'POST' });
+      invalidateShell();
       toast(restart ? 'Restarting analysis' : 'Analysis queued', 'ok');
       if (restart || !prev || prev.status !== 'idle') await refreshAfterWrite(refreshGame);
       paint();
@@ -340,6 +346,7 @@ namespace HSApp {
     if (!window.confirm('Delete "' + (g ? g.title : 'this game') + '"? Its video, tracks, calls and stats are removed.')) return;
     try {
       await api('/games/' + id, { method: 'DELETE' });
+      invalidateShell();
       if (state.gameId === id) { state.gameId = null; state.game = null; state.stats = null; state.queue = []; state.events = []; state.analysis = null; state.selectedId = null; state.lastDecidedId = null; state.editId = null; }
       state.gamesFormOpen = false;
       state.view = 'games';
@@ -392,6 +399,7 @@ namespace HSApp {
     const seq = runtime.renderSeq;
     try {
       await api('/presets/' + id, { method: 'DELETE' });
+      invalidateShell();
       if (state.gameId === gid && seq === runtime.renderSeq) {
         state.presets = (state.presets || []).filter((x) => x.id !== id);
         if (state.game && state.game.id === gid && state.game.camera_preset_id === id) state.game.camera_preset_id = null;
@@ -482,6 +490,7 @@ namespace HSApp {
       if (kind === 'new-game') {
         const body = { title: String(fd.get('title') || '').trim(), home_team_id: Number(fd.get('home')), away_team_id: Number(fd.get('away')), court_standard: String(fd.get('court') || 'FIBA') };
         const g = await api('/games', { method: 'POST', body: JSON.stringify(body) });
+        invalidateShell();
         state.gamesFormOpen = false;
         toast('Game created — upload the video next', 'ok');
         location.hash = '#/g/' + g.id + '/setup';
@@ -524,12 +533,14 @@ namespace HSApp {
           updated = await uploadVideo(gid, file, updateUploadProgress);
         } catch (err) {
           state.upload = null;
+          invalidateShell();
           toast(err.message || 'Could not upload the video', 'bad');
           await render();
           return;
         }
         state.upload = null;
         toast('Video uploaded', 'ok');
+        invalidateShell();
         if (state.gameId === gid && runtime.renderSeq === seq && state.view === 'setup') {
           state.game = updated;
           state.stats = { pending_count: 0 } as HS.Stats;

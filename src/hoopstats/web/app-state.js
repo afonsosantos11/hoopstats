@@ -70,11 +70,15 @@ var HSApp;
         if (init.body && !(init.body instanceof FormData)) {
             init.headers = Object.assign({ 'Content-Type': 'application/json' }, init.headers || {});
         }
+        const method = String(init.method || 'GET').toUpperCase();
+        const write = method !== 'GET' && method !== 'HEAD';
         let res;
         try {
             res = await fetch('/api' + path, init);
         }
         catch (err) {
+            if (write)
+                HSApp.invalidateShell();
             throw new Error('Cannot reach the HoopStats server.');
         }
         const text = await res.text();
@@ -88,6 +92,8 @@ var HSApp;
             }
         }
         if (!res.ok) {
+            if (write)
+                HSApp.invalidateShell();
             let detail = data && data.detail ? data.detail : (res.status + ' ' + (res.statusText || 'request failed'));
             if (typeof detail !== 'string')
                 detail = JSON.stringify(detail);

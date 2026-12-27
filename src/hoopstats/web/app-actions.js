@@ -41,6 +41,8 @@ var HSApp;
         }
         catch (err) {
             HSApp.runtime.reviewWrites -= 1;
+            if (err && err.message === 'Cannot reach the HoopStats server.')
+                HSApp.invalidateShell();
             const stillReview = seq === HSApp.runtime.renderSeq
                 ? (gid != null && HSApp.state.gameId === gid && HSApp.state.view === 'review')
                 : (gid != null && reviewRouteGame() === gid);
@@ -51,6 +53,7 @@ var HSApp;
             throw err;
         }
         HSApp.runtime.reviewWrites -= 1;
+        HSApp.invalidateShell();
         const currentSeq = HSApp.runtime.renderSeq;
         if (data && data.delta === 1) {
             const dataGid = Number(data.game_id);
@@ -99,12 +102,14 @@ var HSApp;
         return { event: data && data.event !== undefined ? data.event : data, data, applied: false, current };
     }
     function applyGameResponse(gid, seq, game) {
+        HSApp.invalidateShell();
         if (HSApp.state.gameId !== gid || seq !== HSApp.runtime.renderSeq)
             return false;
         HSApp.state.game = game;
         return true;
     }
     async function applyIdentityPatch(patch) {
+        HSApp.invalidateShell();
         const pending = HSApp.runtime.identityPending > 0;
         HSApp.runtime.identitySeq += 1;
         const applied = patch();
@@ -204,6 +209,7 @@ var HSApp;
                 await HSApp.api('/segments/' + seg.id, { method: 'PUT', body: JSON.stringify({ player_id: Number(playerId) }) });
             else
                 await HSApp.api('/events/' + cur.id, { method: 'PATCH', body: JSON.stringify({ player_id: Number(playerId) }) });
+            HSApp.invalidateShell();
             const p = HSApp.playerInfo(Number(playerId));
             HSApp.toast('Assigned to ' + (p ? p.name : 'player'), 'ok');
             await refreshAfterWrite(HSApp.refreshEventState);
@@ -411,6 +417,7 @@ var HSApp;
         const prev = HSApp.state.analysis;
         try {
             HSApp.state.analysis = await HSApp.api('/games/' + HSApp.state.gameId + (restart ? '/analysis/restart' : '/analysis'), { method: 'POST' });
+            HSApp.invalidateShell();
             HSApp.toast(restart ? 'Restarting analysis' : 'Analysis queued', 'ok');
             if (restart || !prev || prev.status !== 'idle')
                 await refreshAfterWrite(HSApp.refreshGame);
@@ -451,6 +458,7 @@ var HSApp;
             return;
         try {
             await HSApp.api('/games/' + id, { method: 'DELETE' });
+            HSApp.invalidateShell();
             if (HSApp.state.gameId === id) {
                 HSApp.state.gameId = null;
                 HSApp.state.game = null;
@@ -530,6 +538,7 @@ var HSApp;
         const seq = HSApp.runtime.renderSeq;
         try {
             await HSApp.api('/presets/' + id, { method: 'DELETE' });
+            HSApp.invalidateShell();
             if (HSApp.state.gameId === gid && seq === HSApp.runtime.renderSeq) {
                 HSApp.state.presets = (HSApp.state.presets || []).filter((x) => x.id !== id);
                 if (HSApp.state.game && HSApp.state.game.id === gid && HSApp.state.game.camera_preset_id === id)
@@ -655,6 +664,7 @@ var HSApp;
             if (kind === 'new-game') {
                 const body = { title: String(fd.get('title') || '').trim(), home_team_id: Number(fd.get('home')), away_team_id: Number(fd.get('away')), court_standard: String(fd.get('court') || 'FIBA') };
                 const g = await HSApp.api('/games', { method: 'POST', body: JSON.stringify(body) });
+                HSApp.invalidateShell();
                 HSApp.state.gamesFormOpen = false;
                 HSApp.toast('Game created — upload the video next', 'ok');
                 location.hash = '#/g/' + g.id + '/setup';
@@ -713,12 +723,14 @@ var HSApp;
                 }
                 catch (err) {
                     HSApp.state.upload = null;
+                    HSApp.invalidateShell();
                     HSApp.toast(err.message || 'Could not upload the video', 'bad');
                     await HSApp.render();
                     return;
                 }
                 HSApp.state.upload = null;
                 HSApp.toast('Video uploaded', 'ok');
+                HSApp.invalidateShell();
                 if (HSApp.state.gameId === gid && HSApp.runtime.renderSeq === seq && HSApp.state.view === 'setup') {
                     HSApp.state.game = updated;
                     HSApp.state.stats = { pending_count: 0 };

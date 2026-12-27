@@ -3,12 +3,25 @@
 var HSApp;
 (function (HSApp) {
     // ---------- data loading ----------
+    let shellLoaded = false;
+    let shellVersion = 0;
+    // Server-side shell/config/team changes go through these write paths; force one fresh shell fetch on the next route.
+    function invalidateShell() { shellVersion += 1; shellLoaded = false; }
+    HSApp.invalidateShell = invalidateShell;
     async function loadShell() {
+        if (shellLoaded) {
+            const route = HSApp.parseHash();
+            if (!route || route.view === 'games' || (route.gameId != null && HSApp.state.games.some((g) => g.id === route.gameId)))
+                return;
+        }
+        const version = shellVersion;
         const [teams, overview, config] = await Promise.all([HSApp.api('/teams'), HSApp.api('/games/overview'), HSApp.api('/config')]);
         HSApp.setTeams(teams);
         HSApp.state.games = (overview && overview.games) || [];
         HSApp.state.summaries = (overview && overview.summaries) || {};
         HSApp.state.thresholds = (config && config.thresholds) || {};
+        if (version === shellVersion)
+            shellLoaded = true;
     }
     HSApp.loadShell = loadShell;
     async function fetchIdentityPage(id, page) {
@@ -202,6 +215,7 @@ var HSApp;
         const [game, loaded, analysis, presets] = await Promise.all([
             HSApp.api('/games/' + id), statePromise, HSApp.api('/games/' + id + '/analysis'), presetsPromise,
         ]);
+        invalidateShell();
         const stats = reviewView ? loaded.stats : loaded;
         const events = reviewView ? loaded.events || [] : [];
         if (HSApp.state.gameId !== id || seq !== HSApp.runtime.renderSeq)
@@ -1569,6 +1583,14 @@ var HSApp;
         catch (err) {
             if (seq !== HSApp.runtime.renderSeq)
                 return;
+            invalidateShell();
+            if (view !== 'games' && gid != null && err && err.message === 'game ' + gid + ' not found') {
+                try {
+                    history.replaceState(null, '', '#/games');
+                }
+                catch (e) { /* ignore */ }
+                return render();
+            }
             const root = document.getElementById('app');
             if (root)
                 root.innerHTML = HSApp.shell(view, '<div class="dd-page"><div class="dd-empty"><h1>Could not load HoopStats.</h1><p>' + HSApp.esc(err.message || String(err)) + '</p><div class="dd-emptybtns"><button type="button" class="dd-btn ink" data-act="reload">Try again</button></div></div></div>');
