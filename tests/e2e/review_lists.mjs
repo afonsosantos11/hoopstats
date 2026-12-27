@@ -153,6 +153,66 @@ const target = await ev(`
 `);
 check(target.explicit === 800003 && target.fallback === target.expected && target.missing === target.expected, 'lastDecidedTarget keeps explicit-id and most-recent fallback behavior', target);
 
+console.log('=== Windowed huge decided/manual lists ===');
+await ev(`
+  const base = HSApp.state.events.find((e) => e.source === 'auto') || HSApp.state.events[0];
+  const pending = HSApp.state.events.filter((e) => e.status === 'pending');
+  const auto = [];
+  for (let i = 0; i < 2500; i++) {
+    auto.push(Object.assign({}, base, {
+      id: 800000 + i, source: 'auto', status: 'confirmed', type: 'shot', player_id: 1, start_s: 1,
+      payload: { made: true, points: 2 }, decided_at: '2026-01-01T00:00:' + String(i % 60).padStart(2, '0'),
+    }));
+  }
+  const manual = [];
+  for (let i = 0; i < 1500; i++) {
+    manual.push(Object.assign({}, base, {
+      id: 900000 + i, source: 'manual', status: 'confirmed', type: 'shot', player_id: 1, start_s: i,
+      payload: { made: true, points: 2 },
+    }));
+  }
+  HSApp.state.events = pending.concat(auto, manual);
+  HSApp.state.queue = pending.slice();
+  HSApp.state.filters = { period: '', group: 'all', team: '' };
+  HSApp.state.showAllDecided = false; HSApp.state.decidedLimit = 1000;
+  HSApp.state.manualShow = false; HSApp.state.manualLimit = 1000;
+  HSApp.paint();
+  return true;
+`);
+await ev(`document.querySelector('[data-act="toggle-decided"]').click(); return true;`);
+await waitFor(`document.querySelectorAll('.dd-decided[aria-label="Decided calls"] .dd-decidedrows .dd-decideditem').length === 1000`);
+let huge = await ev(`
+  const dl = document.querySelector('.dd-decided[aria-label="Decided calls"]');
+  const more = dl.querySelector('[data-act="show-more-decided"]');
+  return { rows: dl.querySelectorAll('.dd-decidedrows .dd-decideditem').length, more: more && more.textContent };
+`);
+check(huge.rows === 1000 && huge.more === 'Show 1000 more (1500 remaining)', 'Huge decided list initially windows 1000 rows with show-more', huge);
+await ev(`document.querySelector('[data-act="show-more-decided"]').click(); return true;`);
+await waitFor(`document.querySelectorAll('.dd-decided[aria-label="Decided calls"] .dd-decidedrows .dd-decideditem').length === 2000`);
+await ev(`document.querySelector('[data-act="show-more-decided"]').click(); return true;`);
+await waitFor(`document.querySelectorAll('.dd-decided[aria-label="Decided calls"] .dd-decidedrows .dd-decideditem').length === 2500`);
+huge = await ev(`
+  const dl = document.querySelector('.dd-decided[aria-label="Decided calls"]');
+  return { rows: dl.querySelectorAll('.dd-decidedrows .dd-decideditem').length, more: !!dl.querySelector('[data-act="show-more-decided"]') };
+`);
+check(huge.rows === 2500 && !huge.more, 'Show-more reaches every decided call and removes its button', huge);
+
+await ev(`document.querySelector('[data-act="toggle-manual"]').click(); return true;`);
+await waitFor(`document.querySelectorAll('.dd-manuallist .dd-decidedrows .dd-decideditem').length === 1000`);
+huge = await ev(`
+  const ml = document.querySelector('.dd-manuallist');
+  const more = ml.querySelector('[data-act="show-more-manual"]');
+  return { rows: ml.querySelectorAll('.dd-decidedrows .dd-decideditem').length, more: more && more.textContent };
+`);
+check(huge.rows === 1000 && huge.more === 'Show 1000 more (500 remaining)', 'Huge manual list initially windows 1000 rows with show-more', huge);
+await ev(`document.querySelector('[data-act="show-more-manual"]').click(); return true;`);
+await waitFor(`document.querySelectorAll('.dd-manuallist .dd-decidedrows .dd-decideditem').length === 1500`);
+huge = await ev(`
+  const ml = document.querySelector('.dd-manuallist');
+  return { rows: ml.querySelectorAll('.dd-decidedrows .dd-decideditem').length, more: !!ml.querySelector('[data-act="show-more-manual"]') };
+`);
+check(huge.rows === 1500 && !huge.more, 'Show-more reaches every manual call and removes its button', huge);
+
 console.log('\nReview-list parity errors: ' + errors.length);
 errors.slice(0, 12).forEach((e) => console.log('  ' + e));
 const failCount = getFails();
