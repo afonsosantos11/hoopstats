@@ -281,6 +281,112 @@ def test_segment_index_fast_path_matches_linear_and_falls_back_on_malformed_segm
             assert events._resolve_segment(context, track_id, t) == _linear_resolve(track_segments, t)
 
 
+def test_segment_index_sorts_non_overlapping_out_of_order_segments():
+    ordered = [(i * 10.0, i * 10.0 + 8.0, (i % 3) + 1) for i in range(20)]
+    reversed_ids = list(reversed(ordered))
+    shuffled = ordered[1::2] + ordered[::2]
+    overlapping = [(50.0, 70.0, 1), *ordered[:10], (5.0, 15.0, 2)]
+    segments = {
+        1: ordered,
+        2: reversed_ids,
+        3: shuffled,
+        4: overlapping,
+    }
+    index = events._build_segment_index(segments)
+    assert set(index) == {1, 2, 3}
+    assert index[2][0] == [segment[0] for segment in ordered]
+    assert index[3][0] == [segment[0] for segment in ordered]
+    context = {"segments": segments, "_segment_index": index}
+    for t in [-1.0, 0.0, 7.999, 8.0, 10.0, 25.0, 59.5, 199.0, 200.0, float("inf")]:
+        for track_id, track_segments in segments.items():
+            assert events._resolve_segment(context, track_id, t) == _linear_resolve(track_segments, t)
+
+
+def test_segment_index_malformed_after_break_keeps_old_fallback_without_raising():
+    corrupt_after_overlap = [
+        (0.0, 10.0, 1),
+        (2.0, 3.0, 2),
+        (4.0, 5.0, 3),
+        (6.0, 7.0, 4),
+        (8.0, 9.0, 5),
+        (11.0, 12.0, 6),
+        (13.0, 14.0, 7),
+        ("bad", 20.0, 8),
+    ]
+    malformed_after_overlap = [
+        (0.0, 10.0, 1),
+        (2.0, 3.0, 2),
+        (4.0, 5.0, 3),
+        (6.0, 7.0, 4),
+        (8.0, 9.0, 5),
+        (11.0, 12.0, 6),
+        (13.0, 14.0, 7),
+        (15.0,),
+    ]
+    segments = {
+        1: corrupt_after_overlap,
+        2: malformed_after_overlap,
+        3: [
+            (0.0, 10.0, 1),
+            (10.0, 20.0, 2),
+            (20.0, 30.0, 3),
+            (30.0, 40.0, 4),
+            (40.0, 50.0, 5),
+            (50.0, 60.0, 6),
+            (60.0, 70.0, 7),
+            (70.0, 80.0, 8),
+        ],
+        4: [
+            (0.0, 10.0, 1),
+            (0.0, 5.0, 2),
+            (20.0, 30.0, 3),
+            (30.0, 40.0, 4),
+            (40.0, 50.0, 5),
+            (50.0, 60.0, 6),
+            (60.0, 70.0, 7),
+            (70.0, 80.0, 8),
+        ],
+        5: [
+            (0.0, 10.0, 1),
+            (10.0, 10.0, 2),
+            (20.0, 30.0, 3),
+            (30.0, 40.0, 4),
+            (40.0, 50.0, 5),
+            (50.0, 60.0, 6),
+            (60.0, 70.0, 7),
+            (70.0, 80.0, 8),
+        ],
+        6: [
+            (0.0, 10.0, 1),
+            (float("nan"), 20.0, 2),
+            (20.0, 30.0, 3),
+            (30.0, 40.0, 4),
+            (40.0, 50.0, 5),
+            (50.0, 60.0, 6),
+            (60.0, 70.0, 7),
+            (70.0, 80.0, 8),
+        ],
+        7: [
+            (-5.0, 0.0, 1),
+            (0.0, 5.0, 2),
+            (5.0, 10.0, 3),
+            (10.0, 15.0, 4),
+            (15.0, 20.0, 5),
+            (20.0, 25.0, 6),
+            (25.0, 30.0, 7),
+            (30.0, 35.0, 8),
+        ],
+    }
+    index = events._build_segment_index(segments)
+    # 3 and 7 are valid monotonic; 4-6 fail validation; corrupt rows after an earlier
+    # break keep the old behavior (no index, no exception).
+    assert set(index) == {3, 7}
+    context = {"segments": segments, "_segment_index": index}
+    for t in [-2.0, 0.0, 2.5, 9.999, 10.0, 15.0, 34.0, 35.0, float("inf")]:
+        for track_id in (3, 4, 5, 6, 7):
+            assert events._resolve_segment(context, track_id, t) == _linear_resolve(segments[track_id], t)
+
+
 def test_scoped_context_only_loads_segments_for_returned_tracks(conn):
     g, p1, p2 = setup_game(conn)
     used = tracks.create_track(conn, g["id"], "player", 0, 100, team_id=p1["team_id"])

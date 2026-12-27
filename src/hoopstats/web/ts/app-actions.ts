@@ -397,7 +397,7 @@ namespace HSApp {
         if (state.game && state.game.id === gid && state.game.camera_preset_id === id) state.game.camera_preset_id = null;
       }
       toast('Preset deleted', 'ok');
-      paint();
+      paintCalibrationCard();
     } catch (err) { toast(err.message || 'Could not delete the preset', 'bad'); }
   }
 
@@ -589,7 +589,7 @@ namespace HSApp {
         const updated = await api('/presets/' + id, { method: 'PATCH', body: JSON.stringify({ name }) });
         if (state.gameId === gid && seq === runtime.renderSeq) state.presets = (state.presets || []).map((p) => p.id === id ? updated : p);
         toast('Preset renamed', 'ok');
-        paint();
+        paintCalibrationCard();
       } else if (kind === 'rename-team') {
         const id = Number(form.dataset.id);
         const name = String(fd.get('name') || '').trim();
@@ -631,7 +631,7 @@ namespace HSApp {
         const preset = await api('/presets', { method: 'POST', body: JSON.stringify({ name, court_standard: state.game!.court_standard, points: cal.points }) });
         if (state.gameId === gid && seq === runtime.renderSeq) state.presets = (state.presets || []).concat(preset);
         toast('Preset "' + name + '" saved', 'ok');
-        paint();
+        paintCalibrationCard();
       } else if (kind === 'edit-title') {
         const title = String(fd.get('title') || '').trim();
         if (!title) { toast('Give the game a title.', 'bad'); return; }
