@@ -12,6 +12,10 @@ namespace HSApp {
     const target = e.target as HTMLElement | null;
     return target && target.closest ? target.closest<HTMLSelectElement>('select[data-lazy-jump]') : null;
   }
+  function lazyPresetTarget(e: Event): HTMLSelectElement | null {
+    const target = e.target as HTMLElement | null;
+    return target && target.closest ? target.closest<HTMLSelectElement>('select[data-lazy-preset]') : null;
+  }
   function hydrateLazyRoster(e: Event): void {
     const el = lazyRosterTarget(e);
     if (el) hydrateRosterSelect(el);
@@ -20,9 +24,14 @@ namespace HSApp {
     const el = lazyJumpTarget(e);
     if (el) hydrateJumpSelect(el);
   }
+  function hydrateLazyPreset(e: Event): void {
+    const el = lazyPresetTarget(e);
+    if (el) hydratePresetSelect(el);
+  }
   for (const type of ['pointerdown', 'mousedown', 'touchstart', 'focus', 'focusin']) {
     document.addEventListener(type, hydrateLazyRoster, true);
     document.addEventListener(type, hydrateLazyJump, true);
+    document.addEventListener(type, hydrateLazyPreset, true);
   }
   document.addEventListener('keydown', (e) => {
     const key = e.key;
@@ -31,7 +40,9 @@ namespace HSApp {
     const roster = lazyRosterTarget(e);
     if (roster) { hydrateRosterSelect(roster); return; }
     const jump = lazyJumpTarget(e);
-    if (jump) hydrateJumpSelect(jump);
+    if (jump) { hydrateJumpSelect(jump); return; }
+    const preset = lazyPresetTarget(e);
+    if (preset) hydratePresetSelect(preset);
   }, true);
 
   document.addEventListener('click', async (e) => {
@@ -75,6 +86,9 @@ namespace HSApp {
     } else if (act === 'manual-toggle') {
       state.manualOpen = !state.manualOpen; state.editId = null;
       paintReviewPanels(['addcall', 'edit']);
+    } else if (act === 'presets-toggle') {
+      state.presetsShowAll = !state.presetsShowAll;
+      paintCalibrationCard();
     } else if (act === 'delete-game') {
       await deleteGame(Number(el.dataset.id));
     } else if (act === 'delete-team') {

@@ -9,6 +9,7 @@ var HSApp;
     HSApp.IDENTITY_PAGE_SIZE = 50;
     HSApp.GAMES_PAGE_SIZE = 50;
     HSApp.REVIEW_LIST_PAGE_SIZE = 1000;
+    HSApp.PRESET_COLLAPSE_LIMIT = 20;
     HSApp.ROSTER_COLLAPSE_LIMIT = 20;
     HSApp.ICON_PATHS = {
         film: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4"/>',
@@ -38,7 +39,7 @@ var HSApp;
         game: null, stats: null, queue: [], events: [], analysis: null,
         tracks: [], reads: [], presets: [], selectedId: null, lastDecidedId: null,
         gamesFormOpen: false, gamesVisible: HSApp.GAMES_PAGE_SIZE, rosterExpanded: {}, busy: false, editId: null, manualOpen: false, summaries: {},
-        showAllDecided: false, decidedLimit: HSApp.REVIEW_LIST_PAGE_SIZE, manualShow: false, manualLimit: HSApp.REVIEW_LIST_PAGE_SIZE, rosterEditId: null, upload: null,
+        showAllDecided: false, decidedLimit: HSApp.REVIEW_LIST_PAGE_SIZE, manualShow: false, manualLimit: HSApp.REVIEW_LIST_PAGE_SIZE, presetsShowAll: false, rosterEditId: null, upload: null,
         filters: { period: '', group: 'all', team: '' },
         inflight: {},
         videoEl: null, videoKey: null, videoSeekKey: null,
@@ -319,6 +320,18 @@ var HSApp;
         return HSApp.lazyRosterSelectHtml(placeholder, rosterPlayer(selectedId));
     }
     HSApp.lazyRosterOptions = lazyRosterOptions;
+    function hydratePresetSelect(el) {
+        if (!el.hasAttribute('data-lazy-preset'))
+            return;
+        el.removeAttribute('data-lazy-preset');
+        const g = currentGame();
+        const presets = (HSApp.state.presets || []).filter((p) => p.court_standard === (g ? g.court_standard : ''));
+        const value = el.value;
+        el.innerHTML = presets.map((p) => '<option value="' + p.id + '"' + (String(p.id) === value ? ' selected' : '') + '>' + HSApp.esc(p.name) + '</option>').join('');
+        if (value !== '' && el.value !== value)
+            el.value = value;
+    }
+    HSApp.hydratePresetSelect = hydratePresetSelect;
     function hydrateRosterSelect(el) {
         if (!el.hasAttribute('data-lazy-roster'))
             return;

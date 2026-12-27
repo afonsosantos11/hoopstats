@@ -11,6 +11,10 @@ var HSApp;
         const target = e.target;
         return target && target.closest ? target.closest('select[data-lazy-jump]') : null;
     }
+    function lazyPresetTarget(e) {
+        const target = e.target;
+        return target && target.closest ? target.closest('select[data-lazy-preset]') : null;
+    }
     function hydrateLazyRoster(e) {
         const el = lazyRosterTarget(e);
         if (el)
@@ -21,9 +25,15 @@ var HSApp;
         if (el)
             HSApp.hydrateJumpSelect(el);
     }
+    function hydrateLazyPreset(e) {
+        const el = lazyPresetTarget(e);
+        if (el)
+            HSApp.hydratePresetSelect(el);
+    }
     for (const type of ['pointerdown', 'mousedown', 'touchstart', 'focus', 'focusin']) {
         document.addEventListener(type, hydrateLazyRoster, true);
         document.addEventListener(type, hydrateLazyJump, true);
+        document.addEventListener(type, hydrateLazyPreset, true);
     }
     document.addEventListener('keydown', (e) => {
         const key = e.key;
@@ -36,8 +46,13 @@ var HSApp;
             return;
         }
         const jump = lazyJumpTarget(e);
-        if (jump)
+        if (jump) {
             HSApp.hydrateJumpSelect(jump);
+            return;
+        }
+        const preset = lazyPresetTarget(e);
+        if (preset)
+            HSApp.hydratePresetSelect(preset);
     }, true);
     document.addEventListener('click', async (e) => {
         const el = e.target.closest('[data-act]');
@@ -97,6 +112,10 @@ var HSApp;
             HSApp.state.manualOpen = !HSApp.state.manualOpen;
             HSApp.state.editId = null;
             HSApp.paintReviewPanels(['addcall', 'edit']);
+        }
+        else if (act === 'presets-toggle') {
+            HSApp.state.presetsShowAll = !HSApp.state.presetsShowAll;
+            HSApp.paintCalibrationCard();
         }
         else if (act === 'delete-game') {
             await HSApp.deleteGame(Number(el.dataset.id));
