@@ -108,15 +108,21 @@ def _calibration_views(
                         )
                     ):
                         hoop_offsets[side] = (float(value[0]), float(value[1]))
-            try:
-                projection_key: object | None = (
-                    tuple(tuple(float(v) for v in row) for row in homography),
-                    tuple(sorted((side, tuple(value)) for side, value in hoop_offsets.items()))
-                    if hoop_offsets
-                    else None,
-                )
-            except (TypeError, ValueError):
-                projection_key = None
+            projection_key: object | None = None
+            if (
+                isinstance(homography, (list, tuple))
+                and len(homography) == 3
+                and all(isinstance(row, (list, tuple)) and len(row) == 3 for row in homography)
+            ):
+                try:
+                    projection_key = (
+                        tuple(tuple(float(v) for v in row) for row in homography),
+                        tuple(sorted((side, tuple(value)) for side, value in hoop_offsets.items()))
+                        if hoop_offsets
+                        else None,
+                    )
+                except (TypeError, ValueError):
+                    projection_key = None
             if projection_key is not None and projection_key in projections:
                 hoops = projections[projection_key]
             else:

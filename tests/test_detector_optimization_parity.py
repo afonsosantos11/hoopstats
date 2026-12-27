@@ -1482,6 +1482,25 @@ def test_calibration_views_reuses_projection_for_repeated_homography(monkeypatch
     assert views[4][1] == real_project(scaled, "FIBA", W, H)
 
 
+def test_calibration_views_does_not_alias_malformed_homography_keys():
+    valid = [[1, 8, 0], [8, 2, 7], [1, 0, 8]]
+    malformed = ["180", "827", "108"]
+    for first, second in ((malformed, valid), (valid, malformed)):
+        views = shot._calibration_views(
+            {
+                "segments": [
+                    {"start_s": 0.0, "end_s": 1.0, "homography": first},
+                    {"start_s": 1.0, "end_s": 2.0, "homography": second},
+                ]
+            },
+            "FIBA",
+            640,
+            420,
+        )
+        assert len(views) == 1
+        assert views[0][0] == valid
+
+
 def test_shot_view_index_randomized_segments_match_brute_force():
     rng = random.Random(424242)
     total_events = 0
