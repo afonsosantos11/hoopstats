@@ -11,6 +11,7 @@ var HSApp;
     HSApp.REVIEW_LIST_PAGE_SIZE = 1000;
     HSApp.PRESET_COLLAPSE_LIMIT = 20;
     HSApp.ROSTER_COLLAPSE_LIMIT = 20;
+    HSApp.SEGMENT_COLLAPSE_LIMIT = 20;
     HSApp.ICON_PATHS = {
         film: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4"/>',
         play: '<path d="M8 5.5v13l11-6.5z" fill="currentColor" stroke="none"/>',
@@ -38,7 +39,7 @@ var HSApp;
         teams: [], games: [], thresholds: {}, view: 'games', gameId: null,
         game: null, stats: null, queue: [], events: [], analysis: null,
         tracks: [], reads: [], presets: [], selectedId: null, lastDecidedId: null,
-        gamesFormOpen: false, gamesVisible: HSApp.GAMES_PAGE_SIZE, rosterExpanded: {}, busy: false, editId: null, manualOpen: false, summaries: {},
+        gamesFormOpen: false, gamesVisible: HSApp.GAMES_PAGE_SIZE, rosterExpanded: {}, segmentsExpanded: {}, busy: false, editId: null, manualOpen: false, summaries: {},
         showAllDecided: false, decidedLimit: HSApp.REVIEW_LIST_PAGE_SIZE, manualShow: false, manualLimit: HSApp.REVIEW_LIST_PAGE_SIZE, presetsShowAll: false, rosterEditId: null, upload: null,
         filters: { period: '', group: 'all', team: '' },
         inflight: {},

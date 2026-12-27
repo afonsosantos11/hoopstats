@@ -11,6 +11,7 @@ namespace HSApp {
   export const REVIEW_LIST_PAGE_SIZE = 1000;
   export const PRESET_COLLAPSE_LIMIT = 20;
   export const ROSTER_COLLAPSE_LIMIT = 20;
+  export const SEGMENT_COLLAPSE_LIMIT = 20;
 
   export const ICON_PATHS: Record<string, string> = {
     film: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4"/>',
@@ -79,6 +80,7 @@ namespace HSApp {
     gamesFormOpen: boolean;
     gamesVisible: number;
     rosterExpanded: Record<number, boolean>;
+    segmentsExpanded: Record<number, boolean>;
     busy: boolean;
     editId: number | null;
     manualOpen: boolean;
@@ -104,7 +106,7 @@ namespace HSApp {
     teams: [], games: [], thresholds: {}, view: 'games', gameId: null,
     game: null, stats: null, queue: [], events: [], analysis: null,
     tracks: [], reads: [], presets: [], selectedId: null, lastDecidedId: null,
-    gamesFormOpen: false, gamesVisible: GAMES_PAGE_SIZE, rosterExpanded: {}, busy: false, editId: null, manualOpen: false, summaries: {},
+    gamesFormOpen: false, gamesVisible: GAMES_PAGE_SIZE, rosterExpanded: {}, segmentsExpanded: {}, busy: false, editId: null, manualOpen: false, summaries: {},
     showAllDecided: false, decidedLimit: REVIEW_LIST_PAGE_SIZE, manualShow: false, manualLimit: REVIEW_LIST_PAGE_SIZE, presetsShowAll: false, rosterEditId: null, upload: null,
     filters: { period: '', group: 'all', team: '' },
     inflight: {},

@@ -646,7 +646,9 @@ namespace HSApp {
         const head = '<div class="dd-trackhead"><b>Track #' + t.id + '</b>' +
           '<select class="dd-select" data-change="track-team" data-track="' + t.id + '"' + (state.inflight['track:' + t.id] ? ' disabled' : '') + ' aria-label="Team for track ' + t.id + '">' + teamOptions(t.team_id) + '</select>' +
           '<select class="dd-select" data-change="track-player" data-lazy-roster="1" data-track="' + t.id + '" aria-label="Assign whole track ' + t.id + ' to player">' + lazyRosterOptions('Whole track player', sharedPlayer) + '</select></div>';
-        const segs = t.segments.map((s) => {
+        const expandedSegments = !!state.segmentsExpanded[t.id];
+        const visibleSegments = expandedSegments ? t.segments : t.segments.slice(0, SEGMENT_COLLAPSE_LIMIT);
+        const segs = visibleSegments.map((s) => {
           const mid = (Number(s.start_s) + Number(s.end_s)) / 2;
           const midText = fmtTimeExact(mid);
           const splitting = !!state.inflight['split:' + s.id];
@@ -658,7 +660,12 @@ namespace HSApp {
               '<input name="at_s" value="' + midText + '"' + (splitting ? ' disabled' : '') + ' aria-label="Split time for track ' + t.id + ' segment ' + fmtTime(s.start_s) + ' to ' + fmtTime(s.end_s) + '" placeholder="m:ss" required>' +
               '<button type="submit" class="dd-btn line small"' + (splitting ? ' disabled' : '') + '>Split</button></form></div>';
         }).join('');
-        return head + segs;
+        const segMore = t.segments.length > SEGMENT_COLLAPSE_LIMIT
+          ? '<div class="dd-checkrow dd-segmore"><span class="dd-formnote">Showing ' + visibleSegments.length + ' of ' + t.segments.length + ' segments</span>' +
+            '<button type="button" class="dd-btn line small" data-act="segments-toggle" data-track="' + t.id + '" data-focus-key="segments-toggle-' + t.id + '" aria-expanded="' + (expandedSegments ? 'true' : 'false') + '">' +
+            (expandedSegments ? 'Show first ' + SEGMENT_COLLAPSE_LIMIT : 'Show all ' + t.segments.length) + '</button></div>'
+          : '';
+        return head + segs + segMore;
       }).join('');
     }
     const swapped = !!g.swap_teams;

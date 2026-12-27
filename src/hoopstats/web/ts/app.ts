@@ -163,6 +163,9 @@ namespace HSApp {
       if (state.identityPage > 0) { state.identityPage -= 1; await refreshIdentity(); paint(); }
     } else if (act === 'identity-next') {
       if ((state.identityPage + 1) * IDENTITY_PAGE_SIZE < state.identityTotal) { state.identityPage += 1; await refreshIdentity(); paint(); }
+    } else if (act === 'segments-toggle') {
+      const trackId = Number(el.dataset.track);
+      if (trackId) { state.segmentsExpanded[trackId] = !state.segmentsExpanded[trackId]; paint(); }
     } else if (act === 'new-game-toggle') {
       state.gamesFormOpen = !state.gamesFormOpen;
       paintGamesFormState();
