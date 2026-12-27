@@ -1075,11 +1075,26 @@ namespace HSApp {
     return true;
   }
 
+  const ACTIVE_SUMMARY_OVERVIEW_THRESHOLD = 8;
   export async function refreshActiveSummaries(): Promise<void> {
     const ids = (state.games || []).filter((g) => {
       const sm = state.summaries[g.id];
       return !sm || sm.status === 'queued' || sm.status === 'running';
     }).map((g) => g.id);
+    if (!ids.length) return;
+    if (ids.length >= ACTIVE_SUMMARY_OVERVIEW_THRESHOLD) {
+      try {
+        const overview = await api('/games/overview');
+        const summaries = overview && overview.summaries;
+        if (summaries && typeof summaries === 'object') {
+          for (const g of state.games) {
+            const sm = summaries[g.id];
+            if (sm) state.summaries[g.id] = sm;
+          }
+          return;
+        }
+      } catch (err) { return; }
+    }
     await Promise.all(ids.map(async (id) => {
       try {
         const an = await api('/games/' + id + '/analysis');

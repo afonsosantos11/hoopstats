@@ -118,6 +118,61 @@ s = await ev(`
 check(fellBack && restored && s.row && s.badge === 'Analyzing · 65%' && s.cls === 'dd-badge processing' && s.href === '#/g/1/review' && s.rows >= 500 && s.roster && s.player && s.published === 'games' && s.timers === 1, 'Missing expected game row falls back to a full paint and restores the Games view', s);
 
 await ev(`window.fetch = window.__pollOrigFetch; return true;`);
+
+console.log('=== Many active games poll overview once ===');
+const multiIds = JSON.parse(execFileSync(
+  PYTHON[0],
+  [
+    ...PYTHON.slice(1),
+    '-c',
+    'import json, sqlite3, sys; c = sqlite3.connect(sys.argv[1]); ids = [r[0] for r in c.execute("SELECT id FROM games ORDER BY id DESC LIMIT 8")]; '
+      + '[(c.execute("INSERT OR REPLACE INTO processing (game_id, kind, stage, status, progress, error, updated_at) VALUES (?, \'full\', \'tracking\', \'running\', 0.4, NULL, datetime(\'now\'))", (gid,)), '
+      + 'c.execute("UPDATE games SET status = \'processing\' WHERE id = ?", (gid,))) for gid in ids]; c.commit(); c.close(); print(json.dumps(ids))',
+    DB_PATH,
+  ],
+  { encoding: 'utf8' },
+).trim());
+await go(BASE + '/#/games');
+await waitFor(`document.querySelectorAll('.dd-grow').length === 50 && document.querySelector('.dd-glist li.dd-growwrap[data-game-id="${multiIds[0]}"] .dd-badge')?.textContent === 'Analyzing · 40%'`, 15000);
+await ev(`
+  window.__multiOrigFetch = window.fetch;
+  window.__multiUrls = [];
+  window.fetch = function (url, opts) {
+    window.__multiUrls.push({ path: String(url).replace(location.origin, ''), method: (opts && opts.method) || 'GET' });
+    return window.__multiOrigFetch.apply(this, arguments);
+  };
+  return true;
+`);
+execFileSync(
+  PYTHON[0],
+  [
+    ...PYTHON.slice(1),
+    '-c',
+    'import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); c.execute("UPDATE processing SET progress = 0.62 WHERE game_id = ?", (int(sys.argv[2]),)); c.commit(); c.close()',
+    DB_PATH,
+    String(multiIds[0]),
+  ],
+  { stdio: 'ignore' },
+);
+const multiUpdated = await waitFor(`(document.querySelector('.dd-glist li.dd-growwrap[data-game-id="${multiIds[0]}"] .dd-badge')?.textContent || '') === 'Analyzing · 62%' && window.__hsNet().active === 0`, 10000);
+s = await ev(`return { urls: window.__multiUrls.slice(), timers: window.__hsGamesPollTimers(), rows: document.querySelectorAll('.dd-grow').length };`);
+check(multiUpdated && s.urls.length >= 1 && s.urls.every((u) => u.method === 'GET' && u.path === '/api/games/overview') && s.timers === 1,
+  'Many active games poll one overview request instead of per-game analysis fan-out', s);
+await ev(`window.fetch = window.__multiOrigFetch; return true;`);
+execFileSync(
+  PYTHON[0],
+  [
+    ...PYTHON.slice(1),
+    '-c',
+    'import json, sqlite3, sys; c = sqlite3.connect(sys.argv[1]); ids = json.loads(sys.argv[2]); '
+      + 'c.executemany("DELETE FROM processing WHERE game_id = ?", [(gid,) for gid in ids]); '
+      + 'c.executemany("UPDATE games SET status = \'created\' WHERE id = ?", [(gid,) for gid in ids]); c.commit(); c.close()',
+    DB_PATH,
+    JSON.stringify(multiIds),
+  ],
+  { stdio: 'ignore' },
+);
+
 dbState('clear');
 
 console.log('\nGames poll errors: ' + errors.length);
