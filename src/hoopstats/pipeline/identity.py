@@ -22,6 +22,7 @@ from hoopstats.pipeline.tracking import TrackingResult
 
 JERSEY_MIN_CONFIDENCE = 0.8
 JERSEY_MIN_SHARE = 0.6
+MIN_OCR_CROP_PX = 12
 
 NUMBER_RE = re.compile(r"[0-9]{1,2}")
 DEFAULT_JERSEY_WORKERS = max(1, min(8, os.cpu_count() or 1))
@@ -447,6 +448,14 @@ class TesseractJerseyReader:
             pass
 
     def read(self, crop_bgr: np.ndarray) -> JerseyReading | None:
+        if (
+            crop_bgr is None
+            or crop_bgr.size == 0
+            or crop_bgr.ndim < 2
+            or crop_bgr.shape[0] < MIN_OCR_CROP_PX
+            or crop_bgr.shape[1] < MIN_OCR_CROP_PX
+        ):
+            return None
         crop = cv2.resize(crop_bgr, None, fx=3.0, fy=3.0, interpolation=cv2.INTER_CUBIC)
         gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
         _, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
@@ -685,6 +694,10 @@ def auto_assign_identities(conn, game_id: int) -> dict:
             entry[1] += read["confidence"]
         top_number, (count, conf_sum) = max(stats.items(), key=lambda kv: (kv[1][0], kv[1][1] / kv[1][0]))
         if count / len(reads) < JERSEY_MIN_SHARE or conf_sum / count < JERSEY_MIN_CONFIDENCE:
+            unresolved += 1
+            continue
+        # Do not auto-assign when another jersey number also has high-confidence evidence.
+        if any(read["number"] != top_number and read["confidence"] >= JERSEY_MIN_CONFIDENCE for read in reads):
             unresolved += 1
             continue
         matches = players_by_number.get(top_number, [])
