@@ -1513,8 +1513,10 @@ var HSApp;
             }
             if (view !== 'games')
                 HSApp.state.rosterEditId = null;
-            if (gameChanged || view !== 'setup')
+            if (gameChanged || view !== 'setup') {
                 HSApp.state.cal = HSApp.blankCal();
+                HSApp.state.presetsShowAll = false;
+            }
             if (view === 'games') {
                 HSApp.state.gamesVisible = HSApp.GAMES_PAGE_SIZE;
                 HSApp.state.rosterExpanded = {};

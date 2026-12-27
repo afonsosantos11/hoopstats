@@ -562,13 +562,20 @@ namespace HSApp {
       : source === 'manual' ? 'Set by hand for this game.'
       : 'Nothing yet — analysis detects the court automatically when it can.';
     const presets = state.presets.filter((p) => p.court_standard === g.court_standard);
+    const visiblePresets = state.presetsShowAll ? presets : presets.slice(-PRESET_COLLAPSE_LIMIT);
+    const lazyPreset = presets.length > PRESET_COLLAPSE_LIMIT;
+    const selectedPreset = presets.find((p) => p.id === g.camera_preset_id) || presets[0];
     const presetForm = presets.length
       ? '<form class="dd-inline" data-form="apply-preset">' +
-          '<select class="dd-select" name="preset_id" aria-label="Saved preset">' + presets.map((p) => '<option value="' + p.id + '"' + (g.camera_preset_id === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') + '</select>' +
+          '<select class="dd-select" name="preset_id" aria-label="Saved preset"' + (lazyPreset ? ' data-lazy-preset="1"' : '') + '>' +
+            (lazyPreset
+              ? '<option value="' + selectedPreset.id + '" selected>' + esc(selectedPreset.name) + '</option>'
+              : presets.map((p) => '<option value="' + p.id + '"' + (g.camera_preset_id === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('')) +
+          '</select>' +
           '<button class="dd-btn line small" type="submit">Apply preset</button></form>'
       : '<div class="dd-inline"><button type="button" class="dd-btn line small" disabled>Apply preset</button></div>' +
         '<p class="dd-formnote">No saved presets for a ' + esc(g.court_standard) + ' court yet.</p>';
-    const presetRows = presets.map((p) =>
+    const presetRows = visiblePresets.map((p) =>
       '<div class="dd-presetrow" data-preset-id="' + p.id + '">' +
         '<form class="dd-inline dd-presetrename" data-form="rename-preset" data-id="' + p.id + '">' +
           '<input type="text" name="name" value="' + esc(p.name) + '" aria-label="Rename preset ' + esc(p.name) + '" required>' +
@@ -576,6 +583,11 @@ namespace HSApp {
         '</form>' +
         '<button type="button" class="dd-btn line small danger" data-act="delete-preset" data-id="' + p.id + '" aria-label="Delete preset ' + esc(p.name) + '">Delete</button>' +
       '</div>').join('');
+    const presetMore = lazyPreset
+      ? '<div class="dd-presetmore"><span class="dd-formnote">Showing ' + visiblePresets.length + ' of ' + presets.length + ' presets</span>' +
+        '<button type="button" class="dd-textbtn" data-act="presets-toggle" aria-expanded="' + (state.presetsShowAll ? 'true' : 'false') + '">' +
+        (state.presetsShowAll ? 'Show recent' : 'Show all ' + presets.length) + '</button></div>'
+      : '';
     const saveForm = cal && Array.isArray(cal.points) && cal.points.length >= 4
       ? '<form class="dd-inline" data-form="save-preset" style="margin-top:8px">' +
           '<input type="text" name="name" placeholder="Preset name, e.g. Tripod A" aria-label="Preset name" required style="flex:1 1 150px">' +
@@ -598,7 +610,7 @@ namespace HSApp {
           : '<p class="dd-formnote">Upload a video first to calibrate from a frame.</p>') +
         '<div data-cal-editor>' + calibrationEditor() + '</div>' +
         '<h3 class="dd-subhead">Saved presets · ' + esc(g.court_standard) + '</h3>' + presetForm +
-        (presetRows ? '<div class="dd-presetlist" aria-label="Saved preset list">' + presetRows + '</div>' : '') + saveForm +
+        (presetRows ? '<div class="dd-presetlist" aria-label="Saved preset list">' + presetRows + '</div>' : '') + presetMore + saveForm +
       '</div></section>';
   }
 

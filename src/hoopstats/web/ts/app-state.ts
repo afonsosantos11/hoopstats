@@ -9,6 +9,7 @@ namespace HSApp {
   export const IDENTITY_PAGE_SIZE = 50;
   export const GAMES_PAGE_SIZE = 50;
   export const REVIEW_LIST_PAGE_SIZE = 1000;
+  export const PRESET_COLLAPSE_LIMIT = 20;
   export const ROSTER_COLLAPSE_LIMIT = 20;
 
   export const ICON_PATHS: Record<string, string> = {
@@ -86,6 +87,7 @@ namespace HSApp {
     decidedLimit: number;
     manualShow: boolean;
     manualLimit: number;
+    presetsShowAll: boolean;
     rosterEditId: number | null;
     upload: { pct: number; name: string } | null;
     filters: { period: string; group: string; team: string };
@@ -103,7 +105,7 @@ namespace HSApp {
     game: null, stats: null, queue: [], events: [], analysis: null,
     tracks: [], reads: [], presets: [], selectedId: null, lastDecidedId: null,
     gamesFormOpen: false, gamesVisible: GAMES_PAGE_SIZE, rosterExpanded: {}, busy: false, editId: null, manualOpen: false, summaries: {},
-    showAllDecided: false, decidedLimit: REVIEW_LIST_PAGE_SIZE, manualShow: false, manualLimit: REVIEW_LIST_PAGE_SIZE, rosterEditId: null, upload: null,
+    showAllDecided: false, decidedLimit: REVIEW_LIST_PAGE_SIZE, manualShow: false, manualLimit: REVIEW_LIST_PAGE_SIZE, presetsShowAll: false, rosterEditId: null, upload: null,
     filters: { period: '', group: 'all', team: '' },
     inflight: {},
     videoEl: null, videoKey: null, videoSeekKey: null,
@@ -330,6 +332,16 @@ namespace HSApp {
   }
   export function lazyRosterOptions(placeholder: string, selectedId: number | null): string {
     return lazyRosterSelectHtml(placeholder, rosterPlayer(selectedId));
+  }
+  export function hydratePresetSelect(el: HTMLSelectElement): void {
+    if (!el.hasAttribute('data-lazy-preset')) return;
+    el.removeAttribute('data-lazy-preset');
+    const g = currentGame();
+    const presets = (state.presets || []).filter((p) => p.court_standard === (g ? g.court_standard : ''));
+    const value = el.value;
+    el.innerHTML = presets.map((p) =>
+      '<option value="' + p.id + '"' + (String(p.id) === value ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('');
+    if (value !== '' && el.value !== value) el.value = value;
   }
   export function hydrateRosterSelect(el: HTMLSelectElement): void {
     if (!el.hasAttribute('data-lazy-roster')) return;
