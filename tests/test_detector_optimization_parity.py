@@ -548,55 +548,6 @@ def _old_event(event_type, start_s, confidence, player, related):
     )
 
 
-def _old_rebound_location_trustworthy(ctx, views, shot_ev, timeline, gain_t, delay):
-    if not views:
-        return not isinstance(ctx.calibration, dict)
-    homography = None
-    for h, _hoops, start_s, end_s in views:
-        if gain_t >= start_s and (end_s is None or gain_t < end_s):
-            homography = h
-            break
-    if homography is None:
-        return False
-    _track, times, boxes = timeline
-    box = _old_box_at(times, boxes, gain_t)
-    if box is None:
-        return False
-    try:
-        rx, ry = calibration.project(homography, (box[0] + box[2]) * 0.5, box[3])
-    except Invalid:
-        return False
-    if not (math.isfinite(rx) and math.isfinite(ry)):
-        return False
-    length, width = rebound.COURT_STANDARDS[ctx.court_standard]
-    if not (
-        -rebound.COURT_MARGIN_M <= rx <= length + rebound.COURT_MARGIN_M
-        and -rebound.COURT_MARGIN_M <= ry <= width + rebound.COURT_MARGIN_M
-    ):
-        return False
-    if shot_ev.type == "shot":
-        hx, hy = shot_ev.hoop_x, shot_ev.hoop_y
-        if not (hx is not None and hy is not None and math.isfinite(hx) and math.isfinite(hy)):
-            sx, sy = shot_ev.payload.get("x"), shot_ev.payload.get("y")
-            if not (
-                isinstance(sx, (int, float))
-                and not isinstance(sx, bool)
-                and isinstance(sy, (int, float))
-                and not isinstance(sy, bool)
-                and math.isfinite(sx)
-                and math.isfinite(sy)
-            ):
-                return False
-            hoops = geometry.hoop_court_points(ctx.court_standard)
-            hx, hy = min(hoops, key=lambda hp: math.hypot(sx - hp[0], sy - hp[1]))
-        dist = math.hypot(rx - hx, ry - hy)
-        if dist > rebound.MAX_PLAUSIBLE_REBOUND_DISTANCE_M:
-            return False
-        if delay < rebound.IMPLAUSIBLE_FAST_REBOUND_S and dist > rebound.IMPLAUSIBLE_FAST_REBOUND_DISTANCE_M:
-            return False
-    return True
-
-
 def _old_rebound_detect(ctx, shots, *, ball_samples=None, players=None):
     if ball_samples is None:
         ball_samples = geometry.ball_positions(ctx.tracks)
@@ -644,7 +595,7 @@ def _old_rebound_detect(ctx, shots, *, ball_samples=None, players=None):
             player = timeline[0]
             delay = max(0.0, gain_t - window_start)
             confidence = round(min(0.96, 0.88 + 0.07 * max(0.0, 1.0 - delay / rebound.WINDOW_S)), 2)
-        if timeline is None or not _old_rebound_location_trustworthy(ctx, views, shot_ev, timeline, gain_t, delay):
+        if timeline is None or not rebound._rebound_location_trustworthy(ctx, views, shot_ev, timeline, gain_t, delay):
             confidence = min(confidence, rebound.UNTRUSTED_REBOUND_CONFIDENCE_CAP)
         events.append(_old_event("rebound", float(gain_t), confidence, player, shot_ev))
     return events

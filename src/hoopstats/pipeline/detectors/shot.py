@@ -455,6 +455,8 @@ def _recover_free_throw_tail(
         detector_version=DETECTOR_VERSION,
         track_id=ft_track.db_track_id,
         team_id=ft_track.team_id,
+        hoop_x=float(hoop.court_x),
+        hoop_y=float(hoop.court_y),
     )
 
 
@@ -549,6 +551,8 @@ def _process_visit(
             detector_version=DETECTOR_VERSION,
             track_id=ft_track.db_track_id,
             team_id=ft_track.team_id,
+            hoop_x=float(hoop.court_x),
+            hoop_y=float(hoop.court_y),
         )
     stage = "trajectory"
     gap_ratio = 0.0

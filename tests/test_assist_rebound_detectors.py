@@ -511,3 +511,107 @@ def test_rebound_fallback_matches_player_timeline_by_identity(monkeypatch):
     assert len(got) == 1
     assert got[0].team_id == 20
     assert got[0].confidence >= 0.80
+
+
+def _rebound_setup(court_x, court_y=7.5):
+    cal, scale, ox, oy = _rebound_cal()
+    cx = ox + court_x * scale
+    cy = oy + court_y * scale
+    rebounder = _track(4, "player", [(t, cx - 15, cy - 60, cx + 15, cy) for t in (5.0, 5.2, 5.4)], team=20)
+    ball = _track(
+        3,
+        "ball",
+        [
+            (5.2, cx - 2, cy - 30, cx + 2, cy - 26),
+            (5.4, cx - 2, cy - 30, cx + 2, cy - 26),
+        ],
+    )
+    ctx = DetectorContext(
+        game_id=1,
+        duration_s=20.0,
+        court_standard="FIBA",
+        calibration=cal,
+        width=640,
+        height=420,
+        tracks=[rebounder, ball],
+    )
+    return ctx
+
+
+def _free_throw_ev(*, end_s=5.0, hoop=None):
+    hoop_x, hoop_y = hoop if hoop is not None else (None, None)
+    return DetectedEvent(
+        type="free_throw",
+        start_s=5.0,
+        end_s=end_s,
+        payload={"made": False},
+        confidence=0.86,
+        detector="trajectory-shot",
+        detector_version="1",
+        track_id=1,
+        team_id=10,
+        hoop_x=hoop_x,
+        hoop_y=hoop_y,
+    )
+
+
+def test_rebound_free_throw_miss_uses_location_gate():
+    far = rebound.detect(_rebound_setup(25.0), [_free_throw_ev(hoop=(1.575, 7.5))])
+    assert len(far) == 1 and far[0].confidence == pytest.approx(rebound.UNTRUSTED_REBOUND_CONFIDENCE_CAP)
+
+    near = rebound.detect(_rebound_setup(2.5), [_free_throw_ev(hoop=(1.575, 7.5))])
+    assert len(near) == 1 and near[0].confidence >= 0.80
+
+    legacy = rebound.detect(_rebound_setup(2.5), [_free_throw_ev()])
+    assert len(legacy) == 1 and legacy[0].confidence == pytest.approx(rebound.UNTRUSTED_REBOUND_CONFIDENCE_CAP)
+
+
+def test_rebound_legacy_shot_out_of_bounds_fails_closed():
+    ctx = _rebound_setup(25.0)
+    valid = rebound.detect(ctx, [_shot_ev(made=False, end_s=5.0, x=25.0, y=7.5)])
+    assert len(valid) == 1 and valid[0].confidence >= 0.80
+    invalid = rebound.detect(ctx, [_shot_ev(made=False, end_s=5.0, x=999.0, y=7.5)])
+    assert len(invalid) == 1 and invalid[0].confidence == pytest.approx(rebound.UNTRUSTED_REBOUND_CONFIDENCE_CAP)
+
+
+@pytest.mark.parametrize(
+    ("event_type", "payload", "hoop", "expected"),
+    [
+        ("shot", {"made": False, "points": 2, "x": 2.5, "y": 7.5}, None, True),
+        ("shot", {"made": False, "points": 2, "x": 25.0, "y": 7.5}, None, False),
+        ("shot", {"made": False, "points": 2, "x": 999.0, "y": 7.5}, None, False),
+        ("shot", {"made": False, "points": 2, "x": 2.5, "y": 99.0}, None, False),
+        ("free_throw", {"made": False}, (1.575, 7.5), True),
+        ("free_throw", {"made": False}, None, False),
+    ],
+)
+def test_rebound_location_gate_independent_expectations(event_type, payload, hoop, expected):
+    cal, scale, ox, oy = _rebound_cal()
+    x = ox + 2.5 * scale
+    y = oy + 7.5 * scale
+    track = _track(4, "player", [(5.0, x - 15, y - 60, x + 15, y)], team=20)
+    timeline = (track, [5.0], [(5.0, x - 15, y - 60, x + 15, y)])
+    ctx = DetectorContext(
+        game_id=1,
+        duration_s=20.0,
+        court_standard="FIBA",
+        calibration=cal,
+        width=640,
+        height=420,
+        tracks=[track],
+    )
+    hoop_x, hoop_y = hoop if hoop is not None else (None, None)
+    ev = DetectedEvent(
+        type=event_type,
+        start_s=5.0,
+        payload=payload,
+        confidence=0.95,
+        detector="test",
+        detector_version="1",
+        track_id=1,
+        team_id=10,
+        hoop_x=hoop_x,
+        hoop_y=hoop_y,
+    )
+    views = geometry.calibration_views(cal, "FIBA", 640, 420)
+    assert rebound._rebound_location_trustworthy(ctx, views, ev, timeline, 5.0, 0.2) is expected

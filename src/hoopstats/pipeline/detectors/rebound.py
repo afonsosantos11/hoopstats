@@ -108,7 +108,7 @@ def _rebound_location_trustworthy(
     length, width = COURT_STANDARDS[ctx.court_standard]
     if not (-COURT_MARGIN_M <= rx <= length + COURT_MARGIN_M and -COURT_MARGIN_M <= ry <= width + COURT_MARGIN_M):
         return False
-    if shot.type == "shot":
+    if shot.type in ("shot", "free_throw"):
         hx, hy = shot.hoop_x, shot.hoop_y
         if not (hx is not None and hy is not None and math.isfinite(hx) and math.isfinite(hy)):
             sx, sy = shot.payload.get("x"), shot.payload.get("y")
@@ -119,6 +119,8 @@ def _rebound_location_trustworthy(
                 and not isinstance(sy, bool)
                 and math.isfinite(sx)
                 and math.isfinite(sy)
+                and 0.0 <= sx <= length
+                and 0.0 <= sy <= width
             ):
                 return False
             hoops = geometry.hoop_court_points(ctx.court_standard)

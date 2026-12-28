@@ -485,6 +485,7 @@ def test_shot_from_free_throw_line_is_classified_as_free_throw():
     assert ev.type == "free_throw"
     assert ev.payload == {"made": True}
     assert ev.track_id == 4
+    assert ev.hoop_x == pytest.approx(1.575) and ev.hoop_y == pytest.approx(7.5)
 
 
 def test_free_throw_detected_when_lane_players_break_at_release():
@@ -519,6 +520,7 @@ def test_partial_ball_track_short_of_rim_recovers_pending_free_throw():
     assert ev.type == "free_throw" and ev.track_id == 4 and ev.team_id == 10
     assert ev.payload == {"made": False}
     assert ev.confidence < 0.85
+    assert ev.hoop_x == pytest.approx(1.575) and ev.hoop_y == pytest.approx(7.5)
 
 
 def test_decelerating_ball_tail_uses_linear_recovery_for_free_throw():
