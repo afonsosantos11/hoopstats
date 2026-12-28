@@ -2289,3 +2289,31 @@ def test_player_match_prefers_same_jersey_color_over_slightly_higher_iou():
     assert tracking._player_score(state, last, wrong_color_box, None) == pytest.approx(
         tracking._iou(last, wrong_color_box)
     )
+
+
+def test_player_tracking_bridges_short_occlusion_using_smoothed_velocity():
+    def _pdet(x0):
+        return detect.Detection("player", (float(x0), 100.0, float(x0 + 60), 220.0), 0.9)
+
+    script = [
+        [_pdet(100)],
+        [_pdet(125)],
+        [_pdet(150)],
+        [],
+        [],
+        [_pdet(225)],
+        [_pdet(250)],
+    ]
+    result = tracking.track_video(
+        _frames(7, width=400, height=300), FakeDetector(script), fps=10.0, width=400, height=300
+    )
+    players = [t for t in result.tracks if t.kind == "player"]
+    assert len(players) == 1
+    assert [round(b[1]) for b in players[0].boxes] == [100, 125, 150, 225, 250]
+
+
+def test_predicted_box_clamps_each_axis_and_respects_gap_cutoff():
+    boxes = [(0.0, 100.0, 0.0, 140.0, 120.0), (0.1, 160.0, 200.0, 200.0, 320.0)]
+    assert tracking._predicted_box(boxes, 0.2) == pytest.approx((200.0, 320.0, 240.0, 440.0))
+    assert tracking._predicted_box(boxes, 0.6) is not None
+    assert tracking._predicted_box(boxes, 0.61) is None

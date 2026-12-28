@@ -80,9 +80,9 @@ def _box(cx, cy1, h=60, w=30):
 class E2EDetector:
     """Home player (red, #23) at image x=220 and away player (blue, #11) at x=420.
 
-    Ball stays in the home player's hands until t=0.5, arcs to the right hoop (568.5, 190)
-    arriving at t=2.0, then drops to (568.5, 240). Foot of the home player maps to court (9, 6),
-    so the shot is a 3 (distance to the right hoop 26.425, 7.5 is 17.49 m > 6.75 m).
+    Ball stays in the home player's hands until t=0.5, arcs to the left hoop (71.5, 190)
+    arriving at t=2.0, then drops to (71.5, 240). Foot of the home player maps to court (9, 6),
+    so the shot is a 3 (distance to the left hoop 1.575, 7.5 is 7.58 m > 6.75 m).
     """
 
     def __init__(self, start=0):
@@ -97,10 +97,10 @@ class E2EDetector:
             cx, cy = 220.0, 140.0
         elif t <= 2.0:
             u = (t - 0.5) / 1.5
-            cx = 220.0 + 348.5 * u
+            cx = 220.0 - 148.5 * u
             cy = 140.0 - 80.0 * math.sin(math.pi * u) + 50.0 * u
         else:
-            cx, cy = 568.5, 240.0
+            cx, cy = 71.5, 240.0
         return [home, away, detect.Detection("ball", (cx - 4, cy - 4, cx + 4, cy + 4), 0.9)]
 
 

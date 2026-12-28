@@ -1188,3 +1188,20 @@ def test_identity_validation_branches_and_unread_tracks(conn):
     tracks.create_track(conn, g["id"], "player", 100, 200, team_id=a["id"])
     counts = identity.auto_assign_identities(conn, g["id"])
     assert counts == {"assigned": 1, "unresolved": 1}
+
+
+def test_auto_assign_refuses_high_confidence_conflicting_reads(conn):
+    g, h, _a, _p1, _p2 = _setup(conn)
+    rosters.add_player(conn, h["id"], "Kai", "4")
+    conflict = _track_with_reads(conn, g["id"], h["id"], [("4", 0.95, 1.0), ("4", 0.92, 2.0), ("23", 0.89, 3.0)])
+    counts = identity.auto_assign_identities(conn, g["id"])
+    assert counts == {"assigned": 0, "unresolved": 1}
+    row = [t for t in tracks.list_tracks(conn, g["id"]) if t["id"] == conflict["id"]][0]
+    assert row["segments"][0]["player_id"] is None
+
+
+def test_tesseract_reader_skips_tiny_crops(tmp_path):
+    binary = _fake_tesseract(tmp_path, TSV)
+    reader = identity.TesseractJerseyReader(binary)
+    assert reader.read(np.zeros((8, 8, 3), np.uint8)) is None
+    assert reader.read(np.zeros((20, 8, 3), np.uint8)) is None

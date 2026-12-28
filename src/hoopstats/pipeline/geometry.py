@@ -56,9 +56,10 @@ def is_three_point(court_standard: str, hoop_x: float, hoop_y: float, x: float, 
     radius = THREE_POINT_DISTANCE[court_standard]
     half_width = COURT_STANDARDS[court_standard][1] / 2
     corner_half_width = half_width - THREE_POINT_CORNER_DISTANCE[court_standard]
+    # The corner 3-point lines run parallel to the sidelines from each baseline to the arc,
+    # so any on-court point outside corner_half_width is a 3-pointer regardless of x.
     if abs(y - hoop_y) > corner_half_width:
-        straight_x = math.sqrt(radius**2 - corner_half_width**2)
-        return abs(x - hoop_x) > straight_x
+        return True
     return math.hypot(x - hoop_x, y - hoop_y) > radius
 
 
@@ -325,10 +326,93 @@ Box = tuple[float, float, float, float, float]
 PlayerTimeline = tuple[ArtifactTrack, list[float], list[Box]]
 
 
+def calibration_views(
+    cal: dict,
+    court_standard: str,
+    width: int,
+    height: int,
+) -> list[tuple[list[list[float]], list[HoopROI], float, float | None]]:
+    """Return active (homography, hoops, start_s, end_s) views from a game's calibration."""
+
+    def valid_time(value) -> bool:
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+    segments = cal.get("segments")
+    if isinstance(segments, list) and segments:
+        views = []
+        # Split views commonly reuse one homography; project each distinct matrix/offset pair once.
+        projections: dict[object, list[HoopROI] | None] = {}
+        for raw in segments:
+            if not isinstance(raw, dict):
+                continue
+            homography = raw.get("homography")
+            start_val = raw.get("start_s", 0.0)
+            end_val = raw.get("end_s")
+            if not homography or not valid_time(start_val) or (end_val is not None and not valid_time(end_val)):
+                continue
+            start_s = float(start_val)
+            end_s = float(end_val) if end_val is not None else None
+            if end_s is not None and end_s <= start_s:
+                continue
+            hoop_offsets = None
+            raw_offsets = raw.get("hoop_offsets_px")
+            if isinstance(raw_offsets, dict):
+                hoop_offsets = {}
+                for side in ("left", "right"):
+                    value = raw_offsets.get(side)
+                    if (
+                        isinstance(value, (list, tuple))
+                        and len(value) == 2
+                        and all(
+                            isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in value
+                        )
+                    ):
+                        hoop_offsets[side] = (float(value[0]), float(value[1]))
+            projection_key: object | None = None
+            shaped_homography = homography
+            if (
+                isinstance(shaped_homography, (list, tuple))
+                and len(shaped_homography) == 3
+                and all(isinstance(row, (list, tuple)) and len(row) == 3 for row in shaped_homography)
+            ):
+                try:
+                    projection_key = (
+                        tuple(tuple(float(v) for v in row) for row in shaped_homography),
+                        tuple(sorted((side, tuple(value)) for side, value in hoop_offsets.items()))
+                        if hoop_offsets
+                        else None,
+                    )
+                except (TypeError, ValueError):
+                    projection_key = None
+            if projection_key is not None and projection_key in projections:
+                hoops = projections[projection_key]
+            else:
+                try:
+                    hoops = project_hoops(homography, court_standard, width, height, hoop_offsets=hoop_offsets)
+                except Invalid:
+                    hoops = None
+                if projection_key is not None:
+                    projections[projection_key] = hoops
+            if hoops:
+                views.append((homography, hoops, start_s, end_s))
+        if views:
+            return views
+    valid_from = cal.get("valid_from_s")
+    start_s = float(valid_from) if valid_time(valid_from) and valid_from is not None else 0.0
+    homography = cal.get("homography")
+    if not homography:
+        return []
+    try:
+        hoops = project_hoops(homography, court_standard, width, height)
+    except Invalid:
+        return []
+    return [(homography, hoops, start_s, None)] if hoops else []
+
+
 class BallSamples(list[tuple[float, float, float]]):
     """Ball positions plus the per-track data derived from the same scan."""
 
-    __slots__ = ("trajectories", "trajectory_bounds", "sample_sizes")
+    __slots__ = ("trajectories", "trajectory_bounds", "sample_sizes", "all_samples")
 
     def __init__(
         self,
@@ -336,11 +420,13 @@ class BallSamples(list[tuple[float, float, float]]):
         trajectories: list[tuple[list[tuple[float, float, float]], float]],
         trajectory_bounds: list[tuple[float, float, float, float]],
         sample_sizes: dict[tuple[float, float, float], float],
+        all_samples: list[tuple[float, float, float]] | None = None,
     ) -> None:
         super().__init__(samples)
         self.trajectories = trajectories
         self.trajectory_bounds = trajectory_bounds
         self.sample_sizes = sample_sizes
+        self.all_samples = samples if all_samples is None else all_samples
 
 
 class PlayerTimelines(list[PlayerTimeline]):
@@ -530,7 +616,7 @@ def _ball_data(tracks: Iterable[ArtifactTrack]) -> BallSamples:
             continue
         deduped.append(sample)
         last_sample_t = sample[0]
-    return BallSamples(deduped, trajectories, trajectory_bounds, sample_sizes)
+    return BallSamples(deduped, trajectories, trajectory_bounds, sample_sizes, track_samples)
 
 
 def ball_trajectories(
