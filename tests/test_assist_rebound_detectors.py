@@ -325,30 +325,37 @@ def test_rebound_far_from_hoop_or_out_of_bounds_is_capped_for_review():
     assert oob[0].confidence < 0.80
 
 
-def test_rebound_uses_attacked_hoop_instead_of_nearest_hoop_to_shooter():
+def _near_rebound_tracks():
     cal, scale, ox, oy = _rebound_cal()
-    near_x = ox + 2.5 * scale
-    near_y = oy + 7.5 * scale
-    rebounder = _track(
-        4, "player", [(t, near_x - 15, near_y - 60, near_x + 15, near_y) for t in (5.0, 5.2, 5.4)], team=20
-    )
+    x = ox + 2.5 * scale
+    y = oy + 7.5 * scale
+    rebounder = _track(4, "player", [(t, x - 15, y - 60, x + 15, y) for t in (5.0, 5.2, 5.4)], team=20)
     ball = _track(
         3,
         "ball",
         [
-            (5.2, near_x - 2, near_y - 30, near_x + 2, near_y - 26),
-            (5.4, near_x - 2, near_y - 30, near_x + 2, near_y - 26),
+            (5.2, x - 2, y - 30, x + 2, y - 26),
+            (5.4, x - 2, y - 30, x + 2, y - 26),
         ],
     )
-    ctx = DetectorContext(
+    return cal, x, rebounder, ball
+
+
+def _calibrated_ctx(calibration, rebounder, ball):
+    return DetectorContext(
         game_id=1,
         duration_s=20.0,
         court_standard="FIBA",
-        calibration=cal,
+        calibration=calibration,
         width=640,
         height=420,
         tracks=[rebounder, ball],
     )
+
+
+def test_rebound_uses_attacked_hoop_instead_of_nearest_hoop_to_shooter():
+    cal, _near_x, rebounder, ball = _near_rebound_tracks()
+    ctx = _calibrated_ctx(cal, rebounder, ball)
     # Deep heave from x=20 attacking the left hoop (1.575, 7.5); nearest hoop to the shooter is the right hoop.
     got = rebound.detect(ctx, [_shot_ev(made=False, end_s=5.0, x=20.0, y=7.5, hoop=(1.575, 7.5))])
     assert len(got) == 1 and got[0].confidence >= 0.80
@@ -359,20 +366,7 @@ def test_rebound_uses_attacked_hoop_instead_of_nearest_hoop_to_shooter():
 
 
 def test_rebound_location_gate_is_fail_closed_on_view_gap_or_invalid_projection():
-    cal, scale, ox, oy = _rebound_cal()
-    near_x = ox + 2.5 * scale
-    near_y = oy + 7.5 * scale
-    rebounder = _track(
-        4, "player", [(t, near_x - 15, near_y - 60, near_x + 15, near_y) for t in (5.0, 5.2, 5.4)], team=20
-    )
-    ball = _track(
-        3,
-        "ball",
-        [
-            (5.2, near_x - 2, near_y - 30, near_x + 2, near_y - 26),
-            (5.4, near_x - 2, near_y - 30, near_x + 2, near_y - 26),
-        ],
-    )
+    cal, near_x, rebounder, ball = _near_rebound_tracks()
     shot_ev = _shot_ev(made=False, end_s=5.0, hoop=(1.575, 7.5))
 
     gap_cal = {
@@ -382,58 +376,20 @@ def test_rebound_location_gate_is_fail_closed_on_view_gap_or_invalid_projection(
             {"start_s": 6.0, "end_s": 10.0, "homography": cal["homography"]},
         ],
     }
-    gap_ctx = DetectorContext(
-        game_id=1,
-        duration_s=20.0,
-        court_standard="FIBA",
-        calibration=gap_cal,
-        width=640,
-        height=420,
-        tracks=[rebounder, ball],
-    )
-    gap = rebound.detect(gap_ctx, [shot_ev])
+    gap = rebound.detect(_calibrated_ctx(gap_cal, rebounder, ball), [shot_ev])
     assert len(gap) == 1 and gap[0].confidence == pytest.approx(rebound.UNTRUSTED_REBOUND_CONFIDENCE_CAP)
 
     # Valid homography for rim projection, but the rebounder's foot pixel projects to infinity.
     singular = [list(row) for row in cal["homography"]]
     singular[2] = [1.0, 0.0, -near_x]
-    singular_ctx = DetectorContext(
-        game_id=1,
-        duration_s=20.0,
-        court_standard="FIBA",
-        calibration={"source": "manual", "homography": singular},
-        width=640,
-        height=420,
-        tracks=[rebounder, ball],
-    )
+    singular_ctx = _calibrated_ctx({"source": "manual", "homography": singular}, rebounder, ball)
     invalid = rebound.detect(singular_ctx, [shot_ev])
     assert len(invalid) == 1 and invalid[0].confidence == pytest.approx(rebound.UNTRUSTED_REBOUND_CONFIDENCE_CAP)
 
 
 def test_rebound_malformed_shot_or_unusable_calibration_fails_closed():
-    cal, scale, ox, oy = _rebound_cal()
-    near_x = ox + 2.5 * scale
-    near_y = oy + 7.5 * scale
-    rebounder = _track(
-        4, "player", [(t, near_x - 15, near_y - 60, near_x + 15, near_y) for t in (5.0, 5.2, 5.4)], team=20
-    )
-    ball = _track(
-        3,
-        "ball",
-        [
-            (5.2, near_x - 2, near_y - 30, near_x + 2, near_y - 26),
-            (5.4, near_x - 2, near_y - 30, near_x + 2, near_y - 26),
-        ],
-    )
-    ctx = DetectorContext(
-        game_id=1,
-        duration_s=20.0,
-        court_standard="FIBA",
-        calibration=cal,
-        width=640,
-        height=420,
-        tracks=[rebounder, ball],
-    )
+    cal, _near_x, rebounder, ball = _near_rebound_tracks()
+    ctx = _calibrated_ctx(cal, rebounder, ball)
     malformed = DetectedEvent(
         type="shot",
         start_s=5.0,
@@ -447,16 +403,10 @@ def test_rebound_malformed_shot_or_unusable_calibration_fails_closed():
     got = rebound.detect(ctx, [malformed])
     assert len(got) == 1 and got[0].confidence == pytest.approx(rebound.UNTRUSTED_REBOUND_CONFIDENCE_CAP)
 
-    unusable_ctx = DetectorContext(
-        game_id=1,
-        duration_s=20.0,
-        court_standard="FIBA",
-        calibration={"source": "manual"},
-        width=640,
-        height=420,
-        tracks=[rebounder, ball],
+    unusable = rebound.detect(
+        _calibrated_ctx({"source": "manual"}, rebounder, ball),
+        [_shot_ev(made=False, end_s=5.0, hoop=(1.575, 7.5))],
     )
-    unusable = rebound.detect(unusable_ctx, [_shot_ev(made=False, end_s=5.0, hoop=(1.575, 7.5))])
     assert len(unusable) == 1 and unusable[0].confidence == pytest.approx(rebound.UNTRUSTED_REBOUND_CONFIDENCE_CAP)
 
 

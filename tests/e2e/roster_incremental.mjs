@@ -2,7 +2,7 @@
 // Driven by tests/e2e/run.sh (env: CHROME_BIN, BASE_URL, DB_PATH, PYTHON_JSON, SHOTS_DIR).
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { BASE, ev, go, check, waitFor, idle, errors, getFails, shutdown, DB_PATH, PYTHON } from './harness.mjs';
+import { BASE, ev, go, check, waitFor, errors, getFails, shutdown, DB_PATH, PYTHON } from './harness.mjs';
 
 const SEED_BIG = fileURLToPath(new URL('./seed_big.py', import.meta.url));
 const existingTeams = await (await fetch(BASE + '/api/teams')).json();
@@ -136,7 +136,7 @@ check(!s.form && s.refsPreserved && s.equal && urls.length === 0, 'New-game togg
 console.log('=== Team and roster mutations ===');
 await ev(`document.querySelector('[data-act="new-game-toggle"]').click(); return true;`);
 await ev(`window.__refs = window.__rosterRefs(); window.__rosterUrls = []; const f = document.querySelector('form[data-form="add-team"]'); f.querySelector('[name="name"]').value = 'Incremental Team'; f.querySelector('button[type="submit"]').click(); return true;`);
-await idle();
+await waitFor(`HSApp.state.teams.some((t) => t.name === 'Incremental Team') && document.querySelector('form[data-form="add-team"] input[name="name"]').value === '' && document.activeElement === document.querySelector('form[data-form="add-team"] input[name="name"]') && window.__hsNet().active === 0`);
 s = await ev(`
   const team = HSApp.state.teams.find((t) => t.name === 'Incremental Team');
   const block = team && document.querySelector('.dd-teamblock[data-team-id="' + team.id + '"]');
@@ -165,7 +165,7 @@ const newTeamId = s.teamId;
 
 // ---------- add player to the new team + clear form ----------
 await ev(`window.__rosterUrls = []; const f = document.querySelector('form[data-form="add-player"][data-team="${newTeamId}"]'); f.querySelector('[name="name"]').value = 'Roster Rookie'; f.querySelector('[name="number"]').value = '77'; f.querySelector('button[type="submit"]').click(); return true;`);
-await idle();
+await waitFor(`(document.querySelector('.dd-teamblock[data-team-id="${newTeamId}"] .dd-rosterc [data-player-id]') || {}).textContent?.trim() === '#77 Roster Rookie' && document.querySelector('form[data-form="add-player"][data-team="${newTeamId}"] [name="name"]').value === '' && window.__hsNet().active === 0`);
 s = await ev(`
   const block = document.querySelector('.dd-teamblock[data-team-id="${newTeamId}"]');
   const f = document.querySelector('form[data-form="add-player"][data-team="${newTeamId}"]');
@@ -188,7 +188,7 @@ const rookieId = await ev(`const t = HSApp.state.teams.find((t) => t.id === ${ne
 // ---------- edit player submit on the small team ----------
 await ev(`window.__rosterUrls = []; document.querySelector('[aria-label="Edit Roster Rookie"]').click(); return true;`);
 await ev(`const f = document.querySelector('form[data-form="edit-player"]'); f.querySelector('[name="name"]').value = 'Roster Veteran'; f.querySelector('[name="number"]').value = '7'; f.querySelector('button[type="submit"]').click(); return true;`);
-await idle();
+await waitFor(`!document.querySelector('form[data-form="edit-player"]') && /#7 Roster Veteran/.test((document.querySelector('.dd-teamblock[data-team-id="${newTeamId}"] .dd-rosterc [data-player-id]') || {}).textContent || '') && window.__hsNet().active === 0`);
 s = await ev(`
   const block = document.querySelector('.dd-teamblock[data-team-id="${newTeamId}"]');
   const out = {
@@ -206,7 +206,7 @@ check(urls.length === 1 && urls[0].method === 'PATCH' && urls[0].path === '/api/
 
 // ---------- rename team updates roster block, game rows and new-game options ----------
 await ev(`window.__rosterUrls = []; const f = document.querySelector('form[data-form="rename-team"][data-id="${newTeamId}"]'); f.querySelector('input[name="name"]').value = 'Incremental Team B'; f.querySelector('button[type="submit"]').click(); return true;`);
-await idle();
+await waitFor(`/Incremental Team B/.test((document.querySelector('.dd-teamblock[data-team-id="${newTeamId}"] .dd-teamname') || {}).textContent || '') && [...document.querySelectorAll('form[data-form="new-game"] select[name="home"] option')].some((o) => o.textContent === 'Incremental Team B') && window.__hsNet().active === 0`);
 s = await ev(`
   const block = document.querySelector('.dd-teamblock[data-team-id="${newTeamId}"]');
   const out = {
@@ -243,7 +243,7 @@ check(urls.length === 1 && urls[0].method === 'PATCH' && urls[0].path === '/api/
 
 // ---------- delete player (small team -> empty state) and delete team ----------
 await ev(`window.__rosterUrls = []; document.querySelector('[aria-label="Remove Roster Veteran from Incremental Team B"]').click(); return true;`);
-await idle();
+await waitFor(`document.querySelectorAll('.dd-teamblock[data-team-id="${newTeamId}"] .dd-rosterc [data-player-id]').length === 0 && !!document.querySelector('.dd-teamblock[data-team-id="${newTeamId}"] .dd-rosterc .none') && window.__hsNet().active === 0`);
 s = await ev(`
   const block = document.querySelector('.dd-teamblock[data-team-id="${newTeamId}"]');
   const out = {
@@ -259,7 +259,7 @@ check(s.empty === 'No players yet' && s.count === '0 players' && s.refsPreserved
 check(urls.length === 1 && urls[0].method === 'DELETE' && urls[0].path === '/api/players/' + rookieId, 'Delete player sends only DELETE /api/players/{id}', urls);
 
 await ev(`window.__rosterUrls = []; document.querySelector('[aria-label="Delete team Incremental Team B"]').click(); return true;`);
-await idle();
+await waitFor(`!document.querySelector('.dd-teamblock[data-team-id="${newTeamId}"]') && window.__hsNet().active === 0`);
 s = await ev(`
   const gone = !document.querySelector('.dd-teamblock[data-team-id="${newTeamId}"]');
   const opts = [...document.querySelectorAll('form[data-form="new-game"] select[name="home"] option')].map((o) => o.textContent);
@@ -275,7 +275,7 @@ await ev(`document.querySelector('[data-act="new-game-toggle"]').click(); return
 // ---------- delete big player from a big roster keeps card/shell intact ----------
 const bigPlayer = await ev(`const t = HSApp.state.teams.find((x) => /^Big Team 01$/.test(x.name)); const p = t.players[t.players.length - 1]; return { id: p.id, teamId: t.id, name: p.name, count: t.players.length };`);
 await ev(`const block = document.querySelector('.dd-teamblock[data-team-id="${bigPlayer.teamId}"]'); const btn = block && block.querySelector('[data-act="roster-toggle"]'); if (btn && btn.getAttribute('aria-expanded') === 'false') btn.click(); window.__rosterUrls = []; document.querySelector('[aria-label="Remove ${bigPlayer.name} from Big Team 01"]').click(); return true;`);
-await idle();
+await waitFor(`document.querySelectorAll('.dd-teamblock[data-team-id="${bigPlayer.teamId}"] .dd-rosterc [data-player-id]').length === ${bigPlayer.count - 1} && window.__hsNet().active === 0`);
 s = await ev(`
   const block = document.querySelector('.dd-teamblock[data-team-id="${bigPlayer.teamId}"]');
   const out = {
