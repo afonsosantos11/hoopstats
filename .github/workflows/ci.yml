@@ -106,12 +106,13 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-      # B608 false positives: flagged queries use static placeholder strings with bound parameters.
-      - run: uvx bandit -r src/hoopstats -ll -q -s B608
+          cache: npm
+      - name: Audit Python source with Bandit
+        run: uvx --no-build bandit==1.9.4 -r src/hoopstats -ll -q
       - name: Audit Python dependencies
         run: |
           uv export --locked --no-dev --no-emit-project --format requirements-txt -o /tmp/requirements.txt
-          uvx pip-audit -r /tmp/requirements.txt --strict
+          uvx --no-build pip-audit==2.10.1 -r /tmp/requirements.txt --strict
       - name: Audit npm dependencies
         run: npm audit --audit-level=high
 
