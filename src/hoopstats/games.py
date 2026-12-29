@@ -4,6 +4,7 @@ import math
 import re
 import shutil
 import sqlite3
+import tempfile
 from bisect import bisect_right
 from pathlib import Path
 from typing import BinaryIO
@@ -14,7 +15,7 @@ from hoopstats.config import (
     YOLO_MODEL_RE,
     Settings,
 )
-from hoopstats.errors import Conflict, Invalid, NotFound
+from hoopstats.errors import Conflict, Invalid, NotFound, PayloadTooLarge
 
 logger = logging.getLogger(__name__)
 
@@ -193,7 +194,7 @@ def list_games_overview(conn: sqlite3.Connection) -> dict:
     }
     processing = {
         row["game_id"]: row
-        for row in conn.execute("SELECT game_id, status, stage, progress, kind, error FROM processing")
+        for row in conn.execute("SELECT game_id, status, stage, progress, eta_s, kind, error FROM processing")
     }
     summaries = {}
     for game in listed:
@@ -203,6 +204,7 @@ def list_games_overview(conn: sqlite3.Connection) -> dict:
             "status": row["status"] if row is not None else "idle",
             "stage": row["stage"] if row is not None else None,
             "progress": row["progress"] if row is not None else 0,
+            "eta_s": row["eta_s"] if row is not None else None,
             "kind": row["kind"] if row is not None else None,
             "error": row["error"] if row is not None else None,
         }
@@ -385,18 +387,26 @@ def save_video(
     video_path = f"games/{game_id}/source{suffix}"
     target = game_dir(settings, game_id) / f"source{suffix}"
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(f".{target.name}.upload")
+    tmp: Path | None = None
     copied = 0
     try:
-        with tmp.open("wb") as out:
+        with tempfile.NamedTemporaryFile(
+            dir=target.parent, prefix=f".{target.name}.", suffix=".upload", delete=False
+        ) as tf:
+            tmp = Path(tf.name)
             while chunk := stream.read(1024 * 1024):
-                out.write(chunk)
+                if copied + len(chunk) > settings.max_upload_bytes:
+                    raise PayloadTooLarge(
+                        f"video file exceeds maximum upload size of {settings.max_upload_bytes} bytes"
+                    )
+                tf.write(chunk)
                 copied += len(chunk)
         if copied == 0:
             raise Invalid("video file is empty")
         tmp.replace(target)
     except BaseException:
-        tmp.unlink(missing_ok=True)
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
         raise
     with conn:
         conn.execute(

@@ -2,6 +2,7 @@ from fastapi import Depends, Request, Response
 from pydantic import BaseModel, Field, field_validator
 
 from hoopstats import events, stats
+from hoopstats.api import schemas
 from hoopstats.api.deps import get_conn, get_settings
 from hoopstats.api.responses import JSONAPIRouter
 
@@ -59,7 +60,7 @@ def _delta_response(
     }
 
 
-@router.post("/games/{game_id}/events", status_code=201)
+@router.post("/games/{game_id}/events", status_code=201, responses={201: {"model": schemas.EventMutationOut}})
 def create_event(game_id: int, body: ManualEventIn, request: Request, conn=Depends(get_conn)):
     created = events.create_manual_event(
         conn,
@@ -76,7 +77,7 @@ def create_event(game_id: int, body: ManualEventIn, request: Request, conn=Depen
     return _delta_response(conn, game_id, created, [], [created], [])
 
 
-@router.get("/games/{game_id}/events")
+@router.get("/games/{game_id}/events", responses={200: {"model": list[schemas.EventOut]}})
 def list_events(
     game_id: int,
     status: str | None = None,
@@ -86,12 +87,12 @@ def list_events(
     return events.list_events(conn, game_id, status=status, type=type)
 
 
-@router.get("/games/{game_id}/review")
+@router.get("/games/{game_id}/review", responses={200: {"model": list[schemas.EventOut]}})
 def review_queue(game_id: int, conn=Depends(get_conn)):
     return events.review_queue(conn, game_id)
 
 
-@router.patch("/events/{event_id}")
+@router.patch("/events/{event_id}", responses={200: {"model": schemas.EventMutationOut}})
 def update_event(
     event_id: int,
     body: EventPatch,
@@ -113,7 +114,10 @@ def update_event(
     return _delta_response(conn, game_id, updated, before, after, [])
 
 
-@router.delete("/events/{event_id}")
+@router.delete(
+    "/events/{event_id}",
+    responses={200: {"model": schemas.ReviewDeltaOut}, 204: {"description": "Event deleted"}},
+)
 def delete_event(event_id: int, request: Request, conn=Depends(get_conn)):
     if not _wants_delta(request):
         events.delete_manual_event(conn, event_id)

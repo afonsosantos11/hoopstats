@@ -86,6 +86,7 @@ def test_games_overview_matches_stats_and_analysis(client, conn):
             "status": analysis["status"],
             "stage": analysis["stage"],
             "progress": analysis["progress"],
+            "eta_s": analysis["eta_s"],
             "kind": analysis["kind"],
             "error": analysis["error"],
         }
@@ -113,6 +114,7 @@ def test_games_overview_has_no_state_leak_and_handles_empty(client, conn):
         "status": "idle",
         "stage": None,
         "progress": 0,
+        "eta_s": None,
         "kind": None,
         "error": None,
     }
@@ -126,6 +128,7 @@ def test_games_overview_has_no_state_leak_and_handles_empty(client, conn):
         "status": "idle",
         "stage": None,
         "progress": 0,
+        "eta_s": None,
         "kind": None,
         "error": None,
     }
@@ -135,6 +138,15 @@ def test_games_overview_has_no_state_leak_and_handles_empty(client, conn):
     remaining = client.get("/api/games/overview").json()
     assert set(remaining["summaries"]) == {str(second)}
     assert [g["id"] for g in remaining["games"]] == [second]
+
+
+def test_games_overview_includes_eta_s(client, conn):
+    gid = _setup_game(client)
+    with conn:
+        _set_processing(conn, gid, status="running", stage="tracking", progress=0.4)
+        conn.execute("UPDATE processing SET eta_s = 12.5 WHERE game_id = ?", (gid,))
+    summary = client.get("/api/games/overview").json()["summaries"][str(gid)]
+    assert summary["eta_s"] == 12.5
 
 
 def test_list_games_overview_counts_only_pending_events_per_game(conn):

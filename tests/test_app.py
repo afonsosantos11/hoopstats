@@ -69,6 +69,37 @@ def test_open_db_adds_relation_column_to_old_db(tmp_path):
     conn.close()
 
 
+def test_open_db_adds_eta_column_to_old_processing_table(tmp_path):
+    import sqlite3
+
+    from hoopstats.db import open_db
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    old = sqlite3.connect(data_dir / "hoopstats.db")
+    old.execute(
+        "CREATE TABLE processing ("
+        "game_id INTEGER PRIMARY KEY, kind TEXT NOT NULL, stage TEXT, status TEXT NOT NULL, "
+        "progress REAL NOT NULL DEFAULT 0, error TEXT, updated_at TEXT NOT NULL DEFAULT (datetime('now')))"
+    )
+    old.execute(
+        "INSERT INTO processing (game_id, kind, stage, status, progress) VALUES (1, 'full', NULL, 'running', 0.5)"
+    )
+    old.commit()
+    old.close()
+
+    conn = open_db(data_dir)
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(processing)")}
+    assert "eta_s" in cols
+    row = conn.execute("SELECT eta_s FROM processing WHERE game_id = 1").fetchone()
+    assert row["eta_s"] is None
+    conn.close()
+
+    conn = open_db(data_dir)
+    assert "eta_s" in {r["name"] for r in conn.execute("PRAGMA table_info(processing)")}
+    conn.close()
+
+
 def test_open_db_can_skip_initialization(tmp_path):
     from hoopstats.db import init_db
 
@@ -164,6 +195,28 @@ def test_open_db_concurrent_wal_normal_writes(tmp_path):
     names = {row["name"] for row in conn.execute("SELECT name FROM teams")}
     assert names == {f"T{i} updated" for i in range(4)}
     conn.close()
+
+
+def test_unhandled_error_returns_generic_500_and_logs_traceback(settings, caplog):
+    from fastapi.testclient import TestClient
+
+    from hoopstats.api.app import create_app
+
+    app = create_app(settings)
+
+    @app.get("/api/boom")
+    def boom():
+        raise RuntimeError("secret internal detail")
+
+    with caplog.at_level("ERROR", logger="hoopstats.api.app"):
+        with TestClient(app, raise_server_exceptions=False) as client:
+            r = client.get("/api/boom")
+    assert r.status_code == 500
+    assert r.json() == {"detail": "Internal server error"}
+    assert "secret internal detail" not in r.text
+    assert "RuntimeError: secret internal detail" in caplog.text
+    assert "Traceback" in caplog.text
+    assert "GET /api/boom" in caplog.text
 
 
 def test_app_passes_wal_normal_opt_in_to_connections(monkeypatch, tmp_path):
