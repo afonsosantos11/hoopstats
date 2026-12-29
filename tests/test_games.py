@@ -142,7 +142,7 @@ def test_game_api_and_video_upload(client, settings):
     assert client.get(f"/api/games/{gid}").json()["title"] == "G"
     assert client.patch(f"/api/games/{gid}", json={"title": "G2"}).json()["title"] == "G2"
 
-    r = client.post(f"/api/games/{gid}/video", files={"file": ("../../evil", b"abc", "video/mp4")})
+    r = client.post(f"/api/games/{gid}/video", files={"file": ("../../evil.mp4", b"abc", "video/mp4")})
     assert r.status_code == 200
     assert r.json()["video_path"] == f"games/{gid}/source.mp4"
     assert r.json()["status"] == "uploaded"
@@ -505,6 +505,76 @@ def test_video_upload_rejects_multichunk_overflow_and_preserves_state(tmp_path):
         assert conn.execute("SELECT COUNT(*) FROM events WHERE game_id = ?", (gid,)).fetchone()[0] == 1
         assert conn.execute("SELECT COUNT(*) FROM tracks WHERE game_id = ?", (gid,)).fetchone()[0] == 1
         conn.close()
+
+
+def test_save_video_accepts_supported_types(conn, settings):
+    h, a = _teams(conn)
+    g = games.create_game(conn, "G", h["id"], a["id"])
+    accepted = [
+        ("clip.mp4", "video/mp4", ".mp4"),
+        ("clip.MOV", "video/quicktime", ".mov"),
+        ("clip.m4v", "video/x-m4v", ".m4v"),
+        ("clip.MKV", "video/x-matroska", ".mkv"),
+        ("clip.webm", "video/webm; codecs=vp9", ".webm"),
+        ("clip.AVI", "video/x-msvideo", ".avi"),
+        ("clip.avi", "video/msvideo", ".avi"),
+        ("clip.mp4", "application/octet-stream", ".mp4"),
+        ("clip.mp4", None, ".mp4"),
+    ]
+    for filename, content_type, expected in accepted:
+        saved = games.save_video(conn, settings, g["id"], filename, io.BytesIO(b"x"), content_type=content_type)
+        assert saved["video_path"] == f"games/{g['id']}/source{expected}"
+
+
+def test_save_video_rejects_unsupported_types_without_touching_state(conn, settings):
+    h, a = _teams(conn)
+    g = games.create_game(conn, "G", h["id"], a["id"])
+    first = games.save_video(conn, settings, g["id"], "clip.mp4", io.BytesIO(b"old"), content_type="video/mp4")
+    folder = settings.data_dir / "games" / str(g["id"])
+    rejected = [
+        ("clip.html", "text/html"),
+        ("clip.html", "video/mp4"),
+        ("clip.exe", "application/octet-stream"),
+        ("clip", "video/mp4"),
+        ("clip.mp4.exe", "video/mp4"),
+        ("clip.mp4", "text/html"),
+        ("clip.mp4", "video/quicktime"),
+        ("clip.mp4", "video/x-matroska"),
+        ("clip.mov", "video/mp4"),
+        ("clip.MOV", "video/mp4"),
+    ]
+    for filename, content_type in rejected:
+        with pytest.raises(Invalid):
+            games.save_video(conn, settings, g["id"], filename, io.BytesIO(b"bad"), content_type=content_type)
+    assert games.get_game(conn, g["id"])["video_path"] == first["video_path"]
+    assert (folder / "source.mp4").read_bytes() == b"old"
+    assert not any(path.name.endswith(".upload") for path in folder.iterdir())
+
+
+def test_video_upload_validates_type_and_preserves_state(client, settings):
+    h = client.post("/api/teams", json={"name": "H"}).json()
+    a = client.post("/api/teams", json={"name": "A"}).json()
+    g = client.post("/api/games", json={"title": "G", "home_team_id": h["id"], "away_team_id": a["id"]}).json()
+    gid = g["id"]
+    ok = client.post(f"/api/games/{gid}/video", files={"file": ("clip.MP4", b"old", "VIDEO/MP4")})
+    assert ok.status_code == 200
+    assert ok.json()["video_path"] == f"games/{gid}/source.mp4"
+    folder = settings.data_dir / "games" / str(gid)
+    rejected = [
+        ("clip.html", b"<script>", "text/html"),
+        ("clip.mp4", b"bad", "text/html"),
+        ("clip.mp4", b"bad", "video/quicktime"),
+        ("clip.mov", b"bad", "video/mp4"),
+        ("clip.exe", b"bad", "video/mp4"),
+        ("clip", b"bad", "video/mp4"),
+    ]
+    for filename, payload, content_type in rejected:
+        r = client.post(f"/api/games/{gid}/video", files={"file": (filename, payload, content_type)})
+        assert r.status_code == 422, (filename, content_type, r.status_code, r.text)
+        assert r.json()["detail"]
+    assert client.get(f"/api/games/{gid}").json()["video_path"] == f"games/{gid}/source.mp4"
+    assert (folder / "source.mp4").read_bytes() == b"old"
+    assert not any(path.name.endswith(".upload") for path in folder.iterdir())
 
 
 def test_save_video_clears_stale_metadata_and_tracking_artifacts(conn, settings):

@@ -25,6 +25,15 @@ MAX_TRACK_FPS = 120.0
 TRACK_DEVICES = {"auto", "cpu", "cuda", "mps"}
 TRACK_DEVICE_RE = re.compile(r"cuda:[0-9]+")
 VIDEO_SUFFIXES = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi"}
+VIDEO_CONTENT_TYPES = {
+    ".mp4": {"video/mp4"},
+    ".mov": {"video/quicktime"},
+    ".m4v": {"video/x-m4v", "video/mp4"},
+    ".mkv": {"video/x-matroska"},
+    ".webm": {"video/webm"},
+    ".avi": {"video/x-msvideo", "video/avi", "video/msvideo"},
+}
+_GENERIC_CONTENT_TYPES = {None, "", "application/octet-stream"}
 _CLEAR_TOKENS = {"", "auto", "default"}
 _DEVICE_CLEAR_TOKENS = {"", "default"}
 
@@ -368,12 +377,23 @@ def game_dir(settings: Settings, game_id: int) -> Path:
     return settings.data_dir / "games" / str(game_id)
 
 
+def _video_suffix(filename: str, content_type: str | None) -> str:
+    suffix = Path(filename).suffix.lower()
+    if suffix not in VIDEO_SUFFIXES:
+        raise Invalid(f"unsupported video file extension {Path(filename).suffix!r}")
+    mime = content_type.split(";", 1)[0].strip().lower() if content_type is not None else None
+    if mime not in _GENERIC_CONTENT_TYPES and mime not in VIDEO_CONTENT_TYPES[suffix]:
+        raise Invalid(f"unsupported content type {mime!r} for {suffix} video")
+    return suffix
+
+
 def save_video(
     conn: sqlite3.Connection,
     settings: Settings,
     game_id: int,
     filename: str,
     stream: BinaryIO,
+    content_type: str | None = None,
 ) -> dict:
     from hoopstats.pipeline import state
 
@@ -381,9 +401,7 @@ def save_video(
     processing = conn.execute("SELECT status FROM processing WHERE game_id = ?", (game_id,)).fetchone()
     if processing is not None and processing["status"] in state.ACTIVE_STATUSES:
         raise Conflict("analysis already in progress")
-    suffix = Path(filename).suffix.lower()
-    if suffix not in VIDEO_SUFFIXES:
-        suffix = ".mp4"
+    suffix = _video_suffix(filename, content_type)
     video_path = f"games/{game_id}/source{suffix}"
     target = game_dir(settings, game_id) / f"source{suffix}"
     target.parent.mkdir(parents=True, exist_ok=True)
