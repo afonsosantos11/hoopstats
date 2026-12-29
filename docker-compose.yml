@@ -7,7 +7,7 @@ services:
     ports:
       - "8000:8000"
     volumes:
-      - ./data:/app/data
+      - hoopstats-data:/app/data
     environment:
       HOOPSTATS_DATA_DIR: /app/data
     restart: unless-stopped
@@ -21,3 +21,6 @@ services:
       timeout: 5s
       retries: 3
       start_period: 15s
+
+volumes:
+  hoopstats-data: {}

@@ -10,13 +10,14 @@ ENV UV_COMPILE_BYTECODE=1 \
 WORKDIR /app
 
 COPY pyproject.toml uv.lock ./
-COPY src ./src
 
 RUN if [ "$INSTALL_CV" = "true" ]; then \
-        uv sync --locked --no-dev --no-editable --extra cv; \
+        uv sync --locked --no-dev --no-install-project --no-build --extra cv; \
     else \
-        uv sync --locked --no-dev --no-editable; \
+        uv sync --locked --no-dev --no-install-project --no-build; \
     fi
+
+COPY src ./src
 
 FROM python:3.13-slim AS runtime
 
@@ -35,8 +36,10 @@ RUN useradd --system --uid 10001 --create-home --home-dir /home/hoopstats hoopst
 WORKDIR /app
 
 COPY --from=builder /app/.venv /app/.venv
+COPY --from=builder --chown=hoopstats:hoopstats /app/src /app/src
 
 ENV PATH="/app/.venv/bin:$PATH" \
+    PYTHONPATH=/app/src \
     HOOPSTATS_DATA_DIR=/app/data \
     PYTHONUNBUFFERED=1
 
