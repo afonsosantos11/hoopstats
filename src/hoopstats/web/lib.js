@@ -1,3 +1,4 @@
+"use strict";
 /* HoopStats web UI — pure helpers shared by the browser app and Node unit tests (tests/js).
    TypeScript source; compiled to lib.js by `npm run build`. */
 (function (root) {
