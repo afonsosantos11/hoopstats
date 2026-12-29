@@ -24,6 +24,27 @@ small review queue. Stats are derived from confirmed events only.
 - **Confirmed facts are frozen.** Correcting calibration, court standard or rosters never rewrites a confirmed event's facts (made/missed, points, spot, time); only the player follows the segment it belongs to.
 - **Calibration is per game.** Four court corners — or any four or more known floor landmarks when corners aren't visible — map the frame to court coordinates (FIBA or NBA). Saved camera presets make repeat games at the same venue a one-click setup.
 
+## Architecture
+
+```mermaid
+flowchart LR
+    UI["Web UI — Daylight Desk"] --> API["FastAPI API"]
+    API --> SQLite[("SQLite")]
+    API --> Upload["Video Upload"]
+    Upload --> Probe["Probe & Calibration"]
+    Probe --> Tracking["Tracking — YOLO + optional MotionBall"]
+    Tracking --> Identity["Identity & Jersey OCR"]
+    Identity --> Detection["Event Detection"]
+    Detection --> Review["Review Queue"]
+    Review --> Stats["Stats & Exports"]
+```
+
+The FastAPI app (`src/hoopstats/api/`) serves the Daylight Desk web UI
+(`src/hoopstats/web/`) and JSON API, with SQLite storing the data. The
+background worker (`src/hoopstats/pipeline/`) runs the pipeline stages, and only
+confirmed events feed stats and exports; high-confidence candidates whose team
+or player resolves auto-confirm and bypass the pending review queue.
+
 ## Quickstart
 
 Requires Python 3.13, [uv](https://docs.astral.sh/uv/) and `ffmpeg`/`ffprobe` on
@@ -130,6 +151,27 @@ SQLite runs in WAL mode with `synchronous=FULL` by default, keeping committed tr
 The API covers teams and rosters, games and video upload, period markers, calibration presets, tracks and segments, manual and automatic events, the review queue, derived stats (`GET /api/games/{id}/stats`), game exports and background analysis.
 
 Game exports: `GET /api/games/{id}/export.csv` downloads the player box score plus one Total row per team (confirmed events only, percentages as whole numbers, 0 when there are no attempts, minutes as `m:ss`); `GET /api/games/{id}/export.json` downloads the game, team rosters, `stats`, all effective events and periods. Both send an attachment filename slugged from the game title and return 404 for an unknown game.
+
+### API examples
+
+Create two teams first with `POST /api/teams` (`{"name": "Home"}` and
+`{"name": "Away"}`); the examples below assume their ids are `1` and `2` and
+that the created game gets id `1`.
+
+```bash
+# Create a game (201); response includes the new game id.
+curl -sS -X POST http://127.0.0.1:8000/api/games \
+  -H 'Content-Type: application/json' \
+  -d '{"title": "Friday pickup", "home_team_id": 1, "away_team_id": 2, "court_standard": "FIBA"}'
+
+# Upload the video, then queue analysis (202, status "queued").
+curl -sS -X POST http://127.0.0.1:8000/api/games/1/video -F 'file=@game.mp4'
+curl -sS -X POST http://127.0.0.1:8000/api/games/1/analysis
+
+# Poll the analysis job (stage, progress, status) and fetch confirmed-only stats.
+curl -sS http://127.0.0.1:8000/api/games/1/analysis
+curl -sS http://127.0.0.1:8000/api/games/1/stats
+```
 
 ## Web UI
 
