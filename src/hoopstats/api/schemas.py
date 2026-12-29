@@ -70,6 +70,7 @@ class ProcessingSummaryOut(StrictModel):
     status: str
     stage: str | None
     progress: float
+    eta_s: float | None = None
     kind: str | None
     error: str | None
 
@@ -298,5 +299,6 @@ class ProcessingOut(StrictModel):
     stage: str | None
     status: str
     progress: float
+    eta_s: float | None = None
     error: str | None
     updated_at: str | None

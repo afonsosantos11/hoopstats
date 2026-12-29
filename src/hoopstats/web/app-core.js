@@ -113,13 +113,14 @@ var HSApp;
         const cachedGame = (HSApp.state.games || []).find((g) => g.id === id);
         const gamePromise = cachedGame ? Promise.resolve(cachedGame) : HSApp.api('/games/' + id);
         const presetsPromise = includeIdentity ? HSApp.api('/presets') : Promise.resolve(null);
-        const summary = HSApp.state.summaries[id] || { pending: 0, status: 'idle', stage: null, progress: 0, kind: null, error: null };
+        const summary = HSApp.state.summaries[id] || { pending: 0, status: 'idle', stage: null, progress: 0, eta_s: null, kind: null, error: null };
         const derivedAnalysis = {
             game_id: id,
             kind: summary.kind ?? null,
             stage: summary.stage ?? null,
             status: summary.status,
             progress: summary.progress || 0,
+            eta_s: summary.eta_s ?? null,
             error: summary.error ?? null,
             updated_at: null,
         };
@@ -1376,7 +1377,8 @@ var HSApp;
     }
     HSApp.schedulePoll = schedulePoll;
     function updateProgressPill(analysis) {
-        const text = 'Analyzing' + (analysis.stage ? ' · ' + analysis.stage : '') + ' · ' + Math.round((analysis.progress || 0) * 100) + '%';
+        const eta = HSApp.formatEta(analysis.eta_s);
+        const text = 'Analyzing' + (analysis.stage ? ' · ' + analysis.stage : '') + ' · ' + Math.round((analysis.progress || 0) * 100) + '%' + (eta ? ' · ' + eta : '');
         document.querySelectorAll('.dd-meta .dd-pill.warn, .dd-empty-note .dd-pill.warn').forEach((el) => { el.textContent = text; });
     }
     HSApp.updateProgressPill = updateProgressPill;
@@ -1388,8 +1390,9 @@ var HSApp;
         if (pill)
             pill.textContent = HSApp.ANALYSIS_LABELS[analysis.status] || analysis.status;
         const stage = card.querySelector('[data-analysis-stage]');
+        const eta = HSApp.formatEta(analysis.eta_s);
         if (stage)
-            stage.textContent = (analysis.stage || 'queued') + ' · ' + Math.round((analysis.progress || 0) * 100) + '%';
+            stage.textContent = (analysis.stage || 'queued') + ' · ' + Math.round((analysis.progress || 0) * 100) + '%' + (eta ? ' · ' + eta : '');
         const bar = card.querySelector('[data-analysis-progress]');
         if (bar) {
             const prog = Math.max(0, Math.min(1, analysis.progress || 0));
@@ -1477,11 +1480,11 @@ var HSApp;
                 const prev = HSApp.state.summaries[id];
                 const active = an.status === 'queued' || an.status === 'running';
                 if (active && prev) {
-                    HSApp.state.summaries[id] = { pending: prev.pending, status: an.status, stage: an.stage, progress: an.progress, kind: an.kind, error: an.error };
+                    HSApp.state.summaries[id] = { pending: prev.pending, status: an.status, stage: an.stage, progress: an.progress, eta_s: an.eta_s, kind: an.kind, error: an.error };
                 }
                 else {
                     const st = await HSApp.api('/games/' + id + '/pending');
-                    HSApp.state.summaries[id] = { pending: st.pending_count, status: an.status, stage: an.stage, progress: an.progress, kind: an.kind, error: an.error };
+                    HSApp.state.summaries[id] = { pending: st.pending_count, status: an.status, stage: an.stage, progress: an.progress, eta_s: an.eta_s, kind: an.kind, error: an.error };
                 }
             }
             catch (err) { /* keep the previous summary */ }

@@ -69,6 +69,37 @@ def test_open_db_adds_relation_column_to_old_db(tmp_path):
     conn.close()
 
 
+def test_open_db_adds_eta_column_to_old_processing_table(tmp_path):
+    import sqlite3
+
+    from hoopstats.db import open_db
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    old = sqlite3.connect(data_dir / "hoopstats.db")
+    old.execute(
+        "CREATE TABLE processing ("
+        "game_id INTEGER PRIMARY KEY, kind TEXT NOT NULL, stage TEXT, status TEXT NOT NULL, "
+        "progress REAL NOT NULL DEFAULT 0, error TEXT, updated_at TEXT NOT NULL DEFAULT (datetime('now')))"
+    )
+    old.execute(
+        "INSERT INTO processing (game_id, kind, stage, status, progress) VALUES (1, 'full', NULL, 'running', 0.5)"
+    )
+    old.commit()
+    old.close()
+
+    conn = open_db(data_dir)
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(processing)")}
+    assert "eta_s" in cols
+    row = conn.execute("SELECT eta_s FROM processing WHERE game_id = 1").fetchone()
+    assert row["eta_s"] is None
+    conn.close()
+
+    conn = open_db(data_dir)
+    assert "eta_s" in {r["name"] for r in conn.execute("PRAGMA table_info(processing)")}
+    conn.close()
+
+
 def test_open_db_can_skip_initialization(tmp_path):
     from hoopstats.db import init_db
 

@@ -91,6 +91,7 @@ CREATE TABLE IF NOT EXISTS processing (
   stage TEXT,
   status TEXT NOT NULL,
   progress REAL NOT NULL DEFAULT 0,
+  eta_s REAL,
   error TEXT,
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -130,6 +131,9 @@ def _initialize(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA journal_mode=WAL")
     _ensure_event_fk_columns(conn)
     conn.executescript(SCHEMA)
+    processing_cols = {row["name"] for row in conn.execute("PRAGMA table_info(processing)")}
+    if "eta_s" not in processing_cols:
+        conn.execute("ALTER TABLE processing ADD COLUMN eta_s REAL")
     cols = {row["name"] for row in conn.execute("PRAGMA table_info(events)")}
     if "related_event_id" not in cols:
         conn.execute("ALTER TABLE events ADD COLUMN related_event_id INTEGER REFERENCES events(id) ON DELETE SET NULL")

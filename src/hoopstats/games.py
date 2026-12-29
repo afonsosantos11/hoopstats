@@ -194,7 +194,7 @@ def list_games_overview(conn: sqlite3.Connection) -> dict:
     }
     processing = {
         row["game_id"]: row
-        for row in conn.execute("SELECT game_id, status, stage, progress, kind, error FROM processing")
+        for row in conn.execute("SELECT game_id, status, stage, progress, eta_s, kind, error FROM processing")
     }
     summaries = {}
     for game in listed:
@@ -204,6 +204,7 @@ def list_games_overview(conn: sqlite3.Connection) -> dict:
             "status": row["status"] if row is not None else "idle",
             "stage": row["stage"] if row is not None else None,
             "progress": row["progress"] if row is not None else 0,
+            "eta_s": row["eta_s"] if row is not None else None,
             "kind": row["kind"] if row is not None else None,
             "error": row["error"] if row is not None else None,
         }

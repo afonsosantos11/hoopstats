@@ -47,6 +47,21 @@
     const s = Math.round((Number(mins) || 0) * 60);
     return Math.floor(s / 60) + ':' + pad2(s % 60);
   }
+  function formatEta(etaS: unknown): string {
+    if (etaS == null || etaS === '' || typeof etaS === 'boolean') return '';
+    const raw = Number(etaS);
+    if (!Number.isFinite(raw) || raw <= 0) return '';
+    const total = Math.max(1, Math.round(raw));
+    if (total < 60) return '~' + total + 's left';
+    if (total < 3600) {
+      const mins = Math.floor(total / 60);
+      const secs = total % 60;
+      return '~' + mins + 'm' + (secs ? ' ' + secs + 's' : '') + ' left';
+    }
+    const hours = Math.floor(total / 3600);
+    const mins = Math.floor((total % 3600) / 60);
+    return '~' + hours + 'h' + (mins ? ' ' + mins + 'm' : '') + ' left';
+  }
   function pct(made: number, att: number): number { return att ? Math.round((made / att) * 100) : 0; }
   function gameClock(startS: unknown, period: string | null | undefined, periods: HS.Period[] | null | undefined): string {
     if (!period || !Array.isArray(periods)) return '';
@@ -330,7 +345,7 @@
     return { invalidate: () => { version += 1; }, teamOf, playerInfo };
   }
 
-  const api: HS.Lib = { createRosterLookup, esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, pct, gameClock, fmtDate, eventLabel, reviewQueue, recentDecided, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, MANUAL_DEFS, rosterOption, lazyRosterSelectHtml };
+  const api: HS.Lib = { createRosterLookup, esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, formatEta, pct, gameClock, fmtDate, eventLabel, reviewQueue, recentDecided, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, MANUAL_DEFS, rosterOption, lazyRosterSelectHtml };
   root.HS_LIB = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
