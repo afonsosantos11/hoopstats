@@ -66,9 +66,16 @@ def _shots_conflict(first: DetectedEvent, second: DetectedEvent) -> bool:
         return False
     if first.hoop_x is not None and second.hoop_x is not None and abs(first.hoop_x - second.hoop_x) > 5.0:
         return True
-    coords = (first.payload.get("x"), first.payload.get("y"), second.payload.get("x"), second.payload.get("y"))
-    if all(isinstance(value, (int, float)) and not isinstance(value, bool) for value in coords):
-        return math.hypot(coords[0] - coords[2], coords[1] - coords[3]) <= 1.0
+    x1, y1 = first.payload.get("x"), first.payload.get("y")
+    x2, y2 = second.payload.get("x"), second.payload.get("y")
+    if (
+        isinstance(x1, (int, float))
+        and isinstance(y1, (int, float))
+        and isinstance(x2, (int, float))
+        and isinstance(y2, (int, float))
+        and not any(isinstance(value, bool) for value in (x1, y1, x2, y2))
+    ):
+        return math.hypot(float(x1) - float(x2), float(y1) - float(y2)) <= 1.0
     return first.hoop_x is not None and first.hoop_x == second.hoop_x
 
 
