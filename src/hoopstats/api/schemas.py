@@ -141,8 +141,13 @@ class JerseyReadOut(StrictModel):
     at_s: float
 
 
+class IdentityTrackOut(TrackOut):
+    event_count: int
+    duration_s: float
+
+
 class IdentityPageOut(StrictModel):
-    tracks: list[TrackOut]
+    tracks: list[IdentityTrackOut]
     reads: list[JerseyReadOut]
     total: int
     offset: int
