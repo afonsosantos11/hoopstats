@@ -182,6 +182,10 @@ def test_missing_binary(monkeypatch, clip):
         video.probe_video(clip)
     with pytest.raises(Invalid):
         video.extract_frame(clip, 0.0, 160, 120)
+    with pytest.raises(Invalid):
+        video.extract_frames(clip, [0.0], 160, 120)
+    with pytest.raises(Invalid):
+        next(video.iter_frames(clip, 5.0, 160, 120))
 
 
 def test_extract_frames_matches_single_frame_extraction(clip):
