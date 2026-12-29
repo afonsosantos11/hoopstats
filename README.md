@@ -28,11 +28,11 @@ small review queue. Stats are derived from confirmed events only.
 
 ```mermaid
 flowchart LR
-    UI["Web UI<br/>(Daylight Desk)"] --> API["FastAPI API"]
+    UI["Web UI — Daylight Desk"] --> API["FastAPI API"]
     API --> SQLite[("SQLite")]
     API --> Upload["Video Upload"]
     Upload --> Probe["Probe & Calibration"]
-    Probe --> Tracking["Tracking<br/>YOLO + optional MotionBall"]
+    Probe --> Tracking["Tracking — YOLO + optional MotionBall"]
     Tracking --> Identity["Identity & Jersey OCR"]
     Identity --> Detection["Event Detection"]
     Detection --> Review["Review Queue"]
@@ -42,7 +42,8 @@ flowchart LR
 The FastAPI app (`src/hoopstats/api/`) serves the Daylight Desk web UI
 (`src/hoopstats/web/`) and JSON API, with SQLite storing the data. The
 background worker (`src/hoopstats/pipeline/`) runs the pipeline stages, and only
-confirmed review-queue events feed stats and exports.
+confirmed events feed stats and exports; high-confidence candidates whose team
+or player resolves auto-confirm and bypass the pending review queue.
 
 ## Quickstart
 

@@ -29,9 +29,9 @@ def _build_detector(
     """Build a detector from a factory, passing only the options it accepts.
 
     Real and fake detector factories have different signatures: positional-only,
-    keyword-only, or a catch-all ``**kwargs``. Inspecting the signature lets
-    tracking options reach factories that support them without breaking custom
-    or test factories that do not.
+    positional-or-keyword, keyword-only, or a catch-all ``**kwargs``. Inspecting
+    the signature lets tracking options reach factories that support them without
+    breaking custom or test factories that do not.
     """
     wanted = {
         "device": device,
