@@ -1793,7 +1793,7 @@ def store_tracks(conn, game_id: int, result: TrackingResult) -> None:
             sql = track_sql_cache.get(len(chunk))
             if sql is None:
                 sql = (
-                    "INSERT INTO tracks (game_id, kind, team_id) VALUES "
+                    "INSERT INTO tracks (game_id, kind, team_id) VALUES "  # nosec B608
                     + ",".join(["(?, ?, ?)"] * len(chunk))
                     + " RETURNING id"
                 )
@@ -1810,7 +1810,7 @@ def store_tracks(conn, game_id: int, result: TrackingResult) -> None:
         for offset in range(0, len(ids), chunk_rows):
             id_chunk = ids[offset : offset + chunk_rows]
             span_chunk = spans[offset : offset + chunk_rows]
-            sql = "INSERT INTO track_segments (track_id, start_s, end_s) VALUES " + ",".join(
+            sql = "INSERT INTO track_segments (track_id, start_s, end_s) VALUES " + ",".join(  # nosec B608
                 ["(?, ?, ?)"] * len(id_chunk)
             )
             params = []

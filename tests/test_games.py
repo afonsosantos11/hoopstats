@@ -441,6 +441,72 @@ def test_save_video_cleans_up_on_failure_and_replaces_old_file(conn, settings):
     assert not (folder / "source.mp4").exists()
 
 
+def test_video_upload_enforces_max_upload_bytes(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from hoopstats.api.app import create_app
+    from hoopstats.config import Settings
+
+    settings = Settings(data_dir=tmp_path / "data", max_upload_bytes=6)
+    with TestClient(create_app(settings)) as client:
+        h = client.post("/api/teams", json={"name": "H"}).json()
+        a = client.post("/api/teams", json={"name": "A"}).json()
+        g = client.post("/api/games", json={"title": "G", "home_team_id": h["id"], "away_team_id": a["id"]}).json()
+        gid = g["id"]
+        exact = client.post(f"/api/games/{gid}/video", files={"file": ("clip.mp4", b"123456", "video/mp4")})
+        assert exact.status_code == 200
+        folder = settings.data_dir / "games" / str(gid)
+        too_big = client.post(f"/api/games/{gid}/video", files={"file": ("clip.mp4", b"1234567", "video/mp4")})
+        assert too_big.status_code == 413
+        assert too_big.json() == {"detail": "video file exceeds maximum upload size of 6 bytes"}
+        assert not any(path.name.endswith(".upload") for path in folder.iterdir())
+        assert (folder / "source.mp4").read_bytes() == b"123456"
+        game = client.get(f"/api/games/{gid}").json()
+        assert game["video_path"] == f"games/{gid}/source.mp4"
+        assert game["status"] == "uploaded"
+
+
+def test_video_upload_rejects_multichunk_overflow_and_preserves_state(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from hoopstats.api.app import create_app
+    from hoopstats.config import Settings
+
+    limit = 1_500_000
+    settings = Settings(data_dir=tmp_path / "data", max_upload_bytes=limit)
+    with TestClient(create_app(settings)) as client:
+        h = client.post("/api/teams", json={"name": "H"}).json()
+        a = client.post("/api/teams", json={"name": "A"}).json()
+        g = client.post("/api/games", json={"title": "G", "home_team_id": h["id"], "away_team_id": a["id"]}).json()
+        gid = g["id"]
+        first = client.post(f"/api/games/{gid}/video", files={"file": ("clip.mp4", b"old", "video/mp4")})
+        assert first.status_code == 200
+        folder = settings.data_dir / "games" / str(gid)
+        conn = open_db(settings.data_dir)
+        with conn:
+            conn.execute(
+                "INSERT INTO events (game_id, type, status, source, start_s, payload_json) "
+                "VALUES (?, 'shot', 'pending', 'auto', 1.0, '{}')",
+                (gid,),
+            )
+            conn.execute("INSERT INTO tracks (game_id, kind) VALUES (?, 'player')", (gid,))
+        conn.close()
+
+        payload = b"a" * 1_000_000 + b"b" * 600_000
+        too_big = client.post(f"/api/games/{gid}/video", files={"file": ("clip.mp4", payload, "video/mp4")})
+        assert too_big.status_code == 413
+        assert too_big.json() == {"detail": f"video file exceeds maximum upload size of {limit} bytes"}
+        assert not any(path.name.endswith(".upload") for path in folder.iterdir())
+        assert (folder / "source.mp4").read_bytes() == b"old"
+        game = client.get(f"/api/games/{gid}").json()
+        assert game["video_path"] == f"games/{gid}/source.mp4"
+        assert game["status"] == "uploaded"
+        conn = open_db(settings.data_dir)
+        assert conn.execute("SELECT COUNT(*) FROM events WHERE game_id = ?", (gid,)).fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM tracks WHERE game_id = ?", (gid,)).fetchone()[0] == 1
+        conn.close()
+
+
 def test_save_video_clears_stale_metadata_and_tracking_artifacts(conn, settings):
     h, a = _teams(conn)
     g = games.create_game(conn, "G", h["id"], a["id"])
