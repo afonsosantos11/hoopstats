@@ -278,6 +278,7 @@ namespace HSApp {
     const g = currentGame()!;
     const an = state.analysis;
     const anActive = an && (an.status === 'queued' || an.status === 'running');
+    const anEta = anActive ? formatEta(an!.eta_s) : '';
     const list = visible || filteredQueue();
     const p = playerInfo(cur.player_id);
     const team = teamOf(eventTeamId(cur));
@@ -293,7 +294,7 @@ namespace HSApp {
     const gclock = gameClock(cur.start_s, cur.period, g.periods);
     const gclockHtml = gclock ? '<span class="dd-metasep" aria-hidden="true"></span><span class="dd-gclock" aria-label="Game clock ' + esc(gclock) + '">' + esc(gclock) + '</span>' : '';
     const meta = '<span class="dd-metaplain"><span>' + clock + '</span>' + gclockHtml + '<span class="dd-metasep" aria-hidden="true"></span><span>Call ' + idx + ' of ' + list.length + '</span></span>' +
-      (anActive ? '<span class="dd-pill warn">Analyzing' + (an!.stage ? ' · ' + esc(an!.stage) : '') + ' · ' + Math.round((an!.progress || 0) * 100) + '%</span>' : '') +
+      (anActive ? '<span class="dd-pill warn">Analyzing' + (an!.stage ? ' · ' + esc(an!.stage) : '') + ' · ' + Math.round((an!.progress || 0) * 100) + '%' + (anEta ? ' · ' + esc(anEta) : '') + '</span>' : '') +
       '<span class="dd-metascore" aria-label="Score: ' + esc(home ? home.name : 'Home') + ' ' + scoreHome + ', ' + esc(away ? away.name : 'Away') + ' ' + scoreAway + '">' + esc(teamAbbr(home ? home.name : 'Home')) + ' <b>' + scoreHome + '</b><i>–</i><b>' + scoreAway + '</b> ' + esc(teamAbbr(away ? away.name : 'Away')) + '</span>';
     const callrow = evidence.gauge +
       '<div class="dd-actions">' +
@@ -308,7 +309,8 @@ namespace HSApp {
     if (!g) return '<div class="dd-page"><div class="dd-empty"><h1>No game selected.</h1><p>Create a game and upload a video to start reviewing calls.</p><div class="dd-emptybtns"><a class="dd-btn ink" href="#/games">Open games</a></div></div></div>';
     const an = state.analysis;
     const anActive = an && (an.status === 'queued' || an.status === 'running');
-    const anNote = anActive ? '<p class="dd-empty-note"><span class="dd-pill warn">Analyzing' + (an!.stage ? ' · ' + esc(an!.stage) : '') + ' · ' + Math.round((an!.progress || 0) * 100) + '%</span> New calls will appear here as the detectors finish.</p>' : '';
+    const anEta = anActive ? formatEta(an!.eta_s) : '';
+    const anNote = anActive ? '<p class="dd-empty-note"><span class="dd-pill warn">Analyzing' + (an!.stage ? ' · ' + esc(an!.stage) : '') + ' · ' + Math.round((an!.progress || 0) * 100) + '%' + (anEta ? ' · ' + esc(anEta) : '') + '</span> New calls will appear here as the detectors finish.</p>' : '';
     const visible = filteredQueue();
     const cur = currentPending(visible);
     if (!cur) {
@@ -434,6 +436,7 @@ namespace HSApp {
     const g = currentGame()!;
     const a = state.analysis || ({ status: 'idle' } as HS.Analysis);
     const active = a.status === 'queued' || a.status === 'running';
+    const eta = formatEta(a.eta_s);
     const cls = a.status === 'done' ? 'ok' : a.status === 'failed' ? 'bad' : active ? 'warn' : '';
     const prog = active || a.status === 'done' ? Math.max(0, Math.min(1, a.status === 'done' ? 1 : (a.progress || 0))) : 0;
     const caps = g.capabilities && Object.keys(g.capabilities).length ? g.capabilities : null;
@@ -469,7 +472,7 @@ namespace HSApp {
     return '<section class="dd-card" aria-label="Video analysis">' +
       '<div class="dd-cardhead"><h2>Analysis</h2><span>' + esc(a.kind === 'redetect' ? 'Re-derive from tracking' : 'Tracking, identity, detection') + '</span></div>' +
       '<div class="dd-cardbody"><div class="dd-runstate"><span class="dd-pill ' + cls + '" data-analysis-pill>' + esc(ANALYSIS_LABELS[a.status] || a.status) + '</span>' +
-        (active ? '<span class="dd-formnote" data-analysis-stage>' + esc(a.stage || 'queued') + ' · ' + Math.round((a.progress || 0) * 100) + '%</span>' : '') + '</div>' +
+        (active ? '<span class="dd-formnote" data-analysis-stage>' + esc(a.stage || 'queued') + ' · ' + Math.round((a.progress || 0) * 100) + '%' + (eta ? ' · ' + esc(eta) : '') + '</span>' : '') + '</div>' +
         (prog ? '<div class="dd-prog" data-analysis-progress role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.round(prog * 100) + '"><i style="transform:scaleX(' + prog.toFixed(3) + ')"></i></div>' : '') +
         (a.error ? '<p class="dd-anaerr">' + esc(a.error) + '</p>' : '') +
       '</div>' + capsHtml + lastRun +
@@ -703,7 +706,10 @@ namespace HSApp {
   export function gameBadge(g: HS.Game): [string, string] {
     const sm = state.summaries[g.id];
     if (sm) {
-      if (sm.status === 'queued' || sm.status === 'running') return ['processing', 'Analyzing' + (sm.progress ? ' · ' + Math.round(sm.progress * 100) + '%' : '')];
+      if (sm.status === 'queued' || sm.status === 'running') {
+        const eta = formatEta(sm.eta_s);
+        return ['processing', 'Analyzing' + (sm.progress ? ' · ' + Math.round(sm.progress * 100) + '%' : '') + (eta ? ' · ' + eta : '')];
+      }
       if (sm.status === 'failed') return ['failed', 'Analysis failed'];
       if (sm.status === 'done') return ['ready', sm.pending ? 'Ready · ' + sm.pending + ' pending' : 'Ready to review'];
       if (sm.status === 'idle') {

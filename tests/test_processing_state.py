@@ -435,6 +435,7 @@ def test_processing_state_statement_counts_and_parity(conn, settings):
         "stage": None,
         "status": "idle",
         "progress": 0.0,
+        "eta_s": None,
         "error": None,
         "updated_at": None,
     }
@@ -452,6 +453,7 @@ def test_processing_state_statement_counts_and_parity(conn, settings):
         "stage": "probe",
         "status": "running",
         "progress": 0.0,
+        "eta_s": None,
         "error": None,
         "updated_at": active["updated_at"],
     }
@@ -496,6 +498,77 @@ def test_processing_actions_validate_and_missing_row_does_not_mutate_game(conn, 
     with pytest.raises(Invalid, match="error must not be empty"):
         state.fail_job(conn, gid, "   ")
     assert state.get_processing(conn, gid)["stage"] == "probe"
+
+
+def test_mark_stage_validates_and_persists_eta(conn, settings):
+    g, *_ = _game_with_video(conn, settings)
+    gid = g["id"]
+    state.start_analysis(conn, gid)
+    state.claim_next_job(conn)
+
+    staged = state.mark_stage(conn, gid, "tracking", 0.4, eta_s=12.5)
+    assert staged["eta_s"] == 12.5
+    assert state.get_processing(conn, gid)["eta_s"] == 12.5
+    for bad in (True, "5", float("nan"), float("inf"), -1):
+        with pytest.raises(Invalid, match="eta_s"):
+            state.mark_stage(conn, gid, "tracking", 0.4, eta_s=bad)
+    assert state.get_processing(conn, gid)["eta_s"] == 12.5
+
+    cleared = state.mark_stage(conn, gid, "tracking", 0.5)
+    assert cleared["eta_s"] is None
+    assert state.get_processing(conn, gid)["eta_s"] is None
+
+
+def test_eta_resets_on_job_operations(conn, settings):
+    g1, *_ = _game_with_video(conn, settings)
+    state.start_analysis(conn, g1["id"])
+    state.claim_next_job(conn)
+    state.mark_stage(conn, g1["id"], "tracking", 0.4, eta_s=9.5)
+    assert state.finish_job(conn, g1["id"])["eta_s"] is None
+    assert state.get_processing(conn, g1["id"])["eta_s"] is None
+
+    g2, *_ = _game_with_video(conn, settings)
+    state.start_analysis(conn, g2["id"])
+    state.claim_next_job(conn)
+    state.mark_stage(conn, g2["id"], "tracking", 0.4, eta_s=8.5)
+    assert state.fail_job(conn, g2["id"], "boom")["eta_s"] is None
+    assert state.get_processing(conn, g2["id"])["eta_s"] is None
+
+    g3, *_ = _game_with_video(conn, settings)
+    state.start_analysis(conn, g3["id"])
+    state.claim_next_job(conn)
+    state.mark_stage(conn, g3["id"], "tracking", 0.4, eta_s=7.5)
+    assert state.recover_interrupted_jobs(conn) == 1
+    assert state.get_processing(conn, g3["id"])["eta_s"] is None
+
+    g4, *_ = _game_with_video(conn, settings)
+    state.start_analysis(conn, g4["id"])
+    with conn:
+        conn.execute("UPDATE processing SET eta_s = 4.2 WHERE game_id = ?", (g4["id"],))
+    assert state.get_processing(conn, g4["id"])["eta_s"] == 4.2
+    assert state.claim_next_job(conn) == (g4["id"], "full")
+    assert state.get_processing(conn, g4["id"])["eta_s"] is None
+
+    g5, *_ = _game_with_video(conn, settings)
+    state.start_analysis(conn, g5["id"])
+    state.claim_next_job(conn)
+    state.mark_stage(conn, g5["id"], "tracking", 0.4, eta_s=6.1)
+    with conn:
+        conn.execute("UPDATE processing SET status = 'done', stage = 'done' WHERE game_id = ?", (g5["id"],))
+    assert state.restart_analysis(conn, g5["id"], settings)["eta_s"] is None
+    assert state.claim_next_job(conn) == (g5["id"], "full")
+    state.finish_job(conn, g5["id"])
+
+    g6, *_ = _game_with_video(conn, settings)
+    state.tracking_artifact_path(settings, g6["id"]).parent.mkdir(parents=True, exist_ok=True)
+    state.tracking_artifact_path(settings, g6["id"]).write_text("{}")
+    state.start_analysis(conn, g6["id"])
+    state.claim_next_job(conn)
+    state.mark_stage(conn, g6["id"], "tracking", 0.4, eta_s=5.3)
+    with conn:
+        conn.execute("UPDATE processing SET status = 'done', stage = 'done' WHERE game_id = ?", (g6["id"],))
+    assert state.schedule_redetect(conn, settings, g6["id"]) is True
+    assert state.get_processing(conn, g6["id"])["eta_s"] is None
 
 
 def test_concurrent_start_analysis_cannot_overwrite_active_job(conn, settings):

@@ -243,17 +243,32 @@ def run_analysis(
     )
     total_track_frames = max(1.0, info.duration_s * track_fps)
     last_progress = {"at": 0.0, "value": 0.3}
+    track_start_done: int | None = None
+    track_start_at = 0.0
 
     def on_track_progress(done: int) -> None:
         # Tracking covers 30%..75% of the overall job progress; write at most ~2x per second.
+        nonlocal track_start_done, track_start_at
+        now = time.monotonic()
+        if track_start_done is None:
+            track_start_done = done
+            track_start_at = now
         frac = min(1.0, done / total_track_frames)
         value = 0.3 + 0.45 * frac
-        now = time.monotonic()
         if frac < 1.0 and (value <= last_progress["value"] + 0.002 or now - last_progress["at"] < 0.5):
             return
         last_progress["at"] = now
         last_progress["value"] = value
-        state.mark_stage(conn, game_id, "tracking", round(value, 4))
+        processed = done - track_start_done
+        elapsed = now - track_start_at
+        remaining = max(0.0, total_track_frames - done)
+        if frac >= 1.0:
+            eta_s = 0.0
+        elif processed > 0 and elapsed >= 1.0:
+            eta_s = round(remaining / (processed / elapsed), 1)
+        else:
+            eta_s = None
+        state.mark_stage(conn, game_id, "tracking", round(value, 4), eta_s=eta_s)
 
     result = tracking.track_video(
         lambda start_frame: video.iter_frames(

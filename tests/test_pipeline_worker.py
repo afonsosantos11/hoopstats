@@ -258,12 +258,12 @@ def test_tracking_progress_batches_and_custom_fps(conn, settings, monkeypatch):
     identity_seen = []
     original_mark = state.mark_stage
 
-    def spy(c, game_id, stage, progress):
+    def spy(c, game_id, stage, progress, *, eta_s=None):
         if stage == "tracking":
             seen.append(progress)
         elif stage == "identity":
             identity_seen.append(progress)
-        return original_mark(c, game_id, stage, progress)
+        return original_mark(c, game_id, stage, progress, eta_s=eta_s)
 
     monkeypatch.setattr(state, "mark_stage", spy)
     worker = PipelineWorker(cfg, detector_factory=E2EDetector, jersey_reader_factory=ColorReader)
@@ -275,6 +275,96 @@ def test_tracking_progress_batches_and_custom_fps(conn, settings, monkeypatch):
     assert any(0.3 < value <= 0.75 for value in seen[1:]), seen
     assert identity_seen[0] == 0.8
     assert any(0.8 < value <= 0.89 for value in identity_seen[1:]), identity_seen
+
+
+def _run_tracking_eta(conn, settings, monkeypatch, done_steps):
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from hoopstats.pipeline import runner
+
+    g, h, a, ana, bea = _fixture_game(conn, settings)
+    _manual_calibration(conn, g["id"])
+    cfg = replace(settings, track_fps=10.0)
+    state.start_analysis(conn, g["id"])
+    state.claim_next_job(conn)
+    clock_values = [100.0 + 0.6 * i for i in range(len(done_steps))]
+    clock = {"i": 0}
+
+    def monotonic():
+        i = clock["i"]
+        clock["i"] += 1
+        if i < len(clock_values):
+            return clock_values[i]
+        return clock_values[-1] + 0.6 * (i - len(clock_values) + 1)
+
+    seen = []
+    original_mark = state.mark_stage
+
+    def spy(c, game_id, stage, progress, *, eta_s=None):
+        if stage == "tracking":
+            seen.append((progress, eta_s))
+        return original_mark(c, game_id, stage, progress, eta_s=eta_s)
+
+    monkeypatch.setattr(state, "mark_stage", spy)
+    monkeypatch.setattr(runner, "time", SimpleNamespace(monotonic=monotonic))
+
+    def fake_track_video(frames, detector, *, progress=None, **kwargs):
+        for done in done_steps:
+            progress(done)
+        return tracking.TrackingResult(
+            fps=cfg.track_fps,
+            width=W,
+            height=H,
+            frames=done_steps[-1],
+            tracks=[],
+        )
+
+    monkeypatch.setattr(tracking, "track_video", fake_track_video)
+    runner.run_analysis(conn, cfg, g["id"], detector_factory=E2EDetector, jersey_reader_factory=ColorReader)
+    assert state.get_processing(conn, g["id"])["status"] == "done"
+
+    total = games.get_game(conn, g["id"])["duration_s"] * cfg.track_fps
+    expected = [(0.3, None)]
+    start_done = done_steps[0]
+    start_at = clock_values[0]
+    for done, now in zip(done_steps, clock_values, strict=True):
+        frac = min(1.0, done / total)
+        if frac >= 1.0:
+            eta_s = 0.0
+        else:
+            processed = done - start_done
+            elapsed = now - start_at
+            remaining = max(0.0, total - done)
+            if processed > 0 and elapsed >= 1.0:
+                eta_s = round(remaining / (processed / elapsed), 1)
+            else:
+                eta_s = None
+        expected.append((round(0.3 + 0.45 * frac, 4), eta_s))
+    assert len(seen) == len(expected)
+    for actual, exp in zip(seen, expected, strict=True):
+        assert actual[0] == pytest.approx(exp[0])
+        assert actual[1] == exp[1]
+    return seen, total
+
+
+def test_runner_tracking_eta_waits_for_one_second_and_finishes_at_zero(conn, settings, monkeypatch):
+    seen, _ = _run_tracking_eta(conn, settings, monkeypatch, (5, 10, 15, 20, 25, 1000))
+    assert seen[0] == (0.3, None)
+    assert seen[1][1] is None
+    assert seen[2][1] is None
+    assert seen[3][1] is not None and seen[3][1] > 0
+    assert seen[-1][1] == 0.0
+
+
+def test_runner_tracking_eta_uses_checkpoint_resume_baseline(conn, settings, monkeypatch):
+    seen, total = _run_tracking_eta(conn, settings, monkeypatch, (12, 16, 20, 24, 28, 1000))
+    assert seen[0] == (0.3, None)
+    assert seen[1][1] is None
+    assert seen[2][1] is None
+    assert seen[3][1] == round(max(0.0, total - 20) / ((20 - 12) / 1.2), 1)
+    assert seen[3][1] != round(max(0.0, total - 20) / (20 / 1.2), 1)
+    assert seen[-1][1] == 0.0
 
 
 def test_run_analysis_uses_per_game_tracking_overrides_and_preserves_on_redetect(conn, settings, caplog, monkeypatch):
