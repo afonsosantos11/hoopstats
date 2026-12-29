@@ -199,7 +199,9 @@ def upload_video(
     conn=Depends(get_conn),
     settings=Depends(get_settings),
 ):
-    return games.save_video(conn, settings, game_id, file.filename or "video.mp4", file.file)
+    return games.save_video(
+        conn, settings, game_id, file.filename or "video.mp4", file.file, content_type=file.content_type
+    )
 
 
 @router.get("/games/{game_id}/video")
