@@ -84,6 +84,12 @@ def test_settings_rejects_bad_max_upload_bytes(monkeypatch, value):
         Settings.from_env()
 
 
+@pytest.mark.parametrize("value", [0, True])
+def test_settings_rejects_nonpositive_max_upload_bytes_directly(tmp_path, value):
+    with pytest.raises(Invalid, match="max_upload_bytes must be a positive integer"):
+        Settings(data_dir=tmp_path, max_upload_bytes=value)
+
+
 @pytest.mark.parametrize(
     ("name", "value"),
     [

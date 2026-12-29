@@ -113,6 +113,10 @@ class Settings:
     sqlite_wal_normal: bool = False
     max_upload_bytes: int = DEFAULT_MAX_UPLOAD_BYTES
 
+    def __post_init__(self) -> None:
+        if isinstance(self.max_upload_bytes, bool) or self.max_upload_bytes < 1:
+            raise Invalid("max_upload_bytes must be a positive integer")
+
     @classmethod
     def from_env(cls) -> "Settings":
         return cls(

@@ -4,6 +4,7 @@ import math
 import re
 import shutil
 import sqlite3
+import tempfile
 from bisect import bisect_right
 from pathlib import Path
 from typing import BinaryIO
@@ -385,22 +386,26 @@ def save_video(
     video_path = f"games/{game_id}/source{suffix}"
     target = game_dir(settings, game_id) / f"source{suffix}"
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(f".{target.name}.upload")
+    tmp: Path | None = None
     copied = 0
     try:
-        with tmp.open("wb") as out:
+        with tempfile.NamedTemporaryFile(
+            dir=target.parent, prefix=f".{target.name}.", suffix=".upload", delete=False
+        ) as tf:
+            tmp = Path(tf.name)
             while chunk := stream.read(1024 * 1024):
                 if copied + len(chunk) > settings.max_upload_bytes:
                     raise PayloadTooLarge(
                         f"video file exceeds maximum upload size of {settings.max_upload_bytes} bytes"
                     )
-                out.write(chunk)
+                tf.write(chunk)
                 copied += len(chunk)
         if copied == 0:
             raise Invalid("video file is empty")
         tmp.replace(target)
     except BaseException:
-        tmp.unlink(missing_ok=True)
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
         raise
     with conn:
         conn.execute(
