@@ -37,7 +37,7 @@ jobs:
           lint_pid=$!
           uv run --locked --no-build --no-sync mypy src/hoopstats > /tmp/mypy.log 2>&1 &
           mypy_pid=$!
-          uv run --locked --no-build --no-sync pytest -q -n auto --cov=hoopstats --cov-report=xml:coverage.xml > /tmp/pytest.log 2>&1 &
+          uv run --locked --no-build --no-sync pytest -q -n auto --cov=hoopstats --cov-report=xml:coverage.xml --cov-fail-under=92 > /tmp/pytest.log 2>&1 &
           pytest_pid=$!
           wait "$lint_pid"; lint_rc=$?
           wait "$mypy_pid"; mypy_rc=$?
@@ -95,6 +95,26 @@ jobs:
       - uses: ./.github/actions/setup-ffmpeg
       - name: Run browser e2e suite
         run: bash tests/e2e/run.sh
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Audit Python source with Bandit
+        run: uvx --no-build bandit==1.9.4 -r src/hoopstats -ll -q
+      - name: Audit Python dependencies
+        run: |
+          uv export --locked --no-dev --no-emit-project --format requirements-txt -o /tmp/requirements.txt
+          uvx --no-build pip-audit==2.10.1 -r /tmp/requirements.txt --strict
+      - name: Audit npm dependencies
+        run: npm audit --audit-level=high
 
   sonar:
     runs-on: ubuntu-latest

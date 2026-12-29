@@ -537,7 +537,7 @@ def store_jersey_reads(conn, game_id: int, reads: list[dict]) -> int:
         for start in range(0, len(ids), chunk_size):
             chunk = ids[start : start + chunk_size]
             placeholders = ",".join("?" for _ in chunk)
-            rows = conn.execute(f"SELECT id, game_id FROM tracks WHERE id IN ({placeholders})", chunk)
+            rows = conn.execute(f"SELECT id, game_id FROM tracks WHERE id IN ({placeholders})", chunk)  # nosec B608
             for row in rows:
                 track_games[row["id"]] = row["game_id"]
     clean = []
@@ -572,7 +572,7 @@ def store_jersey_reads(conn, game_id: int, reads: list[dict]) -> int:
                 placeholders = ",".join("(?, ?, ?, ?)" for _ in rows_chunk)
                 params = [value for row in rows_chunk for value in row]
                 conn.execute(
-                    f"INSERT INTO jersey_reads (track_id, number, confidence, at_s) VALUES {placeholders}",
+                    f"INSERT INTO jersey_reads (track_id, number, confidence, at_s) VALUES {placeholders}",  # nosec B608
                     params,
                 )
     return len(clean)
@@ -671,7 +671,7 @@ def auto_assign_identities(conn, game_id: int) -> dict:
             FROM jersey_reads r
             WHERE r.track_id IN ({placeholders})
             ORDER BY r.track_id, r.id
-            """,
+            """,  # nosec B608
             chunk,
         ):
             reads_by_track.setdefault(read["track_id"], []).append(read)
@@ -715,13 +715,13 @@ def auto_assign_identities(conn, game_id: int) -> dict:
             for start in range(0, len(track_ids), chunk_ids):
                 chunk = track_ids[start : start + chunk_ids]
                 placeholders = ",".join("?" for _ in chunk)
-                conn.execute(f"UPDATE tracks SET team_id = ? WHERE id IN ({placeholders})", (team_id, *chunk))
+                conn.execute(f"UPDATE tracks SET team_id = ? WHERE id IN ({placeholders})", (team_id, *chunk))  # nosec B608
         for player_id, segment_ids in segment_updates.items():
             for start in range(0, len(segment_ids), chunk_ids):
                 chunk = segment_ids[start : start + chunk_ids]
                 placeholders = ",".join("?" for _ in chunk)
                 conn.execute(
-                    f"UPDATE track_segments SET player_id = ? WHERE id IN ({placeholders})",
+                    f"UPDATE track_segments SET player_id = ? WHERE id IN ({placeholders})",  # nosec B608
                     (player_id, *chunk),
                 )
     return {"assigned": assigned, "unresolved": unresolved}

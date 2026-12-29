@@ -119,7 +119,7 @@ def _event_context(conn: sqlite3.Connection, game_id: int) -> dict:
     tracks = {
         row["id"]: row["team_id"]
         for row in conn.execute(
-            f"SELECT id, team_id FROM tracks WHERE game_id = ? AND id IN ({event_tracks})",
+            f"SELECT id, team_id FROM tracks WHERE game_id = ? AND id IN ({event_tracks})",  # nosec B608
             (game_id, game_id),
         )
     }
@@ -131,7 +131,7 @@ def _event_context(conn: sqlite3.Connection, game_id: int) -> dict:
         JOIN tracks t ON t.id = ts.track_id
         WHERE t.game_id = ? AND ts.track_id IN ({event_tracks})
         ORDER BY ts.id
-        """,
+        """,  # nosec B608
         (game_id, game_id),
     ).fetchall()
     for row in rows:
@@ -256,7 +256,7 @@ def _scoped_event_context(
                         JOIN tracks t ON t.id = ts.track_id
                         WHERE t.game_id = ? AND ts.track_id IN ({placeholders})
                         ORDER BY ts.id
-                        """,
+                        """,  # nosec B608
                         (game_id, *chunk),
                     ).fetchall()
                 )
@@ -284,7 +284,7 @@ def _scoped_event_context(
         players = {
             row["id"]: row["team_id"]
             for row in conn.execute(
-                f"SELECT id, team_id FROM players WHERE team_id IN (?, ?) AND id IN ({placeholders})",
+                f"SELECT id, team_id FROM players WHERE team_id IN (?, ?) AND id IN ({placeholders})",  # nosec B608
                 (team_ids[0], team_ids[1], *ordered_players),
             )
         }
@@ -295,7 +295,7 @@ def _scoped_event_context(
         tracks = {
             row["id"]: row["team_id"]
             for row in conn.execute(
-                f"SELECT id, team_id FROM tracks WHERE game_id = ? AND id IN ({placeholders})",
+                f"SELECT id, team_id FROM tracks WHERE game_id = ? AND id IN ({placeholders})",  # nosec B608
                 (game_id, *ordered_tracks),
             )
         }
@@ -361,7 +361,7 @@ def events_by_ids(conn: sqlite3.Connection, game_id: int, event_ids: list[int]) 
     ordered = sorted(set(event_ids))
     placeholders = ",".join("?" * len(ordered))
     rows = conn.execute(
-        f"SELECT * FROM events WHERE game_id = ? AND id IN ({placeholders}) ORDER BY start_s, id",
+        f"SELECT * FROM events WHERE game_id = ? AND id IN ({placeholders}) ORDER BY start_s, id",  # nosec B608
         (game_id, *ordered),
     ).fetchall()
     if not rows:
@@ -439,7 +439,7 @@ def _linked_auto_events(
     conn: sqlite3.Connection, event_id: int, condition: str, params: tuple = ()
 ) -> list[sqlite3.Row]:
     return conn.execute(
-        "SELECT id, type, confidence FROM events WHERE related_event_id = ? AND source = 'auto' AND " + condition,
+        "SELECT id, type, confidence FROM events WHERE related_event_id = ? AND source = 'auto' AND " + condition,  # nosec B608
         (event_id, *params),
     ).fetchall()
 
@@ -715,7 +715,7 @@ def replace_pending_auto_events(
         for offset in range(0, len(ordered), query_chunk):
             chunk = ordered[offset : offset + query_chunk]
             placeholders = ",".join("?" * len(chunk))
-            for row in conn.execute(f"SELECT id, game_id, team_id FROM tracks WHERE id IN ({placeholders})", chunk):
+            for row in conn.execute(f"SELECT id, game_id, team_id FROM tracks WHERE id IN ({placeholders})", chunk):  # nosec B608
                 found[row["id"]] = (row["game_id"], row["team_id"])
         return found
 
@@ -725,9 +725,8 @@ def replace_pending_auto_events(
         for offset in range(0, len(ordered), query_chunk):
             chunk = ordered[offset : offset + query_chunk]
             placeholders = ",".join("?" * len(chunk))
-            for row in conn.execute(
-                f"SELECT id, game_id, type, status FROM events WHERE id IN ({placeholders})", chunk
-            ):
+            sql = f"SELECT id, game_id, type, status FROM events WHERE id IN ({placeholders})"  # nosec B608
+            for row in conn.execute(sql, chunk):
                 found[row["id"]] = (row["game_id"], row["type"], row["status"])
         return found
 
@@ -918,7 +917,7 @@ def replace_pending_auto_events(
                     related_batch = related_updates[offset : offset + related_chunk]
                     placeholders = ",".join(["(?, ?)"] * len(related_batch))
                     conn.execute(
-                        f"WITH upd(value, id) AS (VALUES {placeholders}) "
+                        f"WITH upd(value, id) AS (VALUES {placeholders}) "  # nosec B608
                         "UPDATE events SET related_event_id = upd.value FROM upd WHERE events.id = upd.id",
                         [param for pair in related_batch for param in pair],
                     )
@@ -929,7 +928,7 @@ def replace_pending_auto_events(
             chunk = candidate_track_ids[offset : offset + query_chunk]
             placeholders = ",".join("?" * len(chunk))
             for row in conn.execute(
-                f"SELECT id, team_id FROM tracks WHERE game_id = ? AND id IN ({placeholders})",
+                f"SELECT id, team_id FROM tracks WHERE game_id = ? AND id IN ({placeholders})",  # nosec B608
                 (game_id, *chunk),
             ):
                 track_team_by_id[row["id"]] = row["team_id"]
@@ -947,7 +946,7 @@ def replace_pending_auto_events(
                         JOIN tracks t ON t.id = ts.track_id
                         WHERE t.game_id = ? AND ts.track_id IN ({placeholders})
                         ORDER BY ts.id
-                        """,
+                        """,  # nosec B608
                         (game_id, *chunk),
                     ).fetchall()
                 )
@@ -976,7 +975,7 @@ def replace_pending_auto_events(
             for offset in range(0, len(related_ids), query_chunk):
                 chunk = related_ids[offset : offset + query_chunk]
                 placeholders = ",".join("?" * len(chunk))
-                for row in conn.execute(f"SELECT id, status FROM events WHERE id IN ({placeholders})", chunk):
+                for row in conn.execute(f"SELECT id, status FROM events WHERE id IN ({placeholders})", chunk):  # nosec B608
                     related_statuses[row["id"]] = row["status"]
 
         counts = {"confirmed": 0, "pending": 0}
@@ -1027,7 +1026,7 @@ def replace_pending_auto_events(
             chunk = confirmed_ids[offset : offset + query_chunk]
             placeholders = ",".join("?" * len(chunk))
             conn.execute(
-                f"UPDATE events SET status = 'confirmed', decided_at = datetime('now') WHERE id IN ({placeholders})",
+                f"UPDATE events SET status = 'confirmed', decided_at = datetime('now') WHERE id IN ({placeholders})",  # nosec B608
                 chunk,
             )
     return counts
