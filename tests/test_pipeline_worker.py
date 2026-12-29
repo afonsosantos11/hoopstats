@@ -728,6 +728,197 @@ def test_run_analysis_failure_is_recorded_and_worker_survives(conn, settings):
     assert state.get_processing(conn, g2["id"])["status"] == "done"
 
 
+def test_corrupted_video_fails_cleanly_and_worker_continues(conn, settings):
+    bad, *_ = _fixture_game(conn, settings)
+    (games.game_dir(settings, bad["id"]) / "source.avi").write_bytes(b"not a video")
+    state.start_analysis(conn, bad["id"])
+    worker = PipelineWorker(settings, detector_factory=E2EDetector, jersey_reader_factory=ColorReader)
+    assert worker.run_once() is True
+    proc = state.get_processing(conn, bad["id"])
+    assert proc["status"] == "failed" and "video" in proc["error"].lower()
+    game = games.get_game(conn, bad["id"])
+    assert game["status"] == "failed" and game["capabilities"] == {} and game["duration_s"] is None
+    assert tracks.list_tracks(conn, bad["id"]) == [] and events.list_events(conn, bad["id"]) == []
+
+    good, h, a, ana, bea = _fixture_game(conn, settings)
+    _manual_calibration(conn, good["id"])
+    state.start_analysis(conn, good["id"])
+    assert worker.run_once() is True
+    assert state.get_processing(conn, good["id"])["status"] == "done"
+    assert len(events.list_events(conn, good["id"], type="shot")) == 1
+
+
+def test_missing_ffmpeg_fails_job_and_worker_continues(conn, settings, monkeypatch):
+    g, h, a, ana, bea = _fixture_game(conn, settings)
+    _manual_calibration(conn, g["id"])
+    state.start_analysis(conn, g["id"])
+    worker = PipelineWorker(settings, detector_factory=E2EDetector, jersey_reader_factory=ColorReader)
+    with monkeypatch.context() as patch:
+        patch.setenv("PATH", "")
+        assert worker.run_once() is True
+    proc = state.get_processing(conn, g["id"])
+    assert proc["status"] == "failed" and "ffmpeg/ffprobe not found on PATH" in proc["error"]
+    assert games.get_game(conn, g["id"])["status"] == "failed"
+    assert tracks.list_tracks(conn, g["id"]) == [] and events.list_events(conn, g["id"]) == []
+
+    good, *_ = _fixture_game(conn, settings)
+    _manual_calibration(conn, good["id"])
+    state.start_analysis(conn, good["id"])
+    assert worker.run_once() is True
+    assert state.get_processing(conn, good["id"])["status"] == "done"
+
+
+def test_yolo_inference_failure_is_recorded_and_worker_continues(conn, settings, monkeypatch):
+    import sys
+    import types
+    from dataclasses import replace
+
+    g, *_ = _fixture_game(conn, settings)
+    _manual_calibration(conn, g["id"])
+    state.start_analysis(conn, g["id"])
+    cfg = replace(settings, track_checkpoint_interval_s=0.0, motion_ball=False)
+
+    models = []
+
+    class FakeResult:
+        names = {0: "person", 32: "sports ball"}
+
+        class boxes:
+            xyxy = np.zeros((0, 4))
+            conf = np.zeros((0,))
+            cls = np.zeros((0,))
+
+    class FakeYOLO:
+        names = {0: "person", 32: "sports ball"}
+
+        def __init__(self, name):
+            self.name = name
+            self.calls = 0
+            models.append(self)
+
+        def predict(self, source, **kwargs):
+            self.calls += 1
+            if len(models) == 1 and self.calls == 2:
+                raise RuntimeError("CUDA out of memory during YOLO inference")
+            count = len(source) if isinstance(source, list) else 1
+            return [FakeResult() for _ in range(count)]
+
+    module = types.ModuleType("ultralytics")
+    module.YOLO = FakeYOLO
+    monkeypatch.setitem(sys.modules, "ultralytics", module)
+
+    worker = PipelineWorker(cfg, jersey_reader_factory=identity.NullJerseyReader)
+    assert worker.run_once() is True
+    proc = state.get_processing(conn, g["id"])
+    assert proc["status"] == "failed" and "CUDA out of memory during YOLO inference" in proc["error"]
+    assert games.get_game(conn, g["id"])["status"] == "failed"
+    checkpoint = state.tracking_checkpoint_path(cfg, g["id"])
+    assert json.loads(checkpoint.read_text())["frames_done"] > 0
+    assert not state.tracking_artifact_path(cfg, g["id"]).exists()
+    assert tracks.list_tracks(conn, g["id"]) == [] and events.list_events(conn, g["id"]) == []
+
+    good, *_ = _fixture_game(conn, settings)
+    _manual_calibration(conn, good["id"])
+    state.start_analysis(conn, good["id"])
+    assert worker.run_once() is True
+    assert state.get_processing(conn, good["id"])["status"] == "done"
+    assert len(models) == 2 and models[1].calls > 0
+
+
+def test_multiple_workers_process_queued_jobs_concurrently_without_duplicates(conn, settings, monkeypatch):
+    import threading
+
+    from hoopstats.pipeline import runner
+
+    jobs = []
+    corrupted = set()
+    for i in range(6):
+        g, h, a, ana, bea = _fixture_game(conn, settings)
+        if i in (1, 4):
+            (games.game_dir(settings, g["id"]) / "source.avi").write_bytes(b"not a video")
+            corrupted.add(g["id"])
+        else:
+            _manual_calibration(conn, g["id"])
+        state.start_analysis(conn, g["id"])
+        jobs.append(g)
+
+    worker_count = 3
+    start_barrier = threading.Barrier(worker_count)
+    job_barrier = threading.Barrier(worker_count)
+    concurrent_phase = threading.Event()
+    concurrent_phase.set()
+    local = threading.local()
+    lock = threading.Lock()
+    calls = []
+    errors = []
+    original_run_analysis = runner.run_analysis
+
+    def wrapped_run_analysis(c, cfg, game_id, **kwargs):
+        with lock:
+            calls.append(game_id)
+        if concurrent_phase.is_set() and not getattr(local, "entered", False):
+            local.entered = True
+            job_barrier.wait(timeout=10)
+        return original_run_analysis(c, cfg, game_id, **kwargs)
+
+    monkeypatch.setattr(runner, "run_analysis", wrapped_run_analysis)
+    workers = [
+        PipelineWorker(settings, detector_factory=E2EDetector, jersey_reader_factory=ColorReader)
+        for _ in range(worker_count)
+    ]
+
+    def run(worker):
+        try:
+            start_barrier.wait(timeout=10)
+            while worker.run_once():
+                pass
+        except BaseException as exc:
+            with lock:
+                errors.append(exc)
+
+    threads = [threading.Thread(target=run, args=(worker,)) for worker in workers]
+    try:
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=30)
+        concurrent_phase.clear()
+        assert not any(thread.is_alive() for thread in threads)
+        assert errors == []
+        assert sorted(calls) == sorted(g["id"] for g in jobs)
+        assert len(calls) == len(jobs)
+
+        for g in jobs:
+            proc = state.get_processing(conn, g["id"])
+            if g["id"] in corrupted:
+                assert proc["status"] == "failed" and "video" in proc["error"].lower()
+                assert games.get_game(conn, g["id"])["status"] == "failed"
+                assert tracks.list_tracks(conn, g["id"]) == []
+                assert events.list_events(conn, g["id"]) == []
+            else:
+                assert (proc["status"], proc["stage"], proc["progress"]) == ("done", "done", 1.0)
+                assert games.get_game(conn, g["id"])["status"] == "ready"
+                assert len(tracks.list_tracks(conn, g["id"])) == 3
+                shots = events.list_events(conn, g["id"], type="shot")
+                assert len(shots) == 1 and shots[0]["status"] == "confirmed"
+                box = stats.game_stats(conn, g["id"])
+                assert box["teams"]["home"]["pts"] == 3 and box["teams"]["away"]["pts"] == 0
+
+        for worker in workers:
+            assert worker.run_once() is False
+
+        extra, *_ = _fixture_game(conn, settings)
+        _manual_calibration(conn, extra["id"])
+        state.start_analysis(conn, extra["id"])
+        assert workers[0].run_once() is True
+        assert state.get_processing(conn, extra["id"])["status"] == "done"
+        assert len(tracks.list_tracks(conn, extra["id"])) == 3
+    finally:
+        concurrent_phase.clear()
+        for worker in workers:
+            worker.stop()
+
+
 def test_redetect_after_calibration_change_preserves_tracks_and_confirmed(conn, settings):
     g, h, a, ana, bea = _fixture_game(conn, settings)
     _manual_calibration(conn, g["id"])
