@@ -108,8 +108,27 @@ def list_identity_page(conn: sqlite3.Connection, game_id: int, offset: int = 0, 
         raise NotFound(f"game {game_id} not found")
     total = conn.execute("SELECT COUNT(*) FROM tracks WHERE game_id = ? AND kind = 'player'", (game_id,)).fetchone()[0]
     rows = conn.execute(
-        "SELECT * FROM tracks WHERE game_id = ? AND kind = 'player' ORDER BY id LIMIT ? OFFSET ?",
-        (game_id, limit, offset),
+        """
+        SELECT t.*, COALESCE(e.event_count, 0) AS event_count, COALESCE(s.duration_s, 0.0) AS duration_s
+        FROM tracks t
+        LEFT JOIN (
+            SELECT track_id, COUNT(*) AS event_count
+            FROM events
+            WHERE game_id = ? AND track_id IS NOT NULL
+            GROUP BY track_id
+        ) e ON e.track_id = t.id
+        LEFT JOIN (
+            SELECT ts.track_id, SUM(ts.end_s - ts.start_s) AS duration_s
+            FROM track_segments ts
+            JOIN tracks pt ON pt.id = ts.track_id
+            WHERE pt.game_id = ? AND pt.kind = 'player'
+            GROUP BY ts.track_id
+        ) s ON s.track_id = t.id
+        WHERE t.game_id = ? AND t.kind = 'player'
+        ORDER BY event_count DESC, duration_s DESC, t.id
+        LIMIT ? OFFSET ?
+        """,
+        (game_id, game_id, game_id, limit, offset),
     ).fetchall()
     ids = [row["id"] for row in rows]
     segments_by_track: dict[int, list[dict]] = {}
@@ -149,6 +168,8 @@ def list_identity_page(conn: sqlite3.Connection, game_id: int, offset: int = 0, 
             "game_id": row["game_id"],
             "kind": row["kind"],
             "team_id": row["team_id"],
+            "event_count": int(row["event_count"]),
+            "duration_s": float(row["duration_s"]),
             "segments": segments_by_track.get(row["id"], []),
         }
         for row in rows

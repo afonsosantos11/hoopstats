@@ -676,7 +676,9 @@ var HSApp;
                 const reads = (readsBy[t.id] || []).slice(0, 3);
                 const readText = reads.length ? ' · jersey reads ' + reads.map((r) => '#' + HSApp.esc(r.number) + ' (' + r.confidence.toFixed(2) + ')').join(', ') : '';
                 const sharedPlayer = t.segments.length > 0 && t.segments.every((s) => s.player_id === t.segments[0].player_id) ? t.segments[0].player_id : null;
+                const calls = Number(t.event_count || 0);
                 const head = '<div class="dd-trackhead"><b>Track #' + t.id + '</b>' +
+                    '<small class="dd-trackmeta">' + calls + ' call' + (calls === 1 ? '' : 's') + ' · ' + HSApp.fmtTime(Number(t.duration_s || 0)) + '</small>' +
                     '<select class="dd-select" data-change="track-team" data-track="' + t.id + '"' + (HSApp.state.inflight['track:' + t.id] ? ' disabled' : '') + ' aria-label="Team for track ' + t.id + '">' + teamOptions(t.team_id) + '</select>' +
                     '<select class="dd-select" data-change="track-player" data-lazy-roster="1" data-track="' + t.id + '" aria-label="Assign whole track ' + t.id + ' to player">' + HSApp.lazyRosterOptions('Whole track player', sharedPlayer) + '</select></div>';
                 const expandedSegments = !!HSApp.state.segmentsExpanded[t.id];

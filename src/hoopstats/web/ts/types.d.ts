@@ -189,6 +189,8 @@ declare namespace HS {
     game_id: number;
     kind: string;
     team_id: number | null;
+    event_count?: number;
+    duration_s?: number;
     segments: Segment[];
   }
 

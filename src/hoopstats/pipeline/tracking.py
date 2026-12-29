@@ -31,9 +31,9 @@ MIN_PLAYER_HITS = 5
 MIN_BALL_HITS = 3
 MAX_PLAYER_MISSES = 10
 MAX_BALL_MISSES = 3
-PLAYER_MIN_IOU = 0.3
 PLAYER_COLOR_WEIGHT = 1.0
 PLAYER_COLOR_SCALE = 25.0
+PLAYER_MAX_JUMP_FACTOR = 1.5
 BALL_MAX_CENTER_DIST = 60.0
 BALL_MAX_CENTER_DIST_REFERENCE_WIDTH = 640.0
 COLOR_SAMPLE_INTERVAL_S = 0.5
@@ -137,6 +137,7 @@ def checkpoint_signature(
         "fps": float(fps),
         "width": int(width),
         "height": int(height),
+        "player_assoc": 2,
     }
     optional = {
         "model": model,
@@ -1408,17 +1409,22 @@ def _player_score(
     feature: np.ndarray | None,
     t: float | None = None,
 ) -> float | None:
-    iou = _iou(last_box, bbox)
+    cx, cy = (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2
+    last_cx, last_cy = (last_box[0] + last_box[2]) / 2, (last_box[1] + last_box[3]) / 2
+    dist = math.hypot(cx - last_cx, cy - last_cy)
     if t is not None:
         predicted = _predicted_box(state_dict["boxes"], t)
         if predicted is not None:
-            iou = max(iou, _iou(predicted, bbox))
-    if iou < PLAYER_MIN_IOU:
+            px, py = (predicted[0] + predicted[2]) / 2, (predicted[1] + predicted[3]) / 2
+            dist = min(dist, math.hypot(cx - px, cy - py))
+    height = max(last_box[3] - last_box[1], bbox[3] - bbox[1], 8.0)
+    if dist > PLAYER_MAX_JUMP_FACTOR * height:
         return None
+    score = 0.5 * _iou(last_box, bbox) + 1.0 / (1.0 + 2.0 * dist / height)
     if feature is not None and state_dict["color_samples"]:
         distance = float(np.linalg.norm(feature - state_dict["color_samples"][-1]))
-        iou += PLAYER_COLOR_WEIGHT / (1.0 + distance / PLAYER_COLOR_SCALE)
-    return iou
+        score += PLAYER_COLOR_WEIGHT / (1.0 + distance / PLAYER_COLOR_SCALE)
+    return score
 
 
 def _sample_player(state_dict: dict, frame: np.ndarray, bbox: tuple[float, float, float, float], t: float) -> None:

@@ -246,6 +246,23 @@ def test_identity_page_reads_query_uses_composite_index(conn):
     assert not any("SCAN jersey_reads" in detail for detail in plan), plan
 
 
+def test_identity_page_orders_by_calls_then_screen_time(conn):
+    h, a, g = _game(conn)
+    short = tracks.create_track(conn, g["id"], "player", 0, 10)
+    busy = tracks.create_track(conn, g["id"], "player", 0, 20)
+    long = tracks.create_track(conn, g["id"], "player", 0, 60)
+    with conn:
+        for track_id, at_s in ((busy["id"], 1), (busy["id"], 2), (short["id"], 3)):
+            conn.execute(
+                "INSERT INTO events (game_id, type, status, source, track_id, start_s, payload_json) "
+                "VALUES (?, 'shot', 'pending', 'auto', ?, ?, '{}')",
+                (g["id"], track_id, at_s),
+            )
+    page = tracks.list_identity_page(conn, g["id"])
+    assert [t["id"] for t in page["tracks"]] == [busy["id"], short["id"], long["id"]]
+    assert [(t["event_count"], t["duration_s"]) for t in page["tracks"]] == [(2, 20.0), (1, 10.0), (0, 60.0)]
+
+
 def test_identity_page_rejects_bad_params_and_missing_game(conn):
     h, a, g = _game(conn)
     for offset, limit in ((-1, 50), (0, 0), (0, -5), (0, 201), (True, 50), (0, False)):

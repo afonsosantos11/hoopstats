@@ -2286,8 +2286,39 @@ def test_player_match_prefers_same_jersey_color_over_slightly_higher_iou():
     same = tracking._player_score(state, last, same_color_box, np.array([82.0, 198.0, 182.0]))
     wrong = tracking._player_score(state, last, wrong_color_box, np.array([150.0, 150.0, 220.0]))
     assert same is not None and wrong is not None and same > wrong
-    assert tracking._player_score(state, last, wrong_color_box, None) == pytest.approx(
-        tracking._iou(last, wrong_color_box)
+    plain = tracking._player_score(state, last, wrong_color_box, None)
+    assert plain is not None and plain < wrong
+
+
+def test_player_tracking_keeps_fast_small_player_without_iou_overlap():
+    D = detect.Detection
+    script = [[D("player", _player_box(30 + 35 * i), 0.9)] for i in range(8)]
+    for prev, cur in zip(script, script[1:], strict=False):
+        assert tracking._iou(prev[0].bbox, cur[0].bbox) == 0.0
+    result = tracking.track_video(_frames(8), FakeDetector(script), fps=10.0, width=320, height=240)
+    players = [t for t in result.tracks if t.kind == "player"]
+    assert len(players) == 1 and len(players[0].boxes) == 8
+
+
+def test_player_tracking_splits_on_far_jump_even_with_same_color():
+    D = detect.Detection
+    script = [[D("player", _player_box(50), 0.9)] for _ in range(6)]
+    script += [[D("player", _player_box(260), 0.9)] for _ in range(6)]
+    result = tracking.track_video(_frames(12), FakeDetector(script), fps=10.0, width=320, height=240)
+    players = [t for t in result.tracks if t.kind == "player"]
+    assert len(players) == 2
+    assert [len(t.boxes) for t in players] == [6, 6]
+
+
+def test_player_score_rejects_far_same_color_detection():
+    state = {
+        "boxes": [(0.0, 100.0, 100.0, 160.0, 180.0)],
+        "color_samples": [np.array([80.0, 200.0, 180.0])],
+    }
+    far_box = (350.0, 100.0, 410.0, 180.0)
+    assert (
+        tracking._player_score(state, (100.0, 100.0, 160.0, 180.0), far_box, np.array([81.0, 199.0, 181.0]), 0.1)
+        is None
     )
 
 
