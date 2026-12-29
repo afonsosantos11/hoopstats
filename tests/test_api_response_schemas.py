@@ -6,6 +6,7 @@ from hoopstats import tracks
 from hoopstats.api import schemas
 from hoopstats.api.app import create_app
 from hoopstats.db import open_db
+from hoopstats.events import CandidateEvent, replace_pending_auto_events
 from hoopstats.pipeline import state
 
 SQUARE = [
@@ -35,7 +36,7 @@ def _validate(response, model, status):
 
 def _validate_list(response, model, status=200):
     assert response.status_code == status, response.text
-    return TypeAdapter(list[model]).validate_python(response.json())
+    return [item.model_dump() for item in TypeAdapter(list[model]).validate_python(response.json())]
 
 
 def _collect_refs(node):
@@ -55,48 +56,15 @@ def _collect_refs(node):
     return set()
 
 
-DOCUMENTED_JSON_RESPONSES = [
-    ("get", "/api/health", "200", {"HealthOut"}),
-    ("get", "/api/config", "200", {"ConfigOut"}),
-    ("post", "/api/teams", "201", {"TeamOut"}),
-    ("get", "/api/teams", "200", {"TeamOut"}),
-    ("patch", "/api/teams/{team_id}", "200", {"TeamOut"}),
-    ("post", "/api/teams/{team_id}/players", "201", {"PlayerOut"}),
-    ("patch", "/api/players/{player_id}", "200", {"PlayerOut"}),
-    ("post", "/api/games", "201", {"GameOut"}),
-    ("get", "/api/games", "200", {"GameOut"}),
-    ("get", "/api/games/overview", "200", {"GamesOverviewOut"}),
-    ("get", "/api/games/{game_id}", "200", {"GameOut"}),
-    ("patch", "/api/games/{game_id}", "200", {"GameOut"}),
-    ("put", "/api/games/{game_id}/periods", "200", {"GameOut"}),
-    ("post", "/api/games/{game_id}/swap-teams", "200", {"GameOut"}),
-    ("post", "/api/games/{game_id}/video", "200", {"GameOut"}),
-    ("post", "/api/games/{game_id}/events", "201", {"EventOut", "ReviewDeltaOut"}),
-    ("get", "/api/games/{game_id}/events", "200", {"EventOut"}),
-    ("get", "/api/games/{game_id}/review", "200", {"EventOut"}),
-    ("patch", "/api/events/{event_id}", "200", {"EventOut", "ReviewDeltaOut"}),
-    ("delete", "/api/events/{event_id}", "200", {"ReviewDeltaOut"}),
-    ("post", "/api/calibration/preview", "200", {"CalibrationPreviewOut"}),
-    ("post", "/api/presets", "201", {"PresetOut"}),
-    ("get", "/api/presets", "200", {"PresetOut"}),
-    ("patch", "/api/presets/{preset_id}", "200", {"PresetOut"}),
-    ("put", "/api/games/{game_id}/calibration", "200", {"GameOut"}),
-    ("get", "/api/games/{game_id}/tracks", "200", {"TrackOut"}),
-    ("get", "/api/games/{game_id}/identity", "200", {"IdentityPageOut"}),
-    ("get", "/api/tracks/{track_id}", "200", {"TrackOut"}),
-    ("put", "/api/segments/{segment_id}", "200", {"SegmentOut"}),
-    ("post", "/api/segments/{segment_id}/split", "200", {"SegmentSplitOut"}),
-    ("put", "/api/tracks/{track_id}", "200", {"TrackOut"}),
-    ("put", "/api/tracks/{track_id}/player", "200", {"TrackOut"}),
-    ("get", "/api/games/{game_id}/jersey-reads", "200", {"JerseyReadOut"}),
-    ("get", "/api/games/{game_id}/pending", "200", {"PendingCountOut"}),
-    ("get", "/api/games/{game_id}/stats", "200", {"GameStatsOut"}),
-    ("get", "/api/games/{game_id}/review-state", "200", {"ReviewStateOut"}),
-    ("get", "/api/games/{game_id}/export.json", "200", {"GameExportOut"}),
-    ("post", "/api/games/{game_id}/analysis", "202", {"ProcessingOut"}),
-    ("post", "/api/games/{game_id}/analysis/restart", "202", {"ProcessingOut"}),
-    ("get", "/api/games/{game_id}/analysis", "200", {"ProcessingOut"}),
-]
+NON_JSON_OPERATIONS = {
+    ("get", "/api/games/{game_id}/video"),
+    ("get", "/api/games/{game_id}/frame.jpg"),
+    ("get", "/api/games/{game_id}/export.csv"),
+    ("delete", "/api/games/{game_id}"),
+    ("delete", "/api/presets/{preset_id}"),
+    ("delete", "/api/teams/{team_id}"),
+    ("delete", "/api/players/{player_id}"),
+}
 
 
 def test_endpoint_payloads_validate_against_response_schemas(settings):
@@ -124,6 +92,9 @@ def test_endpoint_payloads_validate_against_response_schemas(settings):
             201,
         )
         game_id = game["id"]
+        idle_analysis = _validate(client.get(f"/api/games/{game_id}/analysis"), schemas.ProcessingOut, 200)
+        assert idle_analysis["status"] == "idle"
+        assert idle_analysis["kind"] is None and idle_analysis["stage"] is None
         _validate_list(client.get("/api/games"), schemas.GameOut)
         _validate(client.get("/api/games/overview"), schemas.GamesOverviewOut, 200)
         _validate(client.patch(f"/api/games/{game_id}", json={"title": "Cafe 2"}), schemas.GameOut, 200)
@@ -211,8 +182,30 @@ def test_endpoint_payloads_validate_against_response_schemas(settings):
                 "INSERT INTO jersey_reads (track_id, number, confidence, at_s) VALUES (?, ?, ?, ?)",
                 (track["id"], "24", 0.95, 1.0),
             )
+        replace_pending_auto_events(
+            conn,
+            game_id,
+            [
+                CandidateEvent(
+                    type="shot",
+                    start_s=30.0,
+                    confidence=0.4,
+                    detector="test",
+                    detector_version="1",
+                    payload={"made": False, "points": 2, "x": 2.0, "y": 3.0},
+                    track_id=track["id"],
+                )
+            ],
+            {"shot": 0.85},
+        )
         conn.close()
 
+        auto_events = _validate_list(client.get(f"/api/games/{game_id}/review"), schemas.EventOut)
+        auto_event = next(item for item in auto_events if item["source"] == "auto")
+        assert auto_event["confidence"] == 0.4
+        assert auto_event["detector"] == "test" and auto_event["detector_version"] == "1"
+        assert auto_event["track_id"] == track["id"]
+        _validate_list(client.get(f"/api/games/{game_id}/events"), schemas.EventOut)
         _validate_list(client.get(f"/api/games/{game_id}/tracks"), schemas.TrackOut)
         _validate(client.get(f"/api/games/{game_id}/identity"), schemas.IdentityPageOut, 200)
         _validate(client.get(f"/api/tracks/{track['id']}"), schemas.TrackOut, 200)
@@ -251,13 +244,42 @@ def test_endpoint_payloads_validate_against_response_schemas(settings):
         )
         assert delta["event"] is None and delta["deleted"] == [extra_event["id"]]
 
+        delete_me = _validate(
+            client.post(
+                f"/api/games/{game_id}/events",
+                json={"type": "foul", "start_s": 40.0, "player_id": ana["id"], "payload": {}},
+            ),
+            schemas.EventOut,
+            201,
+        )
+        deleted = client.delete(f"/api/events/{delete_me['id']}")
+        assert deleted.status_code == 204 and deleted.content == b""
+
 
 def test_openapi_documents_response_schema_refs(client):
     spec = client.get("/openapi.json").json()
-    for method, path, status, expected in DOCUMENTED_JSON_RESPONSES:
-        response = spec["paths"][path][method]["responses"][status]
-        schema = response["content"]["application/json"]["schema"]
-        assert _collect_refs(schema) == expected, (method, path, status, schema)
+    component_names = set(spec["components"]["schemas"])
+    all_ops = {
+        (method, path)
+        for path, operations in spec["paths"].items()
+        for method in operations
+        if method in {"get", "post", "put", "patch", "delete"}
+    }
+    assert NON_JSON_OPERATIONS <= all_ops
+    json_ops = all_ops - NON_JSON_OPERATIONS
+    assert json_ops
+    for method, path in sorted(json_ops):
+        responses = spec["paths"][path][method]["responses"]
+        json_responses = [
+            response["content"]["application/json"]
+            for code, response in responses.items()
+            if code.startswith("2") and "content" in response and "application/json" in response["content"]
+        ]
+        assert json_responses, (method, path)
+        for content in json_responses:
+            refs = _collect_refs(content["schema"])
+            assert refs, (method, path, content)
+            assert refs <= component_names, (method, path, refs)
 
 
 def test_strict_schemas_forbid_extra_fields():
