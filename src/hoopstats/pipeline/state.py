@@ -74,14 +74,16 @@ def delete_tracking_checkpoint(settings: Settings, game_id: int) -> None:
 
 
 def _row_dict(row: sqlite3.Row) -> dict:
+    data = dict(row)
     return {
-        "game_id": row["game_id"],
-        "kind": row["kind"],
-        "stage": row["stage"],
-        "status": row["status"],
-        "progress": row["progress"],
-        "error": row["error"],
-        "updated_at": row["updated_at"],
+        "game_id": data["game_id"],
+        "kind": data["kind"],
+        "stage": data["stage"],
+        "status": data["status"],
+        "progress": data["progress"],
+        "eta_s": data["eta_s"],
+        "error": data["error"],
+        "updated_at": data["updated_at"],
     }
 
 
@@ -116,6 +118,7 @@ def get_processing(conn: sqlite3.Connection, game_id: int) -> dict:
         "stage": None,
         "status": "idle",
         "progress": 0.0,
+        "eta_s": None,
         "error": None,
         "updated_at": None,
     }
@@ -132,7 +135,7 @@ def _queue_full_analysis(conn: sqlite3.Connection, game_id: int) -> None:
         INSERT INTO processing (game_id, kind, stage, status, progress, error, updated_at)
         VALUES (?, 'full', NULL, 'queued', 0, NULL, datetime('now'))
         ON CONFLICT(game_id) DO UPDATE SET
-            kind = 'full', stage = NULL, status = 'queued', progress = 0,
+            kind = 'full', stage = NULL, status = 'queued', progress = 0, eta_s = NULL,
             error = NULL, updated_at = datetime('now')
         """,
         (game_id,),
@@ -233,7 +236,7 @@ def schedule_redetect(conn: sqlite3.Connection, settings: Settings, game_id: int
             INSERT INTO processing (game_id, kind, stage, status, progress, error, updated_at)
             VALUES (?, 'redetect', 'detecting', 'queued', 0, NULL, datetime('now'))
             ON CONFLICT(game_id) DO UPDATE SET
-                kind = 'redetect', stage = 'detecting', status = 'queued', progress = 0,
+                kind = 'redetect', stage = 'detecting', status = 'queued', progress = 0, eta_s = NULL,
                 error = NULL, updated_at = datetime('now')
             """,
             (game_id,),
@@ -256,7 +259,7 @@ def claim_next_job(conn: sqlite3.Connection) -> tuple[int, str] | None:
         conn.execute(
             """
             UPDATE processing
-            SET status = 'running', stage = ?, progress = 0, error = NULL, updated_at = datetime('now')
+            SET status = 'running', stage = ?, progress = 0, eta_s = NULL, error = NULL, updated_at = datetime('now')
             WHERE game_id = ?
             """,
             (stage, game_id),
@@ -265,7 +268,14 @@ def claim_next_job(conn: sqlite3.Connection) -> tuple[int, str] | None:
     return (game_id, kind)
 
 
-def mark_stage(conn: sqlite3.Connection, game_id: int, stage: str, progress: float) -> dict:
+def mark_stage(
+    conn: sqlite3.Connection,
+    game_id: int,
+    stage: str,
+    progress: float,
+    *,
+    eta_s: float | None = None,
+) -> dict:
     if stage not in PIPELINE_STAGES:
         raise Invalid(f"unknown pipeline stage {stage!r}")
     if (
@@ -275,10 +285,15 @@ def mark_stage(conn: sqlite3.Connection, game_id: int, stage: str, progress: flo
         or not 0 <= progress <= 1
     ):
         raise Invalid("progress must be a finite number between 0 and 1")
+    if eta_s is not None and (
+        isinstance(eta_s, bool) or not isinstance(eta_s, (int, float)) or not math.isfinite(eta_s) or eta_s < 0
+    ):
+        raise Invalid("eta_s must be a non-negative finite number or null")
     with conn:
         row = conn.execute(
-            "UPDATE processing SET stage = ?, progress = ?, updated_at = datetime('now') WHERE game_id = ? RETURNING *",
-            (stage, float(progress), game_id),
+            "UPDATE processing SET stage = ?, progress = ?, eta_s = ?, updated_at = datetime('now') "
+            "WHERE game_id = ? RETURNING *",
+            (stage, float(progress), None if eta_s is None else float(eta_s), game_id),
         ).fetchone()
         if row is None:
             raise NotFound(f"processing for game {game_id} not found")
@@ -290,7 +305,7 @@ def finish_job(conn: sqlite3.Connection, game_id: int) -> dict:
         row = conn.execute(
             """
             UPDATE processing
-            SET status = 'done', stage = 'done', progress = 1.0, error = NULL, updated_at = datetime('now')
+            SET status = 'done', stage = 'done', progress = 1.0, eta_s = NULL, error = NULL, updated_at = datetime('now')
             WHERE game_id = ?
             RETURNING *
             """,
@@ -310,7 +325,7 @@ def fail_job(conn: sqlite3.Connection, game_id: int, error: str) -> dict:
         row = conn.execute(
             """
             UPDATE processing
-            SET status = 'failed', error = ?, updated_at = datetime('now')
+            SET status = 'failed', eta_s = NULL, error = ?, updated_at = datetime('now')
             WHERE game_id = ?
             RETURNING *
             """,
@@ -330,7 +345,7 @@ def recover_interrupted_jobs(conn: sqlite3.Connection) -> int:
             conn.execute(
                 """
                 UPDATE processing
-                SET status = 'failed', error = ?, updated_at = datetime('now')
+                SET status = 'failed', eta_s = NULL, error = ?, updated_at = datetime('now')
                 WHERE status = 'running'
                 """,
                 ("interrupted by server restart",),

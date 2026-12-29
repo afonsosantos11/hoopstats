@@ -103,13 +103,14 @@ namespace HSApp {
     const cachedGame = (state.games || []).find((g) => g.id === id);
     const gamePromise = cachedGame ? Promise.resolve(cachedGame) : api('/games/' + id);
     const presetsPromise = includeIdentity ? api('/presets') : Promise.resolve(null);
-    const summary = state.summaries[id] || { pending: 0, status: 'idle', stage: null, progress: 0, kind: null, error: null };
+    const summary = state.summaries[id] || { pending: 0, status: 'idle', stage: null, progress: 0, eta_s: null, kind: null, error: null };
     const derivedAnalysis: HS.Analysis = {
       game_id: id,
       kind: summary.kind ?? null,
       stage: summary.stage ?? null,
       status: summary.status,
       progress: summary.progress || 0,
+      eta_s: summary.eta_s ?? null,
       error: summary.error ?? null,
       updated_at: null,
     };
@@ -1021,7 +1022,8 @@ namespace HSApp {
   }
 
   export function updateProgressPill(analysis: HS.Analysis): void {
-    const text = 'Analyzing' + (analysis.stage ? ' · ' + analysis.stage : '') + ' · ' + Math.round((analysis.progress || 0) * 100) + '%';
+    const eta = formatEta(analysis.eta_s);
+    const text = 'Analyzing' + (analysis.stage ? ' · ' + analysis.stage : '') + ' · ' + Math.round((analysis.progress || 0) * 100) + '%' + (eta ? ' · ' + eta : '');
     document.querySelectorAll('.dd-meta .dd-pill.warn, .dd-empty-note .dd-pill.warn').forEach((el) => { el.textContent = text; });
   }
 
@@ -1031,7 +1033,8 @@ namespace HSApp {
     const pill = card.querySelector<HTMLElement>('[data-analysis-pill]');
     if (pill) pill.textContent = ANALYSIS_LABELS[analysis.status] || analysis.status;
     const stage = card.querySelector<HTMLElement>('[data-analysis-stage]');
-    if (stage) stage.textContent = (analysis.stage || 'queued') + ' · ' + Math.round((analysis.progress || 0) * 100) + '%';
+    const eta = formatEta(analysis.eta_s);
+    if (stage) stage.textContent = (analysis.stage || 'queued') + ' · ' + Math.round((analysis.progress || 0) * 100) + '%' + (eta ? ' · ' + eta : '');
     const bar = card.querySelector<HTMLElement>('[data-analysis-progress]');
     if (bar) {
       const prog = Math.max(0, Math.min(1, analysis.progress || 0));
@@ -1112,10 +1115,10 @@ namespace HSApp {
         const prev = state.summaries[id];
         const active = an.status === 'queued' || an.status === 'running';
         if (active && prev) {
-          state.summaries[id] = { pending: prev.pending, status: an.status, stage: an.stage, progress: an.progress, kind: an.kind, error: an.error };
+          state.summaries[id] = { pending: prev.pending, status: an.status, stage: an.stage, progress: an.progress, eta_s: an.eta_s, kind: an.kind, error: an.error };
         } else {
           const st = await api('/games/' + id + '/pending');
-          state.summaries[id] = { pending: st.pending_count, status: an.status, stage: an.stage, progress: an.progress, kind: an.kind, error: an.error };
+          state.summaries[id] = { pending: st.pending_count, status: an.status, stage: an.stage, progress: an.progress, eta_s: an.eta_s, kind: an.kind, error: an.error };
         }
       } catch (err) { /* keep the previous summary */ }
     }));

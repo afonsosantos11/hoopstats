@@ -2,6 +2,7 @@ from fastapi import Depends, Query
 from pydantic import BaseModel, field_validator
 
 from hoopstats import tracks
+from hoopstats.api import schemas
 from hoopstats.api.deps import get_conn
 from hoopstats.api.responses import JSONAPIRouter
 from hoopstats.pipeline import identity
@@ -32,12 +33,12 @@ class TrackPlayerPut(BaseModel):
     player_id: int
 
 
-@router.get("/games/{game_id}/tracks")
+@router.get("/games/{game_id}/tracks", responses={200: {"model": list[schemas.TrackOut]}})
 def list_tracks(game_id: int, conn=Depends(get_conn)):
     return tracks.list_tracks(conn, game_id)
 
 
-@router.get("/games/{game_id}/identity")
+@router.get("/games/{game_id}/identity", responses={200: {"model": schemas.IdentityPageOut}})
 def list_identity_page(
     game_id: int,
     offset: int = Query(0, ge=0),
@@ -47,31 +48,31 @@ def list_identity_page(
     return tracks.list_identity_page(conn, game_id, offset, limit)
 
 
-@router.get("/tracks/{track_id}")
+@router.get("/tracks/{track_id}", responses={200: {"model": schemas.TrackOut}})
 def get_track(track_id: int, conn=Depends(get_conn)):
     return tracks.get_track(conn, track_id)
 
 
-@router.put("/segments/{segment_id}")
+@router.put("/segments/{segment_id}", responses={200: {"model": schemas.SegmentOut}})
 def assign_segment(segment_id: int, body: SegmentPut, conn=Depends(get_conn)):
     return tracks.assign_segment_player(conn, segment_id, body.player_id)
 
 
-@router.post("/segments/{segment_id}/split")
+@router.post("/segments/{segment_id}/split", responses={200: {"model": schemas.SegmentSplitOut}})
 def split_segment(segment_id: int, body: SplitIn, conn=Depends(get_conn)):
     return {"segments": tracks.split_segment(conn, segment_id, body.at_s)}
 
 
-@router.put("/tracks/{track_id}")
+@router.put("/tracks/{track_id}", responses={200: {"model": schemas.TrackOut}})
 def put_track(track_id: int, body: TrackPut, conn=Depends(get_conn)):
     return tracks.set_track_team(conn, track_id, body.team_id)
 
 
-@router.put("/tracks/{track_id}/player")
+@router.put("/tracks/{track_id}/player", responses={200: {"model": schemas.TrackOut}})
 def put_track_player(track_id: int, body: TrackPlayerPut, conn=Depends(get_conn)):
     return tracks.assign_track_player(conn, track_id, body.player_id)
 
 
-@router.get("/games/{game_id}/jersey-reads")
+@router.get("/games/{game_id}/jersey-reads", responses={200: {"model": list[schemas.JerseyReadOut]}})
 def list_jersey_reads(game_id: int, conn=Depends(get_conn)):
     return identity.list_jersey_reads(conn, game_id)

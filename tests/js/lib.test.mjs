@@ -67,6 +67,18 @@ test('fmtMin formats decimal minutes and pct rounds percentages', () => {
   assert.equal(lib.pct(0, 0), 0);
 });
 
+test('formatEta formats remaining seconds, minutes and hours and ignores invalid values', () => {
+  assert.equal(lib.formatEta(45), '~45s left');
+  assert.equal(lib.formatEta(45.4), '~45s left');
+  assert.equal(lib.formatEta(135), '~2m 15s left');
+  assert.equal(lib.formatEta(120), '~2m left');
+  assert.equal(lib.formatEta(3900), '~1h 5m left');
+  assert.equal(lib.formatEta(3600), '~1h left');
+  for (const bad of [null, undefined, 0, -1, NaN, Infinity, -Infinity, '', true, 'abc']) {
+    assert.equal(lib.formatEta(bad), '');
+  }
+});
+
 test('eventLabel describes every event type', () => {
   assert.equal(lib.eventLabel({ type: 'shot', payload: { made: true, points: 3 } }), '3PT made');
   assert.equal(lib.eventLabel({ type: 'shot', payload: { made: false, points: 2 } }), '2PT missed');

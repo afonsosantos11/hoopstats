@@ -171,6 +171,7 @@ declare namespace HS {
     stage: string | null;
     status: string;
     progress: number;
+    eta_s?: number | null;
     error: string | null;
     updated_at: string | null;
   }
@@ -212,6 +213,7 @@ declare namespace HS {
     status: string;
     stage?: string | null;
     progress?: number;
+    eta_s?: number | null;
     kind?: string | null;
     error?: string | null;
   }
@@ -282,6 +284,7 @@ declare namespace HS {
     fmtTimeExact(sec: unknown): string;
     parseClock(value: unknown): number;
     fmtMin(mins: unknown): string;
+    formatEta(etaS: unknown): string;
     pct(made: number, att: number): number;
     gameClock(startS: unknown, period: string | null | undefined, periods: Period[] | null | undefined): string;
     fmtDate(iso: string | null | undefined): string;

@@ -2,6 +2,7 @@ from fastapi import Depends, Request
 from pydantic import BaseModel, Field, field_validator
 
 from hoopstats import calibration
+from hoopstats.api import schemas
 from hoopstats.api.deps import get_conn, get_settings, get_worker
 from hoopstats.api.responses import JSONAPIRouter
 from hoopstats.errors import Conflict
@@ -46,7 +47,7 @@ class PreviewIn(BaseModel):
     points: list[CalibPointIn]
 
 
-@router.post("/calibration/preview")
+@router.post("/calibration/preview", responses={200: {"model": schemas.CalibrationPreviewOut}})
 def preview_calibration(body: PreviewIn):
     points = [point.model_dump() for point in body.points]
     homography = calibration.compute_homography(points)
@@ -58,19 +59,19 @@ def preview_calibration(body: PreviewIn):
     return {"homography": homography, "hoops": hoops, "guides": guides}
 
 
-@router.post("/presets", status_code=201)
+@router.post("/presets", status_code=201, responses={201: {"model": schemas.PresetOut}})
 def create_preset(body: PresetIn, conn=Depends(get_conn)):
     return calibration.create_preset(
         conn, body.name, body.court_standard, [point.model_dump() for point in body.points]
     )
 
 
-@router.get("/presets")
+@router.get("/presets", responses={200: {"model": list[schemas.PresetOut]}})
 def list_presets(conn=Depends(get_conn)):
     return calibration.list_presets(conn)
 
 
-@router.patch("/presets/{preset_id}")
+@router.patch("/presets/{preset_id}", responses={200: {"model": schemas.PresetOut}})
 def update_preset(preset_id: int, body: PresetPatch, conn=Depends(get_conn)):
     return calibration.update_preset(conn, preset_id, body.name)
 
@@ -80,7 +81,7 @@ def delete_preset(preset_id: int, conn=Depends(get_conn)):
     calibration.delete_preset(conn, preset_id)
 
 
-@router.put("/games/{game_id}/calibration")
+@router.put("/games/{game_id}/calibration", responses={200: {"model": schemas.GameOut}})
 def set_game_calibration(
     game_id: int,
     body: CalibrationIn,
