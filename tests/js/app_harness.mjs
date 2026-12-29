@@ -1,9 +1,16 @@
 // Shared VM harness for frontend unit tests that load the browser app bundles.
 import { readFileSync } from 'node:fs';
+import { isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 
-const web = (name) => fileURLToPath(new URL(`../../src/hoopstats/web/${name}`, import.meta.url));
+const webDir = fileURLToPath(new URL('../../src/hoopstats/web/', import.meta.url));
+const web = (name) => {
+  const path = resolve(webDir, name);
+  const rel = relative(webDir, path);
+  if (!rel || rel.startsWith('..') || isAbsolute(rel)) throw new Error(`refusing to load outside web bundle dir: ${name}`);
+  return path;
+};
 
 export function loadApp({ videoPath = null, analysis = null } = {}) {
   const ctx = { console };
@@ -11,7 +18,8 @@ export function loadApp({ videoPath = null, analysis = null } = {}) {
   ctx.globalThis = ctx.window;
   vm.createContext(ctx);
   for (const file of ['lib.js', 'app-state.js', 'app-views.js']) {
-    vm.runInContext(readFileSync(web(file), 'utf8'), ctx);
+    // Only local repo-built bundles from the validated webDir are evaluated in this isolated test context.
+    vm.runInContext(readFileSync(web(file), 'utf8'), ctx); // NOSONAR
   }
   const app = ctx.HSApp;
   app.state.game = {
