@@ -117,7 +117,7 @@ def list_identity_page(conn: sqlite3.Connection, game_id: int, offset: int = 0, 
     if ids:
         placeholders = ",".join("?" * len(ids))
         segment_rows = conn.execute(
-            f"SELECT * FROM track_segments WHERE track_id IN ({placeholders}) ORDER BY track_id, start_s, id",
+            f"SELECT * FROM track_segments WHERE track_id IN ({placeholders}) ORDER BY track_id, start_s, id",  # nosec B608
             ids,
         ).fetchall()
         for segment in segment_rows:
@@ -130,7 +130,7 @@ def list_identity_page(conn: sqlite3.Connection, game_id: int, offset: int = 0, 
             for _ in ids
         )
         read_rows = conn.execute(
-            f"SELECT id, track_id, number, confidence, at_s FROM ({arms}) ORDER BY track_id, at_s, id",
+            f"SELECT id, track_id, number, confidence, at_s FROM ({arms}) ORDER BY track_id, at_s, id",  # nosec B608
             ids,
         ).fetchall()
         reads = [

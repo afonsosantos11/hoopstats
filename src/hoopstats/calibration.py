@@ -28,24 +28,35 @@ def _clean_points(points: list[dict]) -> list[dict]:
 
 
 def compute_homography(points: list[dict]) -> list[list[float]]:
+    """Fit an image ``(u, v)`` to court ``(x, y)`` homography from >= 4 points.
+
+    Uses the direct linear transform: each correspondence contributes two rows
+    to ``A h = 0``, solved by the smallest right singular vector using SVD.
+    """
     clean = _clean_points(points)
     rows = []
     for p in clean:
         u, v, x, y = p["u"], p["v"], p["x"], p["y"]
+        # Cross-multiplying x = (H[0] @ [u, v, 1]) / (H[2] @ [u, v, 1]) gives two linear rows.
         rows.append([u, v, 1.0, 0.0, 0.0, 0.0, -x * u, -x * v, -x])
         rows.append([0.0, 0.0, 0.0, u, v, 1.0, -y * u, -y * v, -y])
     A = np.array(rows, dtype=float)
+    # Fewer than 8 independent equations leaves the homography undetermined up to scale.
     if np.linalg.matrix_rank(A) < 8:
         raise Invalid("degenerate calibration points")
+    # For exactly four points A is 8x9, so full_matrices is needed for all 9 right singular vectors.
     h = np.linalg.svd(A, full_matrices=A.shape[0] < A.shape[1])[2][-1]
     H = h.reshape(3, 3)
+    # Fix the projective scale for stable storage when the bottom-right entry is nonzero.
     if abs(H[2, 2]) > 1e-12:
         H = H / H[2, 2]
     return H.tolist()
 
 
 def project(homography: list[list[float]], u: float, v: float) -> tuple[float, float]:
+    """Project an image point ``(u, v)`` to court coordinates via a homography."""
     h = homography
+    # Homogeneous coordinates require dividing both numerators by the third component.
     denom = h[2][0] * u + h[2][1] * v + h[2][2]
     if abs(denom) < 1e-12:
         raise Invalid("point projects to infinity")
