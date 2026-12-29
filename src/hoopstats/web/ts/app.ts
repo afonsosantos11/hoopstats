@@ -54,9 +54,24 @@ namespace HSApp {
       paintSelection();
     } else if (act === 'clear-filters') {
       state.filters = { period: '', group: 'all', team: '' };
+      state.batchIds = [];
       paint();
     } else if (act === 'decide') {
       await decide(el.dataset.decision);
+    } else if (act === 'toggle-batch') {
+      toggleBatch(Number(el.dataset.id));
+      paint();
+    } else if (act === 'batch-confirm') {
+      await decideBatch('confirm');
+    } else if (act === 'batch-reject') {
+      await decideBatch('reject');
+    } else if (act === 'batch-clear') {
+      state.batchIds = [];
+      paint();
+    } else if (act === 'undo-last') {
+      await undoLast();
+    } else if (act === 'undo-step') {
+      await undoLast(Number(el.dataset.id));
     } else if (act === 'undo-event') {
       await undoEvent(Number(el.dataset.id));
     } else if (act === 'delete-event') {
@@ -207,9 +222,9 @@ namespace HSApp {
     if (kind === 'assign-player') await assignPlayer(el.value);
     else if (kind === 'track-player') await assignTrackPlayer(Number(el.dataset.track), el.value);
     else if (kind === 'segment-player') await assignSegment(el.dataset.segment, el.value);
-    else if (kind === 'filter-period') { state.filters.period = el.value; paint(); }
-    else if (kind === 'filter-group') { state.filters.group = el.value; paint(); }
-    else if (kind === 'filter-team') { state.filters.team = el.value; paint(); }
+    else if (kind === 'filter-period') { state.filters.period = el.value; state.batchIds = []; paint(); }
+    else if (kind === 'filter-group') { state.filters.group = el.value; state.batchIds = []; paint(); }
+    else if (kind === 'filter-team') { state.filters.team = el.value; state.batchIds = []; paint(); }
     else if (kind === 'jump-call') { if (el.hasAttribute('data-lazy-jump')) hydrateJumpSelect(el); state.selectedId = Number(el.value); paintSelection(); }
     else if (kind === 'cal-landmark') { state.cal.landmarkId = el.value; }
     else if (kind === 'track-team') await setTrackTeam(Number(el.dataset.track), el.value === '' ? null : Number(el.value));
@@ -258,8 +273,7 @@ namespace HSApp {
     if (onCallControl && /^[cCrRzZ]$/.test(key)) return;
     if (key === 'z' || key === 'Z') {
       e.preventDefault();
-      const target = lastDecidedTarget();
-      if (target) void undoEvent(target.id);
+      void undoLast();
       return;
     }
     if (!filteredQueue().length) return;

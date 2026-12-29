@@ -62,6 +62,16 @@ namespace HSApp {
       clicks: [], points: [], landmarkId: '', preview: null, previewError: null, previewLoading: false, previewSeq: 0,
     };
   }
+  export interface UndoEntry {
+    id: number;
+    label: string;
+    to: string;
+  }
+  export interface UndoStep {
+    id: number;
+    kind: 'single' | 'batch';
+    entries: UndoEntry[];
+  }
   export interface State {
     teams: HS.Team[];
     games: HS.Game[];
@@ -78,6 +88,8 @@ namespace HSApp {
     presets: HS.Preset[];
     selectedId: number | null;
     lastDecidedId: number | null;
+    batchIds: number[];
+    undoSteps: UndoStep[];
     gamesFormOpen: boolean;
     gamesVisible: number;
     rosterExpanded: Record<number, boolean>;
@@ -107,7 +119,7 @@ namespace HSApp {
   export const state: State = {
     teams: [], games: [], thresholds: {}, view: 'games', gameId: null,
     game: null, stats: null, queue: [], events: [], analysis: null,
-    tracks: [], reads: [], presets: [], selectedId: null, lastDecidedId: null,
+    tracks: [], reads: [], presets: [], selectedId: null, lastDecidedId: null, batchIds: [], undoSteps: [],
     gamesFormOpen: false, gamesVisible: GAMES_PAGE_SIZE, rosterExpanded: {}, segmentsExpanded: {}, statsExpanded: {}, busy: false, editId: null, manualOpen: false, summaries: {},
     showAllDecided: false, decidedLimit: REVIEW_LIST_PAGE_SIZE, manualShow: false, manualLimit: REVIEW_LIST_PAGE_SIZE, presetsShowAll: false, rosterEditId: null, upload: null,
     filters: { period: '', group: 'all', team: '' },
@@ -128,6 +140,8 @@ namespace HSApp {
     reviewRefreshPendingGame: number | null;
     reviewRefreshPendingToken: number;
     reviewRefreshInFlight: boolean;
+    undoSeq: number;
+    undoBlocked: Set<number>;
     routeSeq: number;
     routeView: View;
     routeGameId: number | null;
@@ -144,6 +158,8 @@ namespace HSApp {
     reviewRefreshPendingGame: null,
     reviewRefreshPendingToken: 0,
     reviewRefreshInFlight: false,
+    undoSeq: 0,
+    undoBlocked: new Set<number>(),
     routeSeq: 0,
     routeView: 'games',
     routeGameId: null,
@@ -283,6 +299,18 @@ namespace HSApp {
   }
   export const QUEUE_WINDOW_THRESHOLD = 200;
   export const QUEUE_WINDOW_SIZE = 50;
+  export function batchEvents(visible?: HS.Event[]): HS.Event[] {
+    const pendingIds = new Set((state.queue || []).map((e) => e.id));
+    if (state.batchIds.some((id) => !pendingIds.has(id))) state.batchIds = state.batchIds.filter((id) => pendingIds.has(id));
+    const selected = new Set(state.batchIds);
+    return (visible || filteredQueue()).filter((e) => selected.has(e.id));
+  }
+  export function toggleBatch(id: number): void {
+    if (!Number.isFinite(id) || !(state.queue || []).some((e) => e.id === id)) return;
+    const i = state.batchIds.indexOf(id);
+    if (i >= 0) state.batchIds.splice(i, 1);
+    else state.batchIds.push(id);
+  }
   export interface QueueWindow { start: number; end: number; total: number; windowed: boolean; }
   export function queueWindowRange(visible: HS.Event[], cur: HS.Event | null): QueueWindow {
     const total = visible.length;
@@ -384,12 +412,13 @@ namespace HSApp {
   export function decidedCalls(): HS.Event[] {
     return recentDecided(state.events, 4, true).rows;
   }
-  export function lastDecidedTarget(): HS.Event | null {
-    if (state.lastDecidedId != null) {
+  export function lastDecidedTarget(blocked?: Set<number>): HS.Event | null {
+    if (state.lastDecidedId != null && !(blocked && blocked.has(state.lastDecidedId))) {
       const e = (state.events || []).find((x) => x.id === state.lastDecidedId && x.status !== 'pending');
       if (e) return e;
     }
-    return recentDecided(state.events, 1).rows[0] || null;
+    const recent = recentDecided(state.events, 1).rows[0] || null;
+    return recent && !(blocked && blocked.has(recent.id)) ? recent : null;
   }
   export function decidedList(): string {
     const { total, rows } = recentDecided(state.events, 4, state.showAllDecided);

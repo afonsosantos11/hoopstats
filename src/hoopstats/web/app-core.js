@@ -140,6 +140,9 @@ var HSApp;
         if (HSApp.state.gameId !== id) {
             HSApp.state.selectedId = null;
             HSApp.state.lastDecidedId = null;
+            HSApp.state.batchIds = [];
+            HSApp.state.undoSteps = [];
+            HSApp.runtime.undoBlocked.clear();
             HSApp.state.identityPage = 0;
             HSApp.state.filters = { period: '', group: 'all', team: '' };
         }
@@ -1571,6 +1574,9 @@ var HSApp;
                 HSApp.state.identityTotal = 0;
                 HSApp.state.identityError = null;
                 HSApp.state.selectedId = null;
+                HSApp.state.batchIds = [];
+                HSApp.state.undoSteps = [];
+                HSApp.runtime.undoBlocked.clear();
             }
             const want = view === 'games' ? '#/games' : '#/g/' + gid + '/' + view;
             if (location.hash !== want) {
