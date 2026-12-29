@@ -119,6 +119,68 @@ def test_rebound_needs_two_samples_and_miss():
     assert rebound.detect(_ctx([player, two_samples]), []) == []
 
 
+def test_run_all_suppresses_impossible_shot_sequences_and_distant_shots(monkeypatch):
+    import hoopstats.pipeline.detectors as pkg
+    from hoopstats.pipeline.detectors import DetectedEvent
+
+    def ev(start, made, conf, x, hoop_x):
+        return DetectedEvent(
+            type="shot",
+            start_s=start,
+            payload={"made": made, "points": 3, "x": x, "y": 7.0},
+            confidence=conf,
+            detector="trajectory-shot",
+            detector_version="1",
+            hoop_x=hoop_x,
+            hoop_y=7.5,
+        )
+
+    kept = ev(10.0, True, 0.9, 5.0, 1.575)
+    opposite = ev(11.0, True, 0.9, 20.0, 26.425)
+    distant = ev(20.0, False, 0.9, 20.0, 1.575)
+    monkeypatch.setattr(pkg.shot, "detect", lambda c, **kwargs: [kept, opposite, distant])
+    monkeypatch.setattr(pkg.assist, "detect", lambda c, shots, **kwargs: [])
+    monkeypatch.setattr(pkg.rebound, "detect", lambda c, shots, **kwargs: [])
+    out = pkg.run_all(_ctx([]))
+    assert [c.start_s for c in out] == [10.0]
+
+
+def test_live_player_gate_rejects_shot_with_no_players_on_court():
+    import hoopstats.pipeline.detectors as pkg
+    from hoopstats import calibration
+    from hoopstats.pipeline import geometry
+    from hoopstats.pipeline.detectors import DetectedEvent
+
+    pts = [
+        {"u": 40, "v": 40, "x": 0, "y": 0},
+        {"u": 600, "v": 40, "x": 28, "y": 0},
+        {"u": 600, "v": 340, "x": 28, "y": 15},
+        {"u": 40, "v": 340, "x": 0, "y": 15},
+    ]
+    ctx = _ctx([_track(i, "player", [(t, 0, 0, 10, 10) for t in (4.9, 5.0, 5.2)]) for i in range(1, 7)])
+    ctx = DetectorContext(
+        game_id=1,
+        duration_s=20.0,
+        court_standard="FIBA",
+        calibration={"source": "manual", "homography": calibration.compute_homography(pts)},
+        width=640,
+        height=420,
+        tracks=ctx.tracks,
+    )
+    event = DetectedEvent(
+        type="shot",
+        start_s=5.0,
+        payload={"made": False, "points": 2, "x": 5.0, "y": 7.0},
+        confidence=0.9,
+        detector="trajectory-shot",
+        detector_version="1",
+        hoop_x=1.575,
+        hoop_y=7.5,
+    )
+    players = geometry.player_timelines(ctx.tracks)
+    assert pkg._filter_shots(ctx, [event], players) == []
+
+
 def test_run_all_registers_detectors_and_relations(monkeypatch):
     assert set(__import__("hoopstats.pipeline.detectors", fromlist=["DETECTOR_REGISTRY"]).DETECTOR_REGISTRY) == {
         "shot",

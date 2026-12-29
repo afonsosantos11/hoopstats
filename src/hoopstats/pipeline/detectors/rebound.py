@@ -10,6 +10,7 @@ DETECTOR_NAME = "possession-rebound"
 DETECTOR_VERSION = "1"
 
 WINDOW_S = 4.0
+MAX_REBOUND_DELAY_S = 2.5
 MIN_SAMPLES = 2
 EXPANDED_BOX_MARGIN = 0.2
 NEAREST_MAX_GAP_RATIO = 0.2
@@ -209,6 +210,8 @@ def detect(
             player = player_timeline[0]
             delay = max(0.0, gain_t - window_start)
             confidence = round(min(0.96, 0.88 + 0.07 * max(0.0, 1.0 - delay / WINDOW_S)), 2)
+        if delay > MAX_REBOUND_DELAY_S:
+            continue
         if player_timeline is None or not _rebound_location_trustworthy(
             ctx, views, shot, player_timeline, gain_t, delay
         ):

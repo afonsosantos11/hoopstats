@@ -595,6 +595,8 @@ def _old_rebound_detect(ctx, shots, *, ball_samples=None, players=None):
             player = timeline[0]
             delay = max(0.0, gain_t - window_start)
             confidence = round(min(0.96, 0.88 + 0.07 * max(0.0, 1.0 - delay / rebound.WINDOW_S)), 2)
+        if delay > rebound.MAX_REBOUND_DELAY_S:
+            continue
         if timeline is None or not rebound._rebound_location_trustworthy(ctx, views, shot_ev, timeline, gain_t, delay):
             confidence = min(confidence, rebound.UNTRUSTED_REBOUND_CONFIDENCE_CAP)
         events.append(_old_event("rebound", float(gain_t), confidence, player, shot_ev))

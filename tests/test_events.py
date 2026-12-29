@@ -105,6 +105,21 @@ def test_auto_thresholds_replacement_and_preservation(conn):
     assert events.list_events(conn, g["id"], status="pending")[0]["start_s"] == 50.0
 
 
+def test_auto_confirm_can_be_disabled(conn):
+    g, p1, _p2 = _setup(conn)
+    track = tracks.create_track(conn, g["id"], "player", 0, 600, team_id=p1["team_id"])
+    counts = events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [make_candidate(track_id=track["id"], confidence=0.99, start_s=10)],
+        {"shot": 0.85},
+        confirm=False,
+    )
+    assert counts == {"confirmed": 0, "pending": 1}
+    row = events.list_events(conn, g["id"])[0]
+    assert row["status"] == "pending" and row["decided_at"] is None
+
+
 def test_auto_needs_resolvable_player_or_team(conn):
     g, p1, p2 = _setup(conn)
     track = tracks.create_track(conn, g["id"], "player", 0, 600)

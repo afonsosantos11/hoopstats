@@ -364,7 +364,7 @@ def run_analysis(
     )
     candidates = detectors.run_all(ctx) if caps["detectors"]["shot"] else []
     candidates = exclude_decided(conn, game_id, candidates)
-    events.replace_pending_auto_events(conn, game_id, candidates, settings.thresholds)
+    events.replace_pending_auto_events(conn, game_id, candidates, settings.thresholds, confirm=False)
     games.set_capabilities(conn, game_id, caps)
     state.finish_job(conn, game_id)
 
@@ -421,6 +421,6 @@ def run_redetect(conn, settings: Settings, game_id: int) -> None:
     )
     candidates = detectors.run_all(ctx) if caps["detectors"]["shot"] else []
     candidates = exclude_decided(conn, game_id, candidates)
-    events.replace_pending_auto_events(conn, game_id, candidates, settings.thresholds)
+    events.replace_pending_auto_events(conn, game_id, candidates, settings.thresholds, confirm=False)
     games.set_capabilities(conn, game_id, caps)
     state.finish_job(conn, game_id)

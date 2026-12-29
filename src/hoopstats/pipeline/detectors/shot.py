@@ -22,6 +22,7 @@ EXPANDED_BOX_MARGIN = 0.2
 NEAREST_RELEASE_WINDOW_S = 0.3
 NEAREST_GAP_RATIO_LIMIT = 1.5
 MAX_PLAUSIBLE_SHOT_DISTANCE_M = 12.0
+MADE_MAX_FLIGHT_S = 2.5
 WEAK_ATTRIBUTION_CONFIDENCE_CAP = 0.84
 FREE_THROW_DWELL_RADIUS_M = 0.80
 FREE_THROW_MIN_DWELL_S = 1.0
@@ -638,6 +639,8 @@ def _process_visit(
     ceiling = WEAK_ATTRIBUTION_CONFIDENCE_CAP if weak_attribution or extrapolated else 0.98
     confidence = round(min(ceiling, confidence), 2)
     end_t = cross_t if cross_t is not None else visit_last_t
+    if made and end_t - release_t > MADE_MAX_FLIGHT_S:
+        return None
     if not all(math.isfinite(val) for val in (x, y, release_t, end_t, confidence)):
         return None
     ft_y = width / 2.0
