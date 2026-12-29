@@ -26,6 +26,13 @@ def _build_detector(
     imgsz: int | None = None,
     ball_conf: float | None = None,
 ):
+    """Build a detector from a factory, passing only the options it accepts.
+
+    Real and fake detector factories have different signatures: positional-only,
+    keyword-only, or a catch-all ``**kwargs``. Inspecting the signature lets
+    tracking options reach factories that support them without breaking custom
+    or test factories that do not.
+    """
     wanted = {
         "device": device,
         "model_name": model_name,
@@ -38,6 +45,7 @@ def _build_detector(
     try:
         params = list(inspect.signature(factory).parameters.values())
     except (TypeError, ValueError):
+        # Builtins and some C callables expose no inspectable signature.
         return factory()
     by_name = {param.name: param for param in params}
     has_var_kwargs = any(param.kind is inspect.Parameter.VAR_KEYWORD for param in params)
@@ -46,6 +54,7 @@ def _build_detector(
     for name, value in wanted.items():
         param = by_name.get(name)
         if param is None:
+            # Unknown names are fine only when the factory accepts **kwargs.
             if has_var_kwargs:
                 kwargs[name] = value
             continue
@@ -57,12 +66,14 @@ def _build_detector(
                 and (p.name in wanted or p.default is not inspect.Parameter.empty)
                 for p in before
             ):
+                # Positional-only values need earlier slots filled with options or defaults.
                 for slot, p in enumerate(params[: index + 1]):
                     if p.name in wanted:
                         positional[slot] = wanted[p.name]
                     elif p.kind is inspect.Parameter.POSITIONAL_ONLY and p.default is not inspect.Parameter.empty:
                         positional[slot] = p.default
         elif param.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY):
+            # Both positional-or-keyword and keyword-only params can be passed by name.
             kwargs[name] = value
     args: tuple = ()
     if positional:
