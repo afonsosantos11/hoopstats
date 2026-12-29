@@ -17,6 +17,7 @@ ENV_NAMES = (
     "HOOPSTATS_BALL_MAX_MISSES",
     "HOOPSTATS_MOTION_BALL",
     "HOOPSTATS_SQLITE_WAL_NORMAL",
+    "HOOPSTATS_MAX_UPLOAD_BYTES",
 )
 
 
@@ -33,6 +34,7 @@ def test_settings_defaults(monkeypatch):
     assert s.ball_max_misses == 3
     assert s.motion_ball is True
     assert s.sqlite_wal_normal is False
+    assert s.max_upload_bytes == 10 * 1024 * 1024 * 1024
 
 
 def test_settings_env_overrides(monkeypatch):
@@ -47,6 +49,7 @@ def test_settings_env_overrides(monkeypatch):
     monkeypatch.setenv("HOOPSTATS_BALL_MAX_MISSES", "5")
     monkeypatch.setenv("HOOPSTATS_MOTION_BALL", "off")
     monkeypatch.setenv("HOOPSTATS_SQLITE_WAL_NORMAL", "on")
+    monkeypatch.setenv("HOOPSTATS_MAX_UPLOAD_BYTES", "1048576")
     s = Settings.from_env()
     assert s.data_dir == Path("/tmp/hs") and s.track_fps == 5.0 and s.track_batch_size == 16
     assert s.track_checkpoint_interval_s == 60.0
@@ -57,6 +60,7 @@ def test_settings_env_overrides(monkeypatch):
     assert s.ball_max_misses == 5
     assert s.motion_ball is False
     assert s.sqlite_wal_normal is True
+    assert s.max_upload_bytes == 1048576
 
 
 @pytest.mark.parametrize("value", ["0", "-1", "nan", "inf", "abc"])
@@ -69,6 +73,13 @@ def test_settings_rejects_bad_track_fps(monkeypatch, value):
 @pytest.mark.parametrize("value", ["0", "-3", "2.5"])
 def test_settings_rejects_bad_batch_size(monkeypatch, value):
     monkeypatch.setenv("HOOPSTATS_TRACK_BATCH_SIZE", value)
+    with pytest.raises(Invalid):
+        Settings.from_env()
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "2.5", "abc"])
+def test_settings_rejects_bad_max_upload_bytes(monkeypatch, value):
+    monkeypatch.setenv("HOOPSTATS_MAX_UPLOAD_BYTES", value)
     with pytest.raises(Invalid):
         Settings.from_env()
 

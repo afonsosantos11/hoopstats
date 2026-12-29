@@ -16,6 +16,7 @@ DEFAULT_TRACK_IMGSZ = 640
 DEFAULT_TRACK_BALL_CONF = 0.10
 DEFAULT_BALL_MAX_CENTER_DIST: float | None = None
 DEFAULT_BALL_MAX_MISSES = 3
+DEFAULT_MAX_UPLOAD_BYTES = 10 * 1024 * 1024 * 1024
 MIN_TRACK_IMGSZ = 32
 MAX_TRACK_IMGSZ = 4096
 YOLO_MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}\.pt")
@@ -110,6 +111,7 @@ class Settings:
     ball_max_misses: int = DEFAULT_BALL_MAX_MISSES
     motion_ball: bool = True
     sqlite_wal_normal: bool = False
+    max_upload_bytes: int = DEFAULT_MAX_UPLOAD_BYTES
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -127,4 +129,5 @@ class Settings:
             ball_max_misses=_env_positive_int("HOOPSTATS_BALL_MAX_MISSES", DEFAULT_BALL_MAX_MISSES),
             motion_ball=_env_bool("HOOPSTATS_MOTION_BALL", True),
             sqlite_wal_normal=_env_bool("HOOPSTATS_SQLITE_WAL_NORMAL", False),
+            max_upload_bytes=_env_positive_int("HOOPSTATS_MAX_UPLOAD_BYTES", DEFAULT_MAX_UPLOAD_BYTES),
         )

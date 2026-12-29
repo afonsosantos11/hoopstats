@@ -14,7 +14,7 @@ from hoopstats.config import (
     YOLO_MODEL_RE,
     Settings,
 )
-from hoopstats.errors import Conflict, Invalid, NotFound
+from hoopstats.errors import Conflict, Invalid, NotFound, PayloadTooLarge
 
 logger = logging.getLogger(__name__)
 
@@ -390,6 +390,10 @@ def save_video(
     try:
         with tmp.open("wb") as out:
             while chunk := stream.read(1024 * 1024):
+                if copied + len(chunk) > settings.max_upload_bytes:
+                    raise PayloadTooLarge(
+                        f"video file exceeds maximum upload size of {settings.max_upload_bytes} bytes"
+                    )
                 out.write(chunk)
                 copied += len(chunk)
         if copied == 0:

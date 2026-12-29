@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -8,11 +9,12 @@ from fastapi.staticfiles import StaticFiles
 from hoopstats.api import calibration, compression, events, games, identity, pipeline, rosters, stats
 from hoopstats.config import Settings
 from hoopstats.db import init_db, open_db
-from hoopstats.errors import Conflict, Invalid, NotFound
+from hoopstats.errors import Conflict, Invalid, NotFound, PayloadTooLarge
 from hoopstats.pipeline import state
 from hoopstats.pipeline.worker import PipelineWorker
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+logger = logging.getLogger(__name__)
 
 
 def create_app(settings: Settings | None = None, *, worker: PipelineWorker | None = None) -> FastAPI:
@@ -51,6 +53,20 @@ def create_app(settings: Settings | None = None, *, worker: PipelineWorker | Non
     @app.exception_handler(Conflict)
     def conflict(request: Request, exc: Conflict):
         return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+    @app.exception_handler(PayloadTooLarge)
+    def payload_too_large(request: Request, exc: PayloadTooLarge):
+        return JSONResponse(status_code=413, content={"detail": str(exc)})
+
+    @app.exception_handler(Exception)
+    def unhandled_error(request: Request, exc: Exception):
+        logger.error(
+            "Unhandled error on %s %s",
+            request.method,
+            request.url.path,
+            exc_info=(type(exc), exc, exc.__traceback__),
+        )
+        return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
     @app.get("/api/health")
     def health():

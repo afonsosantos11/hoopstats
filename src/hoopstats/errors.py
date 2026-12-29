@@ -8,3 +8,7 @@ class Invalid(Exception):
 
 class Conflict(Exception):
     pass
+
+
+class PayloadTooLarge(Exception):
+    pass
