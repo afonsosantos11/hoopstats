@@ -117,6 +117,7 @@ namespace HSApp {
   function pushUndoStep(kind: 'single' | 'batch', entries: UndoEntry[]): number {
     if (!entries.length) return 0;
     const id = ++runtime.undoSeq;
+    for (const entry of entries) runtime.undoBlocked.delete(entry.id);
     state.undoSteps.push({ id, kind, entries });
     return id;
   }
@@ -205,7 +206,7 @@ namespace HSApp {
       step = state.undoSteps.pop();
     }
     if (!step) {
-      const target = lastDecidedTarget();
+      const target = lastDecidedTarget(runtime.undoBlocked);
       if (target) await undoEvent(target.id);
       return;
     }
@@ -232,6 +233,7 @@ namespace HSApp {
       if (state.gameId !== gid) return;
       if (remaining.length) state.undoSteps.splice(Math.max(0, Math.min(index, state.undoSteps.length)), 0, { id: step.id, kind: step.kind, entries: remaining });
       if (state.lastDecidedId != null && (restored.includes(state.lastDecidedId) || skipped.includes(state.lastDecidedId))) state.lastDecidedId = null;
+      for (const id of skipped) runtime.undoBlocked.add(id);
       if (restored.length) {
         state.selectedId = restored[0];
         if (step.kind === 'batch') {
@@ -240,8 +242,8 @@ namespace HSApp {
           const restoredEvent = (state.events || []).find((e) => e.id === restored[0]);
           toast('Restored ' + (restoredEvent ? eventLabel(restoredEvent) : (step.entries[0].label || 'Event')) + ' to the queue');
         }
-        paint();
       }
+      if (restored.length || skipped.length) paint();
       if (firstError) toast(firstError, 'bad');
     } finally { state.busy = false; }
   }
@@ -254,6 +256,7 @@ namespace HSApp {
       if (!current) return;
       const restored = ev || (state.events || []).find((e) => e.id === id);
       if (restored && state.lastDecidedId === restored.id) state.lastDecidedId = null;
+      runtime.undoBlocked.delete(id);
       removeUndoEntry(id);
       state.selectedId = restored ? restored.id : id;
       toast('Restored ' + eventLabel(restored || ({ type: 'Event' } as HS.Event)) + ' to the queue');
@@ -457,7 +460,7 @@ namespace HSApp {
     try {
       await api('/games/' + id, { method: 'DELETE' });
       invalidateShell();
-      if (state.gameId === id) { state.gameId = null; state.game = null; state.stats = null; state.queue = []; state.events = []; state.analysis = null; state.selectedId = null; state.lastDecidedId = null; state.batchIds = []; state.undoSteps = []; state.editId = null; }
+      if (state.gameId === id) { state.gameId = null; state.game = null; state.stats = null; state.queue = []; state.events = []; state.analysis = null; state.selectedId = null; state.lastDecidedId = null; state.batchIds = []; state.undoSteps = []; runtime.undoBlocked.clear(); state.editId = null; }
       state.gamesFormOpen = false;
       state.view = 'games';
       toast('Game deleted', 'ok');

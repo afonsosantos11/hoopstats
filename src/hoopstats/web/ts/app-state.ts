@@ -141,6 +141,7 @@ namespace HSApp {
     reviewRefreshPendingToken: number;
     reviewRefreshInFlight: boolean;
     undoSeq: number;
+    undoBlocked: Set<number>;
     routeSeq: number;
     routeView: View;
     routeGameId: number | null;
@@ -158,6 +159,7 @@ namespace HSApp {
     reviewRefreshPendingToken: 0,
     reviewRefreshInFlight: false,
     undoSeq: 0,
+    undoBlocked: new Set<number>(),
     routeSeq: 0,
     routeView: 'games',
     routeGameId: null,
@@ -410,12 +412,13 @@ namespace HSApp {
   export function decidedCalls(): HS.Event[] {
     return recentDecided(state.events, 4, true).rows;
   }
-  export function lastDecidedTarget(): HS.Event | null {
-    if (state.lastDecidedId != null) {
+  export function lastDecidedTarget(blocked?: Set<number>): HS.Event | null {
+    if (state.lastDecidedId != null && !(blocked && blocked.has(state.lastDecidedId))) {
       const e = (state.events || []).find((x) => x.id === state.lastDecidedId && x.status !== 'pending');
       if (e) return e;
     }
-    return recentDecided(state.events, 1).rows[0] || null;
+    const recent = recentDecided(state.events, 1).rows[0] || null;
+    return recent && !(blocked && blocked.has(recent.id)) ? recent : null;
   }
   export function decidedList(): string {
     const { total, rows } = recentDecided(state.events, 4, state.showAllDecided);

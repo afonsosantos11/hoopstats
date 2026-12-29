@@ -128,7 +128,7 @@ namespace HSApp {
     if (seq !== undefined && seq !== runtime.renderSeq) return;
     if (state.gameId !== id) {
       state.selectedId = null; state.lastDecidedId = null;
-      state.batchIds = []; state.undoSteps = [];
+      state.batchIds = []; state.undoSteps = []; runtime.undoBlocked.clear();
       state.identityPage = 0;
       state.filters = { period: '', group: 'all', team: '' };
     }
@@ -1175,7 +1175,7 @@ namespace HSApp {
       if (view !== 'games') state.rosterEditId = null;
       if (gameChanged || view !== 'setup') { state.cal = blankCal(); state.presetsShowAll = false; state.segmentsExpanded = {}; }
       if (gameChanged || view !== 'stats') state.statsExpanded = {};
-      if (view === 'games') { state.gamesVisible = GAMES_PAGE_SIZE; state.rosterExpanded = {}; state.segmentsExpanded = {}; state.game = null; state.stats = null; state.queue = []; state.events = []; state.analysis = null; state.tracks = []; state.reads = []; state.identityTotal = 0; state.identityError = null; state.selectedId = null; state.batchIds = []; state.undoSteps = []; }
+      if (view === 'games') { state.gamesVisible = GAMES_PAGE_SIZE; state.rosterExpanded = {}; state.segmentsExpanded = {}; state.game = null; state.stats = null; state.queue = []; state.events = []; state.analysis = null; state.tracks = []; state.reads = []; state.identityTotal = 0; state.identityError = null; state.selectedId = null; state.batchIds = []; state.undoSteps = []; runtime.undoBlocked.clear(); }
       const want = view === 'games' ? '#/games' : '#/g/' + gid + '/' + view;
       if (location.hash !== want) { try { history.replaceState(null, '', want); } catch (err) { /* ignore */ } }
       runtime.renderedSeq = seq;

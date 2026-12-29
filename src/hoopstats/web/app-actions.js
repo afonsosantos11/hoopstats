@@ -135,6 +135,8 @@ var HSApp;
         if (!entries.length)
             return 0;
         const id = ++HSApp.runtime.undoSeq;
+        for (const entry of entries)
+            HSApp.runtime.undoBlocked.delete(entry.id);
         HSApp.state.undoSteps.push({ id, kind, entries });
         return id;
     }
@@ -249,7 +251,7 @@ var HSApp;
             step = HSApp.state.undoSteps.pop();
         }
         if (!step) {
-            const target = HSApp.lastDecidedTarget();
+            const target = HSApp.lastDecidedTarget(HSApp.runtime.undoBlocked);
             if (target)
                 await undoEvent(target.id);
             return;
@@ -289,6 +291,8 @@ var HSApp;
                 HSApp.state.undoSteps.splice(Math.max(0, Math.min(index, HSApp.state.undoSteps.length)), 0, { id: step.id, kind: step.kind, entries: remaining });
             if (HSApp.state.lastDecidedId != null && (restored.includes(HSApp.state.lastDecidedId) || skipped.includes(HSApp.state.lastDecidedId)))
                 HSApp.state.lastDecidedId = null;
+            for (const id of skipped)
+                HSApp.runtime.undoBlocked.add(id);
             if (restored.length) {
                 HSApp.state.selectedId = restored[0];
                 if (step.kind === 'batch') {
@@ -298,8 +302,9 @@ var HSApp;
                     const restoredEvent = (HSApp.state.events || []).find((e) => e.id === restored[0]);
                     HSApp.toast('Restored ' + (restoredEvent ? HSApp.eventLabel(restoredEvent) : (step.entries[0].label || 'Event')) + ' to the queue');
                 }
-                HSApp.paint();
             }
+            if (restored.length || skipped.length)
+                HSApp.paint();
             if (firstError)
                 HSApp.toast(firstError, 'bad');
         }
@@ -319,6 +324,7 @@ var HSApp;
             const restored = ev || (HSApp.state.events || []).find((e) => e.id === id);
             if (restored && HSApp.state.lastDecidedId === restored.id)
                 HSApp.state.lastDecidedId = null;
+            HSApp.runtime.undoBlocked.delete(id);
             removeUndoEntry(id);
             HSApp.state.selectedId = restored ? restored.id : id;
             HSApp.toast('Restored ' + HSApp.eventLabel(restored || { type: 'Event' }) + ' to the queue');
@@ -615,6 +621,7 @@ var HSApp;
                 HSApp.state.lastDecidedId = null;
                 HSApp.state.batchIds = [];
                 HSApp.state.undoSteps = [];
+                HSApp.runtime.undoBlocked.clear();
                 HSApp.state.editId = null;
             }
             HSApp.state.gamesFormOpen = false;

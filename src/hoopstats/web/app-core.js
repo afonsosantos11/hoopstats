@@ -142,6 +142,7 @@ var HSApp;
             HSApp.state.lastDecidedId = null;
             HSApp.state.batchIds = [];
             HSApp.state.undoSteps = [];
+            HSApp.runtime.undoBlocked.clear();
             HSApp.state.identityPage = 0;
             HSApp.state.filters = { period: '', group: 'all', team: '' };
         }
@@ -1575,6 +1576,7 @@ var HSApp;
                 HSApp.state.selectedId = null;
                 HSApp.state.batchIds = [];
                 HSApp.state.undoSteps = [];
+                HSApp.runtime.undoBlocked.clear();
             }
             const want = view === 'games' ? '#/games' : '#/g/' + gid + '/' + view;
             if (location.hash !== want) {

@@ -319,6 +319,44 @@ test('undo skips entries whose status changed after the decision', async () => {
   assert.equal(app2.state.undoSteps.length, 0);
 });
 
+test('all-skipped steps clear undo UI and repeated undo or Z does not revert them', async () => {
+  const server = makeServer([event(1), event(2)]);
+  const { app, dispatchKey } = makeContext(server, true);
+  app.state.selectedId = 1;
+  await app.decide('confirm');
+  app.state.events.find((e) => e.id === 1).status = 'rejected';
+  app.state.queue = app.reviewQueue(app.state.events);
+  const before = server.attempts.length;
+  await app.undoLast();
+  assert.equal(server.attempts.length, before);
+  assert.equal(app.state.undoSteps.length, 0);
+  assert.doesNotMatch(app.reviewView(), /data-act="undo-last"/);
+  assert.doesNotMatch(app.batchBar(), /data-act="undo-last"/);
+  await app.undoLast();
+  dispatchKey('z');
+  await flush();
+  assert.equal(server.attempts.length, before);
+
+  const server2 = makeServer([event(1), event(2)]);
+  const ctx2 = makeContext(server2, true);
+  const app2 = ctx2.app;
+  app2.toggleBatch(1);
+  app2.toggleBatch(2);
+  await app2.decideBatch('confirm');
+  for (const ev of app2.state.events) ev.status = 'rejected';
+  app2.state.queue = app2.reviewQueue(app2.state.events);
+  const before2 = server2.attempts.length;
+  await app2.undoLast();
+  assert.equal(server2.attempts.length, before2);
+  assert.equal(app2.state.undoSteps.length, 0);
+  assert.doesNotMatch(app2.reviewView(), /data-act="undo-last"/);
+  assert.doesNotMatch(app2.batchBar(), /data-act="undo-last"/);
+  await app2.undoLast();
+  ctx2.dispatchKey('z');
+  await flush();
+  assert.equal(server2.attempts.length, before2);
+});
+
 test('changing or clearing review filters clears batch selection', async () => {
   const server = makeServer([event(1), event(2), event(3)]);
   const { app, dispatchChange, dispatchClick } = makeContext(server, true);
