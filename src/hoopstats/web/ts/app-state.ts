@@ -68,6 +68,7 @@ namespace HSApp {
     to: string;
   }
   export interface UndoStep {
+    id: number;
     kind: 'single' | 'batch';
     entries: UndoEntry[];
   }
@@ -139,6 +140,7 @@ namespace HSApp {
     reviewRefreshPendingGame: number | null;
     reviewRefreshPendingToken: number;
     reviewRefreshInFlight: boolean;
+    undoSeq: number;
     routeSeq: number;
     routeView: View;
     routeGameId: number | null;
@@ -155,6 +157,7 @@ namespace HSApp {
     reviewRefreshPendingGame: null,
     reviewRefreshPendingToken: 0,
     reviewRefreshInFlight: false,
+    undoSeq: 0,
     routeSeq: 0,
     routeView: 'games',
     routeGameId: null,

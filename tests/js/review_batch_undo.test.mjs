@@ -61,15 +61,28 @@ function makeServer(initial) {
 
 function makeContext(server, withKeyboard = false) {
   const listeners = {};
+  const makeEl = () => ({
+    className: '', dataset: {}, children: [], parentNode: null, textContent: '',
+    appendChild(child) { this.children.push(child); child.parentNode = this; },
+    classList: { add() {}, toggle() {}, contains() { return false; } },
+  });
+  const toastRoot = {
+    children: [],
+    get firstChild() { return this.children[0] || null; },
+    appendChild(el) { this.children.push(el); el.parentNode = this; },
+    removeChild(el) { const i = this.children.indexOf(el); if (i >= 0) this.children.splice(i, 1); el.parentNode = null; },
+  };
   const document = {
     addEventListener(type, fn) { (listeners[type] || (listeners[type] = [])).push(fn); },
-    getElementById() { return null; },
+    getElementById(id) { return id === 'toast-root' ? toastRoot : null; },
     querySelector() { return null; },
     querySelectorAll() { return []; },
-    createElement() { return {}; },
+    createElement() { return makeEl(); },
   };
   const ctx = {
-    console, document, setTimeout, clearTimeout,
+    console, document,
+    setTimeout: (fn, ms, ...args) => (ms >= 1000 ? 0 : setTimeout(fn, ms, ...args)),
+    clearTimeout,
     FormData: class {},
     fetch: server.fetch,
     addEventListener() {},
@@ -104,7 +117,15 @@ function makeContext(server, withKeyboard = false) {
     const el = { dataset, closest(sel) { return sel === '[data-act]' ? el : null; } };
     for (const fn of listeners.click || []) await fn({ target: el });
   };
-  return { app, server, dispatchKey, dispatchClick };
+  const dispatchChange = async (dataset, value) => {
+    const el = { dataset, value, closest(sel) { return sel === '[data-change]' ? el : null; } };
+    for (const fn of listeners.change || []) await fn({ target: el });
+  };
+  const toasts = () => toastRoot.children.map((el) => {
+    const btn = el.children.find((child) => child.className === 'toast-act');
+    return { text: el.children[0] ? el.children[0].textContent : '', act: btn ? btn.dataset.act : null, id: btn ? btn.dataset.id : null };
+  });
+  return { app, server, dispatchKey, dispatchClick, dispatchChange, toasts };
 }
 
 test('batch bar and queue cards expose selection controls and undo state', () => {
@@ -130,8 +151,8 @@ test('batch bar and queue cards expose selection controls and undo state', () =>
   assert.equal((parts.queue.match(/data-act="toggle-batch"/g) || []).length, 3);
 
   app.state.undoSteps = [
-    { kind: 'single', entries: [{ id: 1, label: '2PT made', to: 'confirmed' }] },
-    { kind: 'batch', entries: [{ id: 2, label: '2PT made', to: 'confirmed' }, { id: 3, label: '2PT made', to: 'rejected' }] },
+    { id: 1, kind: 'single', entries: [{ id: 1, label: '2PT made', to: 'confirmed' }] },
+    { id: 2, kind: 'batch', entries: [{ id: 2, label: '2PT made', to: 'confirmed' }, { id: 3, label: '2PT made', to: 'rejected' }] },
   ];
   html = app.batchBar();
   assert.match(html, /data-act="undo-last"/);
@@ -224,6 +245,98 @@ test('stale batch selections are ignored without firing writes', async () => {
   await app.decideBatch('confirm');
   eq(server.attempts, []);
   eq(app.state.batchIds, []);
+});
+
+test('batch toast undo targets its own step after a newer single decision', async () => {
+  const server = makeServer([event(1), event(2), event(3)]);
+  const { app, dispatchClick, toasts } = makeContext(server, true);
+  app.toggleBatch(1);
+  app.toggleBatch(2);
+  await app.decideBatch('confirm');
+  const batchToast = toasts().at(-1);
+  assert.equal(batchToast.act, 'undo-step');
+  assert.match(batchToast.id, /^\d+$/);
+
+  app.state.selectedId = 3;
+  await app.decide('confirm');
+  assert.equal(app.state.undoSteps.length, 2);
+  const before = server.attempts.length;
+  await dispatchClick({ act: batchToast.act, id: batchToast.id });
+  eq(server.attempts.slice(before), [{ id: 1, status: 'pending' }, { id: 2, status: 'pending' }]);
+  eq(server.events.map((e) => e.status), ['pending', 'pending', 'confirmed']);
+  assert.equal(app.state.undoSteps.length, 1);
+
+  await app.undoLast();
+  eq(server.events.map((e) => e.status), ['pending', 'pending', 'pending']);
+  assert.equal(app.state.undoSteps.length, 0);
+});
+
+test('undo last stays available in empty and filtered-empty review states', async () => {
+  const server = makeServer([event(1), event(2)]);
+  const { app } = makeContext(server);
+  assert.equal(app.batchBar([]), '');
+  app.toggleBatch(1);
+  app.toggleBatch(2);
+  await app.decideBatch('confirm');
+  let view = app.reviewView();
+  assert.match(view, /All caught up/);
+  assert.match(view, /data-act="undo-last"/);
+
+  const server2 = makeServer([event(1), event(2)]);
+  const { app: app2 } = makeContext(server2);
+  app2.state.selectedId = 1;
+  await app2.decide('confirm');
+  app2.state.filters = { period: 'Q9', group: 'all', team: '' };
+  view = app2.reviewView();
+  assert.match(view, /No calls match these filters/);
+  assert.match(view, /data-act="undo-last"/);
+});
+
+test('undo skips entries whose status changed after the decision', async () => {
+  const server = makeServer([event(1), event(2)]);
+  const { app } = makeContext(server);
+  app.state.selectedId = 1;
+  await app.decide('confirm');
+  app.state.events.find((e) => e.id === 1).status = 'rejected';
+  const before = server.attempts.length;
+  await app.undoLast();
+  assert.equal(server.attempts.length, before);
+  assert.equal(app.state.events.find((e) => e.id === 1).status, 'rejected');
+  assert.equal(app.state.lastDecidedId, null);
+  assert.equal(app.state.undoSteps.length, 0);
+
+  const server2 = makeServer([event(1), event(2), event(3)]);
+  const { app: app2 } = makeContext(server2);
+  app2.toggleBatch(1);
+  app2.toggleBatch(2);
+  await app2.decideBatch('confirm');
+  app2.state.events.find((e) => e.id === 1).status = 'rejected';
+  const before2 = server2.attempts.length;
+  await app2.undoLast();
+  eq(server2.attempts.slice(before2), [{ id: 2, status: 'pending' }]);
+  eq(server2.events.map((e) => e.status), ['confirmed', 'pending', 'pending']);
+  eq(app2.state.queue.map((e) => e.id), [2, 3]);
+  assert.equal(app2.state.undoSteps.length, 0);
+});
+
+test('changing or clearing review filters clears batch selection', async () => {
+  const server = makeServer([event(1), event(2), event(3)]);
+  const { app, dispatchChange, dispatchClick } = makeContext(server, true);
+  app.toggleBatch(1);
+  app.toggleBatch(2);
+  await dispatchChange({ change: 'filter-group' }, 'shots');
+  eq(app.state.batchIds, []);
+  assert.equal(app.state.filters.group, 'shots');
+
+  app.toggleBatch(1);
+  app.toggleBatch(2);
+  await dispatchChange({ change: 'filter-team' }, '1');
+  eq(app.state.batchIds, []);
+
+  app.toggleBatch(1);
+  await dispatchClick({ act: 'clear-filters' });
+  eq(app.state.batchIds, []);
+  eq(app.state.filters, { period: '', group: 'all', team: '' });
 });
 
 test('keyboard shortcuts C/R/N/P/Z and click batch actions stay wired', async () => {

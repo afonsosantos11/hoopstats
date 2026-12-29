@@ -45,8 +45,10 @@ def test_ui_serves_review_batch_and_multi_step_undo_bundle(client):
     assert 'data-act="undo-last"' in views
     assert "function decideBatch" in actions and "function undoLast" in actions
     assert "function undoEvent" in actions
+    assert "act: 'undo-step'" in actions
     assert "function toggleBatch" in client.get("/ui/app-state.js").text
     assert "key === 'z' || key === 'Z'" in app and "undoLast()" in app
+    assert "act === 'undo-step'" in app
     assert "key === 'c' || key === 'C'" in app and "decide('confirm')" in app
     assert "key === 'r' || key === 'R'" in app and "decide('reject')" in app
     assert ".dd-batch" in css and ".dd-qpick" in css

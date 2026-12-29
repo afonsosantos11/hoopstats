@@ -110,16 +110,16 @@ namespace HSApp {
   }
   export function batchBar(visible?: HS.Event[]): string {
     const list = visible || filteredQueue();
-    if (!list.length) return '';
-    const selected = batchEvents(list);
+    const selected = list.length ? batchEvents(list) : [];
     const count = selected.length;
     const undoCount = (state.undoSteps || []).length;
+    if (!list.length && !undoCount) return '';
     const actions = count
       ? '<span class="dd-batchcount" role="status">' + count + ' selected</span>' +
         '<button type="button" class="dd-btn ink small" data-act="batch-confirm">' + icon('check') + 'Confirm selected</button>' +
         '<button type="button" class="dd-btn line small" data-act="batch-reject">' + icon('x') + 'Scratch selected</button>' +
         '<button type="button" class="dd-btn line small" data-act="batch-clear">Clear</button>'
-      : '<span class="dd-batchhint">Select calls to confirm or scratch them together.</span>';
+      : (list.length ? '<span class="dd-batchhint">Select calls to confirm or scratch them together.</span>' : '');
     const undo = undoCount
       ? '<button type="button" class="dd-btn line small dd-batchundo" data-act="undo-last" aria-label="Undo last decision' + (undoCount > 1 ? ' (' + undoCount + ' steps in history)' : '') + '">Undo last' + (undoCount > 1 ? ' (' + undoCount + ')' : '') + '</button>'
       : '';
@@ -336,13 +336,13 @@ namespace HSApp {
     const cur = currentPending(visible);
     if (!cur) {
       if (state.queue.length) {
-        return '<div class="dd-flow">' + filterBar(null, visible) +
+        return '<div class="dd-flow">' + filterBar(null, visible) + batchBar(visible) +
           '<section class="dd-empty"><h1>No calls match these filters</h1><p>Try another period, type or team, or clear the filters to see every pending call.</p>' +
             '<div class="dd-emptybtns"><button type="button" class="dd-btn ink" data-act="clear-filters">Clear filters</button></div>' + anNote + '</section>' +
           manualAddForm() + editPanel() + decidedList() + manualList() +
         '</div>';
       }
-      return '<div class="dd-flow">' +
+      return '<div class="dd-flow">' + batchBar(visible) +
         '<section class="dd-empty"><span class="dd-emptyic" aria-hidden="true">' + icon('check') + '</span>' +
           '<h1>All caught up.</h1><p>Every pending call for ' + esc(g.title) + ' has been posted or scratched, and the box score already reflects each decision.</p>' +
           '<div class="dd-emptybtns"><a class="dd-btn ink" href="#/g/' + g.id + '/stats">Open box score</a><a class="dd-btn line" href="#/g/' + g.id + '/setup">Setup</a>' +

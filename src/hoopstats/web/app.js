@@ -65,6 +65,7 @@ var HSApp;
         }
         else if (act === 'clear-filters') {
             HSApp.state.filters = { period: '', group: 'all', team: '' };
+            HSApp.state.batchIds = [];
             HSApp.paint();
         }
         else if (act === 'decide') {
@@ -86,6 +87,9 @@ var HSApp;
         }
         else if (act === 'undo-last') {
             await HSApp.undoLast();
+        }
+        else if (act === 'undo-step') {
+            await HSApp.undoLast(Number(el.dataset.id));
         }
         else if (act === 'undo-event') {
             await HSApp.undoEvent(Number(el.dataset.id));
@@ -327,14 +331,17 @@ var HSApp;
             await HSApp.assignSegment(el.dataset.segment, el.value);
         else if (kind === 'filter-period') {
             HSApp.state.filters.period = el.value;
+            HSApp.state.batchIds = [];
             HSApp.paint();
         }
         else if (kind === 'filter-group') {
             HSApp.state.filters.group = el.value;
+            HSApp.state.batchIds = [];
             HSApp.paint();
         }
         else if (kind === 'filter-team') {
             HSApp.state.filters.team = el.value;
+            HSApp.state.batchIds = [];
             HSApp.paint();
         }
         else if (kind === 'jump-call') {

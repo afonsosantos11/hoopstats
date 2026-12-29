@@ -114,9 +114,11 @@ namespace HSApp {
     state.analysis = analysis;
   }
 
-  function pushUndoStep(kind: 'single' | 'batch', entries: UndoEntry[]): void {
-    if (!entries.length) return;
-    state.undoSteps.push({ kind, entries });
+  function pushUndoStep(kind: 'single' | 'batch', entries: UndoEntry[]): number {
+    if (!entries.length) return 0;
+    const id = ++runtime.undoSeq;
+    state.undoSteps.push({ id, kind, entries });
+    return id;
   }
 
   function removeUndoEntry(id: number): void {
@@ -176,12 +178,12 @@ namespace HSApp {
       const decided = new Set(entries.map((e) => e.id));
       state.batchIds = state.batchIds.filter((id) => !decided.has(id));
       if (entries.length) {
-        pushUndoStep('batch', entries);
+        const stepId = pushUndoStep('batch', entries);
         state.lastDecidedId = entries[entries.length - 1].id;
         if (state.selectedId != null && decided.has(state.selectedId)) state.selectedId = null;
         const msg = entries.length + ' call' + (entries.length === 1 ? '' : 's') + (decision === 'confirm' ? ' posted' : ' scratched');
-        if (failures) toast(msg + '; ' + failures + ' could not be updated — ' + firstError, 'bad', { label: 'Undo', act: 'undo-last' });
-        else toast(msg, decision === 'confirm' ? 'ok' : 'bad', { label: 'Undo', act: 'undo-last' });
+        if (failures) toast(msg + '; ' + failures + ' could not be updated — ' + firstError, 'bad', { label: 'Undo', act: 'undo-step', id: stepId });
+        else toast(msg, decision === 'confirm' ? 'ok' : 'bad', { label: 'Undo', act: 'undo-step', id: stepId });
         paint();
       } else if (failures) {
         toast('No calls were updated — ' + firstError, 'bad');
@@ -190,9 +192,18 @@ namespace HSApp {
     } finally { state.busy = false; }
   }
 
-  export async function undoLast(): Promise<void> {
+  export async function undoLast(stepId?: number): Promise<void> {
     if (state.busy) return;
-    const step = state.undoSteps.pop();
+    let step: UndoStep | undefined;
+    let index = -1;
+    if (stepId != null) {
+      index = state.undoSteps.findIndex((s) => s.id === stepId);
+      if (index < 0) return;
+      step = state.undoSteps.splice(index, 1)[0];
+    } else {
+      index = state.undoSteps.length - 1;
+      step = state.undoSteps.pop();
+    }
     if (!step) {
       const target = lastDecidedTarget();
       if (target) await undoEvent(target.id);
@@ -201,13 +212,14 @@ namespace HSApp {
     const gid = state.gameId;
     state.busy = true;
     const restored: number[] = [];
+    const skipped: number[] = [];
     const remaining: UndoEntry[] = [];
     let firstError = '';
     try {
       for (let i = 0; i < step.entries.length; i++) {
         const entry = step.entries[i];
         const live = (state.events || []).find((e) => e.id === entry.id);
-        if (!live || live.status === 'pending') continue;
+        if (!live || live.status !== entry.to) { skipped.push(entry.id); continue; }
         try {
           const res = await reviewWrite('/events/' + entry.id, { method: 'PATCH', body: JSON.stringify({ status: 'pending' }) });
           if (!res.current) { remaining.push(entry); remaining.push(...step.entries.slice(i + 1)); break; }
@@ -218,9 +230,9 @@ namespace HSApp {
         }
       }
       if (state.gameId !== gid) return;
-      if (remaining.length) state.undoSteps.push({ kind: step.kind, entries: remaining });
+      if (remaining.length) state.undoSteps.splice(Math.max(0, Math.min(index, state.undoSteps.length)), 0, { id: step.id, kind: step.kind, entries: remaining });
+      if (state.lastDecidedId != null && (restored.includes(state.lastDecidedId) || skipped.includes(state.lastDecidedId))) state.lastDecidedId = null;
       if (restored.length) {
-        if (state.lastDecidedId != null && restored.includes(state.lastDecidedId)) state.lastDecidedId = null;
         state.selectedId = restored[0];
         if (step.kind === 'batch') {
           toast('Restored ' + restored.length + ' call' + (restored.length === 1 ? '' : 's') + ' to the queue');

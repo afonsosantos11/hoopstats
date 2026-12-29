@@ -133,8 +133,10 @@ var HSApp;
     }
     function pushUndoStep(kind, entries) {
         if (!entries.length)
-            return;
-        HSApp.state.undoSteps.push({ kind, entries });
+            return 0;
+        const id = ++HSApp.runtime.undoSeq;
+        HSApp.state.undoSteps.push({ id, kind, entries });
+        return id;
     }
     function removeUndoEntry(id) {
         for (const step of HSApp.state.undoSteps)
@@ -210,15 +212,15 @@ var HSApp;
             const decided = new Set(entries.map((e) => e.id));
             HSApp.state.batchIds = HSApp.state.batchIds.filter((id) => !decided.has(id));
             if (entries.length) {
-                pushUndoStep('batch', entries);
+                const stepId = pushUndoStep('batch', entries);
                 HSApp.state.lastDecidedId = entries[entries.length - 1].id;
                 if (HSApp.state.selectedId != null && decided.has(HSApp.state.selectedId))
                     HSApp.state.selectedId = null;
                 const msg = entries.length + ' call' + (entries.length === 1 ? '' : 's') + (decision === 'confirm' ? ' posted' : ' scratched');
                 if (failures)
-                    HSApp.toast(msg + '; ' + failures + ' could not be updated — ' + firstError, 'bad', { label: 'Undo', act: 'undo-last' });
+                    HSApp.toast(msg + '; ' + failures + ' could not be updated — ' + firstError, 'bad', { label: 'Undo', act: 'undo-step', id: stepId });
                 else
-                    HSApp.toast(msg, decision === 'confirm' ? 'ok' : 'bad', { label: 'Undo', act: 'undo-last' });
+                    HSApp.toast(msg, decision === 'confirm' ? 'ok' : 'bad', { label: 'Undo', act: 'undo-step', id: stepId });
                 HSApp.paint();
             }
             else if (failures) {
@@ -231,10 +233,21 @@ var HSApp;
         }
     }
     HSApp.decideBatch = decideBatch;
-    async function undoLast() {
+    async function undoLast(stepId) {
         if (HSApp.state.busy)
             return;
-        const step = HSApp.state.undoSteps.pop();
+        let step;
+        let index = -1;
+        if (stepId != null) {
+            index = HSApp.state.undoSteps.findIndex((s) => s.id === stepId);
+            if (index < 0)
+                return;
+            step = HSApp.state.undoSteps.splice(index, 1)[0];
+        }
+        else {
+            index = HSApp.state.undoSteps.length - 1;
+            step = HSApp.state.undoSteps.pop();
+        }
         if (!step) {
             const target = HSApp.lastDecidedTarget();
             if (target)
@@ -244,14 +257,17 @@ var HSApp;
         const gid = HSApp.state.gameId;
         HSApp.state.busy = true;
         const restored = [];
+        const skipped = [];
         const remaining = [];
         let firstError = '';
         try {
             for (let i = 0; i < step.entries.length; i++) {
                 const entry = step.entries[i];
                 const live = (HSApp.state.events || []).find((e) => e.id === entry.id);
-                if (!live || live.status === 'pending')
+                if (!live || live.status !== entry.to) {
+                    skipped.push(entry.id);
                     continue;
+                }
                 try {
                     const res = await reviewWrite('/events/' + entry.id, { method: 'PATCH', body: JSON.stringify({ status: 'pending' }) });
                     if (!res.current) {
@@ -270,10 +286,10 @@ var HSApp;
             if (HSApp.state.gameId !== gid)
                 return;
             if (remaining.length)
-                HSApp.state.undoSteps.push({ kind: step.kind, entries: remaining });
+                HSApp.state.undoSteps.splice(Math.max(0, Math.min(index, HSApp.state.undoSteps.length)), 0, { id: step.id, kind: step.kind, entries: remaining });
+            if (HSApp.state.lastDecidedId != null && (restored.includes(HSApp.state.lastDecidedId) || skipped.includes(HSApp.state.lastDecidedId)))
+                HSApp.state.lastDecidedId = null;
             if (restored.length) {
-                if (HSApp.state.lastDecidedId != null && restored.includes(HSApp.state.lastDecidedId))
-                    HSApp.state.lastDecidedId = null;
                 HSApp.state.selectedId = restored[0];
                 if (step.kind === 'batch') {
                     HSApp.toast('Restored ' + restored.length + ' call' + (restored.length === 1 ? '' : 's') + ' to the queue');

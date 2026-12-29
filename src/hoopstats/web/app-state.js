@@ -60,6 +60,7 @@ var HSApp;
         reviewRefreshPendingGame: null,
         reviewRefreshPendingToken: 0,
         reviewRefreshInFlight: false,
+        undoSeq: 0,
         routeSeq: 0,
         routeView: 'games',
         routeGameId: null,
