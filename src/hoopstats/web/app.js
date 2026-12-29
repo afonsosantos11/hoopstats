@@ -70,6 +70,23 @@ var HSApp;
         else if (act === 'decide') {
             await HSApp.decide(el.dataset.decision);
         }
+        else if (act === 'toggle-batch') {
+            HSApp.toggleBatch(Number(el.dataset.id));
+            HSApp.paint();
+        }
+        else if (act === 'batch-confirm') {
+            await HSApp.decideBatch('confirm');
+        }
+        else if (act === 'batch-reject') {
+            await HSApp.decideBatch('reject');
+        }
+        else if (act === 'batch-clear') {
+            HSApp.state.batchIds = [];
+            HSApp.paint();
+        }
+        else if (act === 'undo-last') {
+            await HSApp.undoLast();
+        }
         else if (act === 'undo-event') {
             await HSApp.undoEvent(Number(el.dataset.id));
         }
@@ -391,9 +408,7 @@ var HSApp;
             return;
         if (key === 'z' || key === 'Z') {
             e.preventDefault();
-            const target = HSApp.lastDecidedTarget();
-            if (target)
-                void HSApp.undoEvent(target.id);
+            void HSApp.undoLast();
             return;
         }
         if (!HSApp.filteredQueue().length)

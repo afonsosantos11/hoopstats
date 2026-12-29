@@ -57,6 +57,18 @@ namespace HSApp {
       paint();
     } else if (act === 'decide') {
       await decide(el.dataset.decision);
+    } else if (act === 'toggle-batch') {
+      toggleBatch(Number(el.dataset.id));
+      paint();
+    } else if (act === 'batch-confirm') {
+      await decideBatch('confirm');
+    } else if (act === 'batch-reject') {
+      await decideBatch('reject');
+    } else if (act === 'batch-clear') {
+      state.batchIds = [];
+      paint();
+    } else if (act === 'undo-last') {
+      await undoLast();
     } else if (act === 'undo-event') {
       await undoEvent(Number(el.dataset.id));
     } else if (act === 'delete-event') {
@@ -258,8 +270,7 @@ namespace HSApp {
     if (onCallControl && /^[cCrRzZ]$/.test(key)) return;
     if (key === 'z' || key === 'Z') {
       e.preventDefault();
-      const target = lastDecidedTarget();
-      if (target) void undoEvent(target.id);
+      void undoLast();
       return;
     }
     if (!filteredQueue().length) return;

@@ -34,6 +34,24 @@ def test_index_serves_ui(client):
         assert client.get(path).status_code == 200
 
 
+def test_ui_serves_review_batch_and_multi_step_undo_bundle(client):
+    views = client.get("/ui/app-views.js").text
+    actions = client.get("/ui/app-actions.js").text
+    app = client.get("/ui/app.js").text
+    css = client.get("/ui/app.css").text
+    assert 'data-act="toggle-batch"' in views
+    assert 'data-act="batch-confirm"' in views
+    assert 'data-act="batch-reject"' in views
+    assert 'data-act="undo-last"' in views
+    assert "function decideBatch" in actions and "function undoLast" in actions
+    assert "function undoEvent" in actions
+    assert "function toggleBatch" in client.get("/ui/app-state.js").text
+    assert "key === 'z' || key === 'Z'" in app and "undoLast()" in app
+    assert "key === 'c' || key === 'C'" in app and "decide('confirm')" in app
+    assert "key === 'r' || key === 'R'" in app and "decide('reject')" in app
+    assert ".dd-batch" in css and ".dd-qpick" in css
+
+
 def test_config_exposes_thresholds(client):
     r = client.get("/api/config")
     assert r.status_code == 200

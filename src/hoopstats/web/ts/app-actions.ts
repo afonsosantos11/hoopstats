@@ -114,6 +114,16 @@ namespace HSApp {
     state.analysis = analysis;
   }
 
+  function pushUndoStep(kind: 'single' | 'batch', entries: UndoEntry[]): void {
+    if (!entries.length) return;
+    state.undoSteps.push({ kind, entries });
+  }
+
+  function removeUndoEntry(id: number): void {
+    for (const step of state.undoSteps) step.entries = step.entries.filter((e) => e.id !== id);
+    state.undoSteps = state.undoSteps.filter((step) => step.entries.length > 0);
+  }
+
   export async function decide(decision?: string): Promise<void> {
     const cur = currentPending();
     if (!cur || state.busy) return;
@@ -121,10 +131,12 @@ namespace HSApp {
     const list = filteredQueue();
     const idx = list.findIndex((q) => q.id === cur.id);
     const who = playerInfo(cur.player_id);
+    const status = decision === 'confirm' ? 'confirmed' : 'rejected';
     try {
-      const res = await reviewWrite('/events/' + cur.id, { method: 'PATCH', body: JSON.stringify({ status: decision === 'confirm' ? 'confirmed' : 'rejected' }) });
+      const res = await reviewWrite('/events/' + cur.id, { method: 'PATCH', body: JSON.stringify({ status }) });
       if (!res.current) return;
       state.lastDecidedId = cur.id;
+      pushUndoStep('single', [{ id: cur.id, label: eventLabel(cur), to: status }]);
       toast((decision === 'confirm' ? 'Posted ' : 'Scratched ') + eventLabel(cur) + (who ? ' — ' + who.name : ''), decision === 'confirm' ? 'ok' : 'bad', { label: 'Undo', act: 'undo-event', id: cur.id });
       state.selectedId = null;
       const nextList = filteredQueue();
@@ -137,6 +149,91 @@ namespace HSApp {
     } finally { state.busy = false; }
   }
 
+  export async function decideBatch(decision?: string): Promise<void> {
+    if (state.busy) return;
+    const selected = batchEvents();
+    if (!selected.length) return;
+    const status = decision === 'confirm' ? 'confirmed' : 'rejected';
+    const gid = state.gameId;
+    state.busy = true;
+    const entries: UndoEntry[] = [];
+    let failures = 0;
+    let firstError = '';
+    try {
+      for (const ev of selected) {
+        const live = (state.events || []).find((e) => e.id === ev.id);
+        if (!live || live.status !== 'pending') continue;
+        try {
+          const res = await reviewWrite('/events/' + ev.id, { method: 'PATCH', body: JSON.stringify({ status }) });
+          if (!res.current) break;
+          entries.push({ id: ev.id, label: eventLabel(ev), to: status });
+        } catch (err) {
+          failures += 1;
+          if (!firstError) firstError = (err && err.message) || 'Could not update the call';
+        }
+      }
+      if (state.gameId !== gid) return;
+      const decided = new Set(entries.map((e) => e.id));
+      state.batchIds = state.batchIds.filter((id) => !decided.has(id));
+      if (entries.length) {
+        pushUndoStep('batch', entries);
+        state.lastDecidedId = entries[entries.length - 1].id;
+        if (state.selectedId != null && decided.has(state.selectedId)) state.selectedId = null;
+        const msg = entries.length + ' call' + (entries.length === 1 ? '' : 's') + (decision === 'confirm' ? ' posted' : ' scratched');
+        if (failures) toast(msg + '; ' + failures + ' could not be updated — ' + firstError, 'bad', { label: 'Undo', act: 'undo-last' });
+        else toast(msg, decision === 'confirm' ? 'ok' : 'bad', { label: 'Undo', act: 'undo-last' });
+        paint();
+      } else if (failures) {
+        toast('No calls were updated — ' + firstError, 'bad');
+        paint();
+      }
+    } finally { state.busy = false; }
+  }
+
+  export async function undoLast(): Promise<void> {
+    if (state.busy) return;
+    const step = state.undoSteps.pop();
+    if (!step) {
+      const target = lastDecidedTarget();
+      if (target) await undoEvent(target.id);
+      return;
+    }
+    const gid = state.gameId;
+    state.busy = true;
+    const restored: number[] = [];
+    const remaining: UndoEntry[] = [];
+    let firstError = '';
+    try {
+      for (let i = 0; i < step.entries.length; i++) {
+        const entry = step.entries[i];
+        const live = (state.events || []).find((e) => e.id === entry.id);
+        if (!live || live.status === 'pending') continue;
+        try {
+          const res = await reviewWrite('/events/' + entry.id, { method: 'PATCH', body: JSON.stringify({ status: 'pending' }) });
+          if (!res.current) { remaining.push(entry); remaining.push(...step.entries.slice(i + 1)); break; }
+          restored.push(entry.id);
+        } catch (err) {
+          remaining.push(entry);
+          if (!firstError) firstError = (err && err.message) || 'Could not undo the decision';
+        }
+      }
+      if (state.gameId !== gid) return;
+      if (remaining.length) state.undoSteps.push({ kind: step.kind, entries: remaining });
+      if (restored.length) {
+        if (state.lastDecidedId != null && restored.includes(state.lastDecidedId)) state.lastDecidedId = null;
+        state.selectedId = restored[0];
+        if (step.kind === 'batch') {
+          toast('Restored ' + restored.length + ' call' + (restored.length === 1 ? '' : 's') + ' to the queue');
+        } else {
+          const restoredEvent = (state.events || []).find((e) => e.id === restored[0]);
+          toast('Restored ' + (restoredEvent ? eventLabel(restoredEvent) : (step.entries[0].label || 'Event')) + ' to the queue');
+        }
+        paint();
+      }
+      if (firstError) toast(firstError, 'bad');
+    } finally { state.busy = false; }
+  }
+
   export async function undoEvent(id: number): Promise<void> {
     if (!id || state.busy) return;
     state.busy = true;
@@ -145,6 +242,7 @@ namespace HSApp {
       if (!current) return;
       const restored = ev || (state.events || []).find((e) => e.id === id);
       if (restored && state.lastDecidedId === restored.id) state.lastDecidedId = null;
+      removeUndoEntry(id);
       state.selectedId = restored ? restored.id : id;
       toast('Restored ' + eventLabel(restored || ({ type: 'Event' } as HS.Event)) + ' to the queue');
       paint();
@@ -347,7 +445,7 @@ namespace HSApp {
     try {
       await api('/games/' + id, { method: 'DELETE' });
       invalidateShell();
-      if (state.gameId === id) { state.gameId = null; state.game = null; state.stats = null; state.queue = []; state.events = []; state.analysis = null; state.selectedId = null; state.lastDecidedId = null; state.editId = null; }
+      if (state.gameId === id) { state.gameId = null; state.game = null; state.stats = null; state.queue = []; state.events = []; state.analysis = null; state.selectedId = null; state.lastDecidedId = null; state.batchIds = []; state.undoSteps = []; state.editId = null; }
       state.gamesFormOpen = false;
       state.view = 'games';
       toast('Game deleted', 'ok');

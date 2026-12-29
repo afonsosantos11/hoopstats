@@ -75,6 +75,12 @@ body { font-family: 'Inter', system-ui, -apple-system, sans-serif; -webkit-font-
 .dd-queueinfo { margin: 10px 0 0; font-size: 11.5px; color: var(--muted); }
 .dd-queueinfo + .dd-queue { margin-top: 6px; }
 .dd-queue { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-top: 15px; }
+.dd-qitem { position: relative; display: flex; min-width: 0; }
+.dd-qitem > .dd-qcard { flex: 1 1 auto; width: 100%; padding-right: 30px; }
+.dd-qpick { position: absolute; top: 6px; right: 6px; z-index: 1; width: 20px; height: 20px; border-radius: 6px; border: 1px solid var(--line2); background: #fff; color: #fff; display: inline-flex; align-items: center; justify-content: center; transition: background-color 140ms ease, border-color 140ms ease; }
+.dd-qpick .ic { width: 12px; height: 12px; stroke-width: 2.8; }
+.dd-qitem.picked > .dd-qcard { border-color: var(--accent-deep); background: #fff; }
+.dd-qitem.picked > .dd-qpick { background: var(--ink); border-color: var(--ink); }
 .dd-qcard { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; text-align: left; min-width: 0; padding: 8px 11px 9px; border-radius: 14px; background: rgba(255, 255, 255, .6); border: 1px solid var(--line); transition: transform 140ms var(--ease-out), border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease; }
 .dd-qcard:active { transform: scale(0.98); }
 .dd-qcard.on { background: #fff; border-color: var(--ink); box-shadow: 0 4px 14px rgba(0, 0, 0, .07); }
@@ -222,6 +228,7 @@ body { font-family: 'Inter', system-ui, -apple-system, sans-serif; -webkit-font-
   .dd-actions .dd-btn { height: 42px; padding: 0 16px; }
   .dd-queue { display: flex; overflow-x: auto; gap: 7px; padding: 2px 2px 6px; margin: 13px -2px 0; scrollbar-width: none; }
   .dd-queue::-webkit-scrollbar { display: none; }
+  .dd-queue > .dd-qitem { flex: 0 0 140px; }
   .dd-qcard { flex: 0 0 140px; }
   .dd-pagehead h1 { font-size: 24px; }
   .dd-scorehero { padding: 12px 14px; gap: 8px; }
@@ -242,8 +249,11 @@ body { font-family: 'Inter', system-ui, -apple-system, sans-serif; -webkit-font-
   .dd-hscore span { display: none; }
 }
 
+@media (hover: hover) and (pointer: fine) {
+  .dd-qpick:hover { border-color: var(--ink); }
+}
 @media (prefers-reduced-motion: reduce) {
-  .dd-btn, .dd-tag, .dd-qcard, .dd-navlink { transition: none; }
+  .dd-btn, .dd-tag, .dd-qcard, .dd-qpick, .dd-navlink { transition: none; }
   .dd-btn:active, .dd-tag:active, .dd-qcard:active { transform: none; }
 }
 @media (prefers-reduced-transparency: reduce) {
@@ -463,6 +473,7 @@ body { font-family: 'Inter', system-ui, -apple-system, sans-serif; -webkit-font-
 
 /* review extra */
 .dd-queue { grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); }
+@media (max-width: 860px) { .dd-qitem > .dd-qcard { flex: 1 1 auto; } }
 .dd-identity { display: flex; flex-direction: column; gap: 6px; }
 .dd-identity small { font-size: 12px; color: var(--muted); line-height: 1.45; }
 .dd-identity .dd-select { width: 100%; height: 36px; }
@@ -573,8 +584,17 @@ body { font-family: 'Inter', system-ui, -apple-system, sans-serif; -webkit-font-
 .dd-dangerline { color: var(--red); border-color: #e7c9c4; }
 @media (hover: hover) and (pointer: fine) { .dd-dangerline:hover { background: var(--red-soft); border-color: #e0b4ad; } }
 
-/* review filters, jump select, game clock */
+/* review filters, batch actions, jump select, game clock */
 .dd-filters { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.dd-batch { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.dd-batchhint, .dd-batchcount { font-size: 11.5px; font-weight: 600; color: var(--muted); }
+.dd-batchcount { color: var(--ink); }
+.dd-batch .dd-btn.small { height: 30px; padding: 0 12px; font-size: 12px; }
+.dd-batch .dd-btn .ic { width: 13px; height: 13px; }
+.dd-batchundo { margin-left: auto; }
+.dd-batch + .dd-queue { margin-top: 8px; }
+.dd-batch + .dd-queueinfo { margin-top: 6px; }
+.dd-batch + .dd-queueinfo + .dd-queue { margin-top: 6px; }
 .dd-filter, .dd-jump { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .dd-filter > span, .dd-jump > span { font-size: 10.5px; font-weight: 600; color: var(--muted); letter-spacing: .02em; text-transform: uppercase; }
 .dd-filter .dd-select { height: 32px; min-width: 90px; max-width: 160px; }
