@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, field_validator
 
 from hoopstats import games
+from hoopstats.api import schemas
 from hoopstats.api.deps import get_conn, get_settings, get_worker
 from hoopstats.api.responses import JSONAPIRouter
 from hoopstats.errors import Conflict, Invalid, NotFound
@@ -140,27 +141,27 @@ class PeriodsIn(BaseModel):
     periods: list[PeriodIn]
 
 
-@router.post("/games", status_code=201)
+@router.post("/games", status_code=201, responses={201: {"model": schemas.GameOut}})
 def create_game(body: GameIn, conn=Depends(get_conn)):
     return games.create_game(conn, body.title, body.home_team_id, body.away_team_id, body.court_standard)
 
 
-@router.get("/games")
+@router.get("/games", responses={200: {"model": list[schemas.GameOut]}})
 def list_games(conn=Depends(get_conn)):
     return games.list_games(conn)
 
 
-@router.get("/games/overview")
+@router.get("/games/overview", responses={200: {"model": schemas.GamesOverviewOut}})
 def games_overview(conn=Depends(get_conn)):
     return games.list_games_overview(conn)
 
 
-@router.get("/games/{game_id}")
+@router.get("/games/{game_id}", responses={200: {"model": schemas.GameOut}})
 def get_game(game_id: int, conn=Depends(get_conn)):
     return games.get_game(conn, game_id)
 
 
-@router.patch("/games/{game_id}")
+@router.patch("/games/{game_id}", responses={200: {"model": schemas.GameOut}})
 def update_game(
     game_id: int,
     body: GamePatch,
@@ -185,13 +186,13 @@ def update_game(
     return result
 
 
-@router.post("/games/{game_id}/swap-teams")
+@router.post("/games/{game_id}/swap-teams", responses={200: {"model": schemas.GameOut}})
 def swap_teams(game_id: int, conn=Depends(get_conn)):
     game = games.get_game(conn, game_id)
     return games.swap_team_labels(conn, game_id, not game["swap_teams"])
 
 
-@router.post("/games/{game_id}/video")
+@router.post("/games/{game_id}/video", responses={200: {"model": schemas.GameOut}})
 def upload_video(
     game_id: int,
     file: UploadFile = File(...),
@@ -252,6 +253,6 @@ def delete_game(game_id: int, conn=Depends(get_conn), settings=Depends(get_setti
     games.delete_game(conn, settings, game_id)
 
 
-@router.put("/games/{game_id}/periods")
+@router.put("/games/{game_id}/periods", responses={200: {"model": schemas.GameOut}})
 def set_periods(game_id: int, body: PeriodsIn, conn=Depends(get_conn)):
     return games.set_periods(conn, game_id, [period.model_dump() for period in body.periods])

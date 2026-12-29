@@ -5,7 +5,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from hoopstats.api import calibration, compression, events, games, identity, pipeline, rosters, stats
+from hoopstats.api import calibration, compression, events, games, identity, pipeline, rosters, schemas, stats
 from hoopstats.config import Settings
 from hoopstats.db import init_db, open_db
 from hoopstats.errors import Conflict, Invalid, NotFound
@@ -52,11 +52,11 @@ def create_app(settings: Settings | None = None, *, worker: PipelineWorker | Non
     def conflict(request: Request, exc: Conflict):
         return JSONResponse(status_code=409, content={"detail": str(exc)})
 
-    @app.get("/api/health")
+    @app.get("/api/health", responses={200: {"model": schemas.HealthOut}})
     def health():
         return JSONResponse(content={"status": "ok"})
 
-    @app.get("/api/config")
+    @app.get("/api/config", responses={200: {"model": schemas.ConfigOut}})
     def config():
         return JSONResponse(content={"thresholds": dict(resolved_settings.thresholds)})
 
