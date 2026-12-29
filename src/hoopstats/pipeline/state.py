@@ -74,15 +74,16 @@ def delete_tracking_checkpoint(settings: Settings, game_id: int) -> None:
 
 
 def _row_dict(row: sqlite3.Row) -> dict:
+    data = dict(row)
     return {
-        "game_id": row["game_id"],
-        "kind": row["kind"],
-        "stage": row["stage"],
-        "status": row["status"],
-        "progress": row["progress"],
-        "eta_s": row["eta_s"],
-        "error": row["error"],
-        "updated_at": row["updated_at"],
+        "game_id": data["game_id"],
+        "kind": data["kind"],
+        "stage": data["stage"],
+        "status": data["status"],
+        "progress": data["progress"],
+        "eta_s": data["eta_s"],
+        "error": data["error"],
+        "updated_at": data["updated_at"],
     }
 
 

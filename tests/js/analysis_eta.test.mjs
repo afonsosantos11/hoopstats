@@ -2,33 +2,10 @@
 // Run with: node --test tests/js/
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import vm from 'node:vm';
-
-const web = (name) => fileURLToPath(new URL(`../../src/hoopstats/web/${name}`, import.meta.url));
-
-function loadApp() {
-  const ctx = { console };
-  ctx.window = ctx;
-  ctx.globalThis = ctx.window;
-  vm.createContext(ctx);
-  for (const file of ['lib.js', 'app-state.js', 'app-views.js']) {
-    vm.runInContext(readFileSync(web(file), 'utf8'), ctx);
-  }
-  const app = ctx.HSApp;
-  app.state.game = {
-    id: 1, title: 'G', home_team_id: 1, away_team_id: 1, court_standard: 'FIBA',
-    camera_preset_id: null, calibration: null, capabilities: {}, periods: [], video_path: 'games/1/source.mp4',
-  };
-  app.state.gameId = 1;
-  app.state.view = 'setup';
-  app.state.analysis = null;
-  return app;
-}
+import { loadApp } from './app_harness.mjs';
 
 test('active analysis views append a formatted ETA', () => {
-  const app = loadApp();
+  const app = loadApp({ videoPath: 'games/1/source.mp4' });
   app.state.analysis = {
     game_id: 1, kind: 'full', stage: 'tracking', status: 'running', progress: 0.4, eta_s: 135,
     error: null, updated_at: null,

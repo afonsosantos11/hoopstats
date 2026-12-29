@@ -298,6 +298,8 @@ def run_analysis(
         ball_max_center_dist=settings.ball_max_center_dist,
         ball_max_misses=settings.ball_max_misses,
     )
+    if result.frames < total_track_frames:
+        state.mark_stage(conn, game_id, "tracking", 0.75, eta_s=0.0)
     home_team_id, away_team_id = game["home_team_id"], game["away_team_id"]
     if game.get("swap_teams"):
         home_team_id, away_team_id = away_team_id, home_team_id

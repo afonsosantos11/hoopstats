@@ -277,7 +277,7 @@ def test_tracking_progress_batches_and_custom_fps(conn, settings, monkeypatch):
     assert any(0.8 < value <= 0.89 for value in identity_seen[1:]), identity_seen
 
 
-def _run_tracking_eta(conn, settings, monkeypatch, done_steps):
+def _run_tracking_eta(conn, settings, monkeypatch, done_steps, *, reported_frames=None):
     from dataclasses import replace
     from types import SimpleNamespace
 
@@ -288,6 +288,8 @@ def _run_tracking_eta(conn, settings, monkeypatch, done_steps):
     cfg = replace(settings, track_fps=10.0)
     state.start_analysis(conn, g["id"])
     state.claim_next_job(conn)
+    if reported_frames is None:
+        reported_frames = done_steps[-1]
     clock_values = [100.0 + 0.6 * i for i in range(len(done_steps))]
     clock = {"i": 0}
 
@@ -316,7 +318,7 @@ def _run_tracking_eta(conn, settings, monkeypatch, done_steps):
             fps=cfg.track_fps,
             width=W,
             height=H,
-            frames=done_steps[-1],
+            frames=reported_frames,
             tracks=[],
         )
 
@@ -341,6 +343,8 @@ def _run_tracking_eta(conn, settings, monkeypatch, done_steps):
             else:
                 eta_s = None
         expected.append((round(0.3 + 0.45 * frac, 4), eta_s))
+    if reported_frames < total:
+        expected.append((0.75, 0.0))
     assert len(seen) == len(expected)
     for actual, exp in zip(seen, expected, strict=True):
         assert actual[0] == pytest.approx(exp[0])
@@ -365,6 +369,12 @@ def test_runner_tracking_eta_uses_checkpoint_resume_baseline(conn, settings, mon
     assert seen[3][1] == round(max(0.0, total - 20) / ((20 - 12) / 1.2), 1)
     assert seen[3][1] != round(max(0.0, total - 20) / (20 / 1.2), 1)
     assert seen[-1][1] == 0.0
+
+
+def test_runner_tracking_eta_zeroes_when_frame_count_falls_short(conn, settings, monkeypatch):
+    seen, total = _run_tracking_eta(conn, settings, monkeypatch, (5, 10), reported_frames=10)
+    assert total > 10
+    assert seen[-1] == (0.75, 0.0)
 
 
 def test_run_analysis_uses_per_game_tracking_overrides_and_preserves_on_redetect(conn, settings, caplog, monkeypatch):
