@@ -43,9 +43,10 @@ def list_identity_page(
     game_id: int,
     offset: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=tracks.IDENTITY_MAX_LIMIT),
+    called_only: bool = Query(False),
     conn=Depends(get_conn),
 ):
-    return tracks.list_identity_page(conn, game_id, offset, limit)
+    return tracks.list_identity_page(conn, game_id, offset, limit, called_only)
 
 
 @router.get("/tracks/{track_id}", responses={200: {"model": schemas.TrackOut}})

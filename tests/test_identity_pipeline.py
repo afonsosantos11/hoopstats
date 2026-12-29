@@ -221,21 +221,22 @@ def test_store_jersey_reads_batches_track_validation(conn):
 def test_auto_assign_unique_and_ambiguous(conn):
     g, h, a, p1, p2 = _setup(conn)
     t_home = _track_with_reads(conn, g["id"], h["id"], [("23", 0.95, 1.0), ("23", 0.9, 3.0)])
-    t_away = _track_with_reads(conn, g["id"], a["id"], [("11", 0.92, 1.0)])
+    t_away = _track_with_reads(conn, g["id"], a["id"], [("11", 0.92, 1.0), ("11", 0.9, 2.0)])
     # unique jersey number overrides a wrong team guess from colour clustering
-    t_swapped = _track_with_reads(conn, g["id"], a["id"], [("23", 0.93, 1.0)])
+    t_swapped = _track_with_reads(conn, g["id"], a["id"], [("23", 0.93, 1.0), ("23", 0.91, 2.0)])
     # number 7 on both teams: ambiguous unless the track team resolves it
     rosters.add_player(conn, h["id"], "Dee", "7")
     rosters.add_player(conn, a["id"], "Eve", "7")
     t_ambiguous = _track_with_reads(conn, g["id"], None, [("7", 0.95, 1.0), ("7", 0.9, 2.0)])
-    t_team_resolved = _track_with_reads(conn, g["id"], a["id"], [("7", 0.95, 1.0)])
-    t_low_conf = _track_with_reads(conn, g["id"], h["id"], [("23", 0.5, 1.0)])
+    t_team_resolved = _track_with_reads(conn, g["id"], a["id"], [("7", 0.95, 1.0), ("7", 0.9, 2.0)])
+    t_single = _track_with_reads(conn, g["id"], h["id"], [("23", 0.95, 1.0)])
+    t_low_conf = _track_with_reads(conn, g["id"], h["id"], [("23", 0.5, 1.0), ("23", 0.5, 2.0)])
     t_low_share = _track_with_reads(
         conn, g["id"], h["id"], [("23", 0.95, 1.0), ("23", 0.9, 2.0), ("24", 0.9, 3.0), ("25", 0.9, 4.0)]
     )
     counts = identity.auto_assign_identities(conn, g["id"])
-    assert counts == {"assigned": 4, "unresolved": 3}
-    assert identity.auto_assign_identities(conn, g["id"]) == {"assigned": 0, "unresolved": 3}
+    assert counts == {"assigned": 4, "unresolved": 4}
+    assert identity.auto_assign_identities(conn, g["id"]) == {"assigned": 0, "unresolved": 4}
     tracks_by_id = {t["id"]: t for t in tracks.list_tracks(conn, g["id"])}
     eve = [p for p in rosters.get_team(conn, a["id"])["players"] if p["number"] == "7"][0]
     assert tracks_by_id[t_home["id"]]["segments"][0]["player_id"] == p1["id"]
@@ -244,6 +245,7 @@ def test_auto_assign_unique_and_ambiguous(conn):
     assert tracks_by_id[t_swapped["id"]]["team_id"] == h["id"]  # corrected to the player's team
     assert tracks_by_id[t_ambiguous["id"]]["segments"][0]["player_id"] is None
     assert tracks_by_id[t_team_resolved["id"]]["segments"][0]["player_id"] == eve["id"]
+    assert tracks_by_id[t_single["id"]]["segments"][0]["player_id"] is None
     assert tracks_by_id[t_low_conf["id"]]["segments"][0]["player_id"] is None
     assert tracks_by_id[t_low_share["id"]]["segments"][0]["player_id"] is None
 
@@ -269,7 +271,10 @@ def test_record_reads_from_tracks(conn):
                 kind="player",
                 boxes=[(0.0, 0, 0, 10, 10)],
                 color_samples=[],
-                crops=[(0.0, np.full((8, 8, 3), 200, np.uint8))],
+                crops=[
+                    (0.0, np.full((8, 8, 3), 200, np.uint8)),
+                    (1.0, np.full((8, 8, 3), 200, np.uint8)),
+                ],
                 team_id=h["id"],
                 db_track_id=t_player["id"],
             ),
@@ -283,9 +288,9 @@ def test_record_reads_from_tracks(conn):
             ),
         ],
     )
-    assert identity.record_reads_from_tracks(conn, g["id"], result, Reader()) == 1
+    assert identity.record_reads_from_tracks(conn, g["id"], result, Reader()) == 2
     reads = identity.list_jersey_reads(conn, g["id"])
-    assert len(reads) == 1 and reads[0]["track_id"] == t_player["id"] and reads[0]["number"] == "23"
+    assert len(reads) == 2 and reads[0]["track_id"] == t_player["id"] and reads[0]["number"] == "23"
     assert identity.auto_assign_identities(conn, g["id"]) == {"assigned": 1, "unresolved": 0}
 
 
@@ -386,7 +391,12 @@ def test_auto_assign_batches_queries_and_updates(conn):
         tr = tracks.create_track(conn, g["id"], "player", i * 10, i * 10 + 10, team_id=h["id"])
         tracks.split_segment(conn, tr["segments"][0]["id"], i * 10 + 5)
         identity.store_jersey_reads(
-            conn, g["id"], [{"track_id": tr["id"], "number": "23", "confidence": 0.95, "at_s": float(i)}]
+            conn,
+            g["id"],
+            [
+                {"track_id": tr["id"], "number": "23", "confidence": 0.95, "at_s": float(i)},
+                {"track_id": tr["id"], "number": "23", "confidence": 0.9, "at_s": float(i) + 0.5},
+            ],
         )
     statements = []
     conn.set_trace_callback(statements.append)
@@ -431,14 +441,13 @@ def test_identity_writes_respect_low_variable_limit(conn):
         updates = [s for s in statements if s.lstrip().upper().startswith(("UPDATE", "WITH"))]
     finally:
         conn.set_trace_callback(None)
-    assert counts == {"assigned": 25, "unresolved": 0}
+    assert counts == {"assigned": 20, "unresolved": 5}
     assert 1 <= len(updates) <= 5  # 2 track chunks and 3 segment chunks at limit 20
-    assert all(
-        s["player_id"] == p1["id"]
-        for t in tracks.list_tracks(conn, g["id"])
-        for s in t["segments"]
-        if t["kind"] == "player"
-    )
+    for t in tracks.list_tracks(conn, g["id"]):
+        if t["kind"] != "player":
+            continue
+        expected = p1["id"] if t["id"] in track_ids[:20] else None
+        assert t["segments"][0]["player_id"] == expected
 
 
 def test_set_track_team_and_api(client, conn, settings):
@@ -1187,7 +1196,7 @@ def test_identity_validation_branches_and_unread_tracks(conn):
     assert progress[-1] == (3, 3)
     tracks.create_track(conn, g["id"], "player", 100, 200, team_id=a["id"])
     counts = identity.auto_assign_identities(conn, g["id"])
-    assert counts == {"assigned": 1, "unresolved": 1}
+    assert counts == {"assigned": 0, "unresolved": 2}
 
 
 def test_auto_assign_refuses_high_confidence_conflicting_reads(conn):

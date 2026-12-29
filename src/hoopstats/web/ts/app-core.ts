@@ -27,7 +27,7 @@ namespace HSApp {
     reads: HS.JerseyRead[];
   }
   async function fetchIdentityPage(id: number, page: number): Promise<IdentityPageData> {
-    const fetchPage = (p: number) => api('/games/' + id + '/identity?offset=' + (p * IDENTITY_PAGE_SIZE) + '&limit=' + IDENTITY_PAGE_SIZE);
+    const fetchPage = (p: number) => api('/games/' + id + '/identity?offset=' + (p * IDENTITY_PAGE_SIZE) + '&limit=' + IDENTITY_PAGE_SIZE + '&called_only=' + state.identityCalledOnly);
     let wanted = Math.max(0, page);
     let data = await fetchPage(wanted);
     let total = Number(data && data.total) || 0;

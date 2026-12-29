@@ -102,6 +102,7 @@ namespace HSApp {
     cal: CalState;
     identityPage: number;
     identityTotal: number;
+    identityCalledOnly: boolean;
     identityError: string | null;
   }
   export const state: State = {
@@ -114,7 +115,7 @@ namespace HSApp {
     inflight: {},
     videoEl: null, videoKey: null, videoSeekKey: null,
     cal: blankCal(),
-    identityPage: 0, identityTotal: 0, identityError: null,
+    identityPage: 0, identityTotal: 0, identityCalledOnly: true, identityError: null,
   };
   export const runtime: {
     renderSeq: number;

@@ -25,7 +25,7 @@ var HSApp;
     }
     HSApp.loadShell = loadShell;
     async function fetchIdentityPage(id, page) {
-        const fetchPage = (p) => HSApp.api('/games/' + id + '/identity?offset=' + (p * HSApp.IDENTITY_PAGE_SIZE) + '&limit=' + HSApp.IDENTITY_PAGE_SIZE);
+        const fetchPage = (p) => HSApp.api('/games/' + id + '/identity?offset=' + (p * HSApp.IDENTITY_PAGE_SIZE) + '&limit=' + HSApp.IDENTITY_PAGE_SIZE + '&called_only=' + HSApp.state.identityCalledOnly);
         let wanted = Math.max(0, page);
         let data = await fetchPage(wanted);
         let total = Number(data && data.total) || 0;

@@ -1729,15 +1729,59 @@ def test_tracking_keeps_identity_across_gaps_and_filters_short_tracks():
 def test_tracking_splits_when_gap_exceeds_max_misses():
     D = detect.Detection
     script = []
-    for i in range(30):
-        if 5 <= i < 20:
-            script.append([])  # 15 frames missing > MAX_PLAYER_MISSES (10)
+    for i in range(45):
+        if 5 <= i < 40:
+            script.append([])  # 35 frames missing > MAX_PLAYER_MISSES and stitch gap
         else:
             script.append([D("player", _player_box(100 + (i % 2)), 0.9)])
-    result = tracking.track_video(_frames(30), FakeDetector(script), fps=10.0, width=320, height=240)
+    result = tracking.track_video(_frames(45), FakeDetector(script), fps=10.0, width=320, height=240)
     players = [t for t in result.tracks if t.kind == "player"]
     assert len(players) == 2
     assert players[0].boxes[-1][0] < players[1].boxes[0][0]
+
+
+def test_player_tracks_are_stitched_across_short_gaps():
+    D = detect.Detection
+    script = []
+    for i in range(26):
+        if i <= 4:
+            script.append([D("player", _player_box(100), 0.9)])
+        elif i >= 21:
+            script.append([D("player", _player_box(110), 0.9)])
+        else:
+            script.append([])
+    result = tracking.track_video(_frames(26), FakeDetector(script), fps=10.0, width=320, height=240)
+    players = [t for t in result.tracks if t.kind == "player"]
+    assert len(players) == 1
+    assert [round(b[0], 1) for b in players[0].boxes] == [0.0, 0.1, 0.2, 0.3, 0.4, 2.1, 2.2, 2.3, 2.4, 2.5]
+
+
+def test_player_stitching_requires_matching_jersey_colour():
+    D = detect.Detection
+    script = []
+    for i in range(26):
+        if i <= 4:
+            script.append([D("player", _player_box(100), 0.9)])
+        elif i >= 21:
+            script.append([D("player", _player_box(110), 0.9)])
+        else:
+            script.append([])
+    frames = []
+    for i in range(26):
+        frame = np.zeros((240, 320, 3), np.uint8)
+        frame[:, :] = (120, 120, 120) if i <= 4 else (30, 30, 220)
+        frames.append((i, i / 10.0, frame))
+    result = tracking.track_video(frames, FakeDetector(script), fps=10.0, width=320, height=240)
+    players = [t for t in result.tracks if t.kind == "player"]
+    assert len(players) == 2
+
+
+def test_player_stitching_keeps_simultaneous_tracks_apart():
+    D = detect.Detection
+    script = [[D("player", _player_box(80), 0.9), D("player", _player_box(240), 0.9)] for _ in range(6)]
+    result = tracking.track_video(_frames(6), FakeDetector(script), fps=10.0, width=320, height=240)
+    players = [t for t in result.tracks if t.kind == "player"]
+    assert len(players) == 2
 
 
 def test_color_samples_and_crops_collected():

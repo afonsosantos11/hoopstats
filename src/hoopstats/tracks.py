@@ -99,14 +99,27 @@ def list_tracks(conn: sqlite3.Connection, game_id: int) -> list[dict]:
     ]
 
 
-def list_identity_page(conn: sqlite3.Connection, game_id: int, offset: int = 0, limit: int = 50) -> dict:
+def list_identity_page(
+    conn: sqlite3.Connection, game_id: int, offset: int = 0, limit: int = 50, called_only: bool = False
+) -> dict:
     if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
         raise Invalid("offset must be a non-negative integer")
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= IDENTITY_MAX_LIMIT:
         raise Invalid(f"limit must be between 1 and {IDENTITY_MAX_LIMIT}")
+    if not isinstance(called_only, bool):
+        raise Invalid("called_only must be a boolean")
     if conn.execute("SELECT 1 FROM games WHERE id = ?", (game_id,)).fetchone() is None:
         raise NotFound(f"game {game_id} not found")
-    total = conn.execute("SELECT COUNT(*) FROM tracks WHERE game_id = ? AND kind = 'player'", (game_id,)).fetchone()[0]
+    if called_only:
+        total = conn.execute(
+            "SELECT COUNT(*) FROM tracks t WHERE t.game_id = ? AND t.kind = 'player' "
+            "AND EXISTS (SELECT 1 FROM events e WHERE e.track_id = t.id)",
+            (game_id,),
+        ).fetchone()[0]
+    else:
+        total = conn.execute(
+            "SELECT COUNT(*) FROM tracks WHERE game_id = ? AND kind = 'player'", (game_id,)
+        ).fetchone()[0]
     rows = conn.execute(
         """
         SELECT t.*, COALESCE(e.event_count, 0) AS event_count, COALESCE(s.duration_s, 0.0) AS duration_s
@@ -125,10 +138,11 @@ def list_identity_page(conn: sqlite3.Connection, game_id: int, offset: int = 0, 
             GROUP BY ts.track_id
         ) s ON s.track_id = t.id
         WHERE t.game_id = ? AND t.kind = 'player'
+          AND (NOT ? OR EXISTS (SELECT 1 FROM events e2 WHERE e2.track_id = t.id))
         ORDER BY event_count DESC, duration_s DESC, t.id
         LIMIT ? OFFSET ?
         """,
-        (game_id, game_id, game_id, limit, offset),
+        (game_id, game_id, game_id, int(called_only), limit, offset),
     ).fetchall()
     ids = [row["id"] for row in rows]
     segments_by_track: dict[int, list[dict]] = {}

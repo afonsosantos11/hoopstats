@@ -22,6 +22,7 @@ from hoopstats.pipeline.tracking import TrackingResult
 
 JERSEY_MIN_CONFIDENCE = 0.8
 JERSEY_MIN_SHARE = 0.6
+JERSEY_MIN_READS = 2
 MIN_OCR_CROP_PX = 12
 
 NUMBER_RE = re.compile(r"[0-9]{1,2}")
@@ -684,7 +685,7 @@ def auto_assign_identities(conn, game_id: int) -> dict:
     unresolved = 0
     for track_id, unassigned_ids in unassigned_by_track.items():
         reads = reads_by_track.get(track_id, [])
-        if not reads:
+        if len(reads) < JERSEY_MIN_READS:
             unresolved += 1
             continue
         stats: dict[str, list] = {}

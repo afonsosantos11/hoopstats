@@ -159,6 +159,11 @@ namespace HSApp {
       }
     } else if (act === 'cal-save') {
       await saveManualCalibration();
+    } else if (act === 'identity-scope') {
+      state.identityCalledOnly = !state.identityCalledOnly;
+      state.identityPage = 0;
+      await refreshIdentity();
+      paint();
     } else if (act === 'identity-prev') {
       if (state.identityPage > 0) { state.identityPage -= 1; await refreshIdentity(); paint(); }
     } else if (act === 'identity-next') {

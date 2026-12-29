@@ -263,6 +263,24 @@ def test_identity_page_orders_by_calls_then_screen_time(conn):
     assert [(t["event_count"], t["duration_s"]) for t in page["tracks"]] == [(2, 20.0), (1, 10.0), (0, 60.0)]
 
 
+def test_identity_page_called_only_filters_tracks(conn):
+    h, a, g = _game(conn)
+    called = tracks.create_track(conn, g["id"], "player", 0, 20)
+    tracks.create_track(conn, g["id"], "player", 0, 60)
+    with conn:
+        conn.execute(
+            "INSERT INTO events (game_id, type, status, source, track_id, start_s, payload_json) "
+            "VALUES (?, 'shot', 'pending', 'auto', ?, 1.0, '{}')",
+            (g["id"], called["id"]),
+        )
+    page = tracks.list_identity_page(conn, g["id"], 0, 50, called_only=True)
+    assert page["total"] == 1 and [t["id"] for t in page["tracks"]] == [called["id"]]
+    assert page["tracks"][0]["event_count"] == 1
+    assert tracks.list_identity_page(conn, g["id"], 0, 50, called_only=False)["total"] == 2
+    with pytest.raises(Invalid):
+        tracks.list_identity_page(conn, g["id"], called_only=1)  # type: ignore[arg-type]
+
+
 def test_identity_page_rejects_bad_params_and_missing_game(conn):
     h, a, g = _game(conn)
     for offset, limit in ((-1, 50), (0, 0), (0, -5), (0, 201), (True, 50), (0, False)):
@@ -289,6 +307,8 @@ def test_identity_page_api_and_single_track(client, settings):
     assert data["reads"] == []
     r = client.get(f"/api/games/{g['id']}/identity?offset=1&limit=5")
     assert [t["id"] for t in r.json()["tracks"]] == [t2["id"]]
+    called = client.get(f"/api/games/{g['id']}/identity?called_only=true").json()
+    assert called["total"] == 0 and called["tracks"] == []
     empty_game = client.post(
         "/api/games", json={"title": "Empty", "home_team_id": h["id"], "away_team_id": a["id"]}
     ).json()

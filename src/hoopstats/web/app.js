@@ -231,6 +231,12 @@ var HSApp;
         else if (act === 'cal-save') {
             await HSApp.saveManualCalibration();
         }
+        else if (act === 'identity-scope') {
+            HSApp.state.identityCalledOnly = !HSApp.state.identityCalledOnly;
+            HSApp.state.identityPage = 0;
+            await HSApp.refreshIdentity();
+            HSApp.paint();
+        }
         else if (act === 'identity-prev') {
             if (HSApp.state.identityPage > 0) {
                 HSApp.state.identityPage -= 1;

@@ -663,7 +663,7 @@ var HSApp;
             body = '<p class="dd-emptyline">Could not load player tracks. ' + HSApp.esc(HSApp.state.identityError) + '</p>';
         }
         else if (!n) {
-            body = '<p class="dd-emptyline">No player tracks yet. Run the analysis to create tracks, then assign the ones without a confident identity.</p>';
+            body = '<p class="dd-emptyline">' + (HSApp.state.identityCalledOnly ? 'No player tracks with calls yet. Show all player tracks to assign identities ahead of review.' : 'No player tracks yet. Run the analysis to create tracks, then assign the ones without a confident identity.') + '</p>';
         }
         else {
             if (pages > 1) {
@@ -704,12 +704,15 @@ var HSApp;
             }).join('');
         }
         const swapped = !!g.swap_teams;
+        const scope = '<div class="dd-checkrow"><button type="button" class="dd-btn line small" data-act="identity-scope" aria-pressed="' + (HSApp.state.identityCalledOnly ? 'true' : 'false') + '">' +
+            (HSApp.state.identityCalledOnly ? 'Showing tracks with calls' : 'Showing all player tracks') + '</button>' +
+            '<span class="dd-formnote">Switch between tracks that own calls and every player track.</span></div>';
         const swap = '<div class="dd-checkrow"><span class="dd-pill ' + (swapped ? 'warn' : '') + '">' + (swapped ? 'Home/away swapped' : 'Automatic jersey colours') + '</span>' +
             '<button type="button" class="dd-btn line small" data-act="swap-teams"' + (HSApp.state.inflight.swapTeams ? ' disabled' : '') + '>' + HSApp.icon('refresh') + 'Swap home/away teams</button></div>' +
             '<p class="dd-formnote" style="margin-bottom:8px">' + (swapped ? 'Home team is currently assigned to the opposite colour cluster. ' : '') + 'Use this if automatic jersey-colour clustering put players on the wrong team.</p>';
         return '<section class="dd-card" aria-label="Player identity">' +
-            '<div class="dd-cardhead"><h2>Identity</h2><span>' + n + ' player track' + (n === 1 ? '' : 's') + (pages > 1 ? ' · page ' + (page + 1) + ' of ' + pages : '') + '</span></div>' +
-            '<div class="dd-cardbody">' + swap + pager + body + '</div>' +
+            '<div class="dd-cardhead"><h2>Identity</h2><span>' + n + (HSApp.state.identityCalledOnly ? ' track' : ' player track') + (n === 1 ? '' : 's') + (HSApp.state.identityCalledOnly ? ' with calls' : '') + (pages > 1 ? ' · page ' + (page + 1) + ' of ' + pages : '') + '</span></div>' +
+            '<div class="dd-cardbody">' + scope + swap + pager + body + '</div>' +
             '<div class="dd-cardfoot"><span class="dd-formnote">Assigning a segment links every automatic call on that stretch of video to the player; confirmed events move with it.</span></div>' +
             '</section>';
     }

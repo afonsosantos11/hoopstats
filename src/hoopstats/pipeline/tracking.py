@@ -10,6 +10,7 @@ import stat
 import struct
 import threading
 import time
+from bisect import bisect_left
 from collections import OrderedDict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -37,6 +38,9 @@ PLAYER_MAX_JUMP_FACTOR = 1.5
 BALL_MAX_CENTER_DIST = 60.0
 BALL_MAX_CENTER_DIST_REFERENCE_WIDTH = 640.0
 COLOR_SAMPLE_INTERVAL_S = 0.5
+STITCH_MAX_GAP_S = 2.0
+STITCH_MAX_DIST_FACTOR = 2.0
+STITCH_MAX_COLOR_DIST = 30.0
 JERSEY_SAMPLE_INTERVAL_S = 2.0
 JERSEY_MAX_CROPS = 5
 FAR_PLAYER_MIN_MEDIAN_PX = 40.0
@@ -137,7 +141,7 @@ def checkpoint_signature(
         "fps": float(fps),
         "width": int(width),
         "height": int(height),
-        "player_assoc": 2,
+        "player_assoc": 3,
     }
     optional = {
         "model": model,
@@ -1462,6 +1466,93 @@ def _batched(frames: Iterable[tuple[int, float, np.ndarray]], size: int):
         yield chunk
 
 
+def _track_median_color(track: TrackedTrack) -> np.ndarray | None:
+    if not track.color_samples:
+        return None
+    return np.median(np.stack(track.color_samples), axis=0).astype(float)
+
+
+def _stitch_player_tracks(tracks: list[TrackedTrack]) -> list[TrackedTrack]:
+    players = [t for t in tracks if t.kind == "player" and t.boxes]
+    if len(players) < 2:
+        return tracks
+    others = [t for t in tracks if t.kind != "player" or not t.boxes]
+    colors = {id(t): _track_median_color(t) for t in players}
+    ends = sorted(range(len(players)), key=lambda i: players[i].boxes[-1][0])
+    end_times = [players[i].boxes[-1][0] for i in ends]
+    candidates: list[tuple[float, float, float, int, int]] = []
+    for si, later in enumerate(players):
+        b0 = later.boxes[0]
+        t_start = b0[0]
+        hb = b0[4] - b0[2]
+        cb = colors[id(later)]
+        lo = bisect_left(end_times, t_start - STITCH_MAX_GAP_S)
+        hi = bisect_left(end_times, t_start)
+        for epos in range(lo, hi):
+            ei = ends[epos]
+            earlier = players[ei]
+            if earlier is later:
+                continue
+            gap = t_start - earlier.boxes[-1][0]
+            if gap <= 0 or gap > STITCH_MAX_GAP_S:
+                continue
+            ca = colors[id(earlier)]
+            color_dist = 0.0
+            if ca is not None and cb is not None:
+                color_dist = float(np.linalg.norm(ca - cb))
+                if color_dist > STITCH_MAX_COLOR_DIST:
+                    continue
+            a_last = earlier.boxes[-1][1:]
+            b_first = b0[1:]
+            dist = math.hypot(
+                (a_last[0] + a_last[2]) / 2 - (b_first[0] + b_first[2]) / 2,
+                (a_last[1] + a_last[3]) / 2 - (b_first[1] + b_first[3]) / 2,
+            )
+            height = max(a_last[3] - a_last[1], hb, 8.0)
+            if dist > STITCH_MAX_DIST_FACTOR * height:
+                continue
+            candidates.append((gap, dist / height, color_dist, ei, si))
+    candidates.sort()
+    next_of: dict[int, int] = {}
+    prev_of: dict[int, int] = {}
+    for _gap, _nd, _cd, ei, si in candidates:
+        if ei in next_of or si in prev_of:
+            continue
+        next_of[ei] = si
+        prev_of[si] = ei
+    merged: list[TrackedTrack] = []
+    seen: set[int] = set()
+    for i in range(len(players)):
+        if i in prev_of:
+            continue
+        chain: list[TrackedTrack] = []
+        cur: int | None = i
+        while cur is not None and cur not in seen:
+            seen.add(cur)
+            chain.append(players[cur])
+            cur = next_of.get(cur)
+        if len(chain) == 1:
+            merged.append(chain[0])
+            continue
+        boxes: list[tuple[float, float, float, float, float]] = []
+        color_samples: list[np.ndarray] = []
+        crops: list[tuple[float, np.ndarray]] = []
+        for track in chain:
+            boxes.extend(track.boxes)
+            color_samples.extend(track.color_samples)
+            crops.extend(track.crops)
+        crops.sort(key=lambda crop: crop[0])
+        merged.append(
+            TrackedTrack(
+                kind="player",
+                boxes=sorted(boxes, key=lambda box: box[0]),
+                color_samples=color_samples,
+                crops=crops[:JERSEY_MAX_CROPS],
+            )
+        )
+    return others + merged
+
+
 def track_video(
     frames: (Iterable[tuple[int, float, np.ndarray]] | Callable[[int], Iterable[tuple[int, float, np.ndarray]]]),
     detector: Detector,
@@ -1632,6 +1723,7 @@ def track_video(
         )
         for st in closed
     ]
+    result_tracks = _stitch_player_tracks(result_tracks)
     return TrackingResult(fps=fps, width=width, height=height, frames=frames_count, tracks=result_tracks)
 
 
