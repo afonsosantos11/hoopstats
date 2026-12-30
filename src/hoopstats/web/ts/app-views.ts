@@ -72,6 +72,9 @@ namespace HSApp {
       '<option value="' + esc(label) + '"' + (f.period === label ? ' selected' : '') + '>' + esc(label) + '</option>').join('');
     const groups: [string, string][] = [['all', 'All'], ['shots', 'Shots'], ['free_throws', 'Free throws'], ['boards_ast', 'Rebounds+Assists'], ['other', 'Other']];
     const groupOpts = groups.map(([v, l]) => '<option value="' + v + '"' + (f.group === v ? ' selected' : '') + '>' + l + '</option>').join('');
+    const conf = f.confidence || 'all';
+    const confBands: [string, string][] = [['all', 'All'], ['low', 'Low (< 0.85)'], ['high', 'High (>= 0.85)']];
+    const confOpts = confBands.map(([v, l]) => '<option value="' + v + '"' + (conf === v ? ' selected' : '') + '>' + l + '</option>').join('');
     const home = gameSideTeam(g, 'home'), away = gameSideTeam(g, 'away');
     const teamOpts = '<option value="">All</option>' + [home, away].filter(Boolean).map((t) =>
       '<option value="' + t!.id + '"' + (String(f.team) === String(t!.id) ? ' selected' : '') + '>' + esc(t!.name) + '</option>').join('');
@@ -83,6 +86,7 @@ namespace HSApp {
       '<label class="dd-filter"><span>Period</span><select class="dd-select" data-change="filter-period" data-focus-key="filter-period" aria-label="Filter by period">' + periodOpts + '</select></label>' +
       '<label class="dd-filter"><span>Type</span><select class="dd-select" data-change="filter-group" data-focus-key="filter-group" aria-label="Filter by call type">' + groupOpts + '</select></label>' +
       '<label class="dd-filter"><span>Team</span><select class="dd-select" data-change="filter-team" data-focus-key="filter-team" aria-label="Filter by team">' + teamOpts + '</select></label>' +
+      '<label class="dd-filter"><span>Confidence</span><select class="dd-select" data-change="filter-confidence" data-focus-key="filter-confidence" aria-label="Filter by confidence">' + confOpts + '</select></label>' +
       jump + '</div>';
   }
 
@@ -316,7 +320,7 @@ namespace HSApp {
     if (!cur) {
       if (state.queue.length) {
         return '<div class="dd-flow">' + filterBar(null, visible) +
-          '<section class="dd-empty"><h1>No calls match these filters</h1><p>Try another period, type or team, or clear the filters to see every pending call.</p>' +
+          '<section class="dd-empty"><h1>No calls match these filters</h1><p>Try another period, type, team or confidence, or clear the filters to see every pending call.</p>' +
             '<div class="dd-emptybtns"><button type="button" class="dd-btn ink" data-act="clear-filters">Clear filters</button></div>' + anNote + '</section>' +
           manualAddForm() + editPanel() + decidedList() + manualList() +
         '</div>';
@@ -628,6 +632,7 @@ namespace HSApp {
     const readsBy: Record<number, HS.JerseyRead[]> = {};
     for (const r of state.reads) (readsBy[r.track_id] = readsBy[r.track_id] || []).push(r);
     const home = gameSideTeam(g, 'home'), away = gameSideTeam(g, 'away');
+    const rosterTeams = [home, away].filter(Boolean) as HS.Team[];
     const teamOptions = (selectedId: number | null): string => '<option value=""' + (selectedId == null ? ' selected' : '') + '>Team unknown</option>' +
       [home, away].filter(Boolean).map((tm) => '<option value="' + tm!.id + '"' + (selectedId === tm!.id ? ' selected' : '') + '>' + esc(tm!.name) + '</option>').join('');
     const n = state.identityTotal;
@@ -649,12 +654,16 @@ namespace HSApp {
           '<button type="button" class="dd-btn line small" data-act="identity-next"' + (page >= pages - 1 ? ' disabled' : '') + '>Next</button></div>';
       }
       body = pageTracks.map((t) => {
-        const reads = (readsBy[t.id] || []).slice(0, 3);
+        const trackReads = readsBy[t.id] || [];
+        const reads = trackReads.slice(0, 3);
         const readText = reads.length ? ' · jersey reads ' + reads.map((r) => '#' + esc(r.number) + ' (' + r.confidence.toFixed(2) + ')').join(', ') : '';
         const sharedPlayer = t.segments.length > 0 && t.segments.every((s) => s.player_id === t.segments[0].player_id) ? t.segments[0].player_id : null;
+        const suggested = suggestPlayerFromReads(trackReads, rosterTeams, t.team_id);
+        const suggestHtml = suggested ? '<small class="dd-suggest">Suggested: ' + esc(suggested.name) + ' (#' + esc(suggested.number) + ')</small>' : '';
         const calls = Number(t.event_count || 0);
         const head = '<div class="dd-trackhead"><b>Track #' + t.id + '</b>' +
           '<small class="dd-trackmeta">' + calls + ' call' + (calls === 1 ? '' : 's') + ' · ' + fmtTime(Number(t.duration_s || 0)) + '</small>' +
+          suggestHtml +
           '<select class="dd-select" data-change="track-team" data-track="' + t.id + '"' + (state.inflight['track:' + t.id] ? ' disabled' : '') + ' aria-label="Team for track ' + t.id + '">' + teamOptions(t.team_id) + '</select>' +
           '<select class="dd-select" data-change="track-player" data-lazy-roster="1" data-track="' + t.id + '" aria-label="Assign whole track ' + t.id + ' to player">' + lazyRosterOptions('Whole track player', sharedPlayer) + '</select></div>';
         const expandedSegments = !!state.segmentsExpanded[t.id];

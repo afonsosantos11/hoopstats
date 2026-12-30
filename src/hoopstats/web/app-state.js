@@ -4,7 +4,7 @@ var HSApp;
 (function (HSApp) {
     var _a;
     // Pure helpers live in lib.js so Node unit tests can cover them (tests/js).
-    _a = window.HS_LIB, HSApp.esc = _a.esc, HSApp.fmtTime = _a.fmtTime, HSApp.fmtTimeExact = _a.fmtTimeExact, HSApp.parseClock = _a.parseClock, HSApp.fmtMin = _a.fmtMin, HSApp.formatEta = _a.formatEta, HSApp.pct = _a.pct, HSApp.gameClock = _a.gameClock, HSApp.fmtDate = _a.fmtDate, HSApp.eventLabel = _a.eventLabel, HSApp.reviewQueue = _a.reviewQueue, HSApp.recentDecided = _a.recentDecided, HSApp.courtDims = _a.courtDims, HSApp.courtFocusSVG = _a.courtFocusSVG, HSApp.courtSVG = _a.courtSVG, HSApp.calLandmarks = _a.calLandmarks, HSApp.calPreviewReady = _a.calPreviewReady, HSApp.calPreviewStatus = _a.calPreviewStatus, HSApp.manualCallDef = _a.manualCallDef, HSApp.rosterOption = _a.rosterOption, HSApp.lazyRosterSelectHtml = _a.lazyRosterSelectHtml;
+    _a = window.HS_LIB, HSApp.esc = _a.esc, HSApp.fmtTime = _a.fmtTime, HSApp.fmtTimeExact = _a.fmtTimeExact, HSApp.parseClock = _a.parseClock, HSApp.fmtMin = _a.fmtMin, HSApp.formatEta = _a.formatEta, HSApp.pct = _a.pct, HSApp.gameClock = _a.gameClock, HSApp.fmtDate = _a.fmtDate, HSApp.eventLabel = _a.eventLabel, HSApp.reviewQueue = _a.reviewQueue, HSApp.matchesConfidenceFilter = _a.matchesConfidenceFilter, HSApp.suggestPlayerFromReads = _a.suggestPlayerFromReads, HSApp.recentDecided = _a.recentDecided, HSApp.courtDims = _a.courtDims, HSApp.courtFocusSVG = _a.courtFocusSVG, HSApp.courtSVG = _a.courtSVG, HSApp.calLandmarks = _a.calLandmarks, HSApp.calPreviewReady = _a.calPreviewReady, HSApp.calPreviewStatus = _a.calPreviewStatus, HSApp.manualCallDef = _a.manualCallDef, HSApp.rosterOption = _a.rosterOption, HSApp.lazyRosterSelectHtml = _a.lazyRosterSelectHtml;
     HSApp.$ = (sel, root) => (root || document).querySelector(sel);
     HSApp.IDENTITY_PAGE_SIZE = 50;
     HSApp.GAMES_PAGE_SIZE = 50;
@@ -42,7 +42,7 @@ var HSApp;
         tracks: [], reads: [], presets: [], selectedId: null, lastDecidedId: null,
         gamesFormOpen: false, gamesVisible: HSApp.GAMES_PAGE_SIZE, rosterExpanded: {}, segmentsExpanded: {}, statsExpanded: {}, busy: false, editId: null, manualOpen: false, summaries: {},
         showAllDecided: false, decidedLimit: HSApp.REVIEW_LIST_PAGE_SIZE, manualShow: false, manualLimit: HSApp.REVIEW_LIST_PAGE_SIZE, presetsShowAll: false, rosterEditId: null, upload: null,
-        filters: { period: '', group: 'all', team: '' },
+        filters: { period: '', group: 'all', team: '', confidence: 'all' },
         inflight: {},
         videoEl: null, videoKey: null, videoSeekKey: null,
         cal: blankCal(),
@@ -234,6 +234,8 @@ var HSApp;
         if (f.group !== 'all' && callGroup(q) !== f.group)
             return false;
         if (f.team !== '' && String(eventTeamId(q)) !== String(f.team))
+            return false;
+        if (!HSApp.matchesConfidenceFilter(q.confidence, f.confidence))
             return false;
         return true;
     }

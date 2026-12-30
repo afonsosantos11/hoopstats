@@ -72,6 +72,23 @@ test('decided list small and recent views stay unwindowed/unchanged', () => {
   assert.equal((recent.match(/class="dd-decideditem"/g) || []).length, 4);
 });
 
+test('confidence filter narrows filteredQueue and defaults to all', () => {
+  const app = loadApp();
+  app.state.queue = [
+    events(1, { confidence: 0.7 })[0],
+    events(1, { confidence: 0.85 })[0],
+    events(1, { confidence: null })[0],
+  ];
+  app.state.filters = { period: '', group: 'all', team: '' };
+  assert.equal(app.filteredQueue().length, 3);
+  app.state.filters.confidence = 'low';
+  assert.deepEqual(app.filteredQueue().map((e) => e.confidence), [0.7, null]);
+  app.state.filters.confidence = 'high';
+  assert.deepEqual(app.filteredQueue().map((e) => e.confidence), [0.85]);
+  app.state.filters.confidence = 'all';
+  assert.equal(app.filteredQueue().length, 3);
+});
+
 test('manual list windows large Show all lists and exposes show-more', () => {
   const app = loadApp();
   app.state.events = events(1500, { source: 'manual' });

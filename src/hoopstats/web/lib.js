@@ -109,6 +109,44 @@
     function decidedOrder(a, b) {
         return String(b.decided_at || '').localeCompare(String(a.decided_at || '')) || b.id - a.id;
     }
+    const AUTO_CONFIRM_THRESHOLD = 0.85;
+    function matchesConfidenceFilter(confidence, band) {
+        if (!band || band === 'all')
+            return true;
+        const high = typeof confidence === 'number' && Number.isFinite(confidence) && confidence >= AUTO_CONFIRM_THRESHOLD;
+        if (band === 'high')
+            return high;
+        if (band === 'low')
+            return !high;
+        return true;
+    }
+    function suggestPlayerFromReads(reads, teams, teamId) {
+        let top = null;
+        let topConf = -Infinity;
+        for (const r of reads || []) {
+            const conf = Number(r && r.confidence);
+            if (!r || r.number == null || !Number.isFinite(conf) || conf <= topConf)
+                continue;
+            top = r;
+            topConf = conf;
+        }
+        if (!top)
+            return null;
+        const number = String(top.number);
+        const seen = new Set();
+        let matches = [];
+        for (const team of teams || []) {
+            for (const p of (team && team.players) || []) {
+                if (String(p.number) !== number || seen.has(p.id))
+                    continue;
+                seen.add(p.id);
+                matches.push(p);
+            }
+        }
+        if (matches.length > 1 && teamId != null)
+            matches = matches.filter((p) => p.team_id === teamId);
+        return matches.length === 1 ? matches[0] : null;
+    }
     function recentDecided(events, limit, includeAll) {
         const src = events || [];
         if (includeAll) {
@@ -349,7 +387,7 @@
         }
         return { invalidate: () => { version += 1; }, teamOf, playerInfo };
     }
-    const api = { createRosterLookup, esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, formatEta, pct, gameClock, fmtDate, eventLabel, reviewQueue, recentDecided, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, MANUAL_DEFS, rosterOption, lazyRosterSelectHtml };
+    const api = { createRosterLookup, esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, formatEta, pct, gameClock, fmtDate, eventLabel, reviewQueue, matchesConfidenceFilter, suggestPlayerFromReads, recentDecided, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, MANUAL_DEFS, rosterOption, lazyRosterSelectHtml };
     root.HS_LIB = api;
     if (typeof module !== 'undefined' && module.exports)
         module.exports = api;

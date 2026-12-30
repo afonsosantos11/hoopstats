@@ -2318,6 +2318,49 @@ def test_ball_tracking_bridges_short_occlusion_with_velocity_prediction():
     assert [round((b[1] + b[3]) / 2) for b in balls[0].boxes] == [100, 120, 140, 180, 200]
 
 
+def test_ball_tracks_are_stitched_across_short_gap_using_velocity_prediction():
+    script = [
+        [_ball_det(100)],
+        [_ball_det(130)],
+        [_ball_det(160)],
+        [],
+        [],
+        [],
+        [],
+        [_ball_det(310)],
+        [_ball_det(340)],
+        [_ball_det(370)],
+    ]
+    result = tracking.track_video(_frames(10), FakeDetector(script), fps=10.0, width=640, height=240)
+    balls = [t for t in result.tracks if t.kind == "ball"]
+    assert len(balls) == 1
+    assert [round((b[1] + b[3]) / 2) for b in balls[0].boxes] == [100, 130, 160, 310, 340, 370]
+
+
+def test_ball_stitching_skips_overlapping_and_distractor_tracks():
+    def ball_track(points):
+        return tracking.TrackedTrack(
+            kind="ball",
+            boxes=[(float(t), cx - 5, cy - 5, cx + 5, cy + 5) for t, cx, cy in points],
+            color_samples=[],
+            crops=[],
+        )
+
+    overlapping = [
+        ball_track([(0.0, 100, 100), (0.1, 130, 100), (0.2, 160, 100), (0.3, 190, 100)]),
+        ball_track([(0.2, 155, 100), (0.3, 185, 100), (0.4, 215, 100)]),
+    ]
+    assert len(tracking._stitch_ball_tracks(overlapping, fps=10.0, width=640)) == 2
+
+    moving = ball_track([(0.0, 100, 100), (0.1, 130, 100), (0.2, 160, 100)])
+    continuation = ball_track([(0.7, 310, 100), (0.8, 340, 100), (0.9, 370, 100)])
+    stitched = tracking._stitch_ball_tracks([moving, continuation], fps=10.0, width=640)
+    assert len(stitched) == 1 and len(stitched[0].boxes) == 6
+    near_last = ball_track([(0.7, 100, 100), (0.8, 100, 100), (0.9, 100, 100)])
+    unrelated = ball_track([(0.7, 500, 200), (0.8, 500, 200), (0.9, 500, 200)])
+    assert len(tracking._stitch_ball_tracks([moving, near_last, unrelated], fps=10.0, width=640)) == 3
+
+
 def test_player_match_prefers_same_jersey_color_over_slightly_higher_iou():
     state = {
         "boxes": [(0.0, 100.0, 100.0, 160.0, 180.0)],

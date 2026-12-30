@@ -20,9 +20,11 @@ from hoopstats import games
 from hoopstats.errors import Invalid, NotFound
 from hoopstats.pipeline.tracking import TrackingResult
 
-JERSEY_MIN_CONFIDENCE = 0.8
+JERSEY_MIN_CONFIDENCE = 0.9
+JERSEY_MIN_READ_CONFIDENCE = 0.85
 JERSEY_MIN_SHARE = 0.6
 JERSEY_MIN_READS = 2
+JERSEY_CONFLICT_CONFIDENCE = 0.5
 MIN_OCR_CROP_PX = 12
 
 NUMBER_RE = re.compile(r"[0-9]{1,2}")
@@ -694,11 +696,15 @@ def auto_assign_identities(conn, game_id: int) -> dict:
             entry[0] += 1
             entry[1] += read["confidence"]
         top_number, (count, conf_sum) = max(stats.items(), key=lambda kv: (kv[1][0], kv[1][1] / kv[1][0]))
-        if count / len(reads) < JERSEY_MIN_SHARE or conf_sum / count < JERSEY_MIN_CONFIDENCE:
+        if (
+            count / len(reads) < JERSEY_MIN_SHARE
+            or conf_sum / count < JERSEY_MIN_CONFIDENCE
+            or any(read["number"] == top_number and read["confidence"] < JERSEY_MIN_READ_CONFIDENCE for read in reads)
+        ):
             unresolved += 1
             continue
-        # Do not auto-assign when another jersey number also has high-confidence evidence.
-        if any(read["number"] != top_number and read["confidence"] >= JERSEY_MIN_CONFIDENCE for read in reads):
+        # Do not auto-assign when another jersey number also has substantial confidence.
+        if any(read["number"] != top_number and read["confidence"] >= JERSEY_CONFLICT_CONFIDENCE for read in reads):
             unresolved += 1
             continue
         matches = players_by_number.get(top_number, [])

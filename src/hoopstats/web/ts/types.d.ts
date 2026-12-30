@@ -292,6 +292,8 @@ declare namespace HS {
     fmtDate(iso: string | null | undefined): string;
     eventLabel(ev: { type?: string; payload?: EventPayload } | null | undefined): string;
     reviewQueue(events: Event[]): Event[];
+    matchesConfidenceFilter(confidence: number | null | undefined, band: string | null | undefined): boolean;
+    suggestPlayerFromReads(reads: JerseyRead[] | null | undefined, teams: Team[] | null | undefined, teamId: number | null): Player | null;
     recentDecided(events: Event[] | null | undefined, limit: number, includeAll?: boolean): { total: number; rows: Event[] };
     courtDims(standard?: string): CourtDims;
     courtFocusSVG(focus?: CourtFocus | null): string;

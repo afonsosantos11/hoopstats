@@ -3,7 +3,7 @@
 
 namespace HSApp {
   // Pure helpers live in lib.js so Node unit tests can cover them (tests/js).
-  export const { esc, fmtTime, fmtTimeExact, parseClock, fmtMin, formatEta, pct, gameClock, fmtDate, eventLabel, reviewQueue, recentDecided, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, rosterOption, lazyRosterSelectHtml } = window.HS_LIB;
+  export const { esc, fmtTime, fmtTimeExact, parseClock, fmtMin, formatEta, pct, gameClock, fmtDate, eventLabel, reviewQueue, matchesConfidenceFilter, suggestPlayerFromReads, recentDecided, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, rosterOption, lazyRosterSelectHtml } = window.HS_LIB;
   export type View = HS.View;
   export const $ = <T extends Element = HTMLElement>(sel: string, root?: ParentNode | null): T | null => (root || document).querySelector<T>(sel);
   export const IDENTITY_PAGE_SIZE = 50;
@@ -94,7 +94,7 @@ namespace HSApp {
     presetsShowAll: boolean;
     rosterEditId: number | null;
     upload: { pct: number; name: string } | null;
-    filters: { period: string; group: string; team: string };
+    filters: { period: string; group: string; team: string; confidence: string };
     inflight: Record<string, boolean>;
     videoEl: HTMLVideoElement | null;
     videoKey: string | null;
@@ -111,7 +111,7 @@ namespace HSApp {
     tracks: [], reads: [], presets: [], selectedId: null, lastDecidedId: null,
     gamesFormOpen: false, gamesVisible: GAMES_PAGE_SIZE, rosterExpanded: {}, segmentsExpanded: {}, statsExpanded: {}, busy: false, editId: null, manualOpen: false, summaries: {},
     showAllDecided: false, decidedLimit: REVIEW_LIST_PAGE_SIZE, manualShow: false, manualLimit: REVIEW_LIST_PAGE_SIZE, presetsShowAll: false, rosterEditId: null, upload: null,
-    filters: { period: '', group: 'all', team: '' },
+    filters: { period: '', group: 'all', team: '', confidence: 'all' },
     inflight: {},
     videoEl: null, videoKey: null, videoSeekKey: null,
     cal: blankCal(),
@@ -270,6 +270,7 @@ namespace HSApp {
     if (f.period && q.period !== f.period) return false;
     if (f.group !== 'all' && callGroup(q) !== f.group) return false;
     if (f.team !== '' && String(eventTeamId(q)) !== String(f.team)) return false;
+    if (!matchesConfidenceFilter(q.confidence, f.confidence)) return false;
     return true;
   }
   export function filteredQueue(): HS.Event[] {

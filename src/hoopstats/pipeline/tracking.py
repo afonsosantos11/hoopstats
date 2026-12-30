@@ -37,6 +37,7 @@ PLAYER_COLOR_SCALE = 25.0
 PLAYER_MAX_JUMP_FACTOR = 1.5
 BALL_MAX_CENTER_DIST = 60.0
 BALL_MAX_CENTER_DIST_REFERENCE_WIDTH = 640.0
+BALL_STITCH_MAX_DIST = 20.0
 COLOR_SAMPLE_INTERVAL_S = 0.5
 STITCH_MAX_GAP_S = 2.0
 STITCH_MAX_DIST_FACTOR = 2.0
@@ -142,6 +143,7 @@ def checkpoint_signature(
         "width": int(width),
         "height": int(height),
         "player_assoc": 3,
+        "ball_assoc": 1,
     }
     optional = {
         "model": model,
@@ -1472,6 +1474,48 @@ def _track_median_color(track: TrackedTrack) -> np.ndarray | None:
     return np.median(np.stack(track.color_samples), axis=0).astype(float)
 
 
+def _merge_stitched_tracks(
+    group: list[TrackedTrack],
+    next_of: dict[int, int],
+    prev_of: dict[int, int],
+    *,
+    max_crops: int | None = None,
+) -> list[TrackedTrack]:
+    merged: list[TrackedTrack] = []
+    seen: set[int] = set()
+    for i in range(len(group)):
+        if i in prev_of:
+            continue
+        chain: list[TrackedTrack] = []
+        cur: int | None = i
+        while cur is not None and cur not in seen:
+            seen.add(cur)
+            chain.append(group[cur])
+            cur = next_of.get(cur)
+        if len(chain) == 1:
+            merged.append(chain[0])
+            continue
+        boxes: list[tuple[float, float, float, float, float]] = []
+        color_samples: list[np.ndarray] = []
+        crops: list[tuple[float, np.ndarray]] = []
+        for track in chain:
+            boxes.extend(track.boxes)
+            color_samples.extend(track.color_samples)
+            crops.extend(track.crops)
+        crops.sort(key=lambda crop: crop[0])
+        if max_crops is not None:
+            crops = crops[:max_crops]
+        merged.append(
+            TrackedTrack(
+                kind=chain[0].kind,
+                boxes=sorted(boxes, key=lambda box: box[0]),
+                color_samples=color_samples,
+                crops=crops,
+            )
+        )
+    return merged
+
+
 def _stitch_player_tracks(tracks: list[TrackedTrack]) -> list[TrackedTrack]:
     players = [t for t in tracks if t.kind == "player" and t.boxes]
     if len(players) < 2:
@@ -1520,36 +1564,49 @@ def _stitch_player_tracks(tracks: list[TrackedTrack]) -> list[TrackedTrack]:
             continue
         next_of[ei] = si
         prev_of[si] = ei
-    merged: list[TrackedTrack] = []
-    seen: set[int] = set()
-    for i in range(len(players)):
-        if i in prev_of:
+    merged = _merge_stitched_tracks(players, next_of, prev_of, max_crops=JERSEY_MAX_CROPS)
+    return others + merged
+
+
+def _stitch_ball_tracks(tracks: list[TrackedTrack], *, fps: float, width: int) -> list[TrackedTrack]:
+    balls = [t for t in tracks if t.kind == "ball" and t.boxes]
+    if len(balls) < 2:
+        return tracks
+    others = [t for t in tracks if t.kind != "ball" or not t.boxes]
+    max_gap = STITCH_MAX_GAP_S
+    min_gap = (MAX_BALL_MISSES + 1) / fps
+    gate = BALL_STITCH_MAX_DIST * width / BALL_MAX_CENTER_DIST_REFERENCE_WIDTH
+    ends = sorted(range(len(balls)), key=lambda i: balls[i].boxes[-1][0])
+    end_times = [balls[i].boxes[-1][0] for i in ends]
+    candidates: list[tuple[float, float, int, int]] = []
+    for li, later in enumerate(balls):
+        b0 = later.boxes[0]
+        t_start = b0[0]
+        lo = bisect_left(end_times, t_start - max_gap)
+        hi = bisect_left(end_times, t_start)
+        for epos in range(lo, hi):
+            ei = ends[epos]
+            earlier = balls[ei]
+            if earlier is later:
+                continue
+            gap = t_start - earlier.boxes[-1][0]
+            if gap <= min_gap or gap > max_gap:
+                continue
+            predicted_x, predicted_y = _predicted_center(earlier.boxes, t_start)
+            cx, cy = (b0[1] + b0[3]) / 2, (b0[2] + b0[4]) / 2
+            dist = math.hypot(cx - predicted_x, cy - predicted_y)
+            if dist > gate:
+                continue
+            candidates.append((gap, dist, ei, li))
+    candidates.sort()
+    next_of: dict[int, int] = {}
+    prev_of: dict[int, int] = {}
+    for _gap, _dist, ei, li in candidates:
+        if ei in next_of or li in prev_of:
             continue
-        chain: list[TrackedTrack] = []
-        cur: int | None = i
-        while cur is not None and cur not in seen:
-            seen.add(cur)
-            chain.append(players[cur])
-            cur = next_of.get(cur)
-        if len(chain) == 1:
-            merged.append(chain[0])
-            continue
-        boxes: list[tuple[float, float, float, float, float]] = []
-        color_samples: list[np.ndarray] = []
-        crops: list[tuple[float, np.ndarray]] = []
-        for track in chain:
-            boxes.extend(track.boxes)
-            color_samples.extend(track.color_samples)
-            crops.extend(track.crops)
-        crops.sort(key=lambda crop: crop[0])
-        merged.append(
-            TrackedTrack(
-                kind="player",
-                boxes=sorted(boxes, key=lambda box: box[0]),
-                color_samples=color_samples,
-                crops=crops[:JERSEY_MAX_CROPS],
-            )
-        )
+        next_of[ei] = li
+        prev_of[li] = ei
+    merged = _merge_stitched_tracks(balls, next_of, prev_of)
     return others + merged
 
 
@@ -1724,6 +1781,7 @@ def track_video(
         for st in closed
     ]
     result_tracks = _stitch_player_tracks(result_tracks)
+    result_tracks = _stitch_ball_tracks(result_tracks, fps=fps, width=width)
     return TrackingResult(fps=fps, width=width, height=height, frames=frames_count, tracks=result_tracks)
 
 

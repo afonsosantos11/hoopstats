@@ -64,7 +64,7 @@ var HSApp;
             HSApp.paintSelection();
         }
         else if (act === 'clear-filters') {
-            HSApp.state.filters = { period: '', group: 'all', team: '' };
+            HSApp.state.filters = { period: '', group: 'all', team: '', confidence: 'all' };
             HSApp.paint();
         }
         else if (act === 'decide') {
@@ -326,6 +326,10 @@ var HSApp;
             HSApp.state.filters.team = el.value;
             HSApp.paint();
         }
+        else if (kind === 'filter-confidence') {
+            HSApp.state.filters.confidence = el.value;
+            HSApp.paint();
+        }
         else if (kind === 'jump-call') {
             if (el.hasAttribute('data-lazy-jump'))
                 HSApp.hydrateJumpSelect(el);
@@ -387,7 +391,7 @@ var HSApp;
         }
         const tag = (target && target.tagName) || '';
         const onCallControl = !!(target && target.matches &&
-            target.matches('select[data-change="filter-period"], select[data-change="filter-group"], select[data-change="filter-team"], select[data-change="jump-call"]'));
+            target.matches('select[data-change="filter-period"], select[data-change="filter-group"], select[data-change="filter-team"], select[data-change="filter-confidence"], select[data-change="jump-call"]'));
         if (tag === 'INPUT' || tag === 'TEXTAREA' || (tag === 'SELECT' && !onCallControl) || (target && target.isContentEditable))
             return;
         if (HSApp.state.view !== 'review' || !HSApp.state.gameId)

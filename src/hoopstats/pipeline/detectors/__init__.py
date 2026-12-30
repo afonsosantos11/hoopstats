@@ -116,6 +116,8 @@ def run_all(ctx: DetectorContext) -> list[CandidateEvent]:
     shots = _filter_shots(ctx, shots, players)
     assists = assist.detect(ctx, shots, ball_samples=ball_samples, players=players)
     rebounds = rebound.detect(ctx, shots, ball_samples=ball_samples, players=players)
+    verified = {id(event) for event in shots}
+    rebounds = [event for event in rebounds if event.related is not None and id(event.related) in verified]
     detected = [*shots, *assists, *rebounds]
     index_by_id: dict[int, int] = {}
     for i, candidate in enumerate(detected):

@@ -593,6 +593,7 @@ body { font-family: 'Inter', system-ui, -apple-system, sans-serif; -webkit-font-
 .dd-trackhead:first-child { border-top: 0; padding-top: 2px; }
 .dd-trackhead b { font-size: 12.5px; font-weight: 600; color: var(--ink); }
 .dd-trackhead .dd-trackmeta { font-size: 11.5px; color: var(--muted); }
+.dd-trackhead .dd-suggest { font-size: 11px; font-weight: 600; color: var(--accent-deep); background: var(--accent-soft); border-radius: 999px; padding: 1px 7px; }
 .dd-trackhead .dd-select { margin-left: auto; height: 30px; font-size: 12px; max-width: 160px; }
 .dd-trackhead + .dd-segrow { border-top: 0; }
 .dd-splitform { display: inline-flex; align-items: center; gap: 5px; flex: none; }

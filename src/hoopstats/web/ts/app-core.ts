@@ -129,7 +129,7 @@ namespace HSApp {
     if (state.gameId !== id) {
       state.selectedId = null; state.lastDecidedId = null;
       state.identityPage = 0;
-      state.filters = { period: '', group: 'all', team: '' };
+      state.filters = { period: '', group: 'all', team: '', confidence: 'all' };
     }
     state.gameId = id;
     state.game = game;
@@ -1169,7 +1169,7 @@ namespace HSApp {
       const gameChanged = view !== 'games' && gid !== previousGameId;
       if (gameChanged || view !== 'review') {
         state.editId = null; state.manualOpen = false;
-        state.filters = { period: '', group: 'all', team: '' };
+        state.filters = { period: '', group: 'all', team: '', confidence: 'all' };
       }
       if (view !== 'games') state.rosterEditId = null;
       if (gameChanged || view !== 'setup') { state.cal = blankCal(); state.presetsShowAll = false; state.segmentsExpanded = {}; }

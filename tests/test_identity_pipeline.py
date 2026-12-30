@@ -1209,6 +1209,35 @@ def test_auto_assign_refuses_high_confidence_conflicting_reads(conn):
     assert row["segments"][0]["player_id"] is None
 
 
+def test_auto_assign_rejects_noisy_and_jittery_reads(conn):
+    g, h, _a, _p1, _p2 = _setup(conn)
+    low = _track_with_reads(conn, g["id"], h["id"], [("23", 0.82, 1.0), ("23", 0.84, 2.0)])
+    jittery = _track_with_reads(conn, g["id"], h["id"], [("23", 0.84, 1.0), ("23", 0.97, 2.0)])
+    counts = identity.auto_assign_identities(conn, g["id"])
+    assert counts == {"assigned": 0, "unresolved": 2}
+    rows = {t["id"]: t for t in tracks.list_tracks(conn, g["id"])}
+    assert rows[low["id"]]["segments"][0]["player_id"] is None
+    assert rows[jittery["id"]]["segments"][0]["player_id"] is None
+
+
+def test_auto_assign_accepts_high_confidence_consistent_reads(conn):
+    g, h, _a, p1, _p2 = _setup(conn)
+    track = _track_with_reads(conn, g["id"], h["id"], [("23", 0.9, 1.0), ("23", 0.9, 2.0)])
+    assert identity.auto_assign_identities(conn, g["id"]) == {"assigned": 1, "unresolved": 0}
+    rows = {t["id"]: t for t in tracks.list_tracks(conn, g["id"])}
+    assert rows[track["id"]]["segments"][0]["player_id"] == p1["id"]
+
+
+def test_auto_assign_refuses_moderate_confidence_conflict(conn):
+    g, h, _a, _p1, _p2 = _setup(conn)
+    rosters.add_player(conn, h["id"], "Kai", "4")
+    conflict = _track_with_reads(conn, g["id"], h["id"], [("23", 0.95, 1.0), ("23", 0.93, 2.0), ("4", 0.6, 3.0)])
+    counts = identity.auto_assign_identities(conn, g["id"])
+    assert counts == {"assigned": 0, "unresolved": 1}
+    row = [t for t in tracks.list_tracks(conn, g["id"]) if t["id"] == conflict["id"]][0]
+    assert row["segments"][0]["player_id"] is None
+
+
 def test_tesseract_reader_skips_tiny_crops(tmp_path):
     binary = _fake_tesseract(tmp_path, TSV)
     reader = identity.TesseractJerseyReader(binary)

@@ -110,6 +110,66 @@ def test_rebound_after_miss():
     assert ev.related is not None and ev.related.type == "shot"
 
 
+def test_rebound_gain_after_max_delay_is_rejected():
+    player = _track(4, "player", [(t, *_box(200)) for t in (7.6, 7.8, 8.0)], team=20)
+    ball = _track(
+        3,
+        "ball",
+        [
+            (7.6, 196, 198, 204, 202),
+            (7.8, 198, 198, 202, 202),
+            (8.0, 199, 198, 201, 202),
+        ],
+    )
+    assert rebound.detect(_ctx([player, ball]), [_shot_ev(made=False, start_s=5.0)]) == []
+
+
+def test_run_all_drops_rebounds_without_delivered_parent(monkeypatch):
+    import hoopstats.pipeline.detectors as pkg
+
+    delivered_shot = _shot_ev(made=False)
+    orphan = DetectedEvent(
+        type="rebound",
+        start_s=5.4,
+        payload={},
+        confidence=0.9,
+        detector=rebound.DETECTOR_NAME,
+        detector_version=rebound.DETECTOR_VERSION,
+        track_id=4,
+        team_id=20,
+    )
+    foreign_parent = DetectedEvent(
+        type="rebound",
+        start_s=5.6,
+        payload={},
+        confidence=0.9,
+        detector=rebound.DETECTOR_NAME,
+        detector_version=rebound.DETECTOR_VERSION,
+        track_id=4,
+        team_id=20,
+        related=_shot_ev(made=False, start_s=1.0),
+    )
+    valid = DetectedEvent(
+        type="rebound",
+        start_s=5.8,
+        payload={},
+        confidence=0.9,
+        detector=rebound.DETECTOR_NAME,
+        detector_version=rebound.DETECTOR_VERSION,
+        track_id=4,
+        team_id=20,
+        related=delivered_shot,
+    )
+    monkeypatch.setattr(pkg.shot, "detect", lambda c, **kwargs: [delivered_shot])
+    monkeypatch.setattr(pkg.assist, "detect", lambda c, shots, **kwargs: [])
+    monkeypatch.setattr(pkg.rebound, "detect", lambda c, shots, **kwargs: [orphan, foreign_parent, valid])
+    out = pkg.run_all(_ctx([]))
+    assert [(event.type, event.start_s, event.related_index) for event in out] == [
+        ("shot", 5.0, None),
+        ("rebound", 5.8, 0),
+    ]
+
+
 def test_rebound_needs_two_samples_and_miss():
     player = _track(4, "player", [(t, *_box(200)) for t in (5.4, 5.6, 5.8, 6.0)], team=20)
     one_sample = _track(3, "ball", [(5.0, 500, 100, 504, 104), (5.6, 198, 198, 202, 202), (6.2, 500, 100, 504, 104)])

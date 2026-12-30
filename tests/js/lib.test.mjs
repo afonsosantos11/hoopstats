@@ -156,6 +156,44 @@ test('recentDecided selects the exact sorted top-k or all decided calls', () => 
   assert.deepEqual(lib.recentDecided(null, 4, true), { total: 0, rows: [] });
 });
 
+test('matchesConfidenceFilter splits calls at the 0.85 threshold and handles missing confidence', () => {
+  assert.equal(lib.matchesConfidenceFilter(0.84, 'all'), true);
+  assert.equal(lib.matchesConfidenceFilter(0.84, 'low'), true);
+  assert.equal(lib.matchesConfidenceFilter(0.84, 'high'), false);
+  assert.equal(lib.matchesConfidenceFilter(0.85, 'low'), false);
+  assert.equal(lib.matchesConfidenceFilter(0.85, 'high'), true);
+  assert.equal(lib.matchesConfidenceFilter(0.99, 'high'), true);
+  assert.equal(lib.matchesConfidenceFilter(null, 'low'), true);
+  assert.equal(lib.matchesConfidenceFilter(null, 'high'), false);
+  assert.equal(lib.matchesConfidenceFilter(undefined, 'low'), true);
+  assert.equal(lib.matchesConfidenceFilter(NaN, 'high'), false);
+  assert.equal(lib.matchesConfidenceFilter(0.5, undefined), true);
+  assert.equal(lib.matchesConfidenceFilter(0.5, 'all'), true);
+});
+
+test('suggestPlayerFromReads uses the top read and resolves collisions by team', () => {
+  const teams = [
+    { id: 1, name: 'Home', players: [
+      { id: 10, team_id: 1, name: 'Ana', number: '11' },
+      { id: 11, team_id: 1, name: 'Lu', number: '4' },
+    ] },
+    { id: 2, name: 'Away', players: [
+      { id: 20, team_id: 2, name: 'Bea', number: '11' },
+      { id: 21, team_id: 2, name: 'Eve', number: '7' },
+    ] },
+  ];
+  const reads = (list) => list.map(([number, confidence], i) => ({ id: i + 1, track_id: 1, number, confidence, at_s: i }));
+  assert.equal(lib.suggestPlayerFromReads(reads([['4', 0.6], ['7', 0.9]]), teams, 1).name, 'Eve');
+  assert.equal(lib.suggestPlayerFromReads(reads([['11', 0.95], ['4', 0.5]]), teams, 1).name, 'Ana');
+  assert.equal(lib.suggestPlayerFromReads(reads([['11', 0.95]]), teams, 2).name, 'Bea');
+  assert.equal(lib.suggestPlayerFromReads(reads([['11', 0.95]]), teams, null), null);
+  assert.equal(lib.suggestPlayerFromReads(reads([['99', 0.95]]), teams, 1), null);
+  assert.equal(lib.suggestPlayerFromReads([], teams, 1), null);
+  assert.equal(lib.suggestPlayerFromReads(null, teams, 1), null);
+  assert.equal(lib.suggestPlayerFromReads(reads([['7', 0.9]]), [teams[0]], 1), null);
+  assert.equal(lib.suggestPlayerFromReads(reads([['11', 0.9]]), [teams[0], teams[0]], 1).name, 'Ana');
+});
+
 test('manualCallDef maps the picker values to API payloads', () => {
   assert.deepEqual(lib.manualCallDef('shot_3_made'), { type: 'shot', payload: { made: true, points: 3 } });
   assert.deepEqual(lib.manualCallDef('shot_2_miss'), { type: 'shot', payload: { made: false, points: 2 } });

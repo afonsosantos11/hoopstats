@@ -141,7 +141,7 @@ var HSApp;
             HSApp.state.selectedId = null;
             HSApp.state.lastDecidedId = null;
             HSApp.state.identityPage = 0;
-            HSApp.state.filters = { period: '', group: 'all', team: '' };
+            HSApp.state.filters = { period: '', group: 'all', team: '', confidence: 'all' };
         }
         HSApp.state.gameId = id;
         HSApp.state.game = game;
@@ -1546,7 +1546,7 @@ var HSApp;
             if (gameChanged || view !== 'review') {
                 HSApp.state.editId = null;
                 HSApp.state.manualOpen = false;
-                HSApp.state.filters = { period: '', group: 'all', team: '' };
+                HSApp.state.filters = { period: '', group: 'all', team: '', confidence: 'all' };
             }
             if (view !== 'games')
                 HSApp.state.rosterEditId = null;

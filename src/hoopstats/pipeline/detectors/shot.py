@@ -338,7 +338,7 @@ def _free_throw_candidate_is_shooter(
 ) -> bool:
     possession = _find_possession_shooter(players, trajectory, window_start, anchor_t)
     if possession is None:
-        return True
+        return False
     ball_shooter, box = possession
     if ball_shooter.db_track_id == ft_track.db_track_id:
         return True
@@ -646,6 +646,11 @@ def _process_visit(
     ft_y = width / 2.0
     is_free_throw = min(math.hypot(x - 5.8, y - ft_y), math.hypot(x - (length - 5.8), y - ft_y)) <= 0.65
     if is_free_throw:
+        ft_side = "left" if x < length / 2.0 else "right"
+        if not _free_throw_candidate_is_shooter(
+            ctx, homography, players, attribution_trajectory, window_start, visit_start_t, track, ft_side
+        ):
+            return None
         event_type = "free_throw"
         payload: dict = {"made": made}
     else:
