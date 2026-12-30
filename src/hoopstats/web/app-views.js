@@ -758,7 +758,7 @@ var HSApp;
             '<button type="button" class="dd-btn line small" data-act="swap-teams"' + (HSApp.state.inflight.swapTeams ? ' disabled' : '') + '>' + HSApp.icon('refresh') + 'Swap home/away teams</button></div>' +
             '<p class="dd-formnote" style="margin-bottom:8px">' + (swapped ? 'Home team is currently assigned to the opposite colour cluster. ' : '') + 'Use this if automatic jersey-colour clustering put players on the wrong team.</p>';
         return '<section class="dd-card" aria-label="Player identity">' +
-            '<div class="dd-cardhead"><h2>Identity</h2><span>' + n + (HSApp.state.identityCalledOnly ? ' track' : ' player track') + (n === 1 ? '' : 's') + (HSApp.state.identityCalledOnly ? ' with calls' : '') + (pages > 1 ? ' · page ' + (page + 1) + ' of ' + pages : '') + '</span></div>' +
+            '<div class="dd-cardhead"><h2>Identity</h2><span>' + n + ' player track' + (n === 1 ? '' : 's') + (HSApp.state.identityCalledOnly ? ' with calls' : '') + (pages > 1 ? ' · page ' + (page + 1) + ' of ' + pages : '') + '</span></div>' +
             (HSApp.state.identityOnCourtOnly && pageTracks.length > 0 && pageTracks.every((t) => t.on_court == null)
                 ? '<p class="dd-formnote" role="status">On-court filtering is unavailable for this game (missing tracking artifact or calibration), so all matching tracks are shown.</p>'
                 : '') +

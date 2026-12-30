@@ -1,6 +1,8 @@
 import importlib.util
 from pathlib import Path
 
+import pytest
+
 
 def _load_module():
     path = Path(__file__).resolve().parents[1] / "scripts" / "eval_segment_labels.py"
@@ -63,3 +65,12 @@ def test_uncertain_separate_and_tolerance_boundary():
     assert stats["fn"] == 0
     assert stats["fp"] == 0
     assert [e["id"] for e in stats["unlabelled_events"]] == [1]
+
+
+def test_cli_paths_are_confined_to_repo():
+    with pytest.raises(ValueError, match="inside the repository"):
+        eval_mod.load_labels("../outside.json")
+    with pytest.raises(ValueError, match="inside the repository"):
+        eval_mod.fetch_events("/etc/passwd", 1)
+    data, labels = eval_mod.load_labels("evals/game3/labels_0_600.json")
+    assert data["game_id"] == 3 and labels

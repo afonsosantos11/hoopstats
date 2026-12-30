@@ -6,6 +6,18 @@ import json
 import sqlite3
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _repo_path(raw: str | Path) -> Path:
+    path = Path(raw)
+    if not path.is_absolute():
+        path = ROOT / path
+    resolved = path.resolve()
+    if not resolved.is_relative_to(ROOT):
+        raise ValueError(f"path must stay inside the repository: {raw}")
+    return resolved
+
 
 def _key(item):
     return item["type"], float(item["time_s"])
@@ -16,7 +28,7 @@ def _is_true(item):
 
 
 def load_labels(path):
-    data = json.loads(Path(path).read_text())
+    data = json.loads(_repo_path(path).read_text())
     labels = list(data.get("labels", []))
     for item in data.get("missed_true", []):
         item = dict(item)
@@ -33,7 +45,7 @@ def load_labels(path):
 
 
 def fetch_events(db_path, game_id, start_s=None, end_s=None):
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(_repo_path(db_path))
     conn.row_factory = sqlite3.Row
     try:
         sql = "SELECT id, type, status, source, start_s, confidence FROM events WHERE game_id = ?"
