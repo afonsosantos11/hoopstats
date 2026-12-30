@@ -319,7 +319,7 @@ namespace HSApp {
 
   export async function bulkRejectLowConfidence(): Promise<void> {
     if (state.busy || state.inflight.bulkReject) return;
-    const candidates = bulkRejectCandidates(filteredQueue(), state.thresholds);
+    const candidates = bulkRejectCandidates(filteredQueue(), state.thresholds, state.filters.group === 'free_throws');
     if (!candidates.length) return;
     if (!window.confirm('Scratch ' + candidates.length + ' filtered call' + (candidates.length === 1 ? '' : 's') +
       ' below their confidence threshold? You can undo the batch from the toast or each call from the decided list.')) return;
@@ -329,11 +329,12 @@ namespace HSApp {
     paint();
     const entries: UndoEntry[] = [];
     let firstError = '';
+    let interrupted = false;
     try {
       for (const ev of candidates) {
         try {
           const res = await reviewWrite('/events/' + ev.id, { method: 'PATCH', body: JSON.stringify({ status: 'rejected' }) });
-          if (!res.current) break;
+          if (!res.current) { interrupted = true; break; }
           entries.push({ id: ev.id, label: eventLabel(ev), to: 'rejected' });
         } catch (err) {
           firstError = (err && err.message) || 'request failed';
@@ -341,15 +342,17 @@ namespace HSApp {
         }
       }
       if (state.gameId !== gid) return;
+      const remaining = candidates.length - entries.length;
+      const reason = firstError || (interrupted ? 'review state changed' : '');
       if (entries.length) {
         const stepId = pushUndoStep('batch', entries);
         state.lastDecidedId = entries[entries.length - 1].id;
         state.selectedId = null;
         const msg = 'Scratched ' + entries.length + ' low-confidence call' + (entries.length === 1 ? '' : 's');
-        if (firstError) toast(msg + '; ' + (candidates.length - entries.length) + ' could not be updated — ' + firstError, 'bad', { label: 'Undo', act: 'undo-step', id: stepId });
+        if (remaining > 0) toast(msg + '; ' + remaining + ' not updated' + (reason ? ' — ' + reason : ''), 'bad', { label: 'Undo', act: 'undo-step', id: stepId });
         else toast(msg, 'ok', { label: 'Undo', act: 'undo-step', id: stepId });
-      } else if (firstError) {
-        toast('Could not scratch the calls — ' + firstError, 'bad');
+      } else if (reason) {
+        toast('Could not scratch the calls — ' + reason, 'bad');
       }
     } finally {
       delete state.inflight.bulkReject;

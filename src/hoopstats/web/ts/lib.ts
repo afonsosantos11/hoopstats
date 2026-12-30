@@ -112,8 +112,9 @@
     if (status === 'has') return playerId != null;
     return true;
   }
-  function bulkRejectCandidates(events: HS.Event[] | null | undefined, thresholds?: Record<string, number> | null): HS.Event[] {
+  function bulkRejectCandidates(events: HS.Event[] | null | undefined, thresholds?: Record<string, number> | null, includeFreeThrows?: boolean): HS.Event[] {
     return (events || []).filter((e) => !!e && e.status === 'pending' &&
+      (includeFreeThrows || e.type !== 'free_throw') &&
       typeof e.confidence === 'number' && Number.isFinite(e.confidence) &&
       e.confidence < confidenceThreshold(e.type, thresholds));
   }

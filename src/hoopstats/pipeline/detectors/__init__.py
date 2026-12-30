@@ -15,7 +15,7 @@ LIVE_WINDOW_BEFORE_S = 0.5
 LIVE_WINDOW_AFTER_S = 2.0
 
 
-def _scene_players(ctx: DetectorContext, players, seconds: tuple[float, float]) -> tuple[int, Any]:
+def _scene_players(ctx: DetectorContext, players, seconds: tuple[float, float]) -> tuple[int | None, Any]:
     start_s, end_s = seconds
     views = (
         geometry.calibration_views(ctx.calibration, ctx.court_standard, ctx.width, ctx.height)
@@ -23,14 +23,14 @@ def _scene_players(ctx: DetectorContext, players, seconds: tuple[float, float]) 
         else []
     )
     if not views:
-        return 0, None
+        return None, None
     homography = None
     for h, _hoops, view_start, view_end in views:
         if view_start <= start_s and (view_end is None or start_s < view_end):
             homography = h
             break
     if homography is None:
-        homography = views[0][0] if start_s < views[0][2] else views[-1][0]
+        return None, None
     length, width = COURT_STANDARDS[ctx.court_standard]
     active = players.active(start_s, end_s) if hasattr(players, "active") else players
     h00, h01, h02 = homography[0]
@@ -91,10 +91,10 @@ def _filter_shots(ctx: DetectorContext, candidates: list[DetectedEvent], players
             event.type in ("shot", "free_throw")
             and sum(1 for track in ctx.tracks if track.kind == "player") >= LIVE_GATE_MIN_TRACKS
         ):
-            count, _ = _scene_players(
+            count, homography = _scene_players(
                 ctx, players, (event.start_s - LIVE_WINDOW_BEFORE_S, event.start_s + LIVE_WINDOW_AFTER_S)
             )
-            if count < MIN_LIVE_PLAYERS:
+            if homography is not None and count is not None and count < MIN_LIVE_PLAYERS:
                 continue
         kept.append(event)
     # Keep the strongest shot when two claimed shots overlap impossibly (same spot duplicate or opposite hoops).

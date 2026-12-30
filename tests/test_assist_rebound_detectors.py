@@ -276,6 +276,48 @@ def test_live_player_gate_rejects_shot_with_no_players_on_court():
     assert pkg._filter_shots(ctx, [event], players) == []
 
 
+def test_live_player_gate_skips_when_calibration_does_not_cover_event():
+    import hoopstats.pipeline.detectors as pkg
+    from hoopstats import calibration
+    from hoopstats.pipeline import geometry
+    from hoopstats.pipeline.detectors import DetectedEvent
+
+    pts = [
+        {"u": 40, "v": 40, "x": 0, "y": 0},
+        {"u": 600, "v": 40, "x": 28, "y": 0},
+        {"u": 600, "v": 340, "x": 28, "y": 15},
+        {"u": 40, "v": 340, "x": 0, "y": 15},
+    ]
+    homography = calibration.compute_homography(pts)
+    tracks = [_track(i, "player", [(t, 0, 0, 10, 10) for t in (4.9, 5.0, 5.2)]) for i in range(1, 7)]
+    ctx = DetectorContext(
+        game_id=1,
+        duration_s=20.0,
+        court_standard="FIBA",
+        calibration={
+            "source": "manual",
+            "homography": homography,
+            "segments": [{"start_s": 10.0, "end_s": 20.0, "homography": homography}],
+        },
+        width=640,
+        height=420,
+        tracks=tracks,
+    )
+    event = DetectedEvent(
+        type="shot",
+        start_s=5.0,
+        payload={"made": False, "points": 2, "x": 5.0, "y": 7.0},
+        confidence=0.9,
+        detector="trajectory-shot",
+        detector_version="1",
+        hoop_x=1.575,
+        hoop_y=7.5,
+    )
+    players = geometry.player_timelines(ctx.tracks)
+    assert pkg._scene_players(ctx, players, (4.5, 7.0)) == (None, None)
+    assert pkg._filter_shots(ctx, [event], players) == [event]
+
+
 def test_run_all_registers_detectors_and_relations(monkeypatch):
     assert set(__import__("hoopstats.pipeline.detectors", fromlist=["DETECTOR_REGISTRY"]).DETECTOR_REGISTRY) == {
         "shot",
@@ -645,14 +687,14 @@ def _rebound_setup(court_x, court_y=7.5):
     return ctx
 
 
-def _free_throw_ev(*, end_s=5.0, hoop=None):
+def _free_throw_ev(*, end_s=5.0, hoop=None, confidence=0.84):
     hoop_x, hoop_y = hoop if hoop is not None else (None, None)
     return DetectedEvent(
         type="free_throw",
         start_s=5.0,
         end_s=end_s,
         payload={"made": False},
-        confidence=0.86,
+        confidence=confidence,
         detector="trajectory-shot",
         detector_version="1",
         track_id=1,
@@ -671,6 +713,9 @@ def test_rebound_free_throw_miss_uses_location_gate():
 
     legacy = rebound.detect(_rebound_setup(2.5), [_free_throw_ev()])
     assert len(legacy) == 1 and legacy[0].confidence == pytest.approx(rebound.UNTRUSTED_REBOUND_CONFIDENCE_CAP)
+
+    too_weak = _free_throw_ev(hoop=(1.575, 7.5), confidence=0.79)
+    assert rebound.detect(_rebound_setup(2.5), [too_weak]) == []
 
 
 def test_rebound_legacy_shot_out_of_bounds_fails_closed():

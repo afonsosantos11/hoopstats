@@ -141,7 +141,7 @@ def _on_court_ratios(game: dict, game_id: int, settings, track_ids: list[int]) -
                     view = homography
                     break
             if view is None:
-                view = views[0][0] if t < views[0][2] else views[-1][0]
+                continue
             u = (box[1] + box[3]) / 2.0
             v = box[4]
             try:

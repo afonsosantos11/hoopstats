@@ -1666,7 +1666,7 @@ def test_track_video_ball_tuning_controls_distance_and_misses():
     survives = tracking.track_video(_frames(8), FakeDetector(gaps), fps=10.0, width=320, height=240)
     assert [len(t.boxes) for t in survives.tracks if t.kind == "ball"] == [6]
     splits = tracking.track_video(_frames(8), FakeDetector(gaps), fps=10.0, width=320, height=240, ball_max_misses=1)
-    assert [len(t.boxes) for t in splits.tracks if t.kind == "ball"] == [6]
+    assert [len(t.boxes) for t in splits.tracks if t.kind == "ball"] == [3, 3]
     for kwargs in (
         {"ball_max_center_dist": 0},
         {"ball_max_center_dist": float("inf")},

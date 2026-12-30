@@ -1416,6 +1416,13 @@ def _player_score(
     feature: np.ndarray | None,
     t: float | None = None,
 ) -> float | None:
+    """Score a player detection against a live track.
+
+    Uses the smoothed, per-axis-clamped ``_predicted_box`` (handling gaps up to 0.5 s)
+    for centre distance and keeps IoU against the last box so gap prediction cannot
+    inflate overlap scores. The jump gate still measures against both last and predicted
+    centres at ``1.5 * box height``.
+    """
     cx, cy = (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2
     last_cx, last_cy = (last_box[0] + last_box[2]) / 2, (last_box[1] + last_box[3]) / 2
     dist = math.hypot(cx - last_cx, cy - last_cy)
@@ -1580,19 +1587,15 @@ def _stitch_player_tracks(tracks: list[TrackedTrack]) -> list[TrackedTrack]:
     return others + merged
 
 
-def _stitch_ball_tracks(
-    tracks: list[TrackedTrack],
-    *,
-    fps: float,
-    width: int,
-    max_misses: int = MAX_BALL_MISSES,
-) -> list[TrackedTrack]:
+def _stitch_ball_tracks(tracks: list[TrackedTrack], *, fps: float, width: int) -> list[TrackedTrack]:
     balls = [t for t in tracks if t.kind == "ball" and t.boxes]
     if len(balls) < 2:
         return tracks
     others = [t for t in tracks if t.kind != "ball" or not t.boxes]
     max_gap = STITCH_MAX_GAP_S
-    min_gap = (max_misses + 1) / fps
+    # Keep stitching independent of HOOPSTATS_BALL_MAX_MISSES so lowering the live miss
+    # tolerance still splits short-gap tracks instead of re-merging them.
+    min_gap = (MAX_BALL_MISSES + 1) / fps
     gate = BALL_STITCH_MAX_DIST * width / BALL_MAX_CENTER_DIST_REFERENCE_WIDTH
     ends = sorted(range(len(balls)), key=lambda i: balls[i].boxes[-1][0])
     end_times = [balls[i].boxes[-1][0] for i in ends]
@@ -1799,7 +1802,7 @@ def track_video(
         for st in closed
     ]
     result_tracks = _stitch_player_tracks(result_tracks)
-    result_tracks = _stitch_ball_tracks(result_tracks, fps=fps, width=width, max_misses=ball_max_misses)
+    result_tracks = _stitch_ball_tracks(result_tracks, fps=fps, width=width)
     return TrackingResult(fps=fps, width=width, height=height, frames=frames_count, tracks=result_tracks)
 
 

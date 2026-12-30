@@ -19,7 +19,7 @@ small review queue. Stats are derived from confirmed events only.
 ## How it works
 
 - **Events are the source of truth.** Player box score, team totals, shot chart and minutes are computed from confirmed events on read; nothing is stored twice.
-- **Auto candidates are gated.** Shot, assist and rebound detectors propose events with a confidence and are always submitted to the review queue as pending; auto-confirmation is currently disabled so no automatic call can enter stats without review. The configured thresholds (`0.85` for shots, `0.84` for free throws, `0.80` for assists and rebounds) still label confidence against the detector line (`GET /api/config`).
+- **Auto candidates are gated.** Shot, assist and rebound detectors propose events with a confidence and are always submitted to the review queue as pending; auto-confirmation is currently disabled so no automatic call can enter stats without review. The configured thresholds (`0.85` for shots and free throws, `0.80` for assists and rebounds) still label confidence against the detector line (`GET /api/config`). Detected free throws are capped at `0.84`, so they normally sit below the line.
 - **Identity follows track segments.** A tracked player can be split into segments and reassigned when a track switches players; its confirmed events move with it. Manual overrides win.
 - **Confirmed facts are frozen.** Correcting calibration, court standard or rosters never rewrites a confirmed event's facts (made/missed, points, spot, time); only the player follows the segment it belongs to.
 - **Calibration is per game.** Four court corners — or any four or more known floor landmarks when corners aren't visible — map the frame to court coordinates (FIBA or NBA). Saved camera presets make repeat games at the same venue a one-click setup.
@@ -87,7 +87,7 @@ Environment knobs (read at startup):
 | `HOOPSTATS_TRACK_IMGSZ` | `640` | YOLO inference image size, integer 32–4096; `1280` or `1920` helps tiny/far players and the ball on 1080p footage |
 | `HOOPSTATS_TRACK_BALL_CONF` | `0.10` | confidence threshold for ball detections in `(0, 1]`; person detections stay at 0.25 |
 | `HOOPSTATS_BALL_MAX_DIST` | auto (`60 px` at `640 px` width) | max ball center jump in pixels between sampled frames before starting a new ball track; the default scales with video width |
-| `HOOPSTATS_BALL_MAX_MISSES` | `3` | missed sampled frames tolerated before a ball track is closed |
+| `HOOPSTATS_BALL_MAX_MISSES` | `3` | missed sampled frames tolerated before a ball track is closed; post-tracking stitching is independent and only bridges closed gaps longer than the default 3-miss tolerance up to 2 s |
 | `HOOPSTATS_MOTION_BALL` | `true` | add a fast OpenCV motion+colour ball candidate detector on top of YOLO; accepts `1/true/yes/on` or `0/false/no/off` |
 
 The worker log prints the chosen device and detector options
@@ -95,7 +95,14 @@ The worker log prints the chosen device and detector options
 and the Setup screen's progress bar advances through the tracking stage
 (30% → 75%) as frames are processed rather than sitting at 30% until it ends.
 The identity stage (jersey-number OCR) runs its Tesseract calls in parallel
-(up to 8 workers) and reports progress from 80% → 89%.
+(up to 8 workers) and reports progress from 80% → 89%. OCR crops are enlarged,
+converted to grayscale, CLAHE-contrasted, sharpened, Otsu-thresholded and
+border-padded before Tesseract. Auto-assignment requires at least two reads for
+the same number, at least 60% agree, average confidence ≥ `0.90`, every read for
+the winning number ≥ `0.85`, and no conflicting number at ≥ `0.50`. Setup
+suggestions use the same multi-read idea with lower display thresholds (≥ two
+reads, ≥ 60% share, average ≥ `0.60`, each winning read ≥ `0.50`, conflicts
+< `0.50`, unique team-resolved roster match) and never assign automatically.
 
 Per-game overrides live on the game (`Setup → Video & game → Tracking`, or
 `PATCH /api/games/{id}` with `tracking_fps`, `tracking_batch_size`,
@@ -132,9 +139,24 @@ box overlap plus distance together with jersey-colour similarity, which keeps
 crossing or overlapping players from swapping tracks between teams. Short
 occlusion fragments are stitched back into player tracks (same colour and
 motion continuity) and ball tracks (velocity prediction) after tracking;
-association version keys invalidate old checkpoints. Long stationary ball
-tracks (8+ samples moving less than 25 px total) are ignored by the trajectory
-detectors as false positives.
+association version keys invalidate old checkpoints. Ball stitching only
+bridges closed gaps longer than the default 3-miss tolerance (`0.4 s` at 10 fps)
+up to 2 s, so lowering `HOOPSTATS_BALL_MAX_MISSES` still splits short gaps.
+Long stationary ball tracks (8+ samples moving less than 25 px total) are
+ignored by the trajectory detectors as false positives.
+
+Detector safety gates keep noisy calls out of the queue: duplicate or
+opposite-hoop shots within 2 s keep only the strongest, shots farther than 12 m
+from the hoop are rejected, and when a game has 6+ player tracks a live-play
+gate requires at least 3 on-court active players (skipped when calibration does
+not cover the event time). Made shots with release-to-rim flight > 2.5 s and
+short rim-only blips are dropped. Free throws require a free-throw-line dweller
+with lane setup or a clear approach arc; occluded releases stay low-confidence
+free throws (capped at `0.84`), while dead-ball and below-rim blips are
+rejected. Rebounds require a missed shot/free-throw parent (shot parent
+confidence ≥ `0.85`, free throw ≥ `0.80`), miss flight and rebound delay ≤
+`2.5 s`, and a plausible court location; untrusted locations cap rebound
+confidence at `0.74`.
 
 When the base detector is the built-in YOLO detector, `HOOPSTATS_MOTION_BALL`
 (default `true`) also runs a lightweight OpenCV orange-blob tracker on each
@@ -199,7 +221,9 @@ analysis on **Setup**.
   (All / Below line / At-or-above line, using each event type's configured
   detector threshold), with a **Jump to call** select and a guarded
   **Scratch N low-conf** bulk action for filtered pending calls below their
-  type's confidence threshold; the call counter, keyboard stepping and post-decision
+  type's confidence threshold (free throws are excluded unless the **Free
+  throws** type filter is active, since their confidence is capped at `0.84`);
+  the call counter, keyboard stepping and post-decision
   selection all stay within the filtered calls and the sidebar badge still
   shows the total pending count. The meta row shows the
   game clock (period label plus elapsed time in the period, e.g. `Q1 07:42`)
@@ -315,8 +339,9 @@ After each analysis the game stores `capabilities` describing what the
 automatic detectors could do for this video: `calibration` (`available`,
 `source`, `quality`), `camera_moved`, `hoop_visible`, `tracking`
 (`player_tracks`, `ball_detected`, `far_players_small`), `jersey_ocr`,
-`detectors` (`shot`, `assist`, `rebound`), and `manual_only` (free throws,
-steals, blocks, turnovers and fouls are always entered by hand).
+`detectors` (`shot`, `assist`, `rebound`), and `manual_only` (event types that
+can always be entered manually; steals, blocks, turnovers and fouls are
+manual-only, while free throws may also appear as detector candidates).
 
 Known limits: tracking samples at 10 fps by default (`HOOPSTATS_TRACK_FPS`);
 a failed job keeps its tracking checkpoint so a retry resumes tracking from the

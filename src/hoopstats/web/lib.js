@@ -134,8 +134,9 @@
             return playerId != null;
         return true;
     }
-    function bulkRejectCandidates(events, thresholds) {
+    function bulkRejectCandidates(events, thresholds, includeFreeThrows) {
         return (events || []).filter((e) => !!e && e.status === 'pending' &&
+            (includeFreeThrows || e.type !== 'free_throw') &&
             typeof e.confidence === 'number' && Number.isFinite(e.confidence) &&
             e.confidence < confidenceThreshold(e.type, thresholds));
     }

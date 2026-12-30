@@ -407,7 +407,7 @@ var HSApp;
     async function bulkRejectLowConfidence() {
         if (HSApp.state.busy || HSApp.state.inflight.bulkReject)
             return;
-        const candidates = HSApp.bulkRejectCandidates(HSApp.filteredQueue(), HSApp.state.thresholds);
+        const candidates = HSApp.bulkRejectCandidates(HSApp.filteredQueue(), HSApp.state.thresholds, HSApp.state.filters.group === 'free_throws');
         if (!candidates.length)
             return;
         if (!window.confirm('Scratch ' + candidates.length + ' filtered call' + (candidates.length === 1 ? '' : 's') +
@@ -419,12 +419,15 @@ var HSApp;
         HSApp.paint();
         const entries = [];
         let firstError = '';
+        let interrupted = false;
         try {
             for (const ev of candidates) {
                 try {
                     const res = await reviewWrite('/events/' + ev.id, { method: 'PATCH', body: JSON.stringify({ status: 'rejected' }) });
-                    if (!res.current)
+                    if (!res.current) {
+                        interrupted = true;
                         break;
+                    }
                     entries.push({ id: ev.id, label: HSApp.eventLabel(ev), to: 'rejected' });
                 }
                 catch (err) {
@@ -434,18 +437,20 @@ var HSApp;
             }
             if (HSApp.state.gameId !== gid)
                 return;
+            const remaining = candidates.length - entries.length;
+            const reason = firstError || (interrupted ? 'review state changed' : '');
             if (entries.length) {
                 const stepId = pushUndoStep('batch', entries);
                 HSApp.state.lastDecidedId = entries[entries.length - 1].id;
                 HSApp.state.selectedId = null;
                 const msg = 'Scratched ' + entries.length + ' low-confidence call' + (entries.length === 1 ? '' : 's');
-                if (firstError)
-                    HSApp.toast(msg + '; ' + (candidates.length - entries.length) + ' could not be updated — ' + firstError, 'bad', { label: 'Undo', act: 'undo-step', id: stepId });
+                if (remaining > 0)
+                    HSApp.toast(msg + '; ' + remaining + ' not updated' + (reason ? ' — ' + reason : ''), 'bad', { label: 'Undo', act: 'undo-step', id: stepId });
                 else
                     HSApp.toast(msg, 'ok', { label: 'Undo', act: 'undo-step', id: stepId });
             }
-            else if (firstError) {
-                HSApp.toast('Could not scratch the calls — ' + firstError, 'bad');
+            else if (reason) {
+                HSApp.toast('Could not scratch the calls — ' + reason, 'bad');
             }
         }
         finally {

@@ -439,13 +439,18 @@ test('bulk-reject action scratches only filtered pending calls below their type 
     event(2, { confidence: 0.9 }),
     event(3, { type: 'assist', confidence: 0.79 }),
     event(4, { type: 'assist', confidence: 0.81 }),
+    event(5, { type: 'free_throw', confidence: 0.84 }),
   ]);
   const { app, dispatchClick } = makeContext(server, true);
-  app.state.thresholds = { shot: 0.85, assist: 0.8, rebound: 0.8 };
+  app.state.thresholds = { shot: 0.85, free_throw: 0.85, assist: 0.8, rebound: 0.8 };
   app.state.queue = app.reviewQueue(app.state.events);
   await dispatchClick({ act: 'bulk-reject' });
   eq(server.attempts, [{ id: 1, status: 'rejected' }, { id: 3, status: 'rejected' }]);
-  eq(app.state.queue.map((e) => e.id), [2, 4]);
+  eq(app.state.queue.map((e) => e.id), [2, 5, 4]);
+
+  app.state.filters.group = 'free_throws';
+  await dispatchClick({ act: 'bulk-reject' });
+  eq(server.attempts.slice(-1), [{ id: 5, status: 'rejected' }]);
 });
 
 test('keyboard shortcuts C/R/N/P/Z and click batch actions stay wired', async () => {

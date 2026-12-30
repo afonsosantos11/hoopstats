@@ -85,7 +85,7 @@ namespace HSApp {
     const lazyJump = list.length > QUEUE_WINDOW_THRESHOLD;
     const jump = list.length ? '<label class="dd-jump"><span>Jump to call</span><select class="dd-select" data-change="jump-call" data-focus-key="jump-call" aria-label="Jump to call"' + (lazyJump ? ' data-lazy-jump="1"' : '') + '>' +
       (lazyJump ? jumpOptionHtml(cur || list[0], true) : jumpOptionsHtml(list, cur ? cur.id : null)) + '</select></label>' : '';
-    const bulkCount = bulkRejectCandidates(list, state.thresholds).length;
+    const bulkCount = bulkRejectCandidates(list, state.thresholds, f.group === 'free_throws').length;
     const bulkBusy = !!state.inflight.bulkReject;
     const bulk = bulkCount ? '<button type="button" class="dd-btn line small dd-bulkreject" data-act="bulk-reject"' + (bulkBusy ? ' disabled' : '') + ' aria-label="Scratch ' + bulkCount + ' filtered calls below their confidence threshold">' +
       (bulkBusy ? 'Scratching…' : 'Scratch ' + bulkCount + ' low-conf') + '</button>' : '';
@@ -482,7 +482,7 @@ namespace HSApp {
       if (caps.tracking) items.push(['Tracking', caps.tracking.player_tracks + ' player tracks · ball ' + (caps.tracking.ball_detected ? 'tracked' : 'not tracked') + (caps.tracking.far_players_small ? ' · far players small' : '')]);
       if (caps.jersey_ocr !== undefined) items.push(['Jersey OCR', caps.jersey_ocr ? 'Available' : 'Unavailable']);
       if (caps.detectors) items.push(['Detectors', Object.keys(caps.detectors).filter((k) => caps.detectors![k]).join(', ') || 'none']);
-      if (caps.manual_only && caps.manual_only.length) items.push(['Always by hand', caps.manual_only.map((t) => t.replace('_', ' ')).join(', ')]);
+      if (caps.manual_only && caps.manual_only.length) items.push(['Manual entry', caps.manual_only.map((t) => t.replace('_', ' ')).join(', ')]);
       capsHtml = '<ul class="dd-caps">' + items.map(([k, v]) => '<li><b>' + esc(k) + '</b><span>' + esc(v) + '</span></li>').join('') + '</ul>';
     }
     const tr = caps && caps.tracking;

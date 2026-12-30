@@ -191,6 +191,17 @@ test('confidence filtering and bulk reject use per-type thresholds when provided
   assert.deepEqual(lib.bulkRejectCandidates(events, { assist: 0.8 }).map((e) => e.id), [2]);
 });
 
+test('bulk reject skips free throws unless explicitly included', () => {
+  const events = [
+    { id: 1, type: 'shot', status: 'pending', confidence: 0.8 },
+    { id: 2, type: 'free_throw', status: 'pending', confidence: 0.84 },
+  ];
+  const thresholds = { shot: 0.85, free_throw: 0.85 };
+  assert.equal(lib.matchesConfidenceFilter(0.84, 'low', lib.confidenceThreshold('free_throw', thresholds)), true);
+  assert.deepEqual(lib.bulkRejectCandidates(events, thresholds).map((e) => e.id), [1]);
+  assert.deepEqual(lib.bulkRejectCandidates(events, thresholds, true).map((e) => e.id), [1, 2]);
+});
+
 test('bulkRejectCandidates only returns pending finite calls strictly below 0.85', () => {
   const ev = (id, extra = {}) => ({ id, status: 'pending', confidence: 0.5, ...extra });
   const events = [
