@@ -192,9 +192,10 @@ analysis on **Setup**.
   turnover, foul). A filter bar above the queue narrows pending calls by period,
   type group (Shots, Free throws, Rebounds+Assists, Other), team, player status
   (All / Needs player / Has player) and confidence
-  (All / Low `< 0.85` / High `>= 0.85`), with a **Jump to call** select and a
-  guarded **Scratch N low-conf** bulk action for filtered pending calls below
-  0.85 confidence; the call counter, keyboard stepping and post-decision
+  (All / Below line / At-or-above line, using each event type's configured
+  detector threshold), with a **Jump to call** select and a guarded
+  **Scratch N low-conf** bulk action for filtered pending calls below their
+  type's confidence threshold; the call counter, keyboard stepping and post-decision
   selection all stay within the filtered calls and the sidebar badge still
   shows the total pending count. The meta row shows the
   game clock (period label plus elapsed time in the period, e.g. `Q1 07:42`)
