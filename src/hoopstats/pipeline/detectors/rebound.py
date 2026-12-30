@@ -11,6 +11,7 @@ DETECTOR_VERSION = "1"
 
 WINDOW_S = 4.0
 MAX_REBOUND_DELAY_S = 2.5
+MIN_PARENT_CONFIDENCE = 0.85
 # Release-to-rim flights longer than this are not plausible missed shots to rebound.
 MAX_PARENT_MISS_FLIGHT_S = 2.5
 MIN_SAMPLES = 2
@@ -162,6 +163,8 @@ def detect(
     in_box = geometry.point_in_box
     for shot in shots:
         if shot.type not in ("shot", "free_throw") or shot.payload.get("made") is not False:
+            continue
+        if shot.confidence < MIN_PARENT_CONFIDENCE:
             continue
         if shot.end_s is not None and shot.end_s - shot.start_s > MAX_PARENT_MISS_FLIGHT_S:
             continue

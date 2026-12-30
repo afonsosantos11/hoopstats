@@ -43,7 +43,7 @@ FREE_THROW_TAIL_PREDICTION_STEP_S = 0.02
 GROUNDED_FOOT_WINDOW_S = 0.4
 MIN_BALL_MEDIAN_SIZE_PX = 4.0
 BALL_SIZE_REFERENCE_WIDTH = 1920.0
-MIN_BALL_SIZE_HOOP_FRACTION = 0.4
+MIN_BALL_SIZE_HOOP_FRACTION = 0.32
 DUPLICATE_MERGE_WINDOW_S = 2.5
 # Projected hoop coordinates carry sub-pixel float noise; keep an exact-center crossing a crossing.
 CROSSING_EPS_PX = 1e-6
@@ -523,6 +523,17 @@ def _process_visit(
 
     if not made and first == last == 0 and trajectory[-1][0] - visit_start_t < MIN_START_RIM_TRACK_DURATION_S:
         return None
+    if not made and first == 0 and last == len(trajectory) - 1:
+        return None
+    if extrapolated:
+        recent_start = len(trajectory) - 1
+        while recent_start > 0:
+            gap = trajectory[recent_start][0] - trajectory[recent_start - 1][0]
+            if gap < 0.0 or gap > 1.0:
+                break
+            recent_start -= 1
+        if visit_start_t - trajectory[recent_start][0] > 1.5:
+            return None
 
     if made:
         clean = cross_cx is not None and abs(cross_cx - hoop.u) <= CLEAN_RADIUS_FACTOR * hoop.radius_px
@@ -533,6 +544,8 @@ def _process_visit(
             for k in range(first, last + 1)
         )
 
+    if not made and all(math.hypot(t_x - hoop.u, t_y - hoop.v) <= 5.0 * hoop.radius_px for _t, t_x, t_y in trajectory):
+        return None
     window_start = visit_start_t - POSSESSION_WINDOW_S
     traj_window = _window_samples(attribution_trajectory, window_start, visit_start_t)
     if not traj_window:
@@ -609,6 +622,10 @@ def _process_visit(
         release_t = release
 
     grounded = _grounded_foot_box(times, boxes, release_t)
+    if grounded is None and release is None and match_t is not None and times[0] <= match_t <= times[-1]:
+        grounded = _grounded_foot_box(times, boxes, match_t)
+        if grounded is not None:
+            release_t = match_t
     if grounded is None:
         return None
     foot_u = box_center(grounded)[0]
@@ -665,7 +682,12 @@ def _process_visit(
         if not _free_throw_candidate_is_shooter(
             ctx, homography, players, attribution_trajectory, window_start, visit_start_t, track, ft_side
         ):
-            return None
+            # A live jump shot from the free-throw-line area with a real approach arc stays a shot;
+            # dead-ball/short rim blips and solo-synthetic cases remain rejected.
+            if len(players) < 4 or visit_start_t - trajectory[0][0] < 0.4:
+                return None
+            is_free_throw = False
+    if is_free_throw:
         event_type = "free_throw"
         payload: dict = {"made": made}
     else:

@@ -1,4 +1,5 @@
 import random
+from dataclasses import replace
 
 import pytest
 
@@ -108,6 +109,25 @@ def test_rebound_after_miss():
     assert ev.type == "rebound" and ev.track_id == 4 and ev.team_id == 20
     assert ev.start_s == pytest.approx(5.6) and ev.payload == {} and ev.confidence >= 0.8
     assert ev.related is not None and ev.related.type == "shot"
+
+
+def test_rebound_requires_confident_parent_shot():
+    player = _track(4, "player", [(t, *_box(200)) for t in (5.4, 5.6, 5.8, 6.0, 6.2)], team=20)
+    ball = _track(
+        3,
+        "ball",
+        [
+            (5.0, 500, 100, 504, 104),
+            (5.2, 400, 150, 404, 154),
+            (5.6, 196, 198, 204, 202),
+            (5.8, 198, 198, 202, 202),
+            (6.0, 199, 198, 201, 202),
+        ],
+    )
+    weak = replace(_shot_ev(made=False), confidence=0.84)
+    assert rebound.detect(_ctx([player, ball]), [weak]) == []
+    strong = replace(_shot_ev(made=False), confidence=0.85)
+    assert len(rebound.detect(_ctx([player, ball]), [strong])) == 1
 
 
 def test_rebound_rejects_implausibly_long_parent_miss_flight():
