@@ -44,6 +44,7 @@ def test_missing_event_is_false_negative_and_unlabelled_event_reported():
     assert (stats["tp"], stats["fp"], stats["fn"]) == (0, 0, 1)
     assert stats["false_unmatched"] == 1
     assert [e["id"] for e in stats["unlabelled_events"]] == [7]
+    assert stats["precision"] == 0.0 and stats["precision_labelled"] is None
 
 
 def test_uncertain_separate_and_tolerance_boundary():

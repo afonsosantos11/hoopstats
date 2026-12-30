@@ -19,7 +19,7 @@ small review queue. Stats are derived from confirmed events only.
 ## How it works
 
 - **Events are the source of truth.** Player box score, team totals, shot chart and minutes are computed from confirmed events on read; nothing is stored twice.
-- **Auto candidates are gated.** Shot, assist and rebound detectors propose events with a confidence; `confidence >= threshold` (0.85 for shots, 0.80 for assists and rebounds) auto-confirms only when a team or player resolves, otherwise the event waits in the review queue.
+- **Auto candidates are gated.** Shot, assist and rebound detectors propose events with a confidence and are always submitted to the review queue as pending; auto-confirmation is currently disabled so no automatic call can enter stats without review. The configured thresholds (`0.85` for shots, `0.80` for assists and rebounds) still label confidence against the detector line (`GET /api/config`).
 - **Identity follows track segments.** A tracked player can be split into segments and reassigned when a track switches players; its confirmed events move with it. Manual overrides win.
 - **Confirmed facts are frozen.** Correcting calibration, court standard or rosters never rewrites a confirmed event's facts (made/missed, points, spot, time); only the player follows the segment it belongs to.
 - **Calibration is per game.** Four court corners — or any four or more known floor landmarks when corners aren't visible — map the frame to court coordinates (FIBA or NBA). Saved camera presets make repeat games at the same venue a one-click setup.
@@ -42,8 +42,8 @@ flowchart LR
 The FastAPI app (`src/hoopstats/api/`) serves the Daylight Desk web UI
 (`src/hoopstats/web/`) and JSON API, with SQLite storing the data. The
 background worker (`src/hoopstats/pipeline/`) runs the pipeline stages, and only
-confirmed events feed stats and exports; high-confidence candidates whose team
-or player resolves auto-confirm and bypass the pending review queue.
+confirmed events feed stats and exports; automatic candidates always wait for
+review.
 
 ## Quickstart
 
@@ -185,15 +185,18 @@ then upload the video, set periods, pick or save calibration and run the
 analysis on **Setup**.
 
 - **Review** shows one pending call at a time with the footage seeked to it, a
-  confidence gauge against the auto-confirm threshold for that event type
+  confidence gauge against the detector threshold for that event type
   (`GET /api/config`), queue cards, and the evidence panel on the right: facts,
   the shot chart with the call's release outlined, identity assignment through
   the track segment, and manual tags (FT made/miss, rebound, steal, block,
   turnover, foul). A filter bar above the queue narrows pending calls by period,
-  type group (Shots, Free throws, Rebounds+Assists, Other) and team, with a
-  **Jump to call** select for the filtered list; the call counter, keyboard
-  stepping and post-decision selection all stay within the filtered calls and
-  the sidebar badge still shows the total pending count. The meta row shows the
+  type group (Shots, Free throws, Rebounds+Assists, Other), team, player status
+  (All / Needs player / Has player) and confidence
+  (All / Low `< 0.85` / High `>= 0.85`), with a **Jump to call** select and a
+  guarded **Scratch N low-conf** bulk action for filtered pending calls below
+  0.85 confidence; the call counter, keyboard stepping and post-decision
+  selection all stay within the filtered calls and the sidebar badge still
+  shows the total pending count. The meta row shows the
   game clock (period label plus elapsed time in the period, e.g. `Q1 07:42`)
   next to the video timestamp when the call falls in a configured period.
   Keys: `C` confirm, `R` reject, `N`/`P` step through the queue,
@@ -201,10 +204,9 @@ analysis on **Setup**.
   **Undo**, and a **Recently decided** list keeps the last calls reversible and
   editable: undoing returns an automatic candidate to `pending` (it leaves the
   stats and goes back to the queue). Re-opening a shot also re-opens the
-  auto-confirmed assist/rebound calls linked to it; confirming a shot confirms
-  its linked automatic assist/rebound calls that clear their own confidence
-  threshold, scratching it scratches them, and an undo restores them to
-  pending. A re-opened call is kept as-is across a redetect (no duplicate, no
+  linked assist/rebound calls; confirming a shot confirms its linked automatic
+  assist/rebound calls that clear their own confidence threshold, scratching it
+  scratches them, and an undo restores them to pending. A re-opened call is kept as-is across a redetect (no duplicate, no
   silent loss). Quick-editing a call's team overrides just that call, so tracks
   that switch players can be corrected without relabelling every event on the
   track. **Edit** on a
@@ -234,9 +236,13 @@ analysis on **Setup**.
   guides and hoops, then save) and identity (per-track team select calling
   `PUT /api/tracks/{id}`, per-segment player assignment and a **Split** control
   that splits a segment at a chosen `m:ss`/seconds time via
-  `POST /api/segments/{id}/split`, with jersey reads as context). Deleting a
-  preset leaves games that already applied it calibrated (their stored court
-  points are kept; only the preset link is cleared).
+  `POST /api/segments/{id}/split`, with jersey reads as context; the identity
+  card defaults to tracks that own calls, can filter to on-court tracks using
+  the calibrated floor projection, and shows a jersey-read suggestion with a
+  one-click **Use suggestion** action when the backend finds consistent reads
+  for a unique roster player). Deleting a preset leaves games that already
+  applied it calibrated (their stored court points are kept; only the preset
+  link is cleared).
 - **Games** lists games with their analysis state and pending count, creates
   games, manages teams and rosters (rename a team, add/edit/delete players,
   delete teams), and deletes games (with a confirm prompt).
@@ -254,10 +260,15 @@ floor guides without saving).
 
 `GET /api/games/{id}/video` streams the uploaded file with HTTP range support
 for the `<video>` element, and `GET /api/config` exposes the detection
-thresholds.
+thresholds. `GET /api/games/{id}/identity` accepts optional `called_only=true`
+and `on_court_only=true` filters and each returned track includes `event_count`,
+`duration_s`, `on_court`, `on_court_ratio`, `suggested_player_id`,
+`suggested_number` and `suggested_confidence` (suggestions require multiple
+consistent jersey reads and never assign players automatically).
 
 ## Analysis
 
+- Automatic candidate events are currently always created as `pending`; auto-confirmation is disabled in the analysis and redetect runners. Segment evaluation labels and a matcher script live under `evals/game3/` and `scripts/eval_segment_labels.py` (unlabelled current events count against conservative precision).
 - `POST /api/games/{id}/analysis` queues a background analysis job (`202`;
   `422` without a video, `409` while a job is active or when analysis is already
   complete — use restart to run it again). Tracking checkpoints periodically

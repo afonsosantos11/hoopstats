@@ -594,6 +594,7 @@ def test_exclude_decided_suppresses_only_decided_auto_events(conn):
             make_candidate(**kw, start_s=30.0, confidence=0.9),
         ],
         {"shot": 0.85},
+        confirm=True,
     )
     confirmed = [e for e in events.list_events(conn, g["id"]) if e["status"] == "confirmed"]
     events.update_event(conn, confirmed[0]["id"], {"status": "rejected"})
@@ -616,7 +617,7 @@ def test_exclude_decided_converts_and_remaps_relations(conn):
     tr = tracks.create_track(conn, g["id"], "player", 0, 100, team_id=p1["team_id"])
     kw = dict(type="shot", payload={"made": True, "points": 2}, team_id=p1["team_id"], track_id=tr["id"])
     events.replace_pending_auto_events(
-        conn, g["id"], [make_candidate(**kw, start_s=10.0, confidence=0.95)], {"shot": 0.85}
+        conn, g["id"], [make_candidate(**kw, start_s=10.0, confidence=0.95)], {"shot": 0.85}, confirm=True
     )  # auto-confirmed
     confirmed_id = events.list_events(conn, g["id"])[0]["id"]
     decided_shot = make_candidate(**kw, start_s=10.0, confidence=0.95)
@@ -1106,6 +1107,7 @@ def test_retry_failed_partial_analysis_clears_and_does_not_duplicate(conn, setti
             )
         ],
         {"shot": 0.85},
+        confirm=True,
     )
     games.set_capabilities(conn, g["id"], {"stale": True})
 

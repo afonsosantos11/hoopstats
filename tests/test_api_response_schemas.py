@@ -197,6 +197,7 @@ def test_endpoint_payloads_validate_against_response_schemas(settings):
                 )
             ],
             {"shot": 0.85},
+            confirm=True,
         )
         conn.close()
 

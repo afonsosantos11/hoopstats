@@ -60,6 +60,7 @@ def _populate_owned_rows(conn, g, h, p):
             )
         ],
         {"shot": 0.85},
+        confirm=True,
     )
     with conn:
         conn.execute(

@@ -14,12 +14,12 @@ test('identity tracks show a team-aware jersey suggestion without assigning play
   ];
   app.state.identityTotal = 3;
   app.state.tracks = [
-    { id: 1, event_count: 1, duration_s: 4, team_id: 1, segments: [] },
-    { id: 2, event_count: 1, duration_s: 4, team_id: 2, segments: [] },
-    { id: 3, event_count: 1, duration_s: 4, team_id: null, segments: [] },
+    { id: 1, event_count: 1, duration_s: 4, team_id: 1, suggested_player_id: 10, suggested_number: '11', suggested_confidence: 0.8, segments: [] },
+    { id: 2, event_count: 1, duration_s: 4, team_id: 2, suggested_player_id: 20, suggested_number: '11', suggested_confidence: 0.9, segments: [] },
+    { id: 3, event_count: 1, duration_s: 4, team_id: null, suggested_player_id: null, suggested_number: null, suggested_confidence: null, segments: [] },
   ];
   app.state.reads = [
-    { id: 1, track_id: 1, number: '11', confidence: 0.7, at_s: 1 },
+    { id: 1, track_id: 1, number: '11', confidence: 0.8, at_s: 1 },
     { id: 2, track_id: 2, number: '11', confidence: 0.9, at_s: 1 },
     { id: 3, track_id: 3, number: '11', confidence: 0.9, at_s: 1 },
   ];
@@ -44,11 +44,11 @@ test('use-suggestion button is disabled while the track assignment is in flight'
   ];
   app.state.identityTotal = 2;
   app.state.tracks = [
-    { id: 1, event_count: 1, duration_s: 4, team_id: 1, segments: [] },
-    { id: 2, event_count: 1, duration_s: 4, team_id: 2, segments: [] },
+    { id: 1, event_count: 1, duration_s: 4, team_id: 1, suggested_player_id: 10, suggested_number: '11', suggested_confidence: 0.8, segments: [] },
+    { id: 2, event_count: 1, duration_s: 4, team_id: 2, suggested_player_id: 20, suggested_number: '11', suggested_confidence: 0.9, segments: [] },
   ];
   app.state.reads = [
-    { id: 1, track_id: 1, number: '11', confidence: 0.7, at_s: 1 },
+    { id: 1, track_id: 1, number: '11', confidence: 0.8, at_s: 1 },
     { id: 2, track_id: 2, number: '11', confidence: 0.9, at_s: 1 },
   ];
   app.state.inflight['track:1'] = true;

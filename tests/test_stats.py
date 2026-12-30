@@ -51,6 +51,7 @@ def test_box_score_team_totals_and_shots(conn):
             )
         ],
         {"shot": 0.85},
+        confirm=True,
     )
     pending = events.list_events(conn, g["id"], status="pending")[0]
     events.update_event(conn, pending["id"], {"status": "rejected"})
@@ -69,6 +70,7 @@ def test_box_score_team_totals_and_shots(conn):
             )
         ],
         {"shot": 0.85},
+        confirm=True,
     )
 
     stats = game_stats(conn, g["id"])
@@ -138,6 +140,7 @@ def _unresolved_auto(conn, game, team_id):
             )
         ],
         {"shot": 0.85},
+        confirm=True,
     )
 
 
@@ -240,6 +243,7 @@ def test_auto_event_moves_from_team_to_player(conn):
             )
         ],
         {"shot": 0.85},
+        confirm=True,
     )
     s1 = game_stats(conn, g["id"])
     ana = [r for r in s1["players"] if r["player_id"] == p1["id"]][0]
@@ -268,6 +272,7 @@ def test_pending_excluded_and_counted(conn):
             )
         ],
         {"shot": 0.85},
+        confirm=True,
     )
     s = game_stats(conn, g["id"])
     assert s["pending_count"] == 1 and s["shots"] == [] and all(r["pts"] == 0 for r in s["players"])
@@ -288,7 +293,7 @@ def _add_pending_auto(conn, game_id, count=1):
         )
         for i in range(1, count + 1)
     ]
-    events.replace_pending_auto_events(conn, game_id, candidates, {"shot": 0.85})
+    events.replace_pending_auto_events(conn, game_id, candidates, {"shot": 0.85}, confirm=True)
 
 
 def test_game_pending_count_states_and_missing(conn):
@@ -374,6 +379,7 @@ def test_auto_event_team_follows_track_team_correction(conn):
             )
         ],
         {"shot": 0.85},
+        confirm=True,
     )
     e = events.list_events(conn, g["id"])[0]
     assert e["status"] == "confirmed" and e["team_id"] == p1["team_id"]
@@ -413,6 +419,7 @@ def test_auto_event_team_falls_back_to_stored_when_track_team_cleared(conn):
             )
         ],
         {"shot": 0.85},
+        confirm=True,
     )
     e = events.list_events(conn, g["id"])[0]
     tracks.set_track_team(conn, t["id"], p2["team_id"])

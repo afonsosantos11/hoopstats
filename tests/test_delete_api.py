@@ -43,7 +43,7 @@ def test_delete_event_rules(client, settings):
     conn = open_db(settings.data_dir)
     track = tracks.create_track(conn, g["id"], "player", 0, 600, team_id=h["id"])
     events.replace_pending_auto_events(
-        conn, g["id"], [make_candidate(track_id=track["id"], confidence=0.1, start_s=10)], {"shot": 0.85}
+        conn, g["id"], [make_candidate(track_id=track["id"], confidence=0.1, start_s=10)], {"shot": 0.85}, confirm=True
     )
     conn.close()
     auto = client.get(f"/api/games/{g['id']}/review").json()[0]

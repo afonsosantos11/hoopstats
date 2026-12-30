@@ -85,6 +85,7 @@ def test_restart_resets_auto_results_and_keeps_manual(conn, settings):
             )
         ],
         {"shot": 0.85},
+        confirm=True,
     )
     auto_cal = {
         "source": "auto",
@@ -185,6 +186,7 @@ def test_start_analysis_retries_failed_after_clearing_partial_state(conn, settin
             )
         ],
         {"shot": 0.85},
+        confirm=True,
     )
     artifact = state.tracking_artifact_path(settings, g["id"])
     artifact.parent.mkdir(parents=True, exist_ok=True)

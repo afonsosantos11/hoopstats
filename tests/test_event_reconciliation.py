@@ -48,7 +48,7 @@ def _reference_exclude_decided(conn, game_id, candidates):
     return kept
 
 
-def _reference_replace_pending_auto_events(conn, game_id, candidates, thresholds):
+def _reference_replace_pending_auto_events(conn, game_id, candidates, thresholds, confirm=True):
     game = events.get_game(conn, game_id)
     game_teams = events.game_team_ids(game)
     validated = []
@@ -633,8 +633,10 @@ def test_replace_pending_matches_reference_randomized(conn, seed):
     rng = random.Random(seed)
     game_id, candidates, thresholds, _ = _seed_replace_fixture(conn, rng)
     reference_conn = _clone_conn(conn)
-    expected_counts = _reference_replace_pending_auto_events(reference_conn, game_id, candidates, thresholds)
-    actual_counts = events.replace_pending_auto_events(conn, game_id, candidates, thresholds)
+    expected_counts = _reference_replace_pending_auto_events(
+        reference_conn, game_id, candidates, thresholds, confirm=True
+    )
+    actual_counts = events.replace_pending_auto_events(conn, game_id, candidates, thresholds, confirm=True)
     assert actual_counts == expected_counts
     assert _snapshot(conn) == _snapshot(reference_conn)
 
@@ -676,9 +678,9 @@ def test_replace_pending_handles_forward_related_index_and_sequence_gap(conn):
     ]
     reference_conn = _clone_conn(conn)
     expected = _reference_replace_pending_auto_events(
-        reference_conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8}
+        reference_conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8}, confirm=True
     )
-    actual = events.replace_pending_auto_events(conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8})
+    actual = events.replace_pending_auto_events(conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8}, confirm=True)
     assert actual == expected
     assert _snapshot(conn) == _snapshot(reference_conn)
 
@@ -838,11 +840,11 @@ def test_replace_pending_validation_errors_match_reference(conn):
         actual_error = None
         reference_error = None
         try:
-            events.replace_pending_auto_events(actual_conn, game_id, candidates, {"shot": 0.85})
+            events.replace_pending_auto_events(actual_conn, game_id, candidates, {"shot": 0.85}, confirm=True)
         except Exception as exc:
             actual_error = (type(exc), str(exc))
         try:
-            _reference_replace_pending_auto_events(reference_conn, game_id, candidates, {"shot": 0.85})
+            _reference_replace_pending_auto_events(reference_conn, game_id, candidates, {"shot": 0.85}, confirm=True)
         except Exception as exc:
             reference_error = (type(exc), str(exc))
         assert actual_error == reference_error, name
@@ -997,9 +999,9 @@ def test_replace_pending_repairs_duplicate_and_overlap_ties(conn):
     ]
     reference_conn = _clone_conn(conn)
     expected = _reference_replace_pending_auto_events(
-        reference_conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8}
+        reference_conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8}, confirm=True
     )
-    actual = events.replace_pending_auto_events(conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8})
+    actual = events.replace_pending_auto_events(conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8}, confirm=True)
     assert actual == expected
     assert _snapshot(conn) == _snapshot(reference_conn)
     new_ids = [
@@ -1060,8 +1062,8 @@ def test_replace_pending_empty_candidates_clears_pending_and_unlinks_decided(con
             related_event_id=old_pending,
         )
     reference_conn = _clone_conn(conn)
-    expected = _reference_replace_pending_auto_events(reference_conn, g["id"], [], {"shot": 0.85})
-    actual = events.replace_pending_auto_events(conn, g["id"], [], {"shot": 0.85})
+    expected = _reference_replace_pending_auto_events(reference_conn, g["id"], [], {"shot": 0.85}, confirm=True)
+    actual = events.replace_pending_auto_events(conn, g["id"], [], {"shot": 0.85}, confirm=True)
     assert actual == expected == {"confirmed": 0, "pending": 0}
     assert _snapshot(conn) == _snapshot(reference_conn)
     assert conn.execute("SELECT COUNT(*) FROM events WHERE id = ?", (old_pending,)).fetchone()[0] == 0
@@ -1108,10 +1110,10 @@ def test_replace_pending_uses_returning_ids_with_trigger_side_effects(conn):
     ]
     reference_conn = _clone_conn(conn)
     expected = _reference_replace_pending_auto_events(
-        reference_conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8, "rebound": 0.8}
+        reference_conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8, "rebound": 0.8}, confirm=True
     )
     actual = events.replace_pending_auto_events(
-        conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8, "rebound": 0.8}
+        conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8, "rebound": 0.8}, confirm=True
     )
     assert actual == expected
     assert _snapshot(conn) == _snapshot(reference_conn)
@@ -1169,9 +1171,9 @@ def test_replace_pending_status_update_triggers_match_reference_order(conn):
             """
         )
     expected = _reference_replace_pending_auto_events(
-        reference_conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8}
+        reference_conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8}, confirm=True
     )
-    actual = events.replace_pending_auto_events(conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8})
+    actual = events.replace_pending_auto_events(conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8}, confirm=True)
     assert actual == expected == {"confirmed": 2, "pending": 0}
     assert _snapshot(conn) == _snapshot(reference_conn)
     assert conn.execute("SELECT status FROM events WHERE id = ?", (target,)).fetchone()[0] == "confirmed"
@@ -1249,11 +1251,11 @@ def test_replace_pending_rolls_back_on_sql_failure(conn, failure):
     actual_error = None
     reference_error = None
     try:
-        events.replace_pending_auto_events(actual_conn, g["id"], candidates, {"shot": 0.85})
+        events.replace_pending_auto_events(actual_conn, g["id"], candidates, {"shot": 0.85}, confirm=True)
     except Exception as exc:
         actual_error = (type(exc), str(exc))
     try:
-        _reference_replace_pending_auto_events(reference_conn, g["id"], candidates, {"shot": 0.85})
+        _reference_replace_pending_auto_events(reference_conn, g["id"], candidates, {"shot": 0.85}, confirm=True)
     except Exception as exc:
         reference_error = (type(exc), str(exc))
     assert actual_error == reference_error
@@ -1263,8 +1265,10 @@ def test_replace_pending_rolls_back_on_sql_failure(conn, failure):
     for c in (actual_conn, reference_conn):
         c.execute("DROP TRIGGER fail_op")
         c.commit()
-    actual_after = events.replace_pending_auto_events(actual_conn, g["id"], candidates, {"shot": 0.85})
-    reference_after = _reference_replace_pending_auto_events(reference_conn, g["id"], candidates, {"shot": 0.85})
+    actual_after = events.replace_pending_auto_events(actual_conn, g["id"], candidates, {"shot": 0.85}, confirm=True)
+    reference_after = _reference_replace_pending_auto_events(
+        reference_conn, g["id"], candidates, {"shot": 0.85}, confirm=True
+    )
     assert actual_after == reference_after
     assert _snapshot(actual_conn) == _snapshot(reference_conn)
 
@@ -1330,10 +1334,10 @@ def test_replace_pending_respects_low_sqlite_variable_limit(conn):
     reference_conn.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 70)
     conn.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 70)
     expected = _reference_replace_pending_auto_events(
-        reference_conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8, "rebound": 0.8}
+        reference_conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8, "rebound": 0.8}, confirm=True
     )
     actual = events.replace_pending_auto_events(
-        conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8, "rebound": 0.8}
+        conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8, "rebound": 0.8}, confirm=True
     )
     assert actual == expected == {"confirmed": 290, "pending": 0}
     assert _snapshot(conn) == _snapshot(reference_conn)
@@ -1350,13 +1354,15 @@ def test_replace_pending_old_sqlite_uses_per_row_related_updates(conn, monkeypat
     ]
     reference_conn = _clone_conn(conn)
     expected = _reference_replace_pending_auto_events(
-        reference_conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8}
+        reference_conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8}, confirm=True
     )
     monkeypatch.setattr(sqlite3, "sqlite_version_info", (3, 32, 0))
     statements = []
     conn.set_trace_callback(statements.append)
     try:
-        actual = events.replace_pending_auto_events(conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8})
+        actual = events.replace_pending_auto_events(
+            conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8}, confirm=True
+        )
     finally:
         conn.set_trace_callback(None)
     assert actual == expected == {"confirmed": 2, "pending": 0}
@@ -1463,7 +1469,7 @@ def test_replace_pending_large_fixture_statement_count_and_links(conn):
     statements = []
     conn.set_trace_callback(statements.append)
     started = time.perf_counter()
-    counts = events.replace_pending_auto_events(conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8})
+    counts = events.replace_pending_auto_events(conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8}, confirm=True)
     elapsed = time.perf_counter() - started
     conn.set_trace_callback(None)
     assert counts == {"confirmed": 2000, "pending": 0}
@@ -1550,7 +1556,7 @@ def test_replace_pending_segment_index_matches_linear_fallback(conn, monkeypatch
     monkeypatch.setattr(events, "_build_segment_index", spy_build)
     monkeypatch.setattr(events, "_resolve_segment", record_resolve)
     indexed_conn = _clone_conn(conn)
-    indexed_counts = events.replace_pending_auto_events(indexed_conn, g["id"], candidates, {"shot": 0.85})
+    indexed_counts = events.replace_pending_auto_events(indexed_conn, g["id"], candidates, {"shot": 0.85}, confirm=True)
     assert built_indexes and set(built_indexes[0]) == {clean}
     assert indexed_flags and all(indexed_flags)
     indexed_calls = list(resolve_calls)
@@ -1562,7 +1568,7 @@ def test_replace_pending_segment_index_matches_linear_fallback(conn, monkeypatch
     resolve_calls.clear()
     monkeypatch.setattr(events, "_build_segment_index", lambda segments: {})
     linear_conn = _clone_conn(conn)
-    linear_counts = events.replace_pending_auto_events(linear_conn, g["id"], candidates, {"shot": 0.85})
+    linear_counts = events.replace_pending_auto_events(linear_conn, g["id"], candidates, {"shot": 0.85}, confirm=True)
     assert indexed_flags and not any(indexed_flags)
     assert resolve_calls == indexed_calls
     assert linear_counts == indexed_counts
@@ -1589,5 +1595,5 @@ def test_replace_pending_large_contiguous_segment_index_correctness(conn):
             _candidate("shot", {"made": True, "points": 2}, start_s=n * 10.0 + 1.0, confidence=0.9, track_id=tr),
         ]
     )
-    counts = events.replace_pending_auto_events(conn, g["id"], candidates, {"shot": 0.85})
+    counts = events.replace_pending_auto_events(conn, g["id"], candidates, {"shot": 0.85}, confirm=True)
     assert counts == {"confirmed": n, "pending": 2}

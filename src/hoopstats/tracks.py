@@ -1,6 +1,7 @@
 import math
 import sqlite3
 
+from hoopstats.config import Settings
 from hoopstats.errors import Invalid, NotFound
 from hoopstats.games import COURT_STANDARDS, game_team_ids, get_game
 
@@ -162,9 +163,10 @@ def list_identity_page(
     game_id: int,
     offset: int = 0,
     limit: int = 50,
+    *,
     called_only: bool = False,
     on_court_only: bool = False,
-    settings=None,
+    settings: Settings | None = None,
 ) -> dict:
     if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
         raise Invalid("offset must be a non-negative integer")

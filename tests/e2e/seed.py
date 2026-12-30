@@ -200,7 +200,7 @@ def seed(data_dir: Path, video_path: Path) -> None:
             C("rebound", 640.0, 0.60, "putback-rebound", "1", {}, track_id=t3["id"]),
             C("assist", 465.0, 0.70, "pass-assist", "1", {}, track_id=t2["id"], related_index=0),
         ]
-        events.replace_pending_auto_events(conn, g["id"], cands, settings.thresholds)
+        events.replace_pending_auto_events(conn, g["id"], cands, settings.thresholds, confirm=True)
     finally:
         conn.close()
 

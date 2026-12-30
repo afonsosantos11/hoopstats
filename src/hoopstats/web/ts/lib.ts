@@ -93,10 +93,15 @@
   function decidedOrder(a: { decided_at?: string | null; id: number }, b: { decided_at?: string | null; id: number }): number {
     return String(b.decided_at || '').localeCompare(String(a.decided_at || '')) || b.id - a.id;
   }
-  const AUTO_CONFIRM_THRESHOLD = 0.85;
-  function matchesConfidenceFilter(confidence: number | null | undefined, band: string | null | undefined): boolean {
+  const DEFAULT_CONFIDENCE_THRESHOLD = 0.85;
+  function confidenceThreshold(type: string | null | undefined, thresholds: Record<string, number> | null | undefined): number {
+    const configured = type && thresholds ? Number(thresholds[type]) : NaN;
+    return Number.isFinite(configured) ? configured : DEFAULT_CONFIDENCE_THRESHOLD;
+  }
+  function matchesConfidenceFilter(confidence: number | null | undefined, band: string | null | undefined, threshold?: number | null): boolean {
     if (!band || band === 'all') return true;
-    const high = typeof confidence === 'number' && Number.isFinite(confidence) && confidence >= AUTO_CONFIRM_THRESHOLD;
+    const line = typeof threshold === 'number' && Number.isFinite(threshold) ? threshold : DEFAULT_CONFIDENCE_THRESHOLD;
+    const high = typeof confidence === 'number' && Number.isFinite(confidence) && confidence >= line;
     if (band === 'high') return high;
     if (band === 'low') return !high;
     return true;
@@ -107,32 +112,10 @@
     if (status === 'has') return playerId != null;
     return true;
   }
-  function bulkRejectCandidates(events: HS.Event[] | null | undefined): HS.Event[] {
+  function bulkRejectCandidates(events: HS.Event[] | null | undefined, thresholds?: Record<string, number> | null): HS.Event[] {
     return (events || []).filter((e) => !!e && e.status === 'pending' &&
-      typeof e.confidence === 'number' && Number.isFinite(e.confidence) && e.confidence < AUTO_CONFIRM_THRESHOLD);
-  }
-  function suggestPlayerFromReads(reads: HS.JerseyRead[] | null | undefined, teams: HS.Team[] | null | undefined, teamId: number | null): HS.Player | null {
-    let top: HS.JerseyRead | null = null;
-    let topConf = -Infinity;
-    for (const r of reads || []) {
-      const conf = Number(r && r.confidence);
-      if (!r || r.number == null || !Number.isFinite(conf) || conf <= topConf) continue;
-      top = r;
-      topConf = conf;
-    }
-    if (!top) return null;
-    const number = String(top.number);
-    const seen = new Set<number>();
-    let matches: HS.Player[] = [];
-    for (const team of teams || []) {
-      for (const p of (team && team.players) || []) {
-        if (String(p.number) !== number || seen.has(p.id)) continue;
-        seen.add(p.id);
-        matches.push(p);
-      }
-    }
-    if (matches.length > 1 && teamId != null) matches = matches.filter((p) => p.team_id === teamId);
-    return matches.length === 1 ? matches[0] : null;
+      typeof e.confidence === 'number' && Number.isFinite(e.confidence) &&
+      e.confidence < confidenceThreshold(e.type, thresholds));
   }
   function recentDecided(events: HS.Event[] | null | undefined, limit: number, includeAll?: boolean): { total: number; rows: HS.Event[] } {
     const src = events || [];
@@ -386,7 +369,7 @@
     return { invalidate: () => { version += 1; }, teamOf, playerInfo };
   }
 
-  const api: HS.Lib = { createRosterLookup, esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, formatEta, pct, gameClock, fmtDate, eventLabel, reviewQueue, matchesConfidenceFilter, matchesPlayerFilter, bulkRejectCandidates, suggestPlayerFromReads, recentDecided, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, MANUAL_DEFS, rosterOption, lazyRosterSelectHtml };
+  const api: HS.Lib = { createRosterLookup, esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, formatEta, pct, gameClock, fmtDate, eventLabel, reviewQueue, matchesConfidenceFilter, confidenceThreshold, matchesPlayerFilter, bulkRejectCandidates, recentDecided, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, MANUAL_DEFS, rosterOption, lazyRosterSelectHtml };
   root.HS_LIB = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

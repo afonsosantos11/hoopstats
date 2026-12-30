@@ -155,11 +155,18 @@
     }
   ],
   "summary": {
-    "current_events_labeled": 15,
-    "current_true": 4,
-    "current_false": 4,
-    "current_uncertain": 7,
+    "current_events_labeled": 8,
+    "current_true": 5,
+    "current_false": 0,
+    "current_uncertain": 3,
     "missed_true": 1,
-    "notes": "Primary precision/recall excludes uncertain labels. Missed-shot sweep: all ball-track rim visits within 30px of either hoop were clustered; all non-event clusters with min_d<=20px were inspected visually (12 windows), plus wider 20-30px candidates (~654.7, ~820.8, ~1043). Inspected but ambiguous/unverified windows were not added: ~679, ~770-781, ~816, ~882-891, ~1076, ~1135, ~1151 (mostly bench/loose-ball/rim scrambles with no clear shot arc). Not an exhaustive frame-by-frame scan of all 10 minutes; tracker missed visible balls on some events, so recall is not guaranteed exhaustive."
+    "notes": "Primary precision/recall excludes uncertain labels. Missed-shot sweep: all ball-track rim visits within 30px of either hoop were clustered; all non-event clusters with min_d<=20px were inspected visually (12 windows), plus wider 20-30px candidates (~654.7, ~820.8, ~1043). Inspected but ambiguous/unverified windows were not added: ~679, ~770-781, ~816, ~882-891, ~1076, ~1135, ~1151 (mostly bench/loose-ball/rim scrambles with no clear shot arc). Not an exhaustive frame-by-frame scan of all 10 minutes; tracker missed visible balls on some events, so recall is not guaranteed exhaustive.",
+    "unlabelled_current_events": 4,
+    "missed_true_unmatched": 0,
+    "stale_false": 4,
+    "conservative_precision": 0.556,
+    "labelled_precision": 1.0,
+    "recall": 1.0,
+    "summary_note": "Counts updated against the current Game 3 DB; conservative precision counts unlabelled current events as errors."
   }
 }

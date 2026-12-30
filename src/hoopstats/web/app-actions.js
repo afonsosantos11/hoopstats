@@ -404,11 +404,11 @@ var HSApp;
     async function bulkRejectLowConfidence() {
         if (HSApp.state.busy || HSApp.state.inflight.bulkReject)
             return;
-        const candidates = HSApp.bulkRejectCandidates(HSApp.filteredQueue());
+        const candidates = HSApp.bulkRejectCandidates(HSApp.filteredQueue(), HSApp.state.thresholds);
         if (!candidates.length)
             return;
         if (!window.confirm('Scratch ' + candidates.length + ' filtered call' + (candidates.length === 1 ? '' : 's') +
-            ' below 0.85 confidence? You can undo each one from the decided list.'))
+            ' below their confidence threshold? You can undo each one from the decided list.'))
             return;
         HSApp.state.busy = true;
         HSApp.state.inflight.bulkReject = true;

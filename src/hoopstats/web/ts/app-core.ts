@@ -130,7 +130,7 @@ namespace HSApp {
       state.selectedId = null; state.lastDecidedId = null;
       state.batchIds = []; state.undoSteps = []; runtime.undoBlocked.clear();
       state.identityPage = 0;
-      state.filters = { period: '', group: 'all', team: '', confidence: 'all', player: 'all' };
+      state.filters = blankFilters();
     }
     state.gameId = id;
     state.game = game;
@@ -1170,7 +1170,7 @@ namespace HSApp {
       const gameChanged = view !== 'games' && gid !== previousGameId;
       if (gameChanged || view !== 'review') {
         state.editId = null; state.manualOpen = false;
-        state.filters = { period: '', group: 'all', team: '', confidence: 'all', player: 'all' };
+        state.filters = blankFilters();
       }
       if (view !== 'games') state.rosterEditId = null;
       if (gameChanged || view !== 'setup') { state.cal = blankCal(); state.presetsShowAll = false; state.segmentsExpanded = {}; }

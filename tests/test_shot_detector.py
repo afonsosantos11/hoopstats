@@ -529,6 +529,24 @@ def test_live_jump_shot_from_free_throw_line_with_approach_stays_a_shot():
     assert len(got) == 1 and got[0].type == "shot"
 
 
+def test_dead_ball_near_free_throw_line_with_inactive_player_tracks_is_rejected():
+    shooter = _player(22.2, 7.5, tid=4, team_id=10, times=tuple(i * 0.1 for i in range(30)))
+    inactive = [
+        _player(10.0, y, tid=5 + i, team_id=20, times=tuple(5.0 + i * 0.1 for i in range(5)))
+        for i, y in enumerate((4.0, 7.5, 11.0))
+    ]
+    ball = _ball(
+        [
+            (0.8, 480, 160),
+            (1.0, 530, 140),
+            (1.2, 560, 160),
+            (1.3, RIGHT_HOOP[0], RIGHT_HOOP[1]),
+            (1.4, RIGHT_HOOP[0], RIGHT_HOOP[1] + 20),
+        ]
+    )
+    assert shot.detect(_ctx([shooter, *inactive, ball])) == []
+
+
 def test_free_throw_detected_when_lane_players_break_at_release():
     shooter = _player(5.8, 7.5, tid=4, team_id=10, times=tuple(i * 0.1 for i in range(20)))
     lane_a = _moving_player(2.5, 5.0, move_t=0.8, tid=5, team_id=20)

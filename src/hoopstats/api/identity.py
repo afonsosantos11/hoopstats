@@ -48,7 +48,15 @@ def list_identity_page(
     conn=Depends(get_conn),
     settings=Depends(get_settings),
 ):
-    return tracks.list_identity_page(conn, game_id, offset, limit, called_only, on_court_only, settings)
+    return tracks.list_identity_page(
+        conn,
+        game_id,
+        offset,
+        limit,
+        called_only=called_only,
+        on_court_only=on_court_only,
+        settings=settings,
+    )
 
 
 @router.get("/tracks/{track_id}", responses={200: {"model": schemas.TrackOut}})

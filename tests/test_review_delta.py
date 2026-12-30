@@ -100,6 +100,7 @@ def _seeded(conn):
             ),
         ],
         {"shot": 0.85, "assist": 0.8, "rebound": 0.8},
+        confirm=True,
     )
     return g, p1, p2, track
 

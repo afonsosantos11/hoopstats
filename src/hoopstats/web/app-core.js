@@ -144,7 +144,7 @@ var HSApp;
             HSApp.state.undoSteps = [];
             HSApp.runtime.undoBlocked.clear();
             HSApp.state.identityPage = 0;
-            HSApp.state.filters = { period: '', group: 'all', team: '', confidence: 'all', player: 'all' };
+            HSApp.state.filters = HSApp.blankFilters();
         }
         HSApp.state.gameId = id;
         HSApp.state.game = game;
@@ -1549,7 +1549,7 @@ var HSApp;
             if (gameChanged || view !== 'review') {
                 HSApp.state.editId = null;
                 HSApp.state.manualOpen = false;
-                HSApp.state.filters = { period: '', group: 'all', team: '', confidence: 'all', player: 'all' };
+                HSApp.state.filters = HSApp.blankFilters();
             }
             if (view !== 'games')
                 HSApp.state.rosterEditId = null;

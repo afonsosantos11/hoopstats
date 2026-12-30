@@ -109,9 +109,11 @@ def evaluate(labels, events, tolerance_s=2.0):
             stats["matched"].append((label, event))
     matched_events = {ei for ei in label_to_event.values()}
     stats["unlabelled_events"] = [e for ei, e in enumerate(events) if ei not in matched_events]
-    denom_p = stats["tp"] + stats["fp"]
+    denom_labelled = stats["tp"] + stats["fp"]
     denom_r = stats["tp"] + stats["fn"]
-    stats["precision"] = stats["tp"] / denom_p if denom_p else None
+    denom_conservative = denom_labelled + len(stats["unlabelled_events"])
+    stats["precision_labelled"] = stats["tp"] / denom_labelled if denom_labelled else None
+    stats["precision"] = stats["tp"] / denom_conservative if denom_conservative else None
     stats["recall"] = stats["tp"] / denom_r if denom_r else None
     return stats
 
@@ -143,9 +145,13 @@ def main(argv=None):
         f"uncertain={stats['uncertain_matched']}/{stats['uncertain_unmatched']} "
         f"(matched/unmatched) false_unmatched={stats['false_unmatched']}"
     )
+    p_labelled = stats["precision_labelled"]
+    denom_p = stats["tp"] + stats["fp"] + len(stats["unlabelled_events"])
     print(
         "precision="
-        + (f"{p:.3f} ({stats['tp']}/{stats['tp'] + stats['fp']})" if p is not None else "n/a")
+        + (f"{p:.3f} ({stats['tp']}/{denom_p}, unlabelled counted as errors)" if p is not None else "n/a")
+        + " labelled_precision="
+        + (f"{p_labelled:.3f} ({stats['tp']}/{stats['tp'] + stats['fp']})" if p_labelled is not None else "n/a")
         + " recall="
         + (f"{r:.3f} ({stats['tp']}/{stats['tp'] + stats['fn']})" if r is not None else "n/a")
     )

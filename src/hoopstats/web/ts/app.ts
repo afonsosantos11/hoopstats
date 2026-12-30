@@ -53,7 +53,7 @@ namespace HSApp {
       state.selectedId = Number(el.dataset.id);
       paintSelection();
     } else if (act === 'clear-filters') {
-      state.filters = { period: '', group: 'all', team: '', confidence: 'all', player: 'all' };
+      state.filters = blankFilters();
       state.batchIds = [];
       paint();
     } else if (act === 'bulk-reject') {

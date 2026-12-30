@@ -303,11 +303,18 @@
     }
   ],
   "summary": {
-    "current_events_labeled": 27,
-    "current_true": 16,
-    "current_false": 1,
-    "current_uncertain": 10,
+    "current_events_labeled": 25,
+    "current_true": 18,
+    "current_false": 0,
+    "current_uncertain": 7,
     "missed_true": 6,
-    "notes": "Primary precision/recall excludes uncertain labels. Missed-shot sweep: every ball-track rim visit within 30px of either hoop was clustered; all non-event clusters with min_d<=15px were inspected visually (25 windows), plus wider 15-30px candidates (e.g. ~2488, 2953, 3005, 3109, 3170, 3266, 3360, 3633, 3798, 3865). Inspected but ambiguous/unverified windows were not added as missed_true: ~2885 (close-range ball near rim), ~2960 (ball near camera/multiple ball-like objects), ~3233, ~3359, ~4077, ~4114, ~4123 (rim scrambles with no clear release/arc). Not an exhaustive frame-by-frame scan of all 30 minutes; ball-track gaps exist (some visible event balls were missed by tracker), so recall is not guaranteed exhaustive."
+    "notes": "Primary precision/recall excludes uncertain labels. Missed-shot sweep: every ball-track rim visit within 30px of either hoop was clustered; all non-event clusters with min_d<=15px were inspected visually (25 windows), plus wider 15-30px candidates (e.g. ~2488, 2953, 3005, 3109, 3170, 3266, 3360, 3633, 3798, 3865). Inspected but ambiguous/unverified windows were not added as missed_true: ~2885 (close-range ball near rim), ~2960 (ball near camera/multiple ball-like objects), ~3233, ~3359, ~4077, ~4114, ~4123 (rim scrambles with no clear release/arc). Not an exhaustive frame-by-frame scan of all 30 minutes; ball-track gaps exist (some visible event balls were missed by tracker), so recall is not guaranteed exhaustive.",
+    "unlabelled_current_events": 4,
+    "missed_true_unmatched": 4,
+    "stale_false": 1,
+    "conservative_precision": 0.818,
+    "labelled_precision": 1.0,
+    "recall": 0.818,
+    "summary_note": "Counts updated against the current Game 3 DB; conservative precision counts unlabelled current events as errors."
   }
 }

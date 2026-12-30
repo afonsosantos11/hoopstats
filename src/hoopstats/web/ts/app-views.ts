@@ -73,7 +73,7 @@ namespace HSApp {
     const groups: [string, string][] = [['all', 'All'], ['shots', 'Shots'], ['free_throws', 'Free throws'], ['boards_ast', 'Rebounds+Assists'], ['other', 'Other']];
     const groupOpts = groups.map(([v, l]) => '<option value="' + v + '"' + (f.group === v ? ' selected' : '') + '>' + l + '</option>').join('');
     const conf = f.confidence || 'all';
-    const confBands: [string, string][] = [['all', 'All'], ['low', 'Low (< 0.85)'], ['high', 'High (>= 0.85)']];
+    const confBands: [string, string][] = [['all', 'All'], ['low', 'Below line'], ['high', 'At/above line']];
     const confOpts = confBands.map(([v, l]) => '<option value="' + v + '"' + (conf === v ? ' selected' : '') + '>' + l + '</option>').join('');
     const player = f.player || 'all';
     const playerBands: [string, string][] = [['all', 'All'], ['needs', 'Needs player'], ['has', 'Has player']];
@@ -85,9 +85,9 @@ namespace HSApp {
     const lazyJump = list.length > QUEUE_WINDOW_THRESHOLD;
     const jump = list.length ? '<label class="dd-jump"><span>Jump to call</span><select class="dd-select" data-change="jump-call" data-focus-key="jump-call" aria-label="Jump to call"' + (lazyJump ? ' data-lazy-jump="1"' : '') + '>' +
       (lazyJump ? jumpOptionHtml(cur || list[0], true) : jumpOptionsHtml(list, cur ? cur.id : null)) + '</select></label>' : '';
-    const bulkCount = bulkRejectCandidates(list).length;
+    const bulkCount = bulkRejectCandidates(list, state.thresholds).length;
     const bulkBusy = !!state.inflight.bulkReject;
-    const bulk = bulkCount ? '<button type="button" class="dd-btn line small dd-bulkreject" data-act="bulk-reject"' + (bulkBusy ? ' disabled' : '') + ' aria-label="Scratch ' + bulkCount + ' filtered calls below 0.85 confidence">' +
+    const bulk = bulkCount ? '<button type="button" class="dd-btn line small dd-bulkreject" data-act="bulk-reject"' + (bulkBusy ? ' disabled' : '') + ' aria-label="Scratch ' + bulkCount + ' filtered calls below their confidence threshold">' +
       (bulkBusy ? 'Scratching…' : 'Scratch ' + bulkCount + ' low-conf') + '</button>' : '';
     return '<div class="dd-filters" role="group" aria-label="Filter pending calls">' +
       '<label class="dd-filter"><span>Period</span><select class="dd-select" data-change="filter-period" data-focus-key="filter-period" aria-label="Filter by period">' + periodOpts + '</select></label>' +
@@ -661,7 +661,6 @@ namespace HSApp {
     const readsBy: Record<number, HS.JerseyRead[]> = {};
     for (const r of state.reads) (readsBy[r.track_id] = readsBy[r.track_id] || []).push(r);
     const home = gameSideTeam(g, 'home'), away = gameSideTeam(g, 'away');
-    const rosterTeams = [home, away].filter(Boolean) as HS.Team[];
     const teamOptions = (selectedId: number | null): string => '<option value=""' + (selectedId == null ? ' selected' : '') + '>Team unknown</option>' +
       [home, away].filter(Boolean).map((tm) => '<option value="' + tm!.id + '"' + (selectedId === tm!.id ? ' selected' : '') + '>' + esc(tm!.name) + '</option>').join('');
     const n = state.identityTotal;
@@ -687,9 +686,10 @@ namespace HSApp {
         const reads = trackReads.slice(0, 3);
         const readText = reads.length ? ' · jersey reads ' + reads.map((r) => '#' + esc(r.number) + ' (' + r.confidence.toFixed(2) + ')').join(', ') : '';
         const sharedPlayer = t.segments.length > 0 && t.segments.every((s) => s.player_id === t.segments[0].player_id) ? t.segments[0].player_id : null;
-        const suggested = suggestPlayerFromReads(trackReads, rosterTeams, t.team_id);
+        const suggested = t.suggested_player_id != null ? playerInfo(t.suggested_player_id) : null;
+        const suggestedNumber = t.suggested_number != null ? String(t.suggested_number) : (suggested ? suggested.number : '');
         const suggestHtml = suggested
-          ? '<small class="dd-suggest">Suggested: ' + esc(suggested.name) + ' (#' + esc(suggested.number) + ')</small>' +
+          ? '<small class="dd-suggest">Suggested: ' + esc(suggested.name) + ' (#' + esc(suggestedNumber) + ')</small>' +
             '<button type="button" class="dd-btn line small dd-suggestuse" data-act="use-suggestion" data-track="' + t.id + '" data-player="' + suggested.id + '"' +
             (state.inflight['track:' + t.id] ? ' disabled' : '') +
             ' aria-label="Assign whole track ' + t.id + ' to suggested player ' + esc(suggested.name) + '">Use suggestion</button>'
@@ -733,6 +733,9 @@ namespace HSApp {
       '<p class="dd-formnote" style="margin-bottom:8px">' + (swapped ? 'Home team is currently assigned to the opposite colour cluster. ' : '') + 'Use this if automatic jersey-colour clustering put players on the wrong team.</p>';
     return '<section class="dd-card" aria-label="Player identity">' +
       '<div class="dd-cardhead"><h2>Identity</h2><span>' + n + (state.identityCalledOnly ? ' track' : ' player track') + (n === 1 ? '' : 's') + (state.identityCalledOnly ? ' with calls' : '') + (pages > 1 ? ' · page ' + (page + 1) + ' of ' + pages : '') + '</span></div>' +
+      (state.identityOnCourtOnly && pageTracks.length > 0 && pageTracks.every((t) => t.on_court == null)
+        ? '<p class="dd-formnote" role="status">On-court filtering is unavailable for this game (missing tracking artifact or calibration), so all matching tracks are shown.</p>'
+        : '') +
       '<div class="dd-cardbody">' + scope + swap + pager + body + '</div>' +
       '<div class="dd-cardfoot"><span class="dd-formnote">Assigning a segment links every automatic call on that stretch of video to the player; confirmed events move with it.</span></div>' +
     '</section>';

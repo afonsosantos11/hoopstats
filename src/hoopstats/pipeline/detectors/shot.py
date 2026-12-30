@@ -683,8 +683,13 @@ def _process_visit(
             ctx, homography, players, attribution_trajectory, window_start, visit_start_t, track, ft_side
         ):
             # A live jump shot from the free-throw-line area with a real approach arc stays a shot;
-            # dead-ball/short rim blips and solo-synthetic cases remain rejected.
-            if len(players) < 4 or visit_start_t - trajectory[0][0] < 0.4:
+            # dead-ball/short rim blips and solo/inactive-synthetic cases remain rejected.
+            active_ids = {
+                player[0].db_track_id
+                for player in _active_players(players, window_start, visit_start_t + 0.2)
+                if getattr(player[0], "db_track_id", None) is not None
+            }
+            if len(active_ids) < 4 or visit_start_t - trajectory[0][0] < 0.4:
                 return None
             is_free_throw = False
     if is_free_throw:

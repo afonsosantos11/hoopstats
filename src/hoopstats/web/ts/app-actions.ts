@@ -316,10 +316,10 @@ namespace HSApp {
 
   export async function bulkRejectLowConfidence(): Promise<void> {
     if (state.busy || state.inflight.bulkReject) return;
-    const candidates = bulkRejectCandidates(filteredQueue());
+    const candidates = bulkRejectCandidates(filteredQueue(), state.thresholds);
     if (!candidates.length) return;
     if (!window.confirm('Scratch ' + candidates.length + ' filtered call' + (candidates.length === 1 ? '' : 's') +
-      ' below 0.85 confidence? You can undo each one from the decided list.')) return;
+      ' below their confidence threshold? You can undo each one from the decided list.')) return;
     state.busy = true;
     state.inflight.bulkReject = true;
     paint();

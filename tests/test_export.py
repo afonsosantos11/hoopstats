@@ -22,6 +22,7 @@ def _add_pending_rebound(conn, game_id, track_id):
             )
         ],
         {"rebound": 0.8},
+        confirm=True,
     )
 
 
@@ -77,6 +78,7 @@ def test_csv_export_box_score_totals_and_quoting(client, conn):
             )
         ],
         {"shot": 0.85},
+        confirm=True,
     )
     rejected = manual("shot", 90, {"made": True, "points": 3}, player_id=ana["id"])
     events.update_event(conn, rejected["id"], {"status": "rejected"})

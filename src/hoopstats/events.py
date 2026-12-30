@@ -702,7 +702,7 @@ def replace_pending_auto_events(
     candidates: list[CandidateEvent],
     thresholds: dict[str, float],
     *,
-    confirm: bool = True,
+    confirm: bool = False,
 ) -> dict:
     game = get_game(conn, game_id)
     game_teams = game_team_ids(game)

@@ -64,7 +64,7 @@ var HSApp;
             HSApp.paintSelection();
         }
         else if (act === 'clear-filters') {
-            HSApp.state.filters = { period: '', group: 'all', team: '', confidence: 'all', player: 'all' };
+            HSApp.state.filters = HSApp.blankFilters();
             HSApp.state.batchIds = [];
             HSApp.paint();
         }

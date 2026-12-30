@@ -412,6 +412,7 @@ def test_scoped_context_only_loads_segments_for_returned_tracks(conn):
             )
         ],
         {"shot": 0.85},
+        confirm=True,
     )
     rows = conn.execute("SELECT * FROM events WHERE game_id = ? AND status = 'pending'", (g["id"],)).fetchall()
     context = events._scoped_event_context(conn, g["id"], rows)

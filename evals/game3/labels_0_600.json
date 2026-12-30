@@ -1,6 +1,9 @@
 {
   "game_id": 3,
-  "segment": [0, 600],
+  "segment": [
+    0,
+    600
+  ],
   "scope": "full 0-600s segment ground truth for current auto events plus known stale false calls from earlier detector runs",
   "labelling_method": "zoomed contact sheets from source.mp4 (0.1-0.4s steps around each event), full-frame windows for context/dead-ball checks, and ball-track proximity from data/games/3/tracking artifact",
   "note": "event_id values are a snapshot taken at 2026-12-30; evaluation matches labels by type and time, not id. Current DB had 15 events (free_throw 391.3 and rebound 392.0 were removed by subsequent detector gating and are retained below as stale false labels).",
@@ -215,12 +218,18 @@
     }
   ],
   "summary": {
-    "current_events_labeled": 15,
+    "current_events_labeled": 13,
     "current_true": 8,
-    "current_false": 2,
+    "current_false": 0,
     "current_uncertain": 5,
-    "stale_false": 7,
+    "stale_false": 9,
     "missed_true": 1,
-    "notes": "Labels exclude uncertain from the primary precision/recall. Other candidate missed-shot windows (e.g. ~12.3, ~62.5, ~136.9, ~160.5, ~370.5s) were inspected but too blurry/ambiguous to add as verified missed_true."
+    "notes": "Labels exclude uncertain from the primary precision/recall. Other candidate missed-shot windows (e.g. ~12.3, ~62.5, ~136.9, ~160.5, ~370.5s) were inspected but too blurry/ambiguous to add as verified missed_true.",
+    "unlabelled_current_events": 0,
+    "missed_true_unmatched": 1,
+    "conservative_precision": 1.0,
+    "labelled_precision": 1.0,
+    "recall": 0.889,
+    "summary_note": "Counts updated against the current Game 3 DB; conservative precision counts unlabelled current events as errors."
   }
 }

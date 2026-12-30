@@ -10,7 +10,7 @@ def test_confirm_requires_player_or_team(conn):
     g, p1, p2 = _setup(conn)
     track = tracks.create_track(conn, g["id"], "player", 0, 600)
     events.replace_pending_auto_events(
-        conn, g["id"], [make_candidate(track_id=track["id"], confidence=0.2, start_s=10)], {"shot": 0.85}
+        conn, g["id"], [make_candidate(track_id=track["id"], confidence=0.2, start_s=10)], {"shot": 0.85}, confirm=True
     )
     e = events.list_events(conn, g["id"])[0]
     with pytest.raises(Invalid):
@@ -36,6 +36,7 @@ def test_undo_confirmed_auto_event_restores_stats_and_queue(conn):
         g["id"],
         [make_candidate(track_id=track["id"], confidence=0.2, start_s=10, payload={"made": True, "points": 3})],
         {"shot": 0.85},
+        confirm=True,
     )
     e = events.review_queue(conn, g["id"])[0]
     confirmed = events.update_event(conn, e["id"], {"status": "confirmed"})
@@ -56,7 +57,7 @@ def test_player_override_vs_segment(conn):
     seg = track["segments"][0]["id"]
     tracks.assign_segment_player(conn, seg, p1["id"])
     events.replace_pending_auto_events(
-        conn, g["id"], [make_candidate(track_id=track["id"], confidence=0.2, start_s=10)], {"shot": 0.85}
+        conn, g["id"], [make_candidate(track_id=track["id"], confidence=0.2, start_s=10)], {"shot": 0.85}, confirm=True
     )
     e = events.list_events(conn, g["id"])[0]
     u = events.update_event(conn, e["id"], {"player_id": p2["id"], "status": "confirmed"})
@@ -78,6 +79,7 @@ def test_split_and_reassign_moves_events_by_segment(conn):
             make_candidate(track_id=track["id"], confidence=0.2, start_s=300),
         ],
         {"shot": 0.85},
+        confirm=True,
     )
     for e in events.review_queue(conn, g["id"]):
         events.update_event(conn, e["id"], {"status": "confirmed"})
@@ -126,6 +128,7 @@ def test_review_queue_order(conn):
             make_candidate(type="rebound", payload={}, track_id=tid, confidence=0.1, start_s=40),
         ],
         {"shot": 0.85},
+        confirm=True,
     )
     q = events.review_queue(conn, g["id"])
     assert [(e["type"], e["start_s"]) for e in q] == [
@@ -150,7 +153,7 @@ def test_confirmed_event_cannot_clear_both_attributions(conn):
 
     track = tracks.create_track(conn, g["id"], "player", 0, 600)
     events.replace_pending_auto_events(
-        conn, g["id"], [make_candidate(track_id=track["id"], confidence=0.2, start_s=10)], {"shot": 0.85}
+        conn, g["id"], [make_candidate(track_id=track["id"], confidence=0.2, start_s=10)], {"shot": 0.85}, confirm=True
     )
     pending = events.list_events(conn, g["id"], status="pending")[0]
     same = events.update_event(conn, pending["id"], {"player_id": None, "team_id": None})
@@ -181,6 +184,7 @@ def test_undo_shot_reopens_linked_auto_calls(conn):
             ),
         ],
         {"shot": 0.85, "assist": 0.8},
+        confirm=True,
     )
     shot = [e for e in events.list_events(conn, g["id"]) if e["type"] == "shot"][0]
     assist = [e for e in events.list_events(conn, g["id"]) if e["type"] == "assist"][0]
@@ -205,7 +209,9 @@ def test_reopened_pending_call_survives_replacement_and_redetect(conn):
     tracks.assign_segment_player(conn, track["segments"][0]["id"], p1["id"])
     tid = track["id"]
     th = {"shot": 0.85}
-    events.replace_pending_auto_events(conn, g["id"], [make_candidate(track_id=tid, confidence=0.5, start_s=10)], th)
+    events.replace_pending_auto_events(
+        conn, g["id"], [make_candidate(track_id=tid, confidence=0.5, start_s=10)], th, confirm=True
+    )
     e = events.review_queue(conn, g["id"])[0]
     events.update_event(conn, e["id"], {"status": "confirmed"})
     events.update_event(conn, e["id"], {"status": "pending"})
@@ -218,7 +224,7 @@ def test_reopened_pending_call_survives_replacement_and_redetect(conn):
         ],
     )
     assert [c.start_s for c in candidates] == [40.0]
-    events.replace_pending_auto_events(conn, g["id"], candidates, th)
+    events.replace_pending_auto_events(conn, g["id"], candidates, th, confirm=True)
     got = events.list_events(conn, g["id"])
     kept = [x for x in got if x["start_s"] == 10.0]
     assert len(kept) == 1
@@ -235,7 +241,7 @@ def test_delete_manual_event_only(conn):
         events.delete_manual_event(conn, m["id"])
     track = tracks.create_track(conn, g["id"], "player", 0, 600, team_id=p1["team_id"])
     events.replace_pending_auto_events(
-        conn, g["id"], [make_candidate(track_id=track["id"], confidence=0.1, start_s=10)], {"shot": 0.85}
+        conn, g["id"], [make_candidate(track_id=track["id"], confidence=0.1, start_s=10)], {"shot": 0.85}, confirm=True
     )
     auto = events.review_queue(conn, g["id"])[0]
     with pytest.raises(Invalid):
@@ -246,10 +252,7 @@ def test_resending_current_status_does_not_touch_reopened_at(conn):
     g, p1, p2 = _setup(conn)
     track = tracks.create_track(conn, g["id"], "player", 0, 100, team_id=p1["team_id"])
     events.replace_pending_auto_events(
-        conn,
-        g["id"],
-        [make_candidate(track_id=track["id"], confidence=0.9, start_s=10)],
-        {"shot": 0.85},
+        conn, g["id"], [make_candidate(track_id=track["id"], confidence=0.9, start_s=10)], {"shot": 0.85}, confirm=True
     )
     shot = events.list_events(conn, g["id"])[0]
     assert shot["status"] == "confirmed"
@@ -292,7 +295,7 @@ def _auto_fixture(conn, *, assign_player=False, linked_child=False):
                 related_index=0,
             )
         )
-    events.replace_pending_auto_events(conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8})
+    events.replace_pending_auto_events(conn, g["id"], candidates, {"shot": 0.85, "assist": 0.8}, confirm=True)
     if assign_player:
         with conn:
             conn.execute(
@@ -354,7 +357,7 @@ def test_confirmed_teamless_segment_start_edit_still_requires_attribution(conn):
     left, right = tracks.split_segment(conn, track["segments"][0]["id"], 50)
     tracks.assign_segment_player(conn, left["id"], p1["id"])
     events.replace_pending_auto_events(
-        conn, g["id"], [make_candidate(track_id=track["id"], confidence=0.2, start_s=10)], {"shot": 0.85}
+        conn, g["id"], [make_candidate(track_id=track["id"], confidence=0.2, start_s=10)], {"shot": 0.85}, confirm=True
     )
     pending = events.list_events(conn, g["id"])[0]
     confirmed = events.update_event(conn, pending["id"], {"status": "confirmed"})
@@ -372,7 +375,7 @@ def test_confirm_falls_back_to_track_team_even_with_team_override(conn):
     g, p1, p2 = _setup(conn)
     track = tracks.create_track(conn, g["id"], "player", 0, 100, team_id=p1["team_id"])
     events.replace_pending_auto_events(
-        conn, g["id"], [make_candidate(track_id=track["id"], confidence=0.2, start_s=10)], {"shot": 0.85}
+        conn, g["id"], [make_candidate(track_id=track["id"], confidence=0.2, start_s=10)], {"shot": 0.85}, confirm=True
     )
     pending = events.list_events(conn, g["id"])[0]
     with conn:
@@ -393,7 +396,7 @@ def test_changed_player_reuses_cached_team_and_resolves_null_from_segment(conn):
     track = tracks.create_track(conn, g["id"], "player", 0, 100, team_id=p1["team_id"])
     tracks.assign_segment_player(conn, track["segments"][0]["id"], p1["id"])
     events.replace_pending_auto_events(
-        conn, g["id"], [make_candidate(track_id=track["id"], confidence=0.2, start_s=10)], {"shot": 0.85}
+        conn, g["id"], [make_candidate(track_id=track["id"], confidence=0.2, start_s=10)], {"shot": 0.85}, confirm=True
     )
     auto = events.list_events(conn, g["id"], status="pending")[0]
     with pytest.raises(Invalid, match="team does not match player's team"):
@@ -428,7 +431,7 @@ def test_update_event_segment_resolution_with_overlapping_malformed_segments(con
             ],
         )
     events.replace_pending_auto_events(
-        conn, g["id"], [make_candidate(track_id=track["id"], confidence=0.2, start_s=10)], {"shot": 0.85}
+        conn, g["id"], [make_candidate(track_id=track["id"], confidence=0.2, start_s=10)], {"shot": 0.85}, confirm=True
     )
     pending = events.list_events(conn, g["id"])[0]
     resolved = tracks.resolve_segment_player(conn, track["id"], 10)
@@ -446,7 +449,7 @@ def test_empty_update_on_confirmed_auto_event_preserves_attribution(conn):
     track = tracks.create_track(conn, g["id"], "player", 0, 100, team_id=p1["team_id"])
     tracks.assign_segment_player(conn, track["segments"][0]["id"], p1["id"])
     events.replace_pending_auto_events(
-        conn, g["id"], [make_candidate(track_id=track["id"], confidence=0.2, start_s=10)], {"shot": 0.85}
+        conn, g["id"], [make_candidate(track_id=track["id"], confidence=0.2, start_s=10)], {"shot": 0.85}, confirm=True
     )
     pending = events.list_events(conn, g["id"])[0]
     confirmed = events.update_event(conn, pending["id"], {"status": "confirmed"})
