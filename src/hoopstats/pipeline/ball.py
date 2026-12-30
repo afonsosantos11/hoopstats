@@ -11,7 +11,7 @@ import numpy as np
 
 from hoopstats.pipeline.detect import Detection
 
-MOTION_DETECTOR_VERSION = "3"
+MOTION_DETECTOR_VERSION = "2"
 _REFERENCE_AREA = 1920.0 * 1080.0
 # Oversubscribing OpenCV's thread pool hurts these small-mask operations on many-core hosts.
 _OPENCV_MAX_THREADS = 4
@@ -53,11 +53,11 @@ _DARK_MIN_MEAN_DIFF = 8.0
 _DARK_ROI_X0 = 0.42
 _DARK_ROI_Y1 = 0.38
 _MIN_HITS = 2
-_MAX_MISSES = 3
+_MAX_MISSES = 2
 _BASE_GATE = 60.0
-_MIN_STEP = 4.0
-_MIN_SPEED = 5.0
-_MIN_DISPLACEMENT = 5.0
+_MIN_STEP = 5.0
+_MIN_SPEED = 6.0
+_MIN_DISPLACEMENT = 6.0
 _DARK_MIN_STEP = 4.0
 _DARK_MIN_SPEED = 7.0
 _DARK_MIN_DISPLACEMENT = 10.0

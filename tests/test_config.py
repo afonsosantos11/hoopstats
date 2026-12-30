@@ -31,7 +31,7 @@ def test_settings_defaults(monkeypatch):
     assert s.track_imgsz == 640
     assert s.track_ball_conf == 0.1
     assert s.ball_max_center_dist is None
-    assert s.ball_max_misses == 5
+    assert s.ball_max_misses == 3
     assert s.motion_ball is True
     assert s.sqlite_wal_normal is False
     assert s.max_upload_bytes == 10 * 1024 * 1024 * 1024
