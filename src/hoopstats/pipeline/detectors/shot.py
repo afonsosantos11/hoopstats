@@ -553,8 +553,14 @@ def _process_visit(
     ft_shooter = _free_throw_shooter(ctx, homography, players, visit_start_t)
     if ft_shooter is not None:
         ft_track, _ft_times, _ft_boxes, last_near, ft_side = ft_shooter
+        possession = _find_possession_shooter(players, attribution_trajectory, window_start, visit_start_t)
         if not _lane_lineup_ready(ctx, homography, players, visit_start_t, ft_side):
             ft_shooter = None
+        elif possession is None:
+            # Ball-in-hand may be occluded before release; keep a genuine FT setup, but reject a
+            # track that starts below the rim (dead-ball / rim-only blip).
+            if trajectory[0][2] > hoop.v:
+                return None
         elif not _free_throw_candidate_is_shooter(
             ctx, homography, players, attribution_trajectory, window_start, visit_start_t, ft_track, ft_side
         ):

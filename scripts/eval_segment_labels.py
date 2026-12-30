@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Evaluate current DB events against a segment ground-truth label JSON file."""
+"""Evaluate current auto DB events against a segment ground-truth label JSON file.
+
+Paths must resolve inside the repository root.
+"""
 
 import argparse
 import json
@@ -17,10 +20,6 @@ def _repo_path(raw: str | Path) -> Path:
     if not resolved.is_relative_to(ROOT):
         raise ValueError(f"path must stay inside the repository: {raw}")
     return resolved
-
-
-def _key(item):
-    return item["type"], float(item["time_s"])
 
 
 def _is_true(item):
@@ -48,7 +47,7 @@ def fetch_events(db_path, game_id, start_s=None, end_s=None):
     conn = sqlite3.connect(_repo_path(db_path))
     conn.row_factory = sqlite3.Row
     try:
-        sql = "SELECT id, type, status, source, start_s, confidence FROM events WHERE game_id = ?"
+        sql = "SELECT id, type, status, source, start_s, confidence FROM events WHERE game_id = ? AND source = 'auto'"
         params = [game_id]
         if start_s is not None:
             sql += " AND start_s >= ?"

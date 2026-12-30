@@ -24,6 +24,7 @@ function event(id, extra = {}) {
 function makeServer(initial) {
   const server = {
     events: initial.map((e) => ({ ...e })),
+    tracks: [],
     attempts: [],
     pending: () => server.events.filter((e) => e.status === 'pending').length,
   };
@@ -53,6 +54,22 @@ function makeServer(initial) {
           teams: { home: {}, away: {} }, shots: { remove: [], add: [] },
         },
       });
+    }
+    const trackPlayer = /^\/api\/tracks\/(\d+)\/player$/.exec(u);
+    if (method === 'PUT' && trackPlayer) {
+      const tr = server.tracks.find((t) => t.id === Number(trackPlayer[1]));
+      if (!tr) return respond({ detail: 'track not found' }, 404);
+      const body = JSON.parse(opts.body || '{}');
+      for (const seg of tr.segments) seg.player_id = body.player_id;
+      return respond({ ...tr, segments: tr.segments.map((s) => ({ ...s })) });
+    }
+    const track = /^\/api\/tracks\/(\d+)$/.exec(u);
+    if (method === 'PUT' && track) {
+      const tr = server.tracks.find((t) => t.id === Number(track[1]));
+      if (!tr) return respond({ detail: 'track not found' }, 404);
+      const body = JSON.parse(opts.body || '{}');
+      tr.team_id = body.team_id;
+      return respond({ ...tr, segments: tr.segments.map((s) => ({ ...s })) });
     }
     return respond({ detail: 'unexpected request ' + method + ' ' + u }, 404);
   };
@@ -375,6 +392,45 @@ test('changing or clearing review filters clears batch selection', async () => {
   await dispatchClick({ act: 'clear-filters' });
   eq(app.state.batchIds, []);
   eq(app.state.filters, { period: '', group: 'all', team: '', confidence: 'all', player: 'all' });
+});
+
+test('identity track edits preserve impact metadata and clear stale suggestions', async () => {
+  const server = makeServer([event(1)]);
+  server.tracks = [
+    {
+      id: 5, game_id: 1, kind: 'player', team_id: 1, event_count: 4, duration_s: 42,
+      on_court: true, on_court_ratio: 1, suggested_player_id: 1, suggested_number: '23',
+      suggested_confidence: 0.8, segments: [{ id: 9, track_id: 5, start_s: 0, end_s: 4, player_id: null }],
+    },
+  ];
+  const { app } = makeContext(server);
+  app.state.tracks = plain(server.tracks);
+  await app.assignTrackPlayer(5, '2');
+  assert.equal(app.state.tracks[0].event_count, 4);
+  assert.equal(app.state.tracks[0].duration_s, 42);
+  assert.equal(app.state.tracks[0].on_court, true);
+  assert.equal(app.state.tracks[0].segments[0].player_id, 2);
+  assert.equal(app.state.tracks[0].suggested_player_id, null);
+
+  app.state.tracks[0] = { ...app.state.tracks[0], suggested_player_id: 2, suggested_number: '7', suggested_confidence: 0.8 };
+  await app.setTrackTeam(5, 2);
+  assert.equal(app.state.tracks[0].team_id, 2);
+  assert.equal(app.state.tracks[0].event_count, 4);
+  assert.equal(app.state.tracks[0].suggested_player_id, null);
+});
+
+test('bulk reject records one undo step restoring all scratched calls', async () => {
+  const server = makeServer([event(1, { confidence: 0.7 }), event(2, { confidence: 0.7 })]);
+  const { app } = makeContext(server);
+  app.state.thresholds = { shot: 0.85 };
+  await app.bulkRejectLowConfidence();
+  eq(server.events.map((e) => e.status), ['rejected', 'rejected']);
+  assert.equal(app.state.undoSteps.length, 1);
+  assert.equal(app.state.undoSteps[0].kind, 'batch');
+  eq(app.state.undoSteps[0].entries.map((e) => e.id), [1, 2]);
+  await app.undoLast();
+  eq(server.events.map((e) => e.status), ['pending', 'pending']);
+  assert.equal(app.state.queue.length, 2);
 });
 
 test('bulk-reject action scratches only filtered pending calls below their type threshold', async () => {

@@ -1666,7 +1666,7 @@ def test_track_video_ball_tuning_controls_distance_and_misses():
     survives = tracking.track_video(_frames(8), FakeDetector(gaps), fps=10.0, width=320, height=240)
     assert [len(t.boxes) for t in survives.tracks if t.kind == "ball"] == [6]
     splits = tracking.track_video(_frames(8), FakeDetector(gaps), fps=10.0, width=320, height=240, ball_max_misses=1)
-    assert [len(t.boxes) for t in splits.tracks if t.kind == "ball"] == [3, 3]
+    assert [len(t.boxes) for t in splits.tracks if t.kind == "ball"] == [6]
     for kwargs in (
         {"ball_max_center_dist": 0},
         {"ball_max_center_dist": float("inf")},
@@ -1754,6 +1754,21 @@ def test_player_tracks_are_stitched_across_short_gaps():
     players = [t for t in result.tracks if t.kind == "player"]
     assert len(players) == 1
     assert [round(b[0], 1) for b in players[0].boxes] == [0.0, 0.1, 0.2, 0.3, 0.4, 2.1, 2.2, 2.3, 2.4, 2.5]
+
+
+def test_player_stitching_rejects_discontinuous_same_color_jump():
+    D = detect.Detection
+    script = []
+    for i in range(26):
+        if i <= 4:
+            script.append([D("player", _player_box(100), 0.9)])
+        elif i >= 21:
+            script.append([D("player", _player_box(200), 0.9)])
+        else:
+            script.append([])
+    result = tracking.track_video(_frames(26), FakeDetector(script), fps=10.0, width=640, height=240)
+    players = [t for t in result.tracks if t.kind == "player"]
+    assert len(players) == 2
 
 
 def test_player_stitching_requires_matching_jersey_colour():

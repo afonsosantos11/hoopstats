@@ -336,6 +336,23 @@ def test_identity_page_suggests_unique_roster_player_without_assigning(conn):
     assert all(segment["player_id"] is None for track in page["tracks"] for segment in track["segments"])
 
 
+def test_identity_page_suppresses_suggestion_for_assigned_track(conn):
+    h, _a, g = _game(conn)
+    ana = rosters.add_player(conn, h["id"], "Ana", "23")
+    track = tracks.create_track(conn, g["id"], "player", 0, 10, team_id=h["id"])
+    tracks.assign_segment_player(conn, track["segments"][0]["id"], ana["id"])
+    with conn:
+        conn.executemany(
+            "INSERT INTO jersey_reads (track_id, number, confidence, at_s) VALUES (?, ?, ?, ?)",
+            [(track["id"], "23", 0.9, 1), (track["id"], "23", 0.9, 2)],
+        )
+    page = tracks.list_identity_page(conn, g["id"], 0, 50)
+    row = next(t for t in page["tracks"] if t["id"] == track["id"])
+    assert row["suggested_player_id"] is None
+    assert row["suggested_number"] is None
+    assert row["suggested_confidence"] is None
+
+
 def test_identity_page_on_court_fields_and_filter(conn, settings):
     h, a, g = _game(conn)
     calibration.set_game_calibration(conn, g["id"], points=SQUARE)

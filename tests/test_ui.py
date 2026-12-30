@@ -57,7 +57,7 @@ def test_ui_serves_review_batch_and_multi_step_undo_bundle(client):
 def test_config_exposes_thresholds(client):
     r = client.get("/api/config")
     assert r.status_code == 200
-    assert r.json() == {"thresholds": {"shot": 0.85, "assist": 0.8, "rebound": 0.8}}
+    assert r.json() == {"thresholds": {"shot": 0.85, "free_throw": 0.84, "assist": 0.8, "rebound": 0.8}}
 
 
 def test_video_endpoint_404_before_upload(client):

@@ -686,7 +686,8 @@ namespace HSApp {
         const reads = trackReads.slice(0, 3);
         const readText = reads.length ? ' · jersey reads ' + reads.map((r) => '#' + esc(r.number) + ' (' + r.confidence.toFixed(2) + ')').join(', ') : '';
         const sharedPlayer = t.segments.length > 0 && t.segments.every((s) => s.player_id === t.segments[0].player_id) ? t.segments[0].player_id : null;
-        const suggested = t.suggested_player_id != null ? playerInfo(t.suggested_player_id) : null;
+        const assigned = t.segments.some((s) => s.player_id != null);
+        const suggested = !assigned && t.suggested_player_id != null ? playerInfo(t.suggested_player_id) : null;
         const suggestedNumber = t.suggested_number != null ? String(t.suggested_number) : (suggested ? suggested.number : '');
         const suggestHtml = suggested
           ? '<small class="dd-suggest">Suggested: ' + esc(suggested.name) + ' (#' + esc(suggestedNumber) + ')</small>' +

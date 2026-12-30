@@ -30,7 +30,7 @@ def _scene_players(ctx: DetectorContext, players, seconds: tuple[float, float]) 
             homography = h
             break
     if homography is None:
-        homography = views[-1][0]
+        homography = views[0][0] if start_s < views[0][2] else views[-1][0]
     length, width = COURT_STANDARDS[ctx.court_standard]
     active = players.active(start_s, end_s) if hasattr(players, "active") else players
     h00, h01, h02 = homography[0]

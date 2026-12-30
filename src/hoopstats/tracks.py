@@ -267,8 +267,12 @@ def list_identity_page(
     tracks_out = []
     for row in rows:
         track_id = row["id"]
-        suggestion = identity_pipeline.suggest_identity(
-            reads_by_track.get(track_id, []), players_by_number, row["team_id"]
+        segments = segments_by_track.get(track_id, [])
+        assigned = any(segment["player_id"] is not None for segment in segments)
+        suggestion = (
+            None
+            if assigned
+            else identity_pipeline.suggest_identity(reads_by_track.get(track_id, []), players_by_number, row["team_id"])
         )
         ratio = None if ratios is None else ratios.get(track_id)
         tracks_out.append(
@@ -284,7 +288,7 @@ def list_identity_page(
                 "suggested_player_id": None if suggestion is None else suggestion.player_id,
                 "suggested_number": None if suggestion is None else suggestion.number,
                 "suggested_confidence": None if suggestion is None else suggestion.confidence,
-                "segments": segments_by_track.get(track_id, []),
+                "segments": segments,
             }
         )
     return {"tracks": tracks_out, "reads": reads, "total": total, "offset": offset, "limit": limit}

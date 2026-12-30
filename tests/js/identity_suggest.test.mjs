@@ -34,6 +34,26 @@ test('identity tracks show a team-aware jersey suggestion without assigning play
   assert.equal((html.match(/data-act="use-suggestion"/g) || []).length, 2);
 });
 
+test('assigned tracks hide existing suggestions', () => {
+  const app = loadApp();
+  app.state.game.home_team_id = 1;
+  app.state.game.away_team_id = 2;
+  app.state.teams = [
+    { id: 1, name: 'Home', players: [{ id: 10, team_id: 1, name: 'Ana', number: '11' }] },
+  ];
+  app.state.identityTotal = 1;
+  app.state.tracks = [
+    {
+      id: 1, event_count: 1, duration_s: 4, team_id: 1,
+      suggested_player_id: 10, suggested_number: '11', suggested_confidence: 0.8,
+      segments: [{ id: 7, track_id: 1, start_s: 0, end_s: 4, player_id: 10 }],
+    },
+  ];
+  const html = app.identityCard();
+  assert.doesNotMatch(html, /Suggested:/);
+  assert.doesNotMatch(html, /data-act="use-suggestion"/);
+});
+
 test('use-suggestion button is disabled while the track assignment is in flight', () => {
   const app = loadApp();
   app.state.game.home_team_id = 1;

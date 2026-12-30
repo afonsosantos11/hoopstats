@@ -41,6 +41,7 @@ BALL_STITCH_MAX_DIST = 20.0
 COLOR_SAMPLE_INTERVAL_S = 0.5
 STITCH_MAX_GAP_S = 2.0
 STITCH_MAX_DIST_FACTOR = 2.0
+STITCH_MAX_PRED_DIST_FACTOR = 1.5
 STITCH_MAX_COLOR_DIST = 30.0
 JERSEY_SAMPLE_INTERVAL_S = 2.0
 JERSEY_MAX_CROPS = 5
@@ -1503,8 +1504,12 @@ def _merge_stitched_tracks(
             color_samples.extend(track.color_samples)
             crops.extend(track.crops)
         crops.sort(key=lambda crop: crop[0])
-        if max_crops is not None:
-            crops = crops[:max_crops]
+        if max_crops is not None and len(crops) > max_crops:
+            if max_crops <= 1:
+                crops = crops[:max_crops]
+            else:
+                step = (len(crops) - 1) / (max_crops - 1)
+                crops = [crops[round(i * step)] for i in range(max_crops)]
         merged.append(
             TrackedTrack(
                 kind=chain[0].kind,
@@ -1555,6 +1560,13 @@ def _stitch_player_tracks(tracks: list[TrackedTrack]) -> list[TrackedTrack]:
             height = max(a_last[3] - a_last[1], hb, 8.0)
             if dist > STITCH_MAX_DIST_FACTOR * height:
                 continue
+            predicted_x, predicted_y = _predicted_center(earlier.boxes, t_start)
+            pred_dist = math.hypot(
+                (b_first[0] + b_first[2]) / 2 - predicted_x,
+                (b_first[1] + b_first[3]) / 2 - predicted_y,
+            )
+            if pred_dist > STITCH_MAX_PRED_DIST_FACTOR * height:
+                continue
             candidates.append((gap, dist / height, color_dist, ei, si))
     candidates.sort()
     next_of: dict[int, int] = {}
@@ -1568,13 +1580,19 @@ def _stitch_player_tracks(tracks: list[TrackedTrack]) -> list[TrackedTrack]:
     return others + merged
 
 
-def _stitch_ball_tracks(tracks: list[TrackedTrack], *, fps: float, width: int) -> list[TrackedTrack]:
+def _stitch_ball_tracks(
+    tracks: list[TrackedTrack],
+    *,
+    fps: float,
+    width: int,
+    max_misses: int = MAX_BALL_MISSES,
+) -> list[TrackedTrack]:
     balls = [t for t in tracks if t.kind == "ball" and t.boxes]
     if len(balls) < 2:
         return tracks
     others = [t for t in tracks if t.kind != "ball" or not t.boxes]
     max_gap = STITCH_MAX_GAP_S
-    min_gap = (MAX_BALL_MISSES + 1) / fps
+    min_gap = (max_misses + 1) / fps
     gate = BALL_STITCH_MAX_DIST * width / BALL_MAX_CENTER_DIST_REFERENCE_WIDTH
     ends = sorted(range(len(balls)), key=lambda i: balls[i].boxes[-1][0])
     end_times = [balls[i].boxes[-1][0] for i in ends]
@@ -1781,7 +1799,7 @@ def track_video(
         for st in closed
     ]
     result_tracks = _stitch_player_tracks(result_tracks)
-    result_tracks = _stitch_ball_tracks(result_tracks, fps=fps, width=width)
+    result_tracks = _stitch_ball_tracks(result_tracks, fps=fps, width=width, max_misses=ball_max_misses)
     return TrackingResult(fps=fps, width=width, height=height, frames=frames_count, tracks=result_tracks)
 
 

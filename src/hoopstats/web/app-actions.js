@@ -386,7 +386,10 @@ var HSApp;
                 const i = HSApp.state.tracks.findIndex((t) => t.id === trackId);
                 if (i < 0 || !updated || updated.id !== trackId || !Array.isArray(updated.segments))
                     return false;
-                HSApp.state.tracks[i] = updated;
+                const assigned = updated.segments.some((s) => s.player_id != null);
+                HSApp.state.tracks[i] = assigned
+                    ? { ...HSApp.state.tracks[i], ...updated, suggested_player_id: null, suggested_number: null, suggested_confidence: null }
+                    : { ...HSApp.state.tracks[i], ...updated };
                 return true;
             });
             if (!applied)
@@ -408,28 +411,42 @@ var HSApp;
         if (!candidates.length)
             return;
         if (!window.confirm('Scratch ' + candidates.length + ' filtered call' + (candidates.length === 1 ? '' : 's') +
-            ' below their confidence threshold? You can undo each one from the decided list.'))
+            ' below their confidence threshold? You can undo the batch from the toast or each call from the decided list.'))
             return;
+        const gid = HSApp.state.gameId;
         HSApp.state.busy = true;
         HSApp.state.inflight.bulkReject = true;
         HSApp.paint();
-        let rejected = 0;
+        const entries = [];
+        let firstError = '';
         try {
             for (const ev of candidates) {
-                const res = await reviewWrite('/events/' + ev.id, { method: 'PATCH', body: JSON.stringify({ status: 'rejected' }) });
-                if (!res.current)
+                try {
+                    const res = await reviewWrite('/events/' + ev.id, { method: 'PATCH', body: JSON.stringify({ status: 'rejected' }) });
+                    if (!res.current)
+                        break;
+                    entries.push({ id: ev.id, label: HSApp.eventLabel(ev), to: 'rejected' });
+                }
+                catch (err) {
+                    firstError = (err && err.message) || 'request failed';
                     break;
-                rejected += 1;
+                }
             }
-            if (rejected) {
+            if (HSApp.state.gameId !== gid)
+                return;
+            if (entries.length) {
+                const stepId = pushUndoStep('batch', entries);
+                HSApp.state.lastDecidedId = entries[entries.length - 1].id;
                 HSApp.state.selectedId = null;
-                HSApp.toast('Scratched ' + rejected + ' low-confidence call' + (rejected === 1 ? '' : 's'), 'ok');
+                const msg = 'Scratched ' + entries.length + ' low-confidence call' + (entries.length === 1 ? '' : 's');
+                if (firstError)
+                    HSApp.toast(msg + '; ' + (candidates.length - entries.length) + ' could not be updated — ' + firstError, 'bad', { label: 'Undo', act: 'undo-step', id: stepId });
+                else
+                    HSApp.toast(msg, 'ok', { label: 'Undo', act: 'undo-step', id: stepId });
             }
-        }
-        catch (err) {
-            HSApp.toast(rejected
-                ? 'Scratched ' + rejected + ' of ' + candidates.length + ' calls before an error: ' + (err.message || 'request failed')
-                : (err.message || 'Could not scratch the calls'), 'bad');
+            else if (firstError) {
+                HSApp.toast('Could not scratch the calls — ' + firstError, 'bad');
+            }
         }
         finally {
             delete HSApp.state.inflight.bulkReject;
@@ -481,7 +498,11 @@ var HSApp;
                 const i = HSApp.state.tracks.findIndex((t) => t.id === trackId);
                 if (i < 0 || !updated || updated.id !== trackId || !Array.isArray(updated.segments))
                     return false;
-                HSApp.state.tracks[i] = updated;
+                const prev = HSApp.state.tracks[i];
+                const teamChanged = prev.team_id !== updated.team_id;
+                HSApp.state.tracks[i] = teamChanged
+                    ? { ...prev, ...updated, suggested_player_id: null, suggested_number: null, suggested_confidence: null }
+                    : { ...prev, ...updated };
                 return true;
             });
             if (!applied)

@@ -303,7 +303,10 @@ namespace HSApp {
       const applied = await applyIdentityPatch(() => {
         const i = state.tracks.findIndex((t) => t.id === trackId);
         if (i < 0 || !updated || updated.id !== trackId || !Array.isArray(updated.segments)) return false;
-        state.tracks[i] = updated;
+        const assigned = updated.segments.some((s: HS.Segment) => s.player_id != null);
+        state.tracks[i] = assigned
+          ? { ...state.tracks[i], ...updated, suggested_player_id: null, suggested_number: null, suggested_confidence: null }
+          : { ...state.tracks[i], ...updated };
         return true;
       });
       if (!applied) await refreshIdentity();
@@ -319,25 +322,35 @@ namespace HSApp {
     const candidates = bulkRejectCandidates(filteredQueue(), state.thresholds);
     if (!candidates.length) return;
     if (!window.confirm('Scratch ' + candidates.length + ' filtered call' + (candidates.length === 1 ? '' : 's') +
-      ' below their confidence threshold? You can undo each one from the decided list.')) return;
+      ' below their confidence threshold? You can undo the batch from the toast or each call from the decided list.')) return;
+    const gid = state.gameId;
     state.busy = true;
     state.inflight.bulkReject = true;
     paint();
-    let rejected = 0;
+    const entries: UndoEntry[] = [];
+    let firstError = '';
     try {
       for (const ev of candidates) {
-        const res = await reviewWrite('/events/' + ev.id, { method: 'PATCH', body: JSON.stringify({ status: 'rejected' }) });
-        if (!res.current) break;
-        rejected += 1;
+        try {
+          const res = await reviewWrite('/events/' + ev.id, { method: 'PATCH', body: JSON.stringify({ status: 'rejected' }) });
+          if (!res.current) break;
+          entries.push({ id: ev.id, label: eventLabel(ev), to: 'rejected' });
+        } catch (err) {
+          firstError = (err && err.message) || 'request failed';
+          break;
+        }
       }
-      if (rejected) {
+      if (state.gameId !== gid) return;
+      if (entries.length) {
+        const stepId = pushUndoStep('batch', entries);
+        state.lastDecidedId = entries[entries.length - 1].id;
         state.selectedId = null;
-        toast('Scratched ' + rejected + ' low-confidence call' + (rejected === 1 ? '' : 's'), 'ok');
+        const msg = 'Scratched ' + entries.length + ' low-confidence call' + (entries.length === 1 ? '' : 's');
+        if (firstError) toast(msg + '; ' + (candidates.length - entries.length) + ' could not be updated — ' + firstError, 'bad', { label: 'Undo', act: 'undo-step', id: stepId });
+        else toast(msg, 'ok', { label: 'Undo', act: 'undo-step', id: stepId });
+      } else if (firstError) {
+        toast('Could not scratch the calls — ' + firstError, 'bad');
       }
-    } catch (err) {
-      toast(rejected
-        ? 'Scratched ' + rejected + ' of ' + candidates.length + ' calls before an error: ' + (err.message || 'request failed')
-        : (err.message || 'Could not scratch the calls'), 'bad');
     } finally {
       delete state.inflight.bulkReject;
       state.busy = false;
@@ -376,7 +389,11 @@ namespace HSApp {
       const applied = await applyIdentityPatch(() => {
         const i = state.tracks.findIndex((t) => t.id === trackId);
         if (i < 0 || !updated || updated.id !== trackId || !Array.isArray(updated.segments)) return false;
-        state.tracks[i] = updated;
+        const prev = state.tracks[i];
+        const teamChanged = prev.team_id !== updated.team_id;
+        state.tracks[i] = teamChanged
+          ? { ...prev, ...updated, suggested_player_id: null, suggested_number: null, suggested_confidence: null }
+          : { ...prev, ...updated };
         return true;
       });
       if (!applied) await refreshIdentity();

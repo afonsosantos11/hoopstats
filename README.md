@@ -19,7 +19,7 @@ small review queue. Stats are derived from confirmed events only.
 ## How it works
 
 - **Events are the source of truth.** Player box score, team totals, shot chart and minutes are computed from confirmed events on read; nothing is stored twice.
-- **Auto candidates are gated.** Shot, assist and rebound detectors propose events with a confidence and are always submitted to the review queue as pending; auto-confirmation is currently disabled so no automatic call can enter stats without review. The configured thresholds (`0.85` for shots, `0.80` for assists and rebounds) still label confidence against the detector line (`GET /api/config`).
+- **Auto candidates are gated.** Shot, assist and rebound detectors propose events with a confidence and are always submitted to the review queue as pending; auto-confirmation is currently disabled so no automatic call can enter stats without review. The configured thresholds (`0.85` for shots, `0.84` for free throws, `0.80` for assists and rebounds) still label confidence against the detector line (`GET /api/config`).
 - **Identity follows track segments.** A tracked player can be split into segments and reassigned when a track switches players; its confirmed events move with it. Manual overrides win.
 - **Confirmed facts are frozen.** Correcting calibration, court standard or rosters never rewrites a confirmed event's facts (made/missed, points, spot, time); only the player follows the segment it belongs to.
 - **Calibration is per game.** Four court corners — or any four or more known floor landmarks when corners aren't visible — map the frame to court coordinates (FIBA or NBA). Saved camera presets make repeat games at the same venue a one-click setup.
@@ -126,9 +126,13 @@ for a few frames, raise `HOOPSTATS_BALL_MAX_DIST` or
 `HOOPSTATS_BALL_MAX_MISSES`. Larger models and image sizes take more GPU time
 and the weights download the first time they are used. Ball association uses
 constant-velocity prediction, so a short occlusion can be bridged without
-letting a nearby false blob steal the track. Player association scores box
-overlap together with jersey-colour similarity, which keeps crossing or
-overlapping players from swapping tracks between teams. Long stationary ball
+letting a nearby false blob steal the track. Player association predicts the
+next centre from velocity, rejects jumps beyond `1.5` box heights, and scores
+box overlap plus distance together with jersey-colour similarity, which keeps
+crossing or overlapping players from swapping tracks between teams. Short
+occlusion fragments are stitched back into player tracks (same colour and
+motion continuity) and ball tracks (velocity prediction) after tracking;
+association version keys invalidate old checkpoints. Long stationary ball
 tracks (8+ samples moving less than 25 px total) are ignored by the trajectory
 detectors as false positives.
 
@@ -202,7 +206,8 @@ analysis on **Setup**.
   next to the video timestamp when the call falls in a configured period.
   Keys: `C` confirm, `R` reject, `N`/`P` step through the queue,
   `Z` undo the last decision. Confirming or scratching shows a toast with
-  **Undo**, and a **Recently decided** list keeps the last calls reversible and
+  **Undo** (bulk scratch records one batch undo step), and a **Recently decided**
+  list keeps the last calls reversible and
   editable: undoing returns an automatic candidate to `pending` (it leaves the
   stats and goes back to the queue). Re-opening a shot also re-opens the
   linked assist/rebound calls; confirming a shot confirms its linked automatic
@@ -265,7 +270,8 @@ thresholds. `GET /api/games/{id}/identity` accepts optional `called_only=true`
 and `on_court_only=true` filters and each returned track includes `event_count`,
 `duration_s`, `on_court`, `on_court_ratio`, `suggested_player_id`,
 `suggested_number` and `suggested_confidence` (suggestions require multiple
-consistent jersey reads and never assign players automatically).
+consistent jersey reads, are omitted for tracks with assigned segments, and
+never assign players automatically).
 
 ## Analysis
 
