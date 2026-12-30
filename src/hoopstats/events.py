@@ -701,6 +701,8 @@ def replace_pending_auto_events(
     game_id: int,
     candidates: list[CandidateEvent],
     thresholds: dict[str, float],
+    *,
+    confirm: bool = False,
 ) -> dict:
     game = get_game(conn, game_id)
     game_teams = game_team_ids(game)
@@ -997,7 +999,7 @@ def replace_pending_auto_events(
                             team_id = track_team
                     resolvable = team_id is not None
                 threshold = thresholds.get(candidate.type, DEFAULT_THRESHOLD)
-                confirmed = candidate.confidence >= threshold and resolvable
+                confirmed = confirm and candidate.confidence >= threshold and resolvable
                 if relational:
                     if candidate.related_index is not None:
                         target_confirmed = statuses[candidate.related_index] == "confirmed"

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from hoopstats.errors import Invalid
 
-DEFAULT_THRESHOLDS = {"shot": 0.85, "assist": 0.8, "rebound": 0.8}
+DEFAULT_THRESHOLDS = {"shot": 0.85, "free_throw": 0.85, "assist": 0.8, "rebound": 0.8}
 DEFAULT_THRESHOLD = 0.85
 DEFAULT_TRACK_FPS = 10.0
 DEFAULT_TRACK_BATCH_SIZE = 8

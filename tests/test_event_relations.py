@@ -33,7 +33,7 @@ def _assist(tid, related_index):
 def test_assist_links_to_confirmed_shot(conn):
     g, p1, p2, tid = _ready(conn)
     counts = events.replace_pending_auto_events(
-        conn, g["id"], [_shot(tid), _assist(tid, 0)], {"shot": 0.85, "assist": 0.8}
+        conn, g["id"], [_shot(tid), _assist(tid, 0)], {"shot": 0.85, "assist": 0.8}, confirm=True
     )
     assert counts == {"confirmed": 2, "pending": 0}
     got = events.list_events(conn, g["id"])
@@ -77,17 +77,19 @@ def test_relation_validation(conn):
         ],
     ):
         with pytest.raises(Invalid):
-            events.replace_pending_auto_events(conn, g["id"], bad, {"shot": 0.85, "assist": 0.8})
+            events.replace_pending_auto_events(conn, g["id"], bad, {"shot": 0.85, "assist": 0.8}, confirm=True)
     # rollback kept existing confirmed rows and pending list unchanged
     assert events.list_events(conn, g["id"]) == []
 
 
 def test_rollback_preserves_existing_pending(conn):
     g, p1, p2, tid = _ready(conn)
-    events.replace_pending_auto_events(conn, g["id"], [_shot(tid, confidence=0.1, start_s=5)], {"shot": 0.85})
+    events.replace_pending_auto_events(
+        conn, g["id"], [_shot(tid, confidence=0.1, start_s=5)], {"shot": 0.85}, confirm=True
+    )
     pending_before = events.list_events(conn, g["id"], status="pending")
     with pytest.raises(Invalid):
-        events.replace_pending_auto_events(conn, g["id"], [_assist(tid, 3)], {"shot": 0.85})
+        events.replace_pending_auto_events(conn, g["id"], [_assist(tid, 3)], {"shot": 0.85}, confirm=True)
     assert [e["id"] for e in events.list_events(conn, g["id"], status="pending")] == [e["id"] for e in pending_before]
 
 
@@ -106,7 +108,7 @@ def test_relational_candidate_requires_target_shot(conn):
     )
     assist = _assist(tid, 1)  # points at the rebound, not a shot
     with pytest.raises(Invalid):
-        events.replace_pending_auto_events(conn, g["id"], [shot, rebound, assist], {"shot": 0.85})
+        events.replace_pending_auto_events(conn, g["id"], [shot, rebound, assist], {"shot": 0.85}, confirm=True)
 
 
 def _assist_related(tid, related_event_id, **kw):
@@ -140,7 +142,9 @@ def _rebound_related(tid, related_event_id, **kw):
 def test_related_event_id_links_to_confirmed_shot_and_stays_pending_if_target_not_confirmed(conn):
     g, p1, p2, tid = _ready(conn)
     confirmed = events.create_manual_event(conn, g["id"], "shot", 10, {"made": True, "points": 2}, player_id=p1["id"])
-    counts = events.replace_pending_auto_events(conn, g["id"], [_assist_related(tid, confirmed["id"])], {"assist": 0.8})
+    counts = events.replace_pending_auto_events(
+        conn, g["id"], [_assist_related(tid, confirmed["id"])], {"assist": 0.8}, confirm=True
+    )
     assert counts == {"confirmed": 1, "pending": 0}
     assist = [e for e in events.list_events(conn, g["id"]) if e["type"] == "assist"][0]
     assert assist["status"] == "confirmed" and assist["related_event_id"] == confirmed["id"]
@@ -148,7 +152,7 @@ def test_related_event_id_links_to_confirmed_shot_and_stays_pending_if_target_no
     rejected = events.create_manual_event(conn, g["id"], "shot", 20, {"made": True, "points": 2}, player_id=p1["id"])
     events.update_event(conn, rejected["id"], {"status": "rejected"})
     counts = events.replace_pending_auto_events(
-        conn, g["id"], [_assist_related(tid, rejected["id"], start_s=20.0)], {"assist": 0.8}
+        conn, g["id"], [_assist_related(tid, rejected["id"], start_s=20.0)], {"assist": 0.8}, confirm=True
     )
     assert counts == {"confirmed": 0, "pending": 1}
     pending = [e for e in events.list_events(conn, g["id"], status="pending") if e["type"] == "assist"][0]
@@ -171,7 +175,7 @@ def test_related_event_id_validation(conn):
     )
     # Existing pending target (auto shot below threshold).
     pending_shot = _shot(tid, confidence=0.1)
-    events.replace_pending_auto_events(conn, g["id"], [pending_shot], {"shot": 0.85})
+    events.replace_pending_auto_events(conn, g["id"], [pending_shot], {"shot": 0.85}, confirm=True)
     pending_id = events.list_events(conn, g["id"], status="pending")[0]["id"]
 
     bad_candidates = [
@@ -200,7 +204,7 @@ def test_related_event_id_validation(conn):
     ]
     for bad in bad_candidates:
         with pytest.raises(Invalid):
-            events.replace_pending_auto_events(conn, g["id"], bad, {"shot": 0.85, "assist": 0.8})
+            events.replace_pending_auto_events(conn, g["id"], bad, {"shot": 0.85, "assist": 0.8}, confirm=True)
     assert [e["id"] for e in events.list_events(conn, g["id"], status="pending")] == [pending_id]
 
 
@@ -208,7 +212,7 @@ def test_redetect_keeps_pending_assist_linked_to_confirmed_shot(conn):
     from hoopstats.pipeline import runner
 
     g, p1, p2, tid = _ready(conn)
-    events.replace_pending_auto_events(conn, g["id"], [_shot(tid, confidence=0.9)], {"shot": 0.85})
+    events.replace_pending_auto_events(conn, g["id"], [_shot(tid, confidence=0.9)], {"shot": 0.85}, confirm=True)
     confirmed = events.list_events(conn, g["id"], type="shot")[0]
     assert confirmed["status"] == "confirmed"
 
@@ -235,7 +239,7 @@ def test_redetect_keeps_pending_assist_linked_to_confirmed_shot(conn):
     )
     kept = runner.exclude_decided(conn, g["id"], first)
     assert [(c.type, c.related_index, c.related_event_id) for c in kept] == [("assist", None, confirmed["id"])]
-    counts = events.replace_pending_auto_events(conn, g["id"], kept, {"assist": 0.8})
+    counts = events.replace_pending_auto_events(conn, g["id"], kept, {"assist": 0.8}, confirm=True)
     assert counts == {"confirmed": 0, "pending": 1}
     assist = events.list_events(conn, g["id"], type="assist")[0]
     assert assist["status"] == "pending" and assist["related_event_id"] == confirmed["id"]
@@ -255,7 +259,7 @@ def test_redetect_keeps_pending_assist_linked_to_confirmed_shot(conn):
         ),
     ]
     kept2 = runner.exclude_decided(conn, g["id"], second)
-    events.replace_pending_auto_events(conn, g["id"], kept2, {"assist": 0.8})
+    events.replace_pending_auto_events(conn, g["id"], kept2, {"assist": 0.8}, confirm=True)
     assists = events.list_events(conn, g["id"], type="assist")
     assert len(assists) == 1
     assert assists[0]["status"] == "pending" and assists[0]["related_event_id"] == confirmed["id"]
@@ -264,10 +268,7 @@ def test_redetect_keeps_pending_assist_linked_to_confirmed_shot(conn):
 def test_replace_pending_repairs_confirmed_relation_to_regenerated_shot(conn):
     g, p1, p2, tid = _ready(conn)
     events.replace_pending_auto_events(
-        conn,
-        g["id"],
-        [_shot(tid, confidence=0.1), _assist(tid, 0)],
-        {"shot": 0.85, "assist": 0.8},
+        conn, g["id"], [_shot(tid, confidence=0.1), _assist(tid, 0)], {"shot": 0.85, "assist": 0.8}, confirm=True
     )
     pending_assist = events.list_events(conn, g["id"], type="assist")[0]
     with conn:
@@ -279,14 +280,16 @@ def test_replace_pending_repairs_confirmed_relation_to_regenerated_shot(conn):
     old_shot = events.list_events(conn, g["id"], type="shot")[0]
     assert confirmed_assist["related_event_id"] == old_shot["id"]
 
-    events.replace_pending_auto_events(conn, g["id"], [_shot(tid, confidence=0.1)], {"shot": 0.85})
+    events.replace_pending_auto_events(conn, g["id"], [_shot(tid, confidence=0.1)], {"shot": 0.85}, confirm=True)
     new_shot = events.list_events(conn, g["id"], type="shot")[0]
     assert new_shot["id"] != old_shot["id"]
     repaired = events.get_event(conn, confirmed_assist["id"])
     assert repaired["related_event_id"] == new_shot["id"]
 
     # When no regenerated row matches, the decided event keeps a null link.
-    events.replace_pending_auto_events(conn, g["id"], [_shot(tid, confidence=0.1, start_s=50.0)], {"shot": 0.85})
+    events.replace_pending_auto_events(
+        conn, g["id"], [_shot(tid, confidence=0.1, start_s=50.0)], {"shot": 0.85}, confirm=True
+    )
     assert events.get_event(conn, confirmed_assist["id"])["related_event_id"] is None
 
 
@@ -314,6 +317,7 @@ def test_confirming_shot_promotes_linked_auto_calls_over_threshold(conn):
             _linked_call(tid, "rebound", 0, confidence=0.5),
         ],
         {"shot": 0.85, "assist": 0.8, "rebound": 0.8},
+        confirm=True,
     )
     by_type = {e["type"]: e for e in events.list_events(conn, g["id"])}
     assert all(e["status"] == "pending" for e in by_type.values())
@@ -329,10 +333,7 @@ def test_confirming_shot_promotes_linked_auto_calls_over_threshold(conn):
 def test_rejecting_shot_rejects_linked_auto_calls(conn):
     g, p1, p2, tid = _ready(conn)
     events.replace_pending_auto_events(
-        conn,
-        g["id"],
-        [_shot(tid), _linked_call(tid, "assist", 0)],
-        {"shot": 0.85, "assist": 0.8},
+        conn, g["id"], [_shot(tid), _linked_call(tid, "assist", 0)], {"shot": 0.85, "assist": 0.8}, confirm=True
     )
     by_type = {e["type"]: e for e in events.list_events(conn, g["id"])}
     assert by_type["shot"]["status"] == by_type["assist"]["status"] == "confirmed"
@@ -345,10 +346,7 @@ def test_rejecting_shot_rejects_linked_auto_calls(conn):
 def test_editing_shot_to_missed_rejects_linked_auto_assist(conn):
     g, p1, p2, tid = _ready(conn)
     events.replace_pending_auto_events(
-        conn,
-        g["id"],
-        [_shot(tid), _assist(tid, 0)],
-        {"shot": 0.85, "assist": 0.8},
+        conn, g["id"], [_shot(tid), _assist(tid, 0)], {"shot": 0.85, "assist": 0.8}, confirm=True
     )
     shot = [e for e in events.list_events(conn, g["id"]) if e["type"] == "shot"][0]
     assist = [e for e in events.list_events(conn, g["id"]) if e["type"] == "assist"][0]
@@ -369,6 +367,7 @@ def test_rebound_links_to_missed_free_throw(conn):
         g["id"],
         [_free_throw(tid), _linked_call(tid, "rebound", 0)],
         {"free_throw": 0.85, "rebound": 0.8},
+        confirm=True,
     )
     assert counts == {"confirmed": 2, "pending": 0}
     by_type = {e["type"]: e for e in events.list_events(conn, g["id"])}
@@ -379,7 +378,7 @@ def test_related_event_id_links_rebound_to_missed_free_throw(conn):
     g, p1, p2, tid = _ready(conn)
     free_throw = events.create_manual_event(conn, g["id"], "free_throw", 10, {"made": False}, player_id=p1["id"])
     counts = events.replace_pending_auto_events(
-        conn, g["id"], [_rebound_related(tid, free_throw["id"])], {"rebound": 0.8}
+        conn, g["id"], [_rebound_related(tid, free_throw["id"])], {"rebound": 0.8}, confirm=True
     )
     assert counts == {"confirmed": 1, "pending": 0}
     rebound = [e for e in events.list_events(conn, g["id"]) if e["type"] == "rebound"][0]
@@ -396,6 +395,7 @@ def test_editing_free_throw_to_made_rejects_linked_auto_rebound(conn):
         g["id"],
         [_free_throw(tid), _linked_call(tid, "rebound", 0)],
         {"free_throw": 0.85, "rebound": 0.8},
+        confirm=True,
     )
     by_type = {e["type"]: e for e in events.list_events(conn, g["id"])}
     assert by_type["free_throw"]["status"] == by_type["rebound"]["status"] == "confirmed"
@@ -408,10 +408,7 @@ def test_editing_free_throw_to_made_rejects_linked_auto_rebound(conn):
 def test_reopening_confirmed_parent_does_not_resurrect_rejected_child(conn):
     g, p1, p2, tid = _ready(conn)
     events.replace_pending_auto_events(
-        conn,
-        g["id"],
-        [_shot(tid), _linked_call(tid, "assist", 0)],
-        {"shot": 0.85, "assist": 0.8},
+        conn, g["id"], [_shot(tid), _linked_call(tid, "assist", 0)], {"shot": 0.85, "assist": 0.8}, confirm=True
     )
     by_type = {e["type"]: e for e in events.list_events(conn, g["id"])}
     events.update_event(conn, by_type["assist"]["id"], {"status": "rejected"})
@@ -430,6 +427,7 @@ def test_reopening_free_throw_reopens_pending_linked_rebound_for_redetect(conn):
         g["id"],
         [_free_throw(tid), _linked_call(tid, "rebound", 0, confidence=0.5)],
         {"free_throw": 0.85, "rebound": 0.8},
+        confirm=True,
     )
     free_throw = [e for e in events.list_events(conn, g["id"]) if e["type"] == "free_throw"][0]
     rebound = [e for e in events.list_events(conn, g["id"]) if e["type"] == "rebound"][0]
@@ -452,6 +450,7 @@ def test_confirming_and_rejecting_free_throw_cascades_linked_rebound(conn):
         g["id"],
         [_free_throw(tid, confidence=0.5), _linked_call(tid, "rebound", 0)],
         {"free_throw": 0.85, "rebound": 0.8},
+        confirm=True,
     )
     free_throw = [e for e in events.list_events(conn, g["id"]) if e["type"] == "free_throw"][0]
     rebound = [e for e in events.list_events(conn, g["id"]) if e["type"] == "rebound"][0]

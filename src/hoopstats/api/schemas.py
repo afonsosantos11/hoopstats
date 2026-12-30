@@ -141,8 +141,18 @@ class JerseyReadOut(StrictModel):
     at_s: float
 
 
+class IdentityTrackOut(TrackOut):
+    event_count: int
+    duration_s: float
+    on_court: bool | None = None
+    on_court_ratio: float | None = None
+    suggested_player_id: int | None = None
+    suggested_number: str | None = None
+    suggested_confidence: float | None = None
+
+
 class IdentityPageOut(StrictModel):
-    tracks: list[TrackOut]
+    tracks: list[IdentityTrackOut]
     reads: list[JerseyReadOut]
     total: int
     offset: int

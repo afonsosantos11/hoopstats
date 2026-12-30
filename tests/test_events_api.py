@@ -54,6 +54,7 @@ def test_events_api_roundtrip(client, settings):
             )
         ],
         {"shot": 0.85},
+        confirm=True,
     )
     conn.close()
     q = client.get(f"/api/games/{gid}/review").json()
@@ -92,6 +93,7 @@ def test_batch_confirm_reject_and_multi_step_undo_api(client, settings):
                 CandidateEvent("shot", 30, 0.2, "t", "1", {"made": True, "points": 2}, track_id=track["id"]),
             ],
             {"shot": 0.85},
+            confirm=True,
         )
     finally:
         conn.close()

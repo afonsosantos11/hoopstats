@@ -84,10 +84,7 @@ def test_save_video_rejects_active_analysis(conn, settings):
 def test_pending_auto_edit_survives_redetect_replacement(conn):
     g, p1, p2, tid = _ready(conn)
     events.replace_pending_auto_events(
-        conn,
-        g["id"],
-        [make_candidate(confidence=0.4, track_id=tid)],
-        {"shot": 0.85},
+        conn, g["id"], [make_candidate(confidence=0.4, track_id=tid)], {"shot": 0.85}, confirm=True
     )
     pending = events.list_events(conn, g["id"], status="pending")[0]
     events.update_event(conn, pending["id"], {"player_id": p1["id"], "payload": {"made": False, "points": 2}})
@@ -95,7 +92,7 @@ def test_pending_auto_edit_survives_redetect_replacement(conn):
     kept = runner.exclude_decided(conn, g["id"], [make_candidate(confidence=0.9, track_id=tid)])
     assert kept == []  # the edited pending row is protected from regeneration
 
-    events.replace_pending_auto_events(conn, g["id"], [], {"shot": 0.85})
+    events.replace_pending_auto_events(conn, g["id"], [], {"shot": 0.85}, confirm=True)
     still = events.get_event(conn, pending["id"])
     assert still["player_id"] == p1["id"]
     assert still["payload"]["made"] is False
@@ -120,6 +117,7 @@ def test_pending_auto_edit_keeps_link_to_regenerated_shot(conn):
             ),
         ],
         {"shot": 0.85, "assist": 0.8},
+        confirm=True,
     )
     shot = [e for e in events.list_events(conn, g["id"]) if e["type"] == "shot"][0]
     assist = [e for e in events.list_events(conn, g["id"]) if e["type"] == "assist"][0]
@@ -129,10 +127,7 @@ def test_pending_auto_edit_keeps_link_to_regenerated_shot(conn):
     assert edited["reopened_at"] is not None
 
     events.replace_pending_auto_events(
-        conn,
-        g["id"],
-        [make_candidate(confidence=0.4, track_id=tid)],
-        {"shot": 0.85},
+        conn, g["id"], [make_candidate(confidence=0.4, track_id=tid)], {"shot": 0.85}, confirm=True
     )
     new_shot = [e for e in events.list_events(conn, g["id"]) if e["type"] == "shot"][0]
     repaired = events.get_event(conn, assist["id"])
@@ -161,6 +156,7 @@ def test_confirming_shot_does_not_promote_unresolved_linked_child(conn):
             ),
         ],
         {"shot": 0.85, "assist": 0.8},
+        confirm=True,
     )
     shot = [e for e in events.list_events(conn, g["id"]) if e["type"] == "shot"][0]
     assist = [e for e in events.list_events(conn, g["id"]) if e["type"] == "assist"][0]
@@ -174,10 +170,7 @@ def test_confirming_shot_does_not_promote_unresolved_linked_child(conn):
 def test_confirming_linked_child_requires_confirmed_shot(conn):
     g, p1, p2, tid = _ready(conn)
     events.replace_pending_auto_events(
-        conn,
-        g["id"],
-        [make_candidate(confidence=0.5, track_id=tid)],
-        {"shot": 0.85},
+        conn, g["id"], [make_candidate(confidence=0.5, track_id=tid)], {"shot": 0.85}, confirm=True
     )
     shot = events.list_events(conn, g["id"], type="shot")[0]
     conn.execute(
@@ -617,6 +610,7 @@ def test_missed_to_made_edit_restores_auto_rejected_assist(conn):
             ),
         ],
         {"shot": 0.85, "assist": 0.8},
+        confirm=True,
     )
     shot_event = [e for e in events.list_events(conn, g["id"]) if e["type"] == "shot"][0]
     assist_event = [e for e in events.list_events(conn, g["id"]) if e["type"] == "assist"][0]

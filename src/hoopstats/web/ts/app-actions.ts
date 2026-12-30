@@ -293,20 +293,72 @@ namespace HSApp {
   }
 
   export async function assignTrackPlayer(trackId: number, playerId: string): Promise<void> {
-    if (!playerId) return;
+    if (!playerId || !Number.isFinite(trackId)) return;
+    const key = 'track:' + trackId;
+    if (state.inflight[key]) return;
+    state.inflight[key] = true;
+    paint();
     try {
       const updated = await api('/tracks/' + trackId + '/player', { method: 'PUT', body: JSON.stringify({ player_id: Number(playerId) }) });
       const applied = await applyIdentityPatch(() => {
         const i = state.tracks.findIndex((t) => t.id === trackId);
         if (i < 0 || !updated || updated.id !== trackId || !Array.isArray(updated.segments)) return false;
-        state.tracks[i] = updated;
+        const assigned = updated.segments.some((s: HS.Segment) => s.player_id != null);
+        state.tracks[i] = assigned
+          ? { ...state.tracks[i], ...updated, suggested_player_id: null, suggested_number: null, suggested_confidence: null }
+          : { ...state.tracks[i], ...updated };
         return true;
       });
       if (!applied) await refreshIdentity();
       const p = playerInfo(Number(playerId));
       toast('Track assigned to ' + (p ? p.name : 'player'), 'ok');
-      paint();
     } catch (err) { toast(err.message || 'Could not assign the track', 'bad'); }
+    delete state.inflight[key];
+    paint();
+  }
+
+  export async function bulkRejectLowConfidence(): Promise<void> {
+    if (state.busy || state.inflight.bulkReject) return;
+    const candidates = bulkRejectCandidates(filteredQueue(), state.thresholds, state.filters.group === 'free_throws');
+    if (!candidates.length) return;
+    if (!window.confirm('Scratch ' + candidates.length + ' filtered call' + (candidates.length === 1 ? '' : 's') +
+      ' below their confidence threshold? You can undo the batch from the toast or each call from the decided list.')) return;
+    const gid = state.gameId;
+    state.busy = true;
+    state.inflight.bulkReject = true;
+    paint();
+    const entries: UndoEntry[] = [];
+    let firstError = '';
+    let interrupted = false;
+    try {
+      for (const ev of candidates) {
+        try {
+          const res = await reviewWrite('/events/' + ev.id, { method: 'PATCH', body: JSON.stringify({ status: 'rejected' }) });
+          if (!res.current) { interrupted = true; break; }
+          entries.push({ id: ev.id, label: eventLabel(ev), to: 'rejected' });
+        } catch (err) {
+          firstError = (err && err.message) || 'request failed';
+          break;
+        }
+      }
+      if (state.gameId !== gid) return;
+      const remaining = candidates.length - entries.length;
+      const reason = firstError || (interrupted ? 'review state changed' : '');
+      if (entries.length) {
+        const stepId = pushUndoStep('batch', entries);
+        state.lastDecidedId = entries[entries.length - 1].id;
+        state.selectedId = null;
+        const msg = 'Scratched ' + entries.length + ' low-confidence call' + (entries.length === 1 ? '' : 's');
+        if (remaining > 0) toast(msg + '; ' + remaining + ' not updated' + (reason ? ' — ' + reason : ''), 'bad', { label: 'Undo', act: 'undo-step', id: stepId });
+        else toast(msg, 'ok', { label: 'Undo', act: 'undo-step', id: stepId });
+      } else if (reason) {
+        toast('Could not scratch the calls — ' + reason, 'bad');
+      }
+    } finally {
+      delete state.inflight.bulkReject;
+      state.busy = false;
+      paint();
+    }
   }
 
   export async function assignSegment(segmentId: string | undefined, playerId: string): Promise<void> {
@@ -340,7 +392,11 @@ namespace HSApp {
       const applied = await applyIdentityPatch(() => {
         const i = state.tracks.findIndex((t) => t.id === trackId);
         if (i < 0 || !updated || updated.id !== trackId || !Array.isArray(updated.segments)) return false;
-        state.tracks[i] = updated;
+        const prev = state.tracks[i];
+        const teamChanged = prev.team_id !== updated.team_id;
+        state.tracks[i] = teamChanged
+          ? { ...prev, ...updated, suggested_player_id: null, suggested_number: null, suggested_confidence: null }
+          : { ...prev, ...updated };
         return true;
       });
       if (!applied) await refreshIdentity();

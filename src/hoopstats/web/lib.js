@@ -109,6 +109,37 @@
     function decidedOrder(a, b) {
         return String(b.decided_at || '').localeCompare(String(a.decided_at || '')) || b.id - a.id;
     }
+    const DEFAULT_CONFIDENCE_THRESHOLD = 0.85;
+    function confidenceThreshold(type, thresholds) {
+        const configured = type && thresholds ? Number(thresholds[type]) : NaN;
+        return Number.isFinite(configured) ? configured : DEFAULT_CONFIDENCE_THRESHOLD;
+    }
+    function matchesConfidenceFilter(confidence, band, threshold) {
+        if (!band || band === 'all')
+            return true;
+        const line = typeof threshold === 'number' && Number.isFinite(threshold) ? threshold : DEFAULT_CONFIDENCE_THRESHOLD;
+        const high = typeof confidence === 'number' && Number.isFinite(confidence) && confidence >= line;
+        if (band === 'high')
+            return high;
+        if (band === 'low')
+            return !high;
+        return true;
+    }
+    function matchesPlayerFilter(playerId, status) {
+        if (!status || status === 'all')
+            return true;
+        if (status === 'needs')
+            return playerId == null;
+        if (status === 'has')
+            return playerId != null;
+        return true;
+    }
+    function bulkRejectCandidates(events, thresholds, includeFreeThrows) {
+        return (events || []).filter((e) => !!e && e.status === 'pending' &&
+            (includeFreeThrows || e.type !== 'free_throw') &&
+            typeof e.confidence === 'number' && Number.isFinite(e.confidence) &&
+            e.confidence < confidenceThreshold(e.type, thresholds));
+    }
     function recentDecided(events, limit, includeAll) {
         const src = events || [];
         if (includeAll) {
@@ -349,7 +380,7 @@
         }
         return { invalidate: () => { version += 1; }, teamOf, playerInfo };
     }
-    const api = { createRosterLookup, esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, formatEta, pct, gameClock, fmtDate, eventLabel, reviewQueue, recentDecided, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, MANUAL_DEFS, rosterOption, lazyRosterSelectHtml };
+    const api = { createRosterLookup, esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, formatEta, pct, gameClock, fmtDate, eventLabel, reviewQueue, matchesConfidenceFilter, confidenceThreshold, matchesPlayerFilter, bulkRejectCandidates, recentDecided, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, MANUAL_DEFS, rosterOption, lazyRosterSelectHtml };
     root.HS_LIB = api;
     if (typeof module !== 'undefined' && module.exports)
         module.exports = api;

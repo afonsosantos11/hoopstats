@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import { loadApp as loadFullApp } from './app_harness.mjs';
 
 const web = (name) => fileURLToPath(new URL(`../../src/hoopstats/web/${name}`, import.meta.url));
 
@@ -70,6 +71,64 @@ test('decided list small and recent views stay unwindowed/unchanged', () => {
   app.state.showAllDecided = false;
   const recent = app.decidedList();
   assert.equal((recent.match(/class="dd-decideditem"/g) || []).length, 4);
+});
+
+test('confidence filter narrows filteredQueue and defaults to all', () => {
+  const app = loadApp();
+  app.state.queue = [
+    events(1, { confidence: 0.7 })[0],
+    events(1, { confidence: 0.85 })[0],
+    events(1, { confidence: null })[0],
+  ];
+  app.state.filters = { period: '', group: 'all', team: '' };
+  assert.equal(app.filteredQueue().length, 3);
+  app.state.filters.confidence = 'low';
+  assert.deepEqual(app.filteredQueue().map((e) => e.confidence), [0.7, null]);
+  app.state.filters.confidence = 'high';
+  assert.deepEqual(app.filteredQueue().map((e) => e.confidence), [0.85]);
+  app.state.filters.confidence = 'all';
+  assert.equal(app.filteredQueue().length, 3);
+});
+
+test('player filter narrows filteredQueue to calls with or without a player', () => {
+  const app = loadApp();
+  app.state.queue = [
+    events(1, { id: 1, player_id: 1, confidence: 0.9 })[0],
+    events(1, { id: 2, player_id: null, confidence: 0.7 })[0],
+    events(1, { id: 3, player_id: 7, confidence: 0.9 })[0],
+  ];
+  app.state.filters = { period: '', group: 'all', team: '' };
+  assert.equal(app.filteredQueue().length, 3);
+  app.state.filters.player = 'needs';
+  assert.deepEqual(app.filteredQueue().map((e) => e.id), [2]);
+  app.state.filters.player = 'has';
+  assert.deepEqual(app.filteredQueue().map((e) => e.id), [1, 3]);
+  app.state.filters.player = 'needs';
+  app.state.filters.confidence = 'low';
+  assert.deepEqual(app.filteredQueue().map((e) => e.id), [2]);
+  app.state.filters.player = 'all';
+  app.state.filters.confidence = 'all';
+  assert.equal(app.filteredQueue().length, 3);
+  app.state.filters.player = undefined;
+  assert.equal(app.filteredQueue().length, 3);
+});
+
+test('review filter bar exposes player status and a guarded low-confidence bulk action', () => {
+  const app = loadFullApp();
+  app.state.queue = [
+    { ...events(1, { id: 1, player_id: 1, confidence: 0.7, status: 'pending' })[0] },
+    { ...events(1, { id: 2, player_id: null, confidence: 0.9, status: 'pending' })[0] },
+  ];
+  app.state.filters = { period: '', group: 'all', team: '', confidence: 'all', player: 'all' };
+  const html = app.filterBar(app.state.queue[0]);
+  assert.match(html, /data-change="filter-player"/);
+  assert.match(html, /<option value="needs">Needs player<\/option>/);
+  assert.match(html, /data-act="bulk-reject"[^>]*>Scratch 1 low-conf<\/button>/);
+  app.state.filters.player = 'needs';
+  assert.doesNotMatch(app.filterBar(null), /data-act="bulk-reject"/);
+  app.state.inflight.bulkReject = true;
+  app.state.filters.player = 'all';
+  assert.match(app.filterBar(null), /data-act="bulk-reject" disabled/);
 });
 
 test('manual list windows large Show all lists and exposes show-more', () => {

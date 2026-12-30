@@ -93,6 +93,31 @@
   function decidedOrder(a: { decided_at?: string | null; id: number }, b: { decided_at?: string | null; id: number }): number {
     return String(b.decided_at || '').localeCompare(String(a.decided_at || '')) || b.id - a.id;
   }
+  const DEFAULT_CONFIDENCE_THRESHOLD = 0.85;
+  function confidenceThreshold(type: string | null | undefined, thresholds: Record<string, number> | null | undefined): number {
+    const configured = type && thresholds ? Number(thresholds[type]) : NaN;
+    return Number.isFinite(configured) ? configured : DEFAULT_CONFIDENCE_THRESHOLD;
+  }
+  function matchesConfidenceFilter(confidence: number | null | undefined, band: string | null | undefined, threshold?: number | null): boolean {
+    if (!band || band === 'all') return true;
+    const line = typeof threshold === 'number' && Number.isFinite(threshold) ? threshold : DEFAULT_CONFIDENCE_THRESHOLD;
+    const high = typeof confidence === 'number' && Number.isFinite(confidence) && confidence >= line;
+    if (band === 'high') return high;
+    if (band === 'low') return !high;
+    return true;
+  }
+  function matchesPlayerFilter(playerId: number | null | undefined, status: string | null | undefined): boolean {
+    if (!status || status === 'all') return true;
+    if (status === 'needs') return playerId == null;
+    if (status === 'has') return playerId != null;
+    return true;
+  }
+  function bulkRejectCandidates(events: HS.Event[] | null | undefined, thresholds?: Record<string, number> | null, includeFreeThrows?: boolean): HS.Event[] {
+    return (events || []).filter((e) => !!e && e.status === 'pending' &&
+      (includeFreeThrows || e.type !== 'free_throw') &&
+      typeof e.confidence === 'number' && Number.isFinite(e.confidence) &&
+      e.confidence < confidenceThreshold(e.type, thresholds));
+  }
   function recentDecided(events: HS.Event[] | null | undefined, limit: number, includeAll?: boolean): { total: number; rows: HS.Event[] } {
     const src = events || [];
     if (includeAll) {
@@ -345,7 +370,7 @@
     return { invalidate: () => { version += 1; }, teamOf, playerInfo };
   }
 
-  const api: HS.Lib = { createRosterLookup, esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, formatEta, pct, gameClock, fmtDate, eventLabel, reviewQueue, recentDecided, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, MANUAL_DEFS, rosterOption, lazyRosterSelectHtml };
+  const api: HS.Lib = { createRosterLookup, esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, formatEta, pct, gameClock, fmtDate, eventLabel, reviewQueue, matchesConfidenceFilter, confidenceThreshold, matchesPlayerFilter, bulkRejectCandidates, recentDecided, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, MANUAL_DEFS, rosterOption, lazyRosterSelectHtml };
   root.HS_LIB = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

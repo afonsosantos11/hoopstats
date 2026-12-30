@@ -1,0 +1,172 @@
+{
+  "game_id": 3,
+  "segment": [
+    600,
+    1200
+  ],
+  "scope": "full 600-1200s segment ground truth for current auto events plus verified missed shots",
+  "labelling_method": "zoomed hoop-centered 800x450 contact sheets (-1.2s..+2.0s in 0.4s steps; full-frame -5s..+1s strips for assists; +-1s..+2.6s strips for rebounds), 0.1-0.25s tight strips for candidate missed-shot windows, and ball-track minimum distance to rim from the snapshot tracking artifact",
+  "note": "event_id values are a snapshot at 2026-12-30; evaluation matches labels by type and time, not id. Current DB had 15 events in this segment (10 shots, 5 rebounds).",
+  "labels": [
+    {
+      "id": 2226,
+      "event_id": 2226,
+      "type": "shot",
+      "time_s": 745.9,
+      "label": "false",
+      "confidence": 0.7,
+      "evidence": "right side: frames 744.5-747.5s show players running/jogging with no shot motion or ball near rim; ball-track min ~42px only at +2.2s"
+    },
+    {
+      "id": 2307,
+      "event_id": 2307,
+      "type": "rebound",
+      "time_s": 748.4,
+      "label": "false",
+      "confidence": 0.6,
+      "evidence": "follows false shot 2226; frames 747.4-751.0s show players jogging back with no ball gain or rebound action"
+    },
+    {
+      "id": 2227,
+      "event_id": 2227,
+      "type": "shot",
+      "time_s": 755.5,
+      "label": "uncertain",
+      "confidence": 0.45,
+      "evidence": "right wing/key: possible shooting motion around 755.5s but ball arc/release is not readable; ball-track ~31px from rim at event time"
+    },
+    {
+      "id": 2308,
+      "event_id": 2308,
+      "type": "rebound",
+      "time_s": 758.0,
+      "label": "false",
+      "confidence": 0.6,
+      "evidence": "follows uncertain shot 2227; frames 757.0-760.6s show players jogging/standing with no clear ball or rebound"
+    },
+    {
+      "id": 2228,
+      "event_id": 2228,
+      "type": "shot",
+      "time_s": 791.1,
+      "label": "uncertain",
+      "confidence": 0.45,
+      "evidence": "right rim scramble 791.1-792.6s: players move under rim but no clear shot release/arc; ball-track ~23px from rim"
+    },
+    {
+      "id": 2309,
+      "event_id": 2309,
+      "type": "rebound",
+      "time_s": 792.8,
+      "label": "uncertain",
+      "confidence": 0.45,
+      "evidence": "follows uncertain shot 2228; players jump/scramble under right rim 792.8-795.4s but possession gain is not resolved"
+    },
+    {
+      "id": 2229,
+      "event_id": 2229,
+      "type": "shot",
+      "time_s": 895.4,
+      "label": "false",
+      "confidence": 0.85,
+      "evidence": "right side: full tight strip 893.9-896.9s shows empty court/one player jogging, no shot action or ball at rim"
+    },
+    {
+      "id": 2230,
+      "event_id": 2230,
+      "type": "shot",
+      "time_s": 927.5,
+      "label": "true",
+      "confidence": 0.6,
+      "evidence": "right rim: close-range player cluster/jumping under rim 927.5-928.2s and ball-track reaches ~6.5px from rim at event time; far-side detail blurry"
+    },
+    {
+      "id": 2310,
+      "event_id": 2310,
+      "type": "rebound",
+      "time_s": 927.9,
+      "label": "uncertain",
+      "confidence": 0.45,
+      "evidence": "follows true close shot 2230; players scramble/jump under rim 926.9-930.5s but clear possession gain is not resolved"
+    },
+    {
+      "id": 2231,
+      "event_id": 2231,
+      "type": "shot",
+      "time_s": 957.5,
+      "label": "true",
+      "confidence": 0.85,
+      "evidence": "right hoop: dark ball clearly high above rim 958.0s then descending to rim/players 958.2-958.8s; ball-track reaches ~5.3px from rim"
+    },
+    {
+      "id": 2232,
+      "event_id": 2232,
+      "type": "shot",
+      "time_s": 1009.1,
+      "label": "true",
+      "confidence": 0.95,
+      "evidence": "left corner 3pt: orange ball clearly arcs high above backboard/rim 1009.6-1010.0s with clear shot trajectory; tracker missed ball"
+    },
+    {
+      "id": 2233,
+      "event_id": 2233,
+      "type": "shot",
+      "time_s": 1105.6,
+      "label": "uncertain",
+      "confidence": 0.5,
+      "evidence": "right rim: close-range cluster/jumping 1105.3-1106.3s with ball-track ~4.4px from rim at +2.1s, but shot release/arc is not resolved"
+    },
+    {
+      "id": 2311,
+      "event_id": 2311,
+      "type": "rebound",
+      "time_s": 1106.7,
+      "label": "uncertain",
+      "confidence": 0.4,
+      "evidence": "follows uncertain shot 2233; players cluster under right rim 1105.7-1109.3s but no clear rebound possession/gain is resolved"
+    },
+    {
+      "id": 2234,
+      "event_id": 2234,
+      "type": "shot",
+      "time_s": 1178.3,
+      "label": "true",
+      "confidence": 0.7,
+      "evidence": "right rim: close-range action/jumping under rim 1178.0-1179.0s and ball-track reaches ~3.3px from rim at +0.2s; likely made close shot"
+    },
+    {
+      "id": 2235,
+      "event_id": 2235,
+      "type": "shot",
+      "time_s": 1180.5,
+      "label": "uncertain",
+      "confidence": 0.45,
+      "evidence": "right rim: continuous scramble 1179.0-1182.0s only 2.2s after 2234; no separate second shot release resolved and ball-track stays ~29px from rim"
+    }
+  ],
+  "missed_true": [
+    {
+      "id": "m600_947",
+      "type": "shot",
+      "time_s": 946.8,
+      "label": "true",
+      "confidence": 0.65,
+      "evidence": "right hoop: dark ball clearly high above rim 946.9-947.0s descending toward rim with players reacting under rim 947.8s; no current event between 927.5 and 957.5s"
+    }
+  ],
+  "summary": {
+    "current_events_labeled": 8,
+    "current_true": 5,
+    "current_false": 0,
+    "current_uncertain": 3,
+    "missed_true": 1,
+    "notes": "Primary precision/recall excludes uncertain labels. Missed-shot sweep: all ball-track rim visits within 30px of either hoop were clustered; all non-event clusters with min_d<=20px were inspected visually (12 windows), plus wider 20-30px candidates (~654.7, ~820.8, ~1043). Inspected but ambiguous/unverified windows were not added: ~679, ~770-781, ~816, ~882-891, ~1076, ~1135, ~1151 (mostly bench/loose-ball/rim scrambles with no clear shot arc). Not an exhaustive frame-by-frame scan of all 10 minutes; tracker missed visible balls on some events, so recall is not guaranteed exhaustive.",
+    "unlabelled_current_events": 4,
+    "missed_true_unmatched": 0,
+    "stale_false": 4,
+    "conservative_precision": 0.556,
+    "labelled_precision": 1.0,
+    "recall": 1.0,
+    "summary_note": "Counts updated against the current Game 3 DB; conservative precision counts unlabelled current events as errors."
+  }
+}

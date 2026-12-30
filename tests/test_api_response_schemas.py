@@ -197,6 +197,7 @@ def test_endpoint_payloads_validate_against_response_schemas(settings):
                 )
             ],
             {"shot": 0.85},
+            confirm=True,
         )
         conn.close()
 
@@ -280,6 +281,35 @@ def test_openapi_documents_response_schema_refs(client):
             refs = _collect_refs(content["schema"])
             assert refs, (method, path, content)
             assert refs <= component_names, (method, path, refs)
+
+
+def test_identity_track_schema_supports_court_and_suggestion_fields():
+    base = {
+        "id": 1,
+        "game_id": 2,
+        "kind": "player",
+        "team_id": 3,
+        "segments": [],
+        "event_count": 2,
+        "duration_s": 10.5,
+    }
+    defaults = schemas.IdentityTrackOut.model_validate(base).model_dump()
+    assert defaults["on_court"] is None and defaults["on_court_ratio"] is None
+    assert defaults["suggested_player_id"] is None
+    assert defaults["suggested_number"] is None and defaults["suggested_confidence"] is None
+    enriched = schemas.IdentityTrackOut.model_validate(
+        {
+            **base,
+            "on_court": True,
+            "on_court_ratio": 0.9,
+            "suggested_player_id": 4,
+            "suggested_number": "23",
+            "suggested_confidence": 0.8,
+        }
+    ).model_dump()
+    assert enriched["on_court"] is True and enriched["on_court_ratio"] == 0.9
+    assert (enriched["suggested_player_id"], enriched["suggested_number"]) == (4, "23")
+    assert enriched["suggested_confidence"] == 0.8
 
 
 def test_strict_schemas_forbid_extra_fields():

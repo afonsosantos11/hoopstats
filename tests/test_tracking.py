@@ -1729,15 +1729,74 @@ def test_tracking_keeps_identity_across_gaps_and_filters_short_tracks():
 def test_tracking_splits_when_gap_exceeds_max_misses():
     D = detect.Detection
     script = []
-    for i in range(30):
-        if 5 <= i < 20:
-            script.append([])  # 15 frames missing > MAX_PLAYER_MISSES (10)
+    for i in range(45):
+        if 5 <= i < 40:
+            script.append([])  # 35 frames missing > MAX_PLAYER_MISSES and stitch gap
         else:
             script.append([D("player", _player_box(100 + (i % 2)), 0.9)])
-    result = tracking.track_video(_frames(30), FakeDetector(script), fps=10.0, width=320, height=240)
+    result = tracking.track_video(_frames(45), FakeDetector(script), fps=10.0, width=320, height=240)
     players = [t for t in result.tracks if t.kind == "player"]
     assert len(players) == 2
     assert players[0].boxes[-1][0] < players[1].boxes[0][0]
+
+
+def test_player_tracks_are_stitched_across_short_gaps():
+    D = detect.Detection
+    script = []
+    for i in range(26):
+        if i <= 4:
+            script.append([D("player", _player_box(100), 0.9)])
+        elif i >= 21:
+            script.append([D("player", _player_box(110), 0.9)])
+        else:
+            script.append([])
+    result = tracking.track_video(_frames(26), FakeDetector(script), fps=10.0, width=320, height=240)
+    players = [t for t in result.tracks if t.kind == "player"]
+    assert len(players) == 1
+    assert [round(b[0], 1) for b in players[0].boxes] == [0.0, 0.1, 0.2, 0.3, 0.4, 2.1, 2.2, 2.3, 2.4, 2.5]
+
+
+def test_player_stitching_rejects_discontinuous_same_color_jump():
+    D = detect.Detection
+    script = []
+    for i in range(26):
+        if i <= 4:
+            script.append([D("player", _player_box(100), 0.9)])
+        elif i >= 21:
+            script.append([D("player", _player_box(200), 0.9)])
+        else:
+            script.append([])
+    result = tracking.track_video(_frames(26), FakeDetector(script), fps=10.0, width=640, height=240)
+    players = [t for t in result.tracks if t.kind == "player"]
+    assert len(players) == 2
+
+
+def test_player_stitching_requires_matching_jersey_colour():
+    D = detect.Detection
+    script = []
+    for i in range(26):
+        if i <= 4:
+            script.append([D("player", _player_box(100), 0.9)])
+        elif i >= 21:
+            script.append([D("player", _player_box(110), 0.9)])
+        else:
+            script.append([])
+    frames = []
+    for i in range(26):
+        frame = np.zeros((240, 320, 3), np.uint8)
+        frame[:, :] = (120, 120, 120) if i <= 4 else (30, 30, 220)
+        frames.append((i, i / 10.0, frame))
+    result = tracking.track_video(frames, FakeDetector(script), fps=10.0, width=320, height=240)
+    players = [t for t in result.tracks if t.kind == "player"]
+    assert len(players) == 2
+
+
+def test_player_stitching_keeps_simultaneous_tracks_apart():
+    D = detect.Detection
+    script = [[D("player", _player_box(80), 0.9), D("player", _player_box(240), 0.9)] for _ in range(6)]
+    result = tracking.track_video(_frames(6), FakeDetector(script), fps=10.0, width=320, height=240)
+    players = [t for t in result.tracks if t.kind == "player"]
+    assert len(players) == 2
 
 
 def test_color_samples_and_crops_collected():
@@ -2274,6 +2333,49 @@ def test_ball_tracking_bridges_short_occlusion_with_velocity_prediction():
     assert [round((b[1] + b[3]) / 2) for b in balls[0].boxes] == [100, 120, 140, 180, 200]
 
 
+def test_ball_tracks_are_stitched_across_short_gap_using_velocity_prediction():
+    script = [
+        [_ball_det(100)],
+        [_ball_det(130)],
+        [_ball_det(160)],
+        [],
+        [],
+        [],
+        [],
+        [_ball_det(310)],
+        [_ball_det(340)],
+        [_ball_det(370)],
+    ]
+    result = tracking.track_video(_frames(10), FakeDetector(script), fps=10.0, width=640, height=240)
+    balls = [t for t in result.tracks if t.kind == "ball"]
+    assert len(balls) == 1
+    assert [round((b[1] + b[3]) / 2) for b in balls[0].boxes] == [100, 130, 160, 310, 340, 370]
+
+
+def test_ball_stitching_skips_overlapping_and_distractor_tracks():
+    def ball_track(points):
+        return tracking.TrackedTrack(
+            kind="ball",
+            boxes=[(float(t), cx - 5, cy - 5, cx + 5, cy + 5) for t, cx, cy in points],
+            color_samples=[],
+            crops=[],
+        )
+
+    overlapping = [
+        ball_track([(0.0, 100, 100), (0.1, 130, 100), (0.2, 160, 100), (0.3, 190, 100)]),
+        ball_track([(0.2, 155, 100), (0.3, 185, 100), (0.4, 215, 100)]),
+    ]
+    assert len(tracking._stitch_ball_tracks(overlapping, fps=10.0, width=640)) == 2
+
+    moving = ball_track([(0.0, 100, 100), (0.1, 130, 100), (0.2, 160, 100)])
+    continuation = ball_track([(0.7, 310, 100), (0.8, 340, 100), (0.9, 370, 100)])
+    stitched = tracking._stitch_ball_tracks([moving, continuation], fps=10.0, width=640)
+    assert len(stitched) == 1 and len(stitched[0].boxes) == 6
+    near_last = ball_track([(0.7, 100, 100), (0.8, 100, 100), (0.9, 100, 100)])
+    unrelated = ball_track([(0.7, 500, 200), (0.8, 500, 200), (0.9, 500, 200)])
+    assert len(tracking._stitch_ball_tracks([moving, near_last, unrelated], fps=10.0, width=640)) == 3
+
+
 def test_player_match_prefers_same_jersey_color_over_slightly_higher_iou():
     state = {
         "boxes": [(0.0, 100.0, 100.0, 160.0, 180.0)],
@@ -2286,8 +2388,39 @@ def test_player_match_prefers_same_jersey_color_over_slightly_higher_iou():
     same = tracking._player_score(state, last, same_color_box, np.array([82.0, 198.0, 182.0]))
     wrong = tracking._player_score(state, last, wrong_color_box, np.array([150.0, 150.0, 220.0]))
     assert same is not None and wrong is not None and same > wrong
-    assert tracking._player_score(state, last, wrong_color_box, None) == pytest.approx(
-        tracking._iou(last, wrong_color_box)
+    plain = tracking._player_score(state, last, wrong_color_box, None)
+    assert plain is not None and plain < wrong
+
+
+def test_player_tracking_keeps_fast_small_player_without_iou_overlap():
+    D = detect.Detection
+    script = [[D("player", _player_box(30 + 35 * i), 0.9)] for i in range(8)]
+    for prev, cur in zip(script, script[1:], strict=False):
+        assert tracking._iou(prev[0].bbox, cur[0].bbox) == 0.0
+    result = tracking.track_video(_frames(8), FakeDetector(script), fps=10.0, width=320, height=240)
+    players = [t for t in result.tracks if t.kind == "player"]
+    assert len(players) == 1 and len(players[0].boxes) == 8
+
+
+def test_player_tracking_splits_on_far_jump_even_with_same_color():
+    D = detect.Detection
+    script = [[D("player", _player_box(50), 0.9)] for _ in range(6)]
+    script += [[D("player", _player_box(260), 0.9)] for _ in range(6)]
+    result = tracking.track_video(_frames(12), FakeDetector(script), fps=10.0, width=320, height=240)
+    players = [t for t in result.tracks if t.kind == "player"]
+    assert len(players) == 2
+    assert [len(t.boxes) for t in players] == [6, 6]
+
+
+def test_player_score_rejects_far_same_color_detection():
+    state = {
+        "boxes": [(0.0, 100.0, 100.0, 160.0, 180.0)],
+        "color_samples": [np.array([80.0, 200.0, 180.0])],
+    }
+    far_box = (350.0, 100.0, 410.0, 180.0)
+    assert (
+        tracking._player_score(state, (100.0, 100.0, 160.0, 180.0), far_box, np.array([81.0, 199.0, 181.0]), 0.1)
+        is None
     )
 
 

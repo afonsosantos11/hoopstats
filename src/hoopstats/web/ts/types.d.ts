@@ -189,6 +189,13 @@ declare namespace HS {
     game_id: number;
     kind: string;
     team_id: number | null;
+    event_count?: number;
+    duration_s?: number;
+    on_court?: boolean | null;
+    on_court_ratio?: number | null;
+    suggested_player_id?: number | null;
+    suggested_number?: string | null;
+    suggested_confidence?: number | null;
     segments: Segment[];
   }
 
@@ -290,6 +297,10 @@ declare namespace HS {
     fmtDate(iso: string | null | undefined): string;
     eventLabel(ev: { type?: string; payload?: EventPayload } | null | undefined): string;
     reviewQueue(events: Event[]): Event[];
+    confidenceThreshold(type: string | null | undefined, thresholds: Record<string, number> | null | undefined): number;
+    matchesConfidenceFilter(confidence: number | null | undefined, band: string | null | undefined, threshold?: number | null): boolean;
+    matchesPlayerFilter(playerId: number | null | undefined, status: string | null | undefined): boolean;
+    bulkRejectCandidates(events: Event[] | null | undefined, thresholds?: Record<string, number> | null, includeFreeThrows?: boolean): Event[];
     recentDecided(events: Event[] | null | undefined, limit: number, includeAll?: boolean): { total: number; rows: Event[] };
     courtDims(standard?: string): CourtDims;
     courtFocusSVG(focus?: CourtFocus | null): string;

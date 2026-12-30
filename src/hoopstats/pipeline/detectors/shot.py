@@ -22,6 +22,7 @@ EXPANDED_BOX_MARGIN = 0.2
 NEAREST_RELEASE_WINDOW_S = 0.3
 NEAREST_GAP_RATIO_LIMIT = 1.5
 MAX_PLAUSIBLE_SHOT_DISTANCE_M = 12.0
+MADE_MAX_FLIGHT_S = 2.5
 WEAK_ATTRIBUTION_CONFIDENCE_CAP = 0.84
 FREE_THROW_DWELL_RADIUS_M = 0.80
 FREE_THROW_MIN_DWELL_S = 1.0
@@ -42,7 +43,7 @@ FREE_THROW_TAIL_PREDICTION_STEP_S = 0.02
 GROUNDED_FOOT_WINDOW_S = 0.4
 MIN_BALL_MEDIAN_SIZE_PX = 4.0
 BALL_SIZE_REFERENCE_WIDTH = 1920.0
-MIN_BALL_SIZE_HOOP_FRACTION = 0.4
+MIN_BALL_SIZE_HOOP_FRACTION = 0.32
 DUPLICATE_MERGE_WINDOW_S = 2.5
 # Projected hoop coordinates carry sub-pixel float noise; keep an exact-center crossing a crossing.
 CROSSING_EPS_PX = 1e-6
@@ -50,6 +51,10 @@ CROSSING_EPS_PX = 1e-6
 MADE_BOUNCE_CLEARANCE_FACTOR = 0.5
 # A rim crossing supported only by a tiny trailing blob is ball-track noise, not a made basket.
 MADE_MIN_CROSSING_SIZE_HOOP_FRACTION = 0.45
+# A non-made shot touching the rim only on the first sample of a sub-0.4s track has no approach evidence.
+MIN_START_RIM_TRACK_DURATION_S = 0.4
+# Ball stitching can join unrelated detections across gaps; treat gaps longer than this as a new track segment.
+MIN_TRACK_SEGMENT_GAP_S = 0.5
 
 Box = tuple[float, float, float, float, float]
 Player = tuple[ArtifactTrack, list[float], list[Box]]
@@ -337,7 +342,7 @@ def _free_throw_candidate_is_shooter(
 ) -> bool:
     possession = _find_possession_shooter(players, trajectory, window_start, anchor_t)
     if possession is None:
-        return True
+        return False
     ball_shooter, box = possession
     if ball_shooter.db_track_id == ft_track.db_track_id:
         return True
@@ -476,7 +481,15 @@ def _process_visit(
 ) -> DetectedEvent | None:
     visit_start_t = trajectory[first][0]
     visit_last_t = trajectory[last][0]
-    attribution_trajectory = trajectory if attribution_length is None else trajectory[:attribution_length]
+    separated_from_previous = (
+        attribution_length is None and first > 0 and visit_start_t - trajectory[first - 1][0] > MIN_TRACK_SEGMENT_GAP_S
+    )
+    if separated_from_previous:
+        segment_start = first
+        attribution_trajectory = trajectory[first:]
+    else:
+        segment_start = 0
+        attribution_trajectory = trajectory if attribution_length is None else trajectory[:attribution_length]
 
     made = False
     bounced_out = False
@@ -503,9 +516,23 @@ def _process_visit(
                 cross_t = t_k + frac * (t_next - t_k)
                 break
 
-    if first > 0:
+    if first > segment_start:
         prev_t, _prev_cx, prev_cy = trajectory[first - 1]
         if visit_start_t - prev_t > 1.0 or (not made and not bounced_out and prev_cy >= hoop.v):
+            return None
+
+    if not made and first == last == 0 and trajectory[-1][0] - visit_start_t < MIN_START_RIM_TRACK_DURATION_S:
+        return None
+    if not made and first == 0 and last == len(trajectory) - 1:
+        return None
+    if extrapolated:
+        recent_start = len(trajectory) - 1
+        while recent_start > 0:
+            gap = trajectory[recent_start][0] - trajectory[recent_start - 1][0]
+            if gap < 0.0 or gap > 1.0:
+                break
+            recent_start -= 1
+        if visit_start_t - trajectory[recent_start][0] > 1.5:
             return None
 
     if made:
@@ -517,6 +544,8 @@ def _process_visit(
             for k in range(first, last + 1)
         )
 
+    if not made and all(math.hypot(t_x - hoop.u, t_y - hoop.v) <= 5.0 * hoop.radius_px for _t, t_x, t_y in trajectory):
+        return None
     window_start = visit_start_t - POSSESSION_WINDOW_S
     traj_window = _window_samples(attribution_trajectory, window_start, visit_start_t)
     if not traj_window:
@@ -524,8 +553,14 @@ def _process_visit(
     ft_shooter = _free_throw_shooter(ctx, homography, players, visit_start_t)
     if ft_shooter is not None:
         ft_track, _ft_times, _ft_boxes, last_near, ft_side = ft_shooter
+        possession = _find_possession_shooter(players, attribution_trajectory, window_start, visit_start_t)
         if not _lane_lineup_ready(ctx, homography, players, visit_start_t, ft_side):
             ft_shooter = None
+        elif possession is None:
+            # Ball-in-hand may be occluded before release; keep a genuine FT setup, but reject a
+            # track that starts below the rim (dead-ball / rim-only blip).
+            if trajectory[0][2] > hoop.v:
+                return None
         elif not _free_throw_candidate_is_shooter(
             ctx, homography, players, attribution_trajectory, window_start, visit_start_t, ft_track, ft_side
         ):
@@ -593,6 +628,10 @@ def _process_visit(
         release_t = release
 
     grounded = _grounded_foot_box(times, boxes, release_t)
+    if grounded is None and release is None and match_t is not None and times[0] <= match_t <= times[-1]:
+        grounded = _grounded_foot_box(times, boxes, match_t)
+        if grounded is not None:
+            release_t = match_t
     if grounded is None:
         return None
     foot_u = box_center(grounded)[0]
@@ -638,10 +677,27 @@ def _process_visit(
     ceiling = WEAK_ATTRIBUTION_CONFIDENCE_CAP if weak_attribution or extrapolated else 0.98
     confidence = round(min(ceiling, confidence), 2)
     end_t = cross_t if cross_t is not None else visit_last_t
+    if made and end_t - release_t > MADE_MAX_FLIGHT_S:
+        return None
     if not all(math.isfinite(val) for val in (x, y, release_t, end_t, confidence)):
         return None
     ft_y = width / 2.0
     is_free_throw = min(math.hypot(x - 5.8, y - ft_y), math.hypot(x - (length - 5.8), y - ft_y)) <= 0.65
+    if is_free_throw:
+        ft_side = "left" if x < length / 2.0 else "right"
+        if not _free_throw_candidate_is_shooter(
+            ctx, homography, players, attribution_trajectory, window_start, visit_start_t, track, ft_side
+        ):
+            # A live jump shot from the free-throw-line area with a real approach arc stays a shot;
+            # dead-ball/short rim blips and solo/inactive-synthetic cases remain rejected.
+            active_ids = {
+                player[0].db_track_id
+                for player in _active_players(players, window_start, visit_start_t + 0.2)
+                if getattr(player[0], "db_track_id", None) is not None
+            }
+            if len(active_ids) < 4 or visit_start_t - trajectory[0][0] < 0.4:
+                return None
+            is_free_throw = False
     if is_free_throw:
         event_type = "free_throw"
         payload: dict = {"made": made}

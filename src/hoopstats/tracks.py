@@ -1,11 +1,13 @@
 import math
 import sqlite3
 
+from hoopstats.config import Settings
 from hoopstats.errors import Invalid, NotFound
-from hoopstats.games import game_team_ids, get_game
+from hoopstats.games import COURT_STANDARDS, game_team_ids, get_game
 
 TRACK_KINDS = ("player", "ball", "referee", "other")
 IDENTITY_MAX_LIMIT = 200
+ON_COURT_MIN_RATIO = 0.5
 
 
 def _segment_dict(row: sqlite3.Row) -> dict:
@@ -99,22 +101,138 @@ def list_tracks(conn: sqlite3.Connection, game_id: int) -> list[dict]:
     ]
 
 
-def list_identity_page(conn: sqlite3.Connection, game_id: int, offset: int = 0, limit: int = 50) -> dict:
+def _on_court_ratios(game: dict, game_id: int, settings, track_ids: list[int]) -> dict[int, float] | None:
+    if settings is None:
+        return None
+    calibration_data = game.get("calibration")
+    if not isinstance(calibration_data, dict):
+        return None
+    from hoopstats import calibration
+    from hoopstats.pipeline import geometry, tracking
+
+    try:
+        artifact = tracking.load_artifact(settings, game_id)
+    except (Invalid, OSError, ValueError):
+        return None
+    if artifact is None:
+        return None
+    try:
+        views = geometry.calibration_views(calibration_data, game["court_standard"], artifact.width, artifact.height)
+    except Invalid:
+        return None
+    if not views:
+        return None
+    dimensions = COURT_STANDARDS.get(game["court_standard"])
+    if dimensions is None:
+        return None
+    court_length, court_width = dimensions
+    wanted = set(track_ids)
+    ratios: dict[int, float] = {}
+    for track in artifact.tracks:
+        if track.kind != "player" or track.db_track_id not in wanted or not track.boxes:
+            continue
+        inside = 0
+        seen = 0
+        for box in track.boxes:
+            t = box[0]
+            view = None
+            for homography, _hoops, start_s, end_s in views:
+                if start_s <= t and (end_s is None or t < end_s):
+                    view = homography
+                    break
+            if view is None:
+                continue
+            u = (box[1] + box[3]) / 2.0
+            v = box[4]
+            try:
+                x, y = calibration.project(view, u, v)
+            except Invalid:
+                continue
+            if not (math.isfinite(x) and math.isfinite(y)):
+                continue
+            seen += 1
+            if 0.0 <= x <= court_length and 0.0 <= y <= court_width:
+                inside += 1
+        if seen:
+            ratios[track.db_track_id] = inside / seen
+    return ratios
+
+
+def list_identity_page(
+    conn: sqlite3.Connection,
+    game_id: int,
+    offset: int = 0,
+    limit: int = 50,
+    *,
+    called_only: bool = False,
+    on_court_only: bool = False,
+    settings: Settings | None = None,
+) -> dict:
     if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
         raise Invalid("offset must be a non-negative integer")
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= IDENTITY_MAX_LIMIT:
         raise Invalid(f"limit must be between 1 and {IDENTITY_MAX_LIMIT}")
-    if conn.execute("SELECT 1 FROM games WHERE id = ?", (game_id,)).fetchone() is None:
-        raise NotFound(f"game {game_id} not found")
-    total = conn.execute("SELECT COUNT(*) FROM tracks WHERE game_id = ? AND kind = 'player'", (game_id,)).fetchone()[0]
-    rows = conn.execute(
-        "SELECT * FROM tracks WHERE game_id = ? AND kind = 'player' ORDER BY id LIMIT ? OFFSET ?",
-        (game_id, limit, offset),
-    ).fetchall()
+    if not isinstance(called_only, bool):
+        raise Invalid("called_only must be a boolean")
+    if not isinstance(on_court_only, bool):
+        raise Invalid("on_court_only must be a boolean")
+    game = get_game(conn, game_id)
+    base_sql = """
+        SELECT t.*, COALESCE(e.event_count, 0) AS event_count, COALESCE(s.duration_s, 0.0) AS duration_s
+        FROM tracks t
+        LEFT JOIN (
+            SELECT track_id, COUNT(*) AS event_count
+            FROM events
+            WHERE game_id = ? AND track_id IS NOT NULL
+            GROUP BY track_id
+        ) e ON e.track_id = t.id
+        LEFT JOIN (
+            SELECT ts.track_id, SUM(ts.end_s - ts.start_s) AS duration_s
+            FROM track_segments ts
+            JOIN tracks pt ON pt.id = ts.track_id
+            WHERE pt.game_id = ? AND pt.kind = 'player'
+            GROUP BY ts.track_id
+        ) s ON s.track_id = t.id
+        WHERE t.game_id = ? AND t.kind = 'player'
+          AND (NOT ? OR EXISTS (SELECT 1 FROM events e2 WHERE e2.track_id = t.id))
+        ORDER BY event_count DESC, duration_s DESC, t.id
+    """
+    base_params = (game_id, game_id, game_id, int(called_only))
+    ratios: dict[int, float] | None = None
+    ratios_checked = False
+    if on_court_only:
+        rows = conn.execute(base_sql, base_params).fetchall()
+        ratios = _on_court_ratios(game, game_id, settings, [row["id"] for row in rows])
+        ratios_checked = True
+        if ratios is not None:
+            rows = [row for row in rows if ratios.get(row["id"], 0.0) >= ON_COURT_MIN_RATIO]
+        total = len(rows)
+        rows = rows[offset : offset + limit]
+    else:
+        if called_only:
+            total = conn.execute(
+                "SELECT COUNT(*) FROM tracks t WHERE t.game_id = ? AND t.kind = 'player' "
+                "AND EXISTS (SELECT 1 FROM events e WHERE e.track_id = t.id)",
+                (game_id,),
+            ).fetchone()[0]
+        else:
+            total = conn.execute(
+                "SELECT COUNT(*) FROM tracks WHERE game_id = ? AND kind = 'player'", (game_id,)
+            ).fetchone()[0]
+        rows = conn.execute(base_sql + " LIMIT ? OFFSET ?", (*base_params, limit, offset)).fetchall()
     ids = [row["id"] for row in rows]
+    if not ratios_checked and settings is not None and ids:
+        ratios = _on_court_ratios(game, game_id, settings, ids)
+    players_by_number: dict[str, list] = {}
     segments_by_track: dict[int, list[dict]] = {}
+    reads_by_track: dict[int, list[dict]] = {}
     reads: list[dict] = []
     if ids:
+        for player in conn.execute(
+            "SELECT id, team_id, number FROM players WHERE team_id IN (?, ?) ORDER BY id",
+            game_team_ids(game),
+        ):
+            players_by_number.setdefault(player["number"], []).append(player)
         placeholders = ",".join("?" * len(ids))
         segment_rows = conn.execute(
             f"SELECT * FROM track_segments WHERE track_id IN ({placeholders}) ORDER BY track_id, start_s, id",  # nosec B608
@@ -122,38 +240,58 @@ def list_identity_page(conn: sqlite3.Connection, game_id: int, offset: int = 0, 
         ).fetchall()
         for segment in segment_rows:
             segments_by_track.setdefault(segment["track_id"], []).append(_segment_dict(segment))
-        # Per-track arms stop after 3 index rows; IDENTITY_MAX_LIMIT (200) is below SQLite's 500 compound SELECT cap.
+        # Compound SELECT cap is 500; IDENTITY_MAX_LIMIT (200) stays below it.
         arms = " UNION ALL ".join(
             "SELECT * FROM ("
             "SELECT id, track_id, number, confidence, at_s FROM jersey_reads "
-            "WHERE track_id = ? ORDER BY at_s, id LIMIT 3)"
+            "WHERE track_id = ? ORDER BY at_s, id)"
             for _ in ids
         )
         read_rows = conn.execute(
             f"SELECT id, track_id, number, confidence, at_s FROM ({arms}) ORDER BY track_id, at_s, id",  # nosec B608
             ids,
         ).fetchall()
-        reads = [
+        for read in read_rows:
+            reads_by_track.setdefault(read["track_id"], []).append(
+                {
+                    "id": read["id"],
+                    "track_id": read["track_id"],
+                    "number": read["number"],
+                    "confidence": read["confidence"],
+                    "at_s": read["at_s"],
+                }
+            )
+        reads = [read for track_id in sorted(reads_by_track) for read in reads_by_track[track_id][:3]]
+    from hoopstats.pipeline import identity as identity_pipeline
+
+    tracks_out = []
+    for row in rows:
+        track_id = row["id"]
+        segments = segments_by_track.get(track_id, [])
+        assigned = any(segment["player_id"] is not None for segment in segments)
+        suggestion = (
+            None
+            if assigned
+            else identity_pipeline.suggest_identity(reads_by_track.get(track_id, []), players_by_number, row["team_id"])
+        )
+        ratio = None if ratios is None else ratios.get(track_id)
+        tracks_out.append(
             {
-                "id": read["id"],
-                "track_id": read["track_id"],
-                "number": read["number"],
-                "confidence": read["confidence"],
-                "at_s": read["at_s"],
+                "id": track_id,
+                "game_id": row["game_id"],
+                "kind": row["kind"],
+                "team_id": row["team_id"],
+                "event_count": int(row["event_count"]),
+                "duration_s": float(row["duration_s"]),
+                "on_court": None if ratio is None else ratio >= ON_COURT_MIN_RATIO,
+                "on_court_ratio": ratio,
+                "suggested_player_id": None if suggestion is None else suggestion.player_id,
+                "suggested_number": None if suggestion is None else suggestion.number,
+                "suggested_confidence": None if suggestion is None else suggestion.confidence,
+                "segments": segments,
             }
-            for read in read_rows
-        ]
-    tracks = [
-        {
-            "id": row["id"],
-            "game_id": row["game_id"],
-            "kind": row["kind"],
-            "team_id": row["team_id"],
-            "segments": segments_by_track.get(row["id"], []),
-        }
-        for row in rows
-    ]
-    return {"tracks": tracks, "reads": reads, "total": total, "offset": offset, "limit": limit}
+        )
+    return {"tracks": tracks_out, "reads": reads, "total": total, "offset": offset, "limit": limit}
 
 
 def get_track(conn: sqlite3.Connection, track_id: int) -> dict:

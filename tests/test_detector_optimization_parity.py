@@ -565,6 +565,10 @@ def _old_rebound_detect(ctx, shots, *, ball_samples=None, players=None):
     for shot_ev in shots:
         if shot_ev.type not in ("shot", "free_throw") or shot_ev.payload.get("made") is not False:
             continue
+        if shot_ev.confidence < rebound.MIN_PARENT_CONFIDENCE:
+            continue
+        if shot_ev.end_s is not None and shot_ev.end_s - shot_ev.start_s > rebound.MAX_PARENT_MISS_FLIGHT_S:
+            continue
         window_start = shot_ev.end_s if shot_ev.end_s is not None else shot_ev.start_s
         window_end = window_start + rebound.WINDOW_S
         window = geometry.window_samples(samples, window_start, window_end, include_start=False)
@@ -595,6 +599,8 @@ def _old_rebound_detect(ctx, shots, *, ball_samples=None, players=None):
             player = timeline[0]
             delay = max(0.0, gain_t - window_start)
             confidence = round(min(0.96, 0.88 + 0.07 * max(0.0, 1.0 - delay / rebound.WINDOW_S)), 2)
+        if delay > rebound.MAX_REBOUND_DELAY_S:
+            continue
         if timeline is None or not rebound._rebound_location_trustworthy(ctx, views, shot_ev, timeline, gain_t, delay):
             confidence = min(confidence, rebound.UNTRUSTED_REBOUND_CONFIDENCE_CAP)
         events.append(_old_event("rebound", float(gain_t), confidence, player, shot_ev))

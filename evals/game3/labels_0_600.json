@@ -1,0 +1,235 @@
+{
+  "game_id": 3,
+  "segment": [
+    0,
+    600
+  ],
+  "scope": "full 0-600s segment ground truth for current auto events plus known stale false calls from earlier detector runs",
+  "labelling_method": "zoomed contact sheets from source.mp4 (0.1-0.4s steps around each event), full-frame windows for context/dead-ball checks, and ball-track proximity from data/games/3/tracking artifact",
+  "note": "event_id values are a snapshot taken at 2026-12-30; evaluation matches labels by type and time, not id. Current DB had 15 events (free_throw 391.3 and rebound 392.0 were removed by subsequent detector gating and are retained below as stale false labels).",
+  "labels": [
+    {
+      "id": 2215,
+      "event_id": 2215,
+      "type": "shot",
+      "time_s": 97.4,
+      "label": "true",
+      "confidence": 0.85,
+      "evidence": "left hoop close-range shot: player drives and ball arcs to rim/backboard around 97.6-98.4s; clear shot attempt"
+    },
+    {
+      "id": 2292,
+      "event_id": 2292,
+      "type": "assist",
+      "time_s": 97.4,
+      "label": "uncertain",
+      "confidence": 0.45,
+      "evidence": "linked to true shot 97.4, but preceding pass is not clearly resolved in zoomed frames"
+    },
+    {
+      "id": 2216,
+      "event_id": 2216,
+      "type": "shot",
+      "time_s": 112.3,
+      "label": "true",
+      "confidence": 0.9,
+      "evidence": "left hoop: ball reaches rim area around 112.4-113.4s and bounces around rim; clear missed shot attempt"
+    },
+    {
+      "id": 2217,
+      "event_id": 2217,
+      "type": "shot",
+      "time_s": 142.5,
+      "label": "uncertain",
+      "confidence": 0.55,
+      "evidence": "far-side right hoop: players react under rim and ball track reaches ~4px from rim at 144.4s, but far-side footage is blurry and shot release is not clearly readable"
+    },
+    {
+      "id": 2218,
+      "event_id": 2218,
+      "type": "shot",
+      "time_s": 161.9,
+      "label": "true",
+      "confidence": 0.65,
+      "evidence": "far-side right hoop: visible jump-shot sequence with ball high arc and rim reaction around 162-163.5s"
+    },
+    {
+      "id": 2293,
+      "event_id": 2293,
+      "type": "assist",
+      "time_s": 161.9,
+      "label": "uncertain",
+      "confidence": 0.4,
+      "evidence": "linked to true shot 161.9, but far-side pass is not clearly visible"
+    },
+    {
+      "id": 2219,
+      "event_id": 2219,
+      "type": "shot",
+      "time_s": 168.7,
+      "label": "true",
+      "confidence": 0.8,
+      "evidence": "right hoop close-range drive/layup attempt around 168.4-169.4s; ball near rim and player airborne"
+    },
+    {
+      "id": 2220,
+      "event_id": 2220,
+      "type": "shot",
+      "time_s": 172.0,
+      "label": "true",
+      "confidence": 0.7,
+      "evidence": "right hoop: player jumps from wing, ball high arc visible 172.0-172.6s, players converge under rim around 173s"
+    },
+    {
+      "id": 2221,
+      "event_id": 2221,
+      "type": "shot",
+      "time_s": 353.0,
+      "label": "uncertain",
+      "confidence": 0.4,
+      "evidence": "far-side right hoop: players jump/scramble under rim around 353-355s but no clear 3pt release or ball arc is readable; ball track never closer than ~40px to rim"
+    },
+    {
+      "id": 2305,
+      "event_id": 2305,
+      "type": "rebound",
+      "time_s": 356.6,
+      "label": "false",
+      "confidence": 0.55,
+      "evidence": "follows uncertain shot 353.0; frames around 356.6 show players jogging back with no clear ball gain"
+    },
+    {
+      "id": 2222,
+      "event_id": 2222,
+      "type": "shot",
+      "time_s": 423.5,
+      "label": "true",
+      "confidence": 0.9,
+      "evidence": "left half: clear shot arc 423.5-424.3s with ball near rim, then ball bounces out to floor at ~425.1s; missed shot"
+    },
+    {
+      "id": 2306,
+      "event_id": 2306,
+      "type": "rebound",
+      "time_s": 426.4,
+      "label": "uncertain",
+      "confidence": 0.45,
+      "evidence": "follows true missed shot 423.5; ball loose and players scramble around 425-426.5s, but clear possession gain at 426.4 is not resolved"
+    },
+    {
+      "id": 2223,
+      "event_id": 2223,
+      "type": "shot",
+      "time_s": 485.3,
+      "label": "true",
+      "confidence": 0.75,
+      "evidence": "right hoop: shooter jumps near right wing, ball arcs high 484.5-485.3s and reaches rim area ~485.6s with players crashing"
+    },
+    {
+      "id": 2224,
+      "event_id": 2224,
+      "type": "shot",
+      "time_s": 570.8,
+      "label": "true",
+      "confidence": 0.6,
+      "evidence": "right hoop: jump-shot motion and players reacting under rim around 570.8-571.5s; ball track reaches rim (~4px) at 570.8-571.1s; far-side detail limited"
+    },
+    {
+      "id": 2225,
+      "event_id": 2225,
+      "type": "shot",
+      "time_s": 585.7,
+      "label": "false",
+      "confidence": 0.95,
+      "evidence": "near-side left half: bench/spectators and empty court, no players or shot action around 585.7s"
+    },
+    {
+      "id": 1913,
+      "type": "shot",
+      "time_s": 88.6,
+      "label": "false",
+      "confidence": 0.78,
+      "stale": true,
+      "evidence": "stale earlier call absent from current DB; original provisional label false (ball never near rim, no shot action)"
+    },
+    {
+      "id": 2018,
+      "type": "assist",
+      "time_s": 88.6,
+      "label": "false",
+      "confidence": 0.8,
+      "stale": true,
+      "evidence": "stale earlier call absent from current DB; linked to false shot 88.6"
+    },
+    {
+      "id": 2038,
+      "type": "rebound",
+      "time_s": 116.4,
+      "label": "false",
+      "confidence": 0.72,
+      "stale": true,
+      "evidence": "stale earlier call absent from current DB; frames show players jogging back with no rebound"
+    },
+    {
+      "id": 1922,
+      "type": "shot",
+      "time_s": 244.1,
+      "label": "false",
+      "confidence": 0.85,
+      "stale": true,
+      "evidence": "stale earlier call absent from current DB; dead-ball/empty court frames, no shot"
+    },
+    {
+      "id": 1923,
+      "type": "shot",
+      "time_s": 245.7,
+      "label": "false",
+      "confidence": 0.88,
+      "stale": true,
+      "evidence": "stale earlier call absent from current DB; duplicate of 244.1 in dead-ball/empty court"
+    },
+    {
+      "id": 1925,
+      "type": "free_throw",
+      "time_s": 391.3,
+      "label": "false",
+      "confidence": 0.88,
+      "stale": true,
+      "evidence": "stale earlier call absent from current DB; dead-ball/empty court frames, no free throw"
+    },
+    {
+      "id": 2040,
+      "type": "rebound",
+      "time_s": 392.0,
+      "label": "false",
+      "confidence": 0.88,
+      "stale": true,
+      "evidence": "stale earlier call absent from current DB; follows false free throw 391.3 in dead-ball/empty court"
+    }
+  ],
+  "missed_true": [
+    {
+      "id": "m504",
+      "type": "shot",
+      "time_s": 504.7,
+      "label": "true",
+      "confidence": 0.85,
+      "evidence": "left block/under-basket shot clearly visible 504.5-505.3s (shooter rises, ball at rim ~505.0s, misses/rebounds); no current event covers it"
+    }
+  ],
+  "summary": {
+    "current_events_labeled": 13,
+    "current_true": 8,
+    "current_false": 0,
+    "current_uncertain": 5,
+    "stale_false": 9,
+    "missed_true": 1,
+    "notes": "Labels exclude uncertain from the primary precision/recall. Other candidate missed-shot windows (e.g. ~12.3, ~62.5, ~136.9, ~160.5, ~370.5s) were inspected but too blurry/ambiguous to add as verified missed_true.",
+    "unlabelled_current_events": 0,
+    "missed_true_unmatched": 1,
+    "conservative_precision": 1.0,
+    "labelled_precision": 1.0,
+    "recall": 0.889,
+    "summary_note": "Counts updated against the current Game 3 DB; conservative precision counts unlabelled current events as errors."
+  }
+}

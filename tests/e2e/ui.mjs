@@ -243,7 +243,7 @@ s = await ev(`return {
   teamVals: [...document.querySelectorAll('[data-change="track-team"]')].map(sel => sel.value),
   splits: [...document.querySelectorAll('form[data-form="split-segment"] input[name="at_s"]')].map(i => i.value)
 };`);
-check(s.heads === 3 && s.teamOpts[0].join('|') === 'Team unknown|Harbor City|Northside' && s.teamVals.join('|') === '1|1|2' && s.splits.join('|') === '09:00|08:50|09:30', 'Identity: per-track team select and split inputs prefilled with segment midpoints', s);
+check(s.heads === 3 && s.teamOpts[0].join('|') === 'Team unknown|Harbor City|Northside' && s.teamVals.join('|') === '1|2|1' && s.splits.join('|') === '08:50|09:30|09:00', 'Identity: per-track team select and split inputs prefilled with segment midpoints', s);
 await ev(`
   window.__trackPuts = 0;
   window.__origFetch = window.fetch;
@@ -1081,7 +1081,9 @@ const lazy = JSON.parse(dbFixture('create'));
 try {
   await send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await go(BASE + `/#/g/${lazy.game}/setup`);
-  await waitFor(`location.hash === '#/g/${lazy.game}/setup' && !!document.querySelector('[aria-label="Player identity"] .dd-segrow')`);
+  await waitFor(`location.hash === '#/g/${lazy.game}/setup' && HSApp.state.gameId === ${lazy.game} && HSApp.state.identityError === null && !!document.querySelector('[data-act="identity-scope"]')`);
+  await ev(`document.querySelector('[data-act="identity-scope"]').click(); return true;`);
+  await waitFor(`!HSApp.state.identityCalledOnly && document.querySelectorAll('[data-change="track-player"]').length === 12 && window.__hsNet().active === 0`);
   const lazyOpts = (sel) => `(() => { const el = document.querySelector(${JSON.stringify(sel)}); const o = el.selectedOptions[0]; return { value: el.value, text: o ? o.textContent : '', opts: el.options.length, lazy: el.hasAttribute('data-lazy-roster') }; })()`;
   s = await ev(`return {
     tracks: document.querySelectorAll('[data-change="track-player"]').length,

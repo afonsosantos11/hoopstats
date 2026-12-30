@@ -488,16 +488,87 @@ def test_shot_from_free_throw_line_is_classified_as_free_throw():
     assert ev.hoop_x == pytest.approx(1.575) and ev.hoop_y == pytest.approx(7.5)
 
 
+def test_free_throw_candidate_requires_ball_possession():
+    shooter = _player(5.8, 7.5, tid=4, times=tuple(i * 0.1 for i in range(20)))
+    ctx = _ctx([shooter])
+    players = geometry.player_timelines(ctx.tracks)
+    trajectory = [(0.4, 200.0, 100.0), (0.5, 210.0, 100.0)]
+    assert not shot._free_throw_candidate_is_shooter(ctx, _homography(), players, trajectory, 0.0, 0.5, shooter, "left")
+
+
+def test_dead_ball_near_free_throw_line_without_possession_is_rejected():
+    shooter = _player(22.2, 7.5, tid=4, team_id=10, times=tuple(i * 0.1 for i in range(30)))
+    ball = _ball(
+        [
+            (0.8, 480, 160),
+            (1.0, 530, 140),
+            (1.2, 560, 160),
+            (1.3, RIGHT_HOOP[0], RIGHT_HOOP[1]),
+            (1.4, RIGHT_HOOP[0], RIGHT_HOOP[1] + 20),
+        ]
+    )
+    assert shot.detect(_ctx([shooter, ball])) == []
+
+
+def test_live_jump_shot_from_free_throw_line_with_approach_stays_a_shot():
+    shooter = _player(22.2, 7.5, tid=4, team_id=10, times=tuple(i * 0.1 for i in range(30)))
+    others = [
+        _player(10.0, y, tid=5 + i, team_id=20, times=tuple(i * 0.1 for i in range(30)))
+        for i, y in enumerate((4.0, 7.5, 11.0))
+    ]
+    ball = _ball(
+        [
+            (0.8, 480, 160),
+            (1.0, 530, 140),
+            (1.2, 560, 160),
+            (1.3, RIGHT_HOOP[0], RIGHT_HOOP[1]),
+            (1.4, RIGHT_HOOP[0], RIGHT_HOOP[1] + 20),
+        ]
+    )
+    got = shot.detect(_ctx([shooter, *others, ball]))
+    assert len(got) == 1 and got[0].type == "shot"
+
+
+def test_dead_ball_near_free_throw_line_with_inactive_player_tracks_is_rejected():
+    shooter = _player(22.2, 7.5, tid=4, team_id=10, times=tuple(i * 0.1 for i in range(30)))
+    inactive = [
+        _player(10.0, y, tid=5 + i, team_id=20, times=tuple(5.0 + i * 0.1 for i in range(5)))
+        for i, y in enumerate((4.0, 7.5, 11.0))
+    ]
+    ball = _ball(
+        [
+            (0.8, 480, 160),
+            (1.0, 530, 140),
+            (1.2, 560, 160),
+            (1.3, RIGHT_HOOP[0], RIGHT_HOOP[1]),
+            (1.4, RIGHT_HOOP[0], RIGHT_HOOP[1] + 20),
+        ]
+    )
+    assert shot.detect(_ctx([shooter, *inactive, ball])) == []
+
+
 def test_free_throw_detected_when_lane_players_break_at_release():
     shooter = _player(5.8, 7.5, tid=4, team_id=10, times=tuple(i * 0.1 for i in range(20)))
     lane_a = _moving_player(2.5, 5.0, move_t=0.8, tid=5, team_id=20)
     lane_b = _moving_player(3.5, 10.0, move_t=0.8, tid=6, team_id=10)
-    ball = _ball([(0.8, 150, 100), (0.9, 125, 115), (1.0, 80, 180)])
+    ball = _ball([(0.4, 156, 160), (0.5, 156, 160), (0.8, 150, 100), (0.9, 125, 115), (1.0, 80, 180)])
     got = shot.detect(_ctx([shooter, lane_a, lane_b, ball]))
     assert len(got) == 1
     ev = got[0]
     assert ev.type == "free_throw" and ev.track_id == 4 and ev.team_id == 10
     assert ev.payload == {"made": False}
+    assert ev.confidence <= shot.WEAK_ATTRIBUTION_CONFIDENCE_CAP
+
+
+def test_free_throw_with_lane_and_no_ball_in_hand_samples_stays_free_throw():
+    shooter = _player(5.8, 7.5, tid=4, team_id=10, times=tuple(i * 0.1 for i in range(20)))
+    lane_a = _moving_player(2.5, 5.0, move_t=0.8, tid=5, team_id=20)
+    lane_b = _moving_player(3.5, 10.0, move_t=0.8, tid=6, team_id=10)
+    ball = _ball([(0.4, 130, 110), (0.5, 120, 105), (0.6, 110, 100), (0.8, 150, 100), (0.9, 125, 115), (1.0, 80, 180)])
+    got = shot.detect(_ctx([shooter, lane_a, lane_b, ball]))
+    assert len(got) == 1
+    ev = got[0]
+    assert ev.type == "free_throw" and ev.track_id == 4 and ev.team_id == 10
     assert ev.confidence <= shot.WEAK_ATTRIBUTION_CONFIDENCE_CAP
 
 
@@ -513,7 +584,7 @@ def test_partial_ball_track_short_of_rim_recovers_pending_free_throw():
     shooter = _player(5.8, 7.5, tid=4, team_id=10, times=tuple(i * 0.1 for i in range(20)))
     lane_a = _player(2.5, 5.0, tid=5, team_id=20, times=tuple(i * 0.1 for i in range(20)))
     lane_b = _player(3.5, 10.0, tid=6, team_id=10, times=tuple(i * 0.1 for i in range(20)))
-    ball = _ball([(0.8, 150, 100), (0.9, 125, 115), (1.0, 100, 140)])
+    ball = _ball([(0.4, 156, 160), (0.5, 156, 160), (0.8, 150, 100), (0.9, 125, 115), (1.0, 100, 140)])
     got = shot.detect(_ctx([shooter, lane_a, lane_b, ball]))
     assert len(got) == 1
     ev = got[0]
@@ -527,11 +598,70 @@ def test_decelerating_ball_tail_uses_linear_recovery_for_free_throw():
     shooter = _player(5.8, 7.5, tid=4, team_id=10, times=tuple(i * 0.1 for i in range(20)))
     lane_a = _player(2.5, 5.0, tid=5, team_id=20, times=tuple(i * 0.1 for i in range(20)))
     lane_b = _player(3.5, 10.0, tid=6, team_id=10, times=tuple(i * 0.1 for i in range(20)))
-    ball = _ball([(0.8, 150, 100), (0.9, 130, 127), (1.0, 110, 148)])
+    ball = _ball([(0.4, 156, 160), (0.5, 156, 160), (0.8, 150, 100), (0.9, 130, 127), (1.0, 110, 148)])
     got = shot.detect(_ctx([shooter, lane_a, lane_b, ball]))
     assert len(got) == 1
     assert got[0].type == "free_throw" and got[0].track_id == 4
     assert got[0].confidence < 0.85
+
+
+def test_short_single_sample_rim_start_blip_is_rejected():
+    shooter = _player(1.575, 7.5, tid=4, team_id=10, times=(0.0, 0.1, 0.2, 0.3))
+    ball = _ball(
+        [
+            (0.0, LEFT_HOOP[0], LEFT_HOOP[1] + 5),
+            (0.1, LEFT_HOOP[0], LEFT_HOOP[1] + 30),
+            (0.2, LEFT_HOOP[0] - 10, LEFT_HOOP[1] + 40),
+            (0.3, LEFT_HOOP[0] + 40, LEFT_HOOP[1] + 20),
+        ]
+    )
+    assert shot.detect(_ctx([shooter, ball])) == []
+
+    # The same isolated rim contact after a sustained track still carries enough evidence.
+    sustained = _ball(
+        [
+            (0.0, LEFT_HOOP[0], LEFT_HOOP[1] + 5),
+            (0.1, LEFT_HOOP[0], LEFT_HOOP[1] + 30),
+            (0.2, LEFT_HOOP[0] - 10, LEFT_HOOP[1] + 40),
+            (0.3, LEFT_HOOP[0] + 40, LEFT_HOOP[1] + 20),
+            (0.5, LEFT_HOOP[0] + 50, LEFT_HOOP[1] + 30),
+            (0.6, LEFT_HOOP[0] + 60, LEFT_HOOP[1] + 40),
+        ]
+    )
+    got = shot.detect(_ctx([_player(1.575, 7.5, tid=4, team_id=10, times=tuple(i * 0.1 for i in range(7))), sustained]))
+    assert len(got) == 1 and got[0].type == "shot" and got[0].track_id == 4
+
+
+def test_stitched_ball_track_recovers_shot_after_large_gap():
+    shooter = _player(1.575, 7.5, tid=4, team_id=10, times=tuple(i * 0.1 for i in range(20)))
+    visit = [
+        (0.8, LEFT_HOOP[0] + 10, LEFT_HOOP[1] - 5),
+        (1.0, LEFT_HOOP[0] + 10, LEFT_HOOP[1] + 5),
+    ]
+    stitched = _ball(
+        [
+            (0.0, LEFT_HOOP[0], LEFT_HOOP[1] + 20),
+            (0.2, LEFT_HOOP[0], LEFT_HOOP[1] + 40),
+            *visit,
+        ]
+    )
+    got = shot.detect(_ctx([shooter, stitched]))
+    assert len(got) == 1
+    ev = got[0]
+    assert ev.type == "shot" and ev.payload["made"] is False and ev.payload["points"] == 2
+    assert ev.start_s == pytest.approx(0.8)
+    assert ev.track_id == 4
+
+    # A short gap stays part of the same track and keeps the below-rim approach rejection.
+    continuous = _ball(
+        [
+            (0.0, LEFT_HOOP[0], LEFT_HOOP[1] + 20),
+            (0.4, LEFT_HOOP[0], LEFT_HOOP[1] + 40),
+            (0.8, LEFT_HOOP[0] + 10, LEFT_HOOP[1] - 5),
+            (1.0, LEFT_HOOP[0] + 10, LEFT_HOOP[1] + 5),
+        ]
+    )
+    assert shot.detect(_ctx([shooter, continuous])) == []
 
 
 def test_ball_tail_short_of_rim_recovers_pending_shot():
@@ -753,7 +883,8 @@ def test_free_throw_fallback_requires_stationary_lane_lineup():
     lane_a = _player(2.5, 5.0, tid=6, team_id=20, times=tuple(i * 0.1 for i in range(13)))
     lane_b = _player(3.5, 10.0, tid=7, team_id=10, times=tuple(i * 0.1 for i in range(13)))
     pts = [
-        (0.0, 70, 160),
+        (0.0, 156, 160),
+        (0.1, 156, 160),
         (0.2, 62, 140),
         (0.4, 72, 130),
         (0.6, 85, 160),

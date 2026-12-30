@@ -60,6 +60,7 @@ def test_auto_thresholds_replacement_and_preservation(conn):
             make_candidate(track_id=tid, confidence=0.84, start_s=20),
         ],
         th,
+        confirm=True,
     )
     assert counts == {"confirmed": 1, "pending": 1}
     first = [e for e in events.list_events(conn, g["id"]) if e["start_s"] == 10][0]
@@ -80,6 +81,7 @@ def test_auto_thresholds_replacement_and_preservation(conn):
             make_candidate(type="assist", payload={}, track_id=tid, confidence=0.1, start_s=50),
         ],
         th,
+        confirm=True,
     )
     assert counts == {"confirmed": 2, "pending": 1}
     got = sorted((e["start_s"], e["status"], e["source"]) for e in events.list_events(conn, g["id"]))
@@ -101,15 +103,30 @@ def test_auto_thresholds_replacement_and_preservation(conn):
                 make_candidate(track_id=tid, payload={"made": True, "points": 7}, start_s=61),
             ],
             th,
+            confirm=True,
         )
     assert events.list_events(conn, g["id"], status="pending")[0]["start_s"] == 50.0
+
+
+def test_auto_confirm_can_be_disabled(conn):
+    g, p1, _p2 = _setup(conn)
+    track = tracks.create_track(conn, g["id"], "player", 0, 600, team_id=p1["team_id"])
+    counts = events.replace_pending_auto_events(
+        conn,
+        g["id"],
+        [make_candidate(track_id=track["id"], confidence=0.99, start_s=10)],
+        {"shot": 0.85},
+    )
+    assert counts == {"confirmed": 0, "pending": 1}
+    row = events.list_events(conn, g["id"])[0]
+    assert row["status"] == "pending" and row["decided_at"] is None
 
 
 def test_auto_needs_resolvable_player_or_team(conn):
     g, p1, p2 = _setup(conn)
     track = tracks.create_track(conn, g["id"], "player", 0, 600)
     counts = events.replace_pending_auto_events(
-        conn, g["id"], [make_candidate(track_id=track["id"], confidence=0.99)], {"shot": 0.85}
+        conn, g["id"], [make_candidate(track_id=track["id"], confidence=0.99)], {"shot": 0.85}, confirm=True
     )
     assert counts == {"confirmed": 0, "pending": 1}
 
@@ -121,7 +138,7 @@ def test_event_context_loads_only_event_referenced_tracks(conn):
         other = tracks.create_track(conn, g["id"], "player", i * 10, i * 10 + 5, team_id=p2["team_id"])
         tracks.split_segment(conn, other["segments"][0]["id"], i * 10 + 2)
     events.replace_pending_auto_events(
-        conn, g["id"], [make_candidate(track_id=used["id"], confidence=0.2)], {"shot": 0.85}
+        conn, g["id"], [make_candidate(track_id=used["id"], confidence=0.2)], {"shot": 0.85}, confirm=True
     )
     context = events._event_context(conn, g["id"])
     assert set(context["tracks"]) == {used["id"]}
@@ -133,7 +150,7 @@ def test_auto_player_follows_segment(conn):
     g, p1, p2 = _setup(conn)
     track = tracks.create_track(conn, g["id"], "player", 0, 600, team_id=p1["team_id"])
     events.replace_pending_auto_events(
-        conn, g["id"], [make_candidate(track_id=track["id"], confidence=0.9, start_s=10)], {"shot": 0.85}
+        conn, g["id"], [make_candidate(track_id=track["id"], confidence=0.9, start_s=10)], {"shot": 0.85}, confirm=True
     )
     e = events.list_events(conn, g["id"])[0]
     assert (e["player_id"], e["team_id"]) == (None, p1["team_id"])
@@ -181,7 +198,7 @@ def test_list_events_preloads_related_rows(conn):
         payload={"made": True, "points": 2},
         track_id=track["id"],
     )
-    events.replace_pending_auto_events(conn, g["id"], [auto], {"shot": 0.85})
+    events.replace_pending_auto_events(conn, g["id"], [auto], {"shot": 0.85}, confirm=True)
     shot = events.list_events(conn, g["id"], type="shot")[0]
     assert shot["team_id"] == p1["team_id"]
 

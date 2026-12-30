@@ -1,4 +1,5 @@
 import random
+from dataclasses import replace
 
 import pytest
 
@@ -110,6 +111,100 @@ def test_rebound_after_miss():
     assert ev.related is not None and ev.related.type == "shot"
 
 
+def test_rebound_requires_confident_parent_shot():
+    player = _track(4, "player", [(t, *_box(200)) for t in (5.4, 5.6, 5.8, 6.0, 6.2)], team=20)
+    ball = _track(
+        3,
+        "ball",
+        [
+            (5.0, 500, 100, 504, 104),
+            (5.2, 400, 150, 404, 154),
+            (5.6, 196, 198, 204, 202),
+            (5.8, 198, 198, 202, 202),
+            (6.0, 199, 198, 201, 202),
+        ],
+    )
+    weak = replace(_shot_ev(made=False), confidence=0.84)
+    assert rebound.detect(_ctx([player, ball]), [weak]) == []
+    strong = replace(_shot_ev(made=False), confidence=0.85)
+    assert len(rebound.detect(_ctx([player, ball]), [strong])) == 1
+
+
+def test_rebound_rejects_implausibly_long_parent_miss_flight():
+    player = _track(4, "player", [(t, *_box(200)) for t in (8.2, 8.4, 8.6)], team=20)
+    ball = _track(
+        3,
+        "ball",
+        [
+            (8.2, 196, 198, 204, 202),
+            (8.4, 198, 198, 202, 202),
+        ],
+    )
+    assert rebound.detect(_ctx([player, ball]), [_shot_ev(made=False, start_s=5.0, end_s=8.0)]) == []
+    plausible = rebound.detect(_ctx([player, ball]), [_shot_ev(made=False, start_s=5.0, end_s=7.0)])
+    assert len(plausible) == 1
+
+
+def test_rebound_gain_after_max_delay_is_rejected():
+    player = _track(4, "player", [(t, *_box(200)) for t in (7.6, 7.8, 8.0)], team=20)
+    ball = _track(
+        3,
+        "ball",
+        [
+            (7.6, 196, 198, 204, 202),
+            (7.8, 198, 198, 202, 202),
+            (8.0, 199, 198, 201, 202),
+        ],
+    )
+    assert rebound.detect(_ctx([player, ball]), [_shot_ev(made=False, start_s=5.0)]) == []
+
+
+def test_run_all_drops_rebounds_without_delivered_parent(monkeypatch):
+    import hoopstats.pipeline.detectors as pkg
+
+    delivered_shot = _shot_ev(made=False)
+    orphan = DetectedEvent(
+        type="rebound",
+        start_s=5.4,
+        payload={},
+        confidence=0.9,
+        detector=rebound.DETECTOR_NAME,
+        detector_version=rebound.DETECTOR_VERSION,
+        track_id=4,
+        team_id=20,
+    )
+    foreign_parent = DetectedEvent(
+        type="rebound",
+        start_s=5.6,
+        payload={},
+        confidence=0.9,
+        detector=rebound.DETECTOR_NAME,
+        detector_version=rebound.DETECTOR_VERSION,
+        track_id=4,
+        team_id=20,
+        related=_shot_ev(made=False, start_s=1.0),
+    )
+    valid = DetectedEvent(
+        type="rebound",
+        start_s=5.8,
+        payload={},
+        confidence=0.9,
+        detector=rebound.DETECTOR_NAME,
+        detector_version=rebound.DETECTOR_VERSION,
+        track_id=4,
+        team_id=20,
+        related=delivered_shot,
+    )
+    monkeypatch.setattr(pkg.shot, "detect", lambda c, **kwargs: [delivered_shot])
+    monkeypatch.setattr(pkg.assist, "detect", lambda c, shots, **kwargs: [])
+    monkeypatch.setattr(pkg.rebound, "detect", lambda c, shots, **kwargs: [orphan, foreign_parent, valid])
+    out = pkg.run_all(_ctx([]))
+    assert [(event.type, event.start_s, event.related_index) for event in out] == [
+        ("shot", 5.0, None),
+        ("rebound", 5.8, 0),
+    ]
+
+
 def test_rebound_needs_two_samples_and_miss():
     player = _track(4, "player", [(t, *_box(200)) for t in (5.4, 5.6, 5.8, 6.0)], team=20)
     one_sample = _track(3, "ball", [(5.0, 500, 100, 504, 104), (5.6, 198, 198, 202, 202), (6.2, 500, 100, 504, 104)])
@@ -117,6 +212,110 @@ def test_rebound_needs_two_samples_and_miss():
     two_samples = _track(3, "ball", [(5.0, 500, 100, 504, 104), (5.6, 198, 198, 202, 202), (5.8, 198, 198, 202, 202)])
     assert rebound.detect(_ctx([player, two_samples]), [_shot_ev(made=True)]) == []
     assert rebound.detect(_ctx([player, two_samples]), []) == []
+
+
+def test_run_all_suppresses_impossible_shot_sequences_and_distant_shots(monkeypatch):
+    import hoopstats.pipeline.detectors as pkg
+    from hoopstats.pipeline.detectors import DetectedEvent
+
+    def ev(start, made, conf, x, hoop_x):
+        return DetectedEvent(
+            type="shot",
+            start_s=start,
+            payload={"made": made, "points": 3, "x": x, "y": 7.0},
+            confidence=conf,
+            detector="trajectory-shot",
+            detector_version="1",
+            hoop_x=hoop_x,
+            hoop_y=7.5,
+        )
+
+    kept = ev(10.0, True, 0.9, 5.0, 1.575)
+    opposite = ev(11.0, True, 0.9, 20.0, 26.425)
+    distant = ev(20.0, False, 0.9, 20.0, 1.575)
+    monkeypatch.setattr(pkg.shot, "detect", lambda c, **kwargs: [kept, opposite, distant])
+    monkeypatch.setattr(pkg.assist, "detect", lambda c, shots, **kwargs: [])
+    monkeypatch.setattr(pkg.rebound, "detect", lambda c, shots, **kwargs: [])
+    out = pkg.run_all(_ctx([]))
+    assert [c.start_s for c in out] == [10.0]
+
+
+def test_live_player_gate_rejects_shot_with_no_players_on_court():
+    import hoopstats.pipeline.detectors as pkg
+    from hoopstats import calibration
+    from hoopstats.pipeline import geometry
+    from hoopstats.pipeline.detectors import DetectedEvent
+
+    pts = [
+        {"u": 40, "v": 40, "x": 0, "y": 0},
+        {"u": 600, "v": 40, "x": 28, "y": 0},
+        {"u": 600, "v": 340, "x": 28, "y": 15},
+        {"u": 40, "v": 340, "x": 0, "y": 15},
+    ]
+    ctx = _ctx([_track(i, "player", [(t, 0, 0, 10, 10) for t in (4.9, 5.0, 5.2)]) for i in range(1, 7)])
+    ctx = DetectorContext(
+        game_id=1,
+        duration_s=20.0,
+        court_standard="FIBA",
+        calibration={"source": "manual", "homography": calibration.compute_homography(pts)},
+        width=640,
+        height=420,
+        tracks=ctx.tracks,
+    )
+    event = DetectedEvent(
+        type="shot",
+        start_s=5.0,
+        payload={"made": False, "points": 2, "x": 5.0, "y": 7.0},
+        confidence=0.9,
+        detector="trajectory-shot",
+        detector_version="1",
+        hoop_x=1.575,
+        hoop_y=7.5,
+    )
+    players = geometry.player_timelines(ctx.tracks)
+    assert pkg._filter_shots(ctx, [event], players) == []
+
+
+def test_live_player_gate_skips_when_calibration_does_not_cover_event():
+    import hoopstats.pipeline.detectors as pkg
+    from hoopstats import calibration
+    from hoopstats.pipeline import geometry
+    from hoopstats.pipeline.detectors import DetectedEvent
+
+    pts = [
+        {"u": 40, "v": 40, "x": 0, "y": 0},
+        {"u": 600, "v": 40, "x": 28, "y": 0},
+        {"u": 600, "v": 340, "x": 28, "y": 15},
+        {"u": 40, "v": 340, "x": 0, "y": 15},
+    ]
+    homography = calibration.compute_homography(pts)
+    tracks = [_track(i, "player", [(t, 0, 0, 10, 10) for t in (4.9, 5.0, 5.2)]) for i in range(1, 7)]
+    ctx = DetectorContext(
+        game_id=1,
+        duration_s=20.0,
+        court_standard="FIBA",
+        calibration={
+            "source": "manual",
+            "homography": homography,
+            "segments": [{"start_s": 10.0, "end_s": 20.0, "homography": homography}],
+        },
+        width=640,
+        height=420,
+        tracks=tracks,
+    )
+    event = DetectedEvent(
+        type="shot",
+        start_s=5.0,
+        payload={"made": False, "points": 2, "x": 5.0, "y": 7.0},
+        confidence=0.9,
+        detector="trajectory-shot",
+        detector_version="1",
+        hoop_x=1.575,
+        hoop_y=7.5,
+    )
+    players = geometry.player_timelines(ctx.tracks)
+    assert pkg._scene_players(ctx, players, (4.5, 7.0)) == (None, None)
+    assert pkg._filter_shots(ctx, [event], players) == [event]
 
 
 def test_run_all_registers_detectors_and_relations(monkeypatch):
@@ -488,14 +687,14 @@ def _rebound_setup(court_x, court_y=7.5):
     return ctx
 
 
-def _free_throw_ev(*, end_s=5.0, hoop=None):
+def _free_throw_ev(*, end_s=5.0, hoop=None, confidence=0.84):
     hoop_x, hoop_y = hoop if hoop is not None else (None, None)
     return DetectedEvent(
         type="free_throw",
         start_s=5.0,
         end_s=end_s,
         payload={"made": False},
-        confidence=0.86,
+        confidence=confidence,
         detector="trajectory-shot",
         detector_version="1",
         track_id=1,
@@ -514,6 +713,9 @@ def test_rebound_free_throw_miss_uses_location_gate():
 
     legacy = rebound.detect(_rebound_setup(2.5), [_free_throw_ev()])
     assert len(legacy) == 1 and legacy[0].confidence == pytest.approx(rebound.UNTRUSTED_REBOUND_CONFIDENCE_CAP)
+
+    too_weak = _free_throw_ev(hoop=(1.575, 7.5), confidence=0.79)
+    assert rebound.detect(_rebound_setup(2.5), [too_weak]) == []
 
 
 def test_rebound_legacy_shot_out_of_bounds_fails_closed():

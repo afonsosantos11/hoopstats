@@ -156,6 +156,68 @@ test('recentDecided selects the exact sorted top-k or all decided calls', () => 
   assert.deepEqual(lib.recentDecided(null, 4, true), { total: 0, rows: [] });
 });
 
+test('matchesConfidenceFilter splits calls at the 0.85 threshold and handles missing confidence', () => {
+  assert.equal(lib.matchesConfidenceFilter(0.84, 'all'), true);
+  assert.equal(lib.matchesConfidenceFilter(0.84, 'low'), true);
+  assert.equal(lib.matchesConfidenceFilter(0.84, 'high'), false);
+  assert.equal(lib.matchesConfidenceFilter(0.85, 'low'), false);
+  assert.equal(lib.matchesConfidenceFilter(0.85, 'high'), true);
+  assert.equal(lib.matchesConfidenceFilter(0.99, 'high'), true);
+  assert.equal(lib.matchesConfidenceFilter(null, 'low'), true);
+  assert.equal(lib.matchesConfidenceFilter(null, 'high'), false);
+  assert.equal(lib.matchesConfidenceFilter(undefined, 'low'), true);
+  assert.equal(lib.matchesConfidenceFilter(NaN, 'high'), false);
+  assert.equal(lib.matchesConfidenceFilter(0.5, undefined), true);
+  assert.equal(lib.matchesConfidenceFilter(0.5, 'all'), true);
+});
+
+test('matchesPlayerFilter separates calls needing a player from assigned calls', () => {
+  assert.equal(lib.matchesPlayerFilter(1, 'all'), true);
+  assert.equal(lib.matchesPlayerFilter(null, 'all'), true);
+  assert.equal(lib.matchesPlayerFilter(1, 'has'), true);
+  assert.equal(lib.matchesPlayerFilter(null, 'has'), false);
+  assert.equal(lib.matchesPlayerFilter(undefined, 'needs'), true);
+  assert.equal(lib.matchesPlayerFilter(1, 'needs'), false);
+  assert.equal(lib.matchesPlayerFilter(1, undefined), true);
+  assert.equal(lib.matchesPlayerFilter(null, 'weird'), true);
+});
+
+test('confidence filtering and bulk reject use per-type thresholds when provided', () => {
+  assert.equal(lib.confidenceThreshold('assist', { shot: 0.85, assist: 0.8 }), 0.8);
+  assert.equal(lib.confidenceThreshold('shot', undefined), 0.85);
+  assert.equal(lib.matchesConfidenceFilter(0.82, 'high', 0.8), true);
+  assert.equal(lib.matchesConfidenceFilter(0.82, 'low', 0.8), false);
+  const events = [{ id: 1, type: 'assist', status: 'pending', confidence: 0.82 }, { id: 2, type: 'assist', status: 'pending', confidence: 0.79 }];
+  assert.deepEqual(lib.bulkRejectCandidates(events, { assist: 0.8 }).map((e) => e.id), [2]);
+});
+
+test('bulk reject skips free throws unless explicitly included', () => {
+  const events = [
+    { id: 1, type: 'shot', status: 'pending', confidence: 0.8 },
+    { id: 2, type: 'free_throw', status: 'pending', confidence: 0.84 },
+  ];
+  const thresholds = { shot: 0.85, free_throw: 0.85 };
+  assert.equal(lib.matchesConfidenceFilter(0.84, 'low', lib.confidenceThreshold('free_throw', thresholds)), true);
+  assert.deepEqual(lib.bulkRejectCandidates(events, thresholds).map((e) => e.id), [1]);
+  assert.deepEqual(lib.bulkRejectCandidates(events, thresholds, true).map((e) => e.id), [1, 2]);
+});
+
+test('bulkRejectCandidates only returns pending finite calls strictly below 0.85', () => {
+  const ev = (id, extra = {}) => ({ id, status: 'pending', confidence: 0.5, ...extra });
+  const events = [
+    ev(1, { confidence: 0.84 }),
+    ev(2, { confidence: 0.85 }),
+    ev(3, { confidence: 0.95 }),
+    ev(4, { confidence: null }),
+    ev(5, { confidence: NaN }),
+    ev(6, { confidence: 0.2, status: 'confirmed' }),
+    ev(7, { confidence: 0.7 }),
+  ];
+  assert.deepEqual(lib.bulkRejectCandidates(events).map((e) => e.id), [1, 7]);
+  assert.deepEqual(lib.bulkRejectCandidates(null), []);
+  assert.deepEqual(lib.bulkRejectCandidates(undefined), []);
+});
+
 test('manualCallDef maps the picker values to API payloads', () => {
   assert.deepEqual(lib.manualCallDef('shot_3_made'), { type: 'shot', payload: { made: true, points: 3 } });
   assert.deepEqual(lib.manualCallDef('shot_2_miss'), { type: 'shot', payload: { made: false, points: 2 } });

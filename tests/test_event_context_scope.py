@@ -75,6 +75,7 @@ def test_scoped_list_preserves_player_team_segment_and_override_semantics(conn):
         g["id"],
         [make_candidate(track_id=track["id"], confidence=0.2, start_s=start) for start in (10, 60, 120, 130)],
         {"shot": 0.85},
+        confirm=True,
     )
     manual = events.create_manual_event(conn, g["id"], "shot", 30, {"made": True, "points": 3}, player_id=p2["id"])
     by_start = {e["start_s"]: e for e in events.list_events(conn, g["id"])}
@@ -126,6 +127,7 @@ def test_get_and_update_auto_event_resolve_segment_and_track_fallback(conn):
             make_candidate(track_id=track["id"], confidence=0.2, start_s=200),
         ],
         {"shot": 0.85},
+        confirm=True,
     )
     by_start = {e["start_s"]: e for e in events.list_events(conn, g["id"])}
     auto = by_start[10.0]
@@ -166,6 +168,7 @@ def test_update_event_keeps_linked_auto_status_logic(conn):
             ),
         ],
         {"shot": 0.85, "assist": 0.8},
+        confirm=True,
     )
     shot, assist = events.list_events(conn, g["id"])
     assert shot["status"] == assist["status"] == "confirmed"
@@ -214,6 +217,7 @@ def test_unresolved_auto_events_use_one_bulk_segment_query(conn):
         [make_candidate(track_id=clean["id"], confidence=0.2, start_s=t) for t in clean_times]
         + [make_candidate(track_id=malformed["id"], confidence=0.2, start_s=t) for t in malformed_times],
         {"shot": 0.85},
+        confirm=True,
     )
 
     rows = conn.execute("SELECT * FROM events WHERE game_id = ? ORDER BY start_s, id", (g["id"],)).fetchall()
@@ -245,6 +249,7 @@ def test_single_unresolved_event_queries_only_matching_segment(conn):
         g["id"],
         [make_candidate(track_id=track["id"], confidence=0.2, start_s=9991.0)],
         {"shot": 0.85},
+        confirm=True,
     )
     event = events.list_events(conn, g["id"])[0]
     row = conn.execute("SELECT * FROM events WHERE id = ?", (event["id"],)).fetchone()

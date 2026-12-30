@@ -148,11 +148,11 @@ def test_run_analysis_end_to_end(conn, settings):
     shot = shots[0]
     assert shot["source"] == "auto" and shot["payload"]["made"] is True and shot["payload"]["points"] == 3
     assert shot["player_id"] == ana["id"] and shot["team_id"] == h["id"]
-    assert shot["status"] == "confirmed"
+    assert shot["status"] == "pending"
     assert (shot["payload"]["x"], shot["payload"]["y"]) == (pytest.approx(9.0), pytest.approx(6.0))
     box = stats.game_stats(conn, g["id"])
     ana_row = [r for r in box["players"] if r["player_id"] == ana["id"]][0]
-    assert ana_row["pts"] == 3 and box["teams"]["home"]["pts"] == 3 and box["teams"]["away"]["pts"] == 0
+    assert ana_row["pts"] == 0 and box["teams"]["home"]["pts"] == 0 and box["teams"]["away"]["pts"] == 0
 
 
 class InterruptingDetector(E2EDetector):
@@ -594,6 +594,7 @@ def test_exclude_decided_suppresses_only_decided_auto_events(conn):
             make_candidate(**kw, start_s=30.0, confidence=0.9),
         ],
         {"shot": 0.85},
+        confirm=True,
     )
     confirmed = [e for e in events.list_events(conn, g["id"]) if e["status"] == "confirmed"]
     events.update_event(conn, confirmed[0]["id"], {"status": "rejected"})
@@ -616,7 +617,7 @@ def test_exclude_decided_converts_and_remaps_relations(conn):
     tr = tracks.create_track(conn, g["id"], "player", 0, 100, team_id=p1["team_id"])
     kw = dict(type="shot", payload={"made": True, "points": 2}, team_id=p1["team_id"], track_id=tr["id"])
     events.replace_pending_auto_events(
-        conn, g["id"], [make_candidate(**kw, start_s=10.0, confidence=0.95)], {"shot": 0.85}
+        conn, g["id"], [make_candidate(**kw, start_s=10.0, confidence=0.95)], {"shot": 0.85}, confirm=True
     )  # auto-confirmed
     confirmed_id = events.list_events(conn, g["id"])[0]["id"]
     decided_shot = make_candidate(**kw, start_s=10.0, confidence=0.95)
@@ -900,9 +901,9 @@ def test_multiple_workers_process_queued_jobs_concurrently_without_duplicates(co
                 assert games.get_game(conn, g["id"])["status"] == "ready"
                 assert len(tracks.list_tracks(conn, g["id"])) == 3
                 shots = events.list_events(conn, g["id"], type="shot")
-                assert len(shots) == 1 and shots[0]["status"] == "confirmed"
+                assert len(shots) == 1 and shots[0]["status"] == "pending"
                 box = stats.game_stats(conn, g["id"])
-                assert box["teams"]["home"]["pts"] == 3 and box["teams"]["away"]["pts"] == 0
+                assert box["teams"]["home"]["pts"] == 0 and box["teams"]["away"]["pts"] == 0
 
         for worker in workers:
             assert worker.run_once() is False
@@ -936,7 +937,10 @@ def test_redetect_after_calibration_change_preserves_tracks_and_confirmed(conn, 
     assert worker.run_once() is True
     assert state.get_processing(conn, g["id"])["status"] == "done"
     assert [t["id"] for t in tracks.list_tracks(conn, g["id"])] == [t["id"] for t in before_tracks]
-    assert [e["id"] for e in events.list_events(conn, g["id"])] == [e["id"] for e in before_events]
+    after_events = events.list_events(conn, g["id"])
+    assert [(e["type"], e["status"], e["start_s"]) for e in after_events] == [
+        (e["type"], e["status"], e["start_s"]) for e in before_events
+    ]
     assert games.get_game(conn, g["id"])["status"] == "ready"
 
 
@@ -1103,6 +1107,7 @@ def test_retry_failed_partial_analysis_clears_and_does_not_duplicate(conn, setti
             )
         ],
         {"shot": 0.85},
+        confirm=True,
     )
     games.set_capabilities(conn, g["id"], {"stale": True})
 
@@ -1120,9 +1125,9 @@ def test_retry_failed_partial_analysis_clears_and_does_not_duplicate(conn, setti
     assert artifact.exists()
     assert len(tracks.list_tracks(conn, g["id"])) == 3
     shots = events.list_events(conn, g["id"], type="shot")
-    assert len(shots) == 1 and shots[0]["status"] == "confirmed"
+    assert len(shots) == 1 and shots[0]["status"] == "pending"
     box = stats.game_stats(conn, g["id"])
-    assert box["teams"]["home"]["pts"] == 3 and box["teams"]["away"]["pts"] == 0
+    assert box["teams"]["home"]["pts"] == 0 and box["teams"]["away"]["pts"] == 0
 
 
 def test_worker_records_whitespace_error(conn, settings):

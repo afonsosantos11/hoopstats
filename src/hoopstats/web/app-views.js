@@ -79,17 +79,29 @@ var HSApp;
         const periodOpts = '<option value="">All periods</option>' + periods.map((label) => '<option value="' + HSApp.esc(label) + '"' + (f.period === label ? ' selected' : '') + '>' + HSApp.esc(label) + '</option>').join('');
         const groups = [['all', 'All'], ['shots', 'Shots'], ['free_throws', 'Free throws'], ['boards_ast', 'Rebounds+Assists'], ['other', 'Other']];
         const groupOpts = groups.map(([v, l]) => '<option value="' + v + '"' + (f.group === v ? ' selected' : '') + '>' + l + '</option>').join('');
+        const conf = f.confidence || 'all';
+        const confBands = [['all', 'All'], ['low', 'Below line'], ['high', 'At/above line']];
+        const confOpts = confBands.map(([v, l]) => '<option value="' + v + '"' + (conf === v ? ' selected' : '') + '>' + l + '</option>').join('');
+        const player = f.player || 'all';
+        const playerBands = [['all', 'All'], ['needs', 'Needs player'], ['has', 'Has player']];
+        const playerOpts = playerBands.map(([v, l]) => '<option value="' + v + '"' + (player === v ? ' selected' : '') + '>' + l + '</option>').join('');
         const home = HSApp.gameSideTeam(g, 'home'), away = HSApp.gameSideTeam(g, 'away');
         const teamOpts = '<option value="">All</option>' + [home, away].filter(Boolean).map((t) => '<option value="' + t.id + '"' + (String(f.team) === String(t.id) ? ' selected' : '') + '>' + HSApp.esc(t.name) + '</option>').join('');
         const list = visible || HSApp.filteredQueue();
         const lazyJump = list.length > HSApp.QUEUE_WINDOW_THRESHOLD;
         const jump = list.length ? '<label class="dd-jump"><span>Jump to call</span><select class="dd-select" data-change="jump-call" data-focus-key="jump-call" aria-label="Jump to call"' + (lazyJump ? ' data-lazy-jump="1"' : '') + '>' +
             (lazyJump ? HSApp.jumpOptionHtml(cur || list[0], true) : HSApp.jumpOptionsHtml(list, cur ? cur.id : null)) + '</select></label>' : '';
+        const bulkCount = HSApp.bulkRejectCandidates(list, HSApp.state.thresholds, f.group === 'free_throws').length;
+        const bulkBusy = !!HSApp.state.inflight.bulkReject;
+        const bulk = bulkCount ? '<button type="button" class="dd-btn line small dd-bulkreject" data-act="bulk-reject"' + (bulkBusy ? ' disabled' : '') + ' aria-label="Scratch ' + bulkCount + ' filtered calls below their confidence threshold">' +
+            (bulkBusy ? 'Scratching…' : 'Scratch ' + bulkCount + ' low-conf') + '</button>' : '';
         return '<div class="dd-filters" role="group" aria-label="Filter pending calls">' +
             '<label class="dd-filter"><span>Period</span><select class="dd-select" data-change="filter-period" data-focus-key="filter-period" aria-label="Filter by period">' + periodOpts + '</select></label>' +
             '<label class="dd-filter"><span>Type</span><select class="dd-select" data-change="filter-group" data-focus-key="filter-group" aria-label="Filter by call type">' + groupOpts + '</select></label>' +
             '<label class="dd-filter"><span>Team</span><select class="dd-select" data-change="filter-team" data-focus-key="filter-team" aria-label="Filter by team">' + teamOpts + '</select></label>' +
-            jump + '</div>';
+            '<label class="dd-filter"><span>Player</span><select class="dd-select" data-change="filter-player" data-focus-key="filter-player" aria-label="Filter by player status">' + playerOpts + '</select></label>' +
+            '<label class="dd-filter"><span>Confidence</span><select class="dd-select" data-change="filter-confidence" data-focus-key="filter-confidence" aria-label="Filter by confidence">' + confOpts + '</select></label>' +
+            bulk + jump + '</div>';
     }
     HSApp.filterBar = filterBar;
     function queueCardHtml(q, on, picked) {
@@ -336,7 +348,7 @@ var HSApp;
         if (!cur) {
             if (HSApp.state.queue.length) {
                 return '<div class="dd-flow">' + filterBar(null, visible) + batchBar(visible) +
-                    '<section class="dd-empty"><h1>No calls match these filters</h1><p>Try another period, type or team, or clear the filters to see every pending call.</p>' +
+                    '<section class="dd-empty"><h1>No calls match these filters</h1><p>Try another period, type, team, player or confidence, or clear the filters to see every pending call.</p>' +
                     '<div class="dd-emptybtns"><button type="button" class="dd-btn ink" data-act="clear-filters">Clear filters</button></div>' + anNote + '</section>' +
                     HSApp.manualAddForm() + HSApp.editPanel() + HSApp.decidedList() + HSApp.manualList() +
                     '</div>';
@@ -480,7 +492,7 @@ var HSApp;
             if (caps.detectors)
                 items.push(['Detectors', Object.keys(caps.detectors).filter((k) => caps.detectors[k]).join(', ') || 'none']);
             if (caps.manual_only && caps.manual_only.length)
-                items.push(['Always by hand', caps.manual_only.map((t) => t.replace('_', ' ')).join(', ')]);
+                items.push(['Manual entry', caps.manual_only.map((t) => t.replace('_', ' ')).join(', ')]);
             capsHtml = '<ul class="dd-caps">' + items.map(([k, v]) => '<li><b>' + HSApp.esc(k) + '</b><span>' + HSApp.esc(v) + '</span></li>').join('') + '</ul>';
         }
         const tr = caps && caps.tracking;
@@ -686,7 +698,7 @@ var HSApp;
             body = '<p class="dd-emptyline">Could not load player tracks. ' + HSApp.esc(HSApp.state.identityError) + '</p>';
         }
         else if (!n) {
-            body = '<p class="dd-emptyline">No player tracks yet. Run the analysis to create tracks, then assign the ones without a confident identity.</p>';
+            body = '<p class="dd-emptyline">' + (HSApp.state.identityCalledOnly ? 'No player tracks with calls yet. Show all player tracks to assign identities ahead of review.' : 'No player tracks yet. Run the analysis to create tracks, then assign the ones without a confident identity.') + '</p>';
         }
         else {
             if (pages > 1) {
@@ -696,10 +708,23 @@ var HSApp;
                     '<button type="button" class="dd-btn line small" data-act="identity-next"' + (page >= pages - 1 ? ' disabled' : '') + '>Next</button></div>';
             }
             body = pageTracks.map((t) => {
-                const reads = (readsBy[t.id] || []).slice(0, 3);
+                const trackReads = readsBy[t.id] || [];
+                const reads = trackReads.slice(0, 3);
                 const readText = reads.length ? ' · jersey reads ' + reads.map((r) => '#' + HSApp.esc(r.number) + ' (' + r.confidence.toFixed(2) + ')').join(', ') : '';
                 const sharedPlayer = t.segments.length > 0 && t.segments.every((s) => s.player_id === t.segments[0].player_id) ? t.segments[0].player_id : null;
+                const assigned = t.segments.some((s) => s.player_id != null);
+                const suggested = !assigned && t.suggested_player_id != null ? HSApp.playerInfo(t.suggested_player_id) : null;
+                const suggestedNumber = t.suggested_number != null ? String(t.suggested_number) : (suggested ? suggested.number : '');
+                const suggestHtml = suggested
+                    ? '<small class="dd-suggest">Suggested: ' + HSApp.esc(suggested.name) + ' (#' + HSApp.esc(suggestedNumber) + ')</small>' +
+                        '<button type="button" class="dd-btn line small dd-suggestuse" data-act="use-suggestion" data-track="' + t.id + '" data-player="' + suggested.id + '"' +
+                        (HSApp.state.inflight['track:' + t.id] ? ' disabled' : '') +
+                        ' aria-label="Assign whole track ' + t.id + ' to suggested player ' + HSApp.esc(suggested.name) + '">Use suggestion</button>'
+                    : '';
+                const calls = Number(t.event_count || 0);
                 const head = '<div class="dd-trackhead"><b>Track #' + t.id + '</b>' +
+                    '<small class="dd-trackmeta">' + calls + ' call' + (calls === 1 ? '' : 's') + ' · ' + HSApp.fmtTime(Number(t.duration_s || 0)) + '</small>' +
+                    suggestHtml +
                     '<select class="dd-select" data-change="track-team" data-track="' + t.id + '"' + (HSApp.state.inflight['track:' + t.id] ? ' disabled' : '') + ' aria-label="Team for track ' + t.id + '">' + teamOptions(t.team_id) + '</select>' +
                     '<select class="dd-select" data-change="track-player" data-lazy-roster="1" data-track="' + t.id + '" aria-label="Assign whole track ' + t.id + ' to player">' + HSApp.lazyRosterOptions('Whole track player', sharedPlayer) + '</select></div>';
                 const expandedSegments = !!HSApp.state.segmentsExpanded[t.id];
@@ -725,12 +750,20 @@ var HSApp;
             }).join('');
         }
         const swapped = !!g.swap_teams;
+        const scope = '<div class="dd-checkrow"><button type="button" class="dd-btn line small" data-act="identity-scope" aria-pressed="' + (HSApp.state.identityCalledOnly ? 'true' : 'false') + '">' +
+            (HSApp.state.identityCalledOnly ? 'Showing tracks with calls' : 'Showing all player tracks') + '</button>' +
+            '<button type="button" class="dd-btn line small" data-act="identity-oncourt" aria-pressed="' + (HSApp.state.identityOnCourtOnly ? 'true' : 'false') + '">' +
+            (HSApp.state.identityOnCourtOnly ? 'On-court only' : 'Include off-court') + '</button>' +
+            '<span class="dd-formnote">Filter by called tracks and by calibrated on-court foot positions.</span></div>';
         const swap = '<div class="dd-checkrow"><span class="dd-pill ' + (swapped ? 'warn' : '') + '">' + (swapped ? 'Home/away swapped' : 'Automatic jersey colours') + '</span>' +
             '<button type="button" class="dd-btn line small" data-act="swap-teams"' + (HSApp.state.inflight.swapTeams ? ' disabled' : '') + '>' + HSApp.icon('refresh') + 'Swap home/away teams</button></div>' +
             '<p class="dd-formnote" style="margin-bottom:8px">' + (swapped ? 'Home team is currently assigned to the opposite colour cluster. ' : '') + 'Use this if automatic jersey-colour clustering put players on the wrong team.</p>';
         return '<section class="dd-card" aria-label="Player identity">' +
-            '<div class="dd-cardhead"><h2>Identity</h2><span>' + n + ' player track' + (n === 1 ? '' : 's') + (pages > 1 ? ' · page ' + (page + 1) + ' of ' + pages : '') + '</span></div>' +
-            '<div class="dd-cardbody">' + swap + pager + body + '</div>' +
+            '<div class="dd-cardhead"><h2>Identity</h2><span>' + n + ' player track' + (n === 1 ? '' : 's') + (HSApp.state.identityCalledOnly ? ' with calls' : '') + (pages > 1 ? ' · page ' + (page + 1) + ' of ' + pages : '') + '</span></div>' +
+            (HSApp.state.identityOnCourtOnly && pageTracks.length > 0 && pageTracks.every((t) => t.on_court == null)
+                ? '<p class="dd-formnote" role="status">On-court filtering is unavailable for this game (missing tracking artifact or calibration), so all matching tracks are shown.</p>'
+                : '') +
+            '<div class="dd-cardbody">' + scope + swap + pager + body + '</div>' +
             '<div class="dd-cardfoot"><span class="dd-formnote">Assigning a segment links every automatic call on that stretch of video to the player; confirmed events move with it.</span></div>' +
             '</section>';
     }
