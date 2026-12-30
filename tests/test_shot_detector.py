@@ -556,6 +556,65 @@ def test_decelerating_ball_tail_uses_linear_recovery_for_free_throw():
     assert got[0].confidence < 0.85
 
 
+def test_short_single_sample_rim_start_blip_is_rejected():
+    shooter = _player(1.575, 7.5, tid=4, team_id=10, times=(0.0, 0.1, 0.2, 0.3))
+    ball = _ball(
+        [
+            (0.0, LEFT_HOOP[0], LEFT_HOOP[1] + 5),
+            (0.1, LEFT_HOOP[0], LEFT_HOOP[1] + 30),
+            (0.2, LEFT_HOOP[0] - 10, LEFT_HOOP[1] + 40),
+            (0.3, LEFT_HOOP[0] + 40, LEFT_HOOP[1] + 20),
+        ]
+    )
+    assert shot.detect(_ctx([shooter, ball])) == []
+
+    # The same isolated rim contact after a sustained track still carries enough evidence.
+    sustained = _ball(
+        [
+            (0.0, LEFT_HOOP[0], LEFT_HOOP[1] + 5),
+            (0.1, LEFT_HOOP[0], LEFT_HOOP[1] + 30),
+            (0.2, LEFT_HOOP[0] - 10, LEFT_HOOP[1] + 40),
+            (0.3, LEFT_HOOP[0] + 40, LEFT_HOOP[1] + 20),
+            (0.5, LEFT_HOOP[0] + 50, LEFT_HOOP[1] + 30),
+            (0.6, LEFT_HOOP[0] + 60, LEFT_HOOP[1] + 40),
+        ]
+    )
+    got = shot.detect(_ctx([_player(1.575, 7.5, tid=4, team_id=10, times=tuple(i * 0.1 for i in range(7))), sustained]))
+    assert len(got) == 1 and got[0].type == "shot" and got[0].track_id == 4
+
+
+def test_stitched_ball_track_recovers_shot_after_large_gap():
+    shooter = _player(1.575, 7.5, tid=4, team_id=10, times=tuple(i * 0.1 for i in range(20)))
+    visit = [
+        (0.8, LEFT_HOOP[0] + 10, LEFT_HOOP[1] - 5),
+        (1.0, LEFT_HOOP[0] + 10, LEFT_HOOP[1] + 5),
+    ]
+    stitched = _ball(
+        [
+            (0.0, LEFT_HOOP[0], LEFT_HOOP[1] + 20),
+            (0.2, LEFT_HOOP[0], LEFT_HOOP[1] + 40),
+            *visit,
+        ]
+    )
+    got = shot.detect(_ctx([shooter, stitched]))
+    assert len(got) == 1
+    ev = got[0]
+    assert ev.type == "shot" and ev.payload["made"] is False and ev.payload["points"] == 2
+    assert ev.start_s == pytest.approx(0.8)
+    assert ev.track_id == 4
+
+    # A short gap stays part of the same track and keeps the below-rim approach rejection.
+    continuous = _ball(
+        [
+            (0.0, LEFT_HOOP[0], LEFT_HOOP[1] + 20),
+            (0.4, LEFT_HOOP[0], LEFT_HOOP[1] + 40),
+            (0.8, LEFT_HOOP[0] + 10, LEFT_HOOP[1] - 5),
+            (1.0, LEFT_HOOP[0] + 10, LEFT_HOOP[1] + 5),
+        ]
+    )
+    assert shot.detect(_ctx([shooter, continuous])) == []
+
+
 def test_ball_tail_short_of_rim_recovers_pending_shot():
     shooter = _player(10.0, 7.5, tid=4, team_id=10, times=tuple(i * 0.1 for i in range(13)))
     ball = _ball(

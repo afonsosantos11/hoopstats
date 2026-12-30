@@ -27,7 +27,7 @@ namespace HSApp {
     reads: HS.JerseyRead[];
   }
   async function fetchIdentityPage(id: number, page: number): Promise<IdentityPageData> {
-    const fetchPage = (p: number) => api('/games/' + id + '/identity?offset=' + (p * IDENTITY_PAGE_SIZE) + '&limit=' + IDENTITY_PAGE_SIZE + '&called_only=' + state.identityCalledOnly);
+    const fetchPage = (p: number) => api('/games/' + id + '/identity?offset=' + (p * IDENTITY_PAGE_SIZE) + '&limit=' + IDENTITY_PAGE_SIZE + '&called_only=' + state.identityCalledOnly + '&on_court_only=' + state.identityOnCourtOnly);
     let wanted = Math.max(0, page);
     let data = await fetchPage(wanted);
     let total = Number(data && data.total) || 0;
@@ -129,7 +129,7 @@ namespace HSApp {
     if (state.gameId !== id) {
       state.selectedId = null; state.lastDecidedId = null;
       state.identityPage = 0;
-      state.filters = { period: '', group: 'all', team: '', confidence: 'all' };
+      state.filters = { period: '', group: 'all', team: '', confidence: 'all', player: 'all' };
     }
     state.gameId = id;
     state.game = game;
@@ -1169,7 +1169,7 @@ namespace HSApp {
       const gameChanged = view !== 'games' && gid !== previousGameId;
       if (gameChanged || view !== 'review') {
         state.editId = null; state.manualOpen = false;
-        state.filters = { period: '', group: 'all', team: '', confidence: 'all' };
+        state.filters = { period: '', group: 'all', team: '', confidence: 'all', player: 'all' };
       }
       if (view !== 'games') state.rosterEditId = null;
       if (gameChanged || view !== 'setup') { state.cal = blankCal(); state.presetsShowAll = false; state.segmentsExpanded = {}; }

@@ -144,6 +144,11 @@ class JerseyReadOut(StrictModel):
 class IdentityTrackOut(TrackOut):
     event_count: int
     duration_s: float
+    on_court: bool | None = None
+    on_court_ratio: float | None = None
+    suggested_player_id: int | None = None
+    suggested_number: str | None = None
+    suggested_confidence: float | None = None
 
 
 class IdentityPageOut(StrictModel):

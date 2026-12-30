@@ -572,7 +572,7 @@ def test_persistent_tesseract_uses_psm_whitelist_and_reuses_handle(monkeypatch):
         (1, "tessedit_char_whitelist", "0123456789"),
         (1, "debug_file", os.devnull),
     ]
-    assert [image[:2] for image in fake.images] == [(1, (120, 90)), (1, (120, 90))]
+    assert [image[:2] for image in fake.images] == [(1, (140, 110)), (1, (140, 110))]
     assert all(image[2:] == (255, 255, True) for image in fake.images)
     assert fake.recognized == [1, 1]
     assert fake.cleared == [1, 1]
@@ -1243,3 +1243,68 @@ def test_tesseract_reader_skips_tiny_crops(tmp_path):
     reader = identity.TesseractJerseyReader(binary)
     assert reader.read(np.zeros((8, 8, 3), np.uint8)) is None
     assert reader.read(np.zeros((20, 8, 3), np.uint8)) is None
+
+
+def test_preprocess_crop_upscales_pads_and_normalizes_contrast():
+    white = np.full((16, 16, 3), 255, np.uint8)
+    cv2.rectangle(white, (4, 3), (10, 8), (0, 0, 0), -1)
+    binary = identity._preprocess_crop(white)
+    assert binary is not None
+    assert binary.ndim == 2 and binary.dtype == np.uint8
+    assert binary.shape == (16 * 4 + 20, 16 * 4 + 20)
+    assert binary[:10].min() == 255 and binary[-10:].min() == 255
+    assert binary[:, :10].min() == 255 and binary[:, -10:].min() == 255
+    assert binary.min() == 0 and binary.max() == 255 and binary.mean() > 127
+    inverted = np.full((16, 16, 3), 0, np.uint8)
+    cv2.rectangle(inverted, (4, 3), (10, 8), (255, 255, 255), -1)
+    flipped = identity._preprocess_crop(inverted)
+    assert flipped is not None and flipped.mean() > 127 and flipped.min() == 0
+    assert identity._preprocess_crop(np.zeros((8, 8, 3), np.uint8)) is None
+    assert identity._preprocess_crop(np.zeros((20, 20, 5), np.uint8)) is None
+
+
+def test_suggest_identity_requires_strong_consistent_unique_match():
+    players = {
+        "23": [{"id": 1, "team_id": 1}],
+        "7": [{"id": 2, "team_id": 1}, {"id": 3, "team_id": 2}],
+    }
+    strong = [{"number": "23", "confidence": 0.7}, {"number": "23", "confidence": 0.8}]
+    suggestion = identity.suggest_identity(strong, players, team_id=2)
+    assert suggestion == identity.IdentitySuggestion(player_id=1, number="23", confidence=pytest.approx(0.75))
+    ambiguous = [{"number": "7", "confidence": 0.9}, {"number": "7", "confidence": 0.9}]
+    assert identity.suggest_identity(ambiguous, players, team_id=None) is None
+    resolved = identity.suggest_identity(ambiguous, players, team_id=2)
+    assert resolved is not None and resolved.player_id == 3
+    assert identity.suggest_identity(strong[:1], players, team_id=None) is None
+    assert (
+        identity.suggest_identity(
+            [{"number": "23", "confidence": 0.55}, {"number": "23", "confidence": 0.55}], players, team_id=None
+        )
+        is None
+    )
+    assert (
+        identity.suggest_identity(
+            [{"number": "23", "confidence": 0.9}, {"number": "23", "confidence": 0.4}], players, team_id=None
+        )
+        is None
+    )
+    assert (
+        identity.suggest_identity(
+            [{"number": "23", "confidence": 0.9}, {"number": "24", "confidence": 0.5}], players, team_id=None
+        )
+        is None
+    )
+    assert (
+        identity.suggest_identity(
+            [
+                {"number": "23", "confidence": 0.9},
+                {"number": "23", "confidence": 0.9},
+                {"number": "24", "confidence": 0.1},
+                {"number": "25", "confidence": 0.1},
+            ],
+            players,
+            team_id=None,
+        )
+        is None
+    )
+    assert identity.suggest_identity(strong, {"11": [{"id": 4, "team_id": 1}]}, team_id=None) is None

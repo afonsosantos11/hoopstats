@@ -51,6 +51,10 @@ CROSSING_EPS_PX = 1e-6
 MADE_BOUNCE_CLEARANCE_FACTOR = 0.5
 # A rim crossing supported only by a tiny trailing blob is ball-track noise, not a made basket.
 MADE_MIN_CROSSING_SIZE_HOOP_FRACTION = 0.45
+# A non-made shot touching the rim only on the first sample of a sub-0.4s track has no approach evidence.
+MIN_START_RIM_TRACK_DURATION_S = 0.4
+# Ball stitching can join unrelated detections across gaps; treat gaps longer than this as a new track segment.
+MIN_TRACK_SEGMENT_GAP_S = 0.5
 
 Box = tuple[float, float, float, float, float]
 Player = tuple[ArtifactTrack, list[float], list[Box]]
@@ -477,7 +481,15 @@ def _process_visit(
 ) -> DetectedEvent | None:
     visit_start_t = trajectory[first][0]
     visit_last_t = trajectory[last][0]
-    attribution_trajectory = trajectory if attribution_length is None else trajectory[:attribution_length]
+    separated_from_previous = (
+        attribution_length is None and first > 0 and visit_start_t - trajectory[first - 1][0] > MIN_TRACK_SEGMENT_GAP_S
+    )
+    if separated_from_previous:
+        segment_start = first
+        attribution_trajectory = trajectory[first:]
+    else:
+        segment_start = 0
+        attribution_trajectory = trajectory if attribution_length is None else trajectory[:attribution_length]
 
     made = False
     bounced_out = False
@@ -504,10 +516,13 @@ def _process_visit(
                 cross_t = t_k + frac * (t_next - t_k)
                 break
 
-    if first > 0:
+    if first > segment_start:
         prev_t, _prev_cx, prev_cy = trajectory[first - 1]
         if visit_start_t - prev_t > 1.0 or (not made and not bounced_out and prev_cy >= hoop.v):
             return None
+
+    if not made and first == last == 0 and trajectory[-1][0] - visit_start_t < MIN_START_RIM_TRACK_DURATION_S:
+        return None
 
     if made:
         clean = cross_cx is not None and abs(cross_cx - hoop.u) <= CLEAN_RADIUS_FACTOR * hoop.radius_px

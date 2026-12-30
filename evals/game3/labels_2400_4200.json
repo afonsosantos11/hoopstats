@@ -1,0 +1,313 @@
+{
+  "game_id": 3,
+  "segment": [
+    2400,
+    4200
+  ],
+  "scope": "full 2400-4200s segment ground truth for current auto events plus verified missed shots",
+  "labelling_method": "zoomed hoop-centered 800x450 contact sheets (-1.2s..+2.0s in 0.4s steps; full-frame -5s..+1s strips for assists; +-1s..+2.6s strips for rebounds), 0.1-0.25s tight strips for candidate missed-shot windows, and ball-track minimum distance to rim from the snapshot tracking artifact",
+  "note": "event_id values are a snapshot at 2026-12-30; evaluation matches labels by type and time, not id. Current DB had 27 events in this segment (20 shots, 4 assists, 3 rebounds).",
+  "labels": [
+    {
+      "id": 2255,
+      "event_id": 2255,
+      "type": "shot",
+      "time_s": 2503.6,
+      "label": "true",
+      "confidence": 0.75,
+      "evidence": "right wing/corner 3pt attempt; shooter jumps near 2503.6s, ball visible near rim/players converge 2504.0-2505.2s; ball-track min ~4.8px from rim at +1.0s"
+    },
+    {
+      "id": 2296,
+      "event_id": 2296,
+      "type": "assist",
+      "time_s": 2503.6,
+      "label": "uncertain",
+      "confidence": 0.4,
+      "evidence": "linked to true shot 2255; full-frame strip 2498.6-2504.6s does not resolve the preceding pass"
+    },
+    {
+      "id": 2256,
+      "event_id": 2256,
+      "type": "shot",
+      "time_s": 2979.1,
+      "label": "true",
+      "confidence": 0.75,
+      "evidence": "right wing 3pt jumper; ball high and ball-track reaches ~4.5px from rim at +1.1s; far-side detail limited"
+    },
+    {
+      "id": 2257,
+      "event_id": 2257,
+      "type": "shot",
+      "time_s": 2985.7,
+      "label": "true",
+      "confidence": 0.85,
+      "evidence": "left corner/wing: orange ball clearly high above left rim at 2986.1-2986.9s and ball bounces away high at 2987.3s; clear shot attempt"
+    },
+    {
+      "id": 2258,
+      "event_id": 2258,
+      "type": "shot",
+      "time_s": 2995.2,
+      "label": "true",
+      "confidence": 0.8,
+      "evidence": "right baseline close shot; ball visible high above rim 2995.6s and ball-track reaches ~4.3px from rim at +0.9s"
+    },
+    {
+      "id": 2297,
+      "event_id": 2297,
+      "type": "assist",
+      "time_s": 2995.2,
+      "label": "uncertain",
+      "confidence": 0.4,
+      "evidence": "linked to true shot 2258; full-frame strip 2990.2-2996.2s is too blurry to resolve the pass"
+    },
+    {
+      "id": 2259,
+      "event_id": 2259,
+      "type": "shot",
+      "time_s": 2997.5,
+      "label": "true",
+      "confidence": 0.65,
+      "evidence": "left rim: ball visible above backboard/rim at 2996.3-2997.5s with ball-track ~26px from rim at +0.3s and players reacting under rim 2998.3-2999.1s"
+    },
+    {
+      "id": 2260,
+      "event_id": 2260,
+      "type": "shot",
+      "time_s": 3031.4,
+      "label": "true",
+      "confidence": 0.7,
+      "evidence": "left hoop: dark ball clearly high above rim at 3031.4s then descends toward rim with players under rim 3031.8-3032.6s; tracker missed ball (~77px)"
+    },
+    {
+      "id": 2261,
+      "event_id": 2261,
+      "type": "shot",
+      "time_s": 3083.0,
+      "label": "uncertain",
+      "confidence": 0.45,
+      "evidence": "right baseline cluster: ball-track reaches ~18px from rim and players converge, but shot release/arc is not readable in frames 3081.8-3085.0s"
+    },
+    {
+      "id": 2262,
+      "event_id": 2262,
+      "type": "shot",
+      "time_s": 3280.9,
+      "label": "true",
+      "confidence": 0.75,
+      "evidence": "left hoop: orange ball near rim/backboard 3281.3-3281.7s with players reacting under rim 3282.1-3282.9s; shot attempt visible albeit blurry"
+    },
+    {
+      "id": 2263,
+      "event_id": 2263,
+      "type": "shot",
+      "time_s": 3294.2,
+      "label": "true",
+      "confidence": 0.75,
+      "evidence": "left hoop: orange ball arcs high above rim at 3294.6s and comes down near rim 3295.0s; clear attempted shot"
+    },
+    {
+      "id": 2264,
+      "event_id": 2264,
+      "type": "shot",
+      "time_s": 3306.1,
+      "label": "true",
+      "confidence": 0.95,
+      "evidence": "left corner 3pt attempt: orange ball clearly arcs high 3306.5s, reaches rim 3306.9-3307.3s and drops below rim 3307.7s; clear miss"
+    },
+    {
+      "id": 2321,
+      "event_id": 2321,
+      "type": "rebound",
+      "time_s": 3307.7,
+      "label": "uncertain",
+      "confidence": 0.45,
+      "evidence": "follows clear missed shot 2264; immediate scramble/jumping at rim 3307.7-3309.3s but clear possession gain is not resolved"
+    },
+    {
+      "id": 2265,
+      "event_id": 2265,
+      "type": "shot",
+      "time_s": 3330.6,
+      "label": "uncertain",
+      "confidence": 0.4,
+      "evidence": "right rim: players cluster/jump 3330.6-3332.2s but no clear ball arc/release; ball-track never closer than ~32px to rim"
+    },
+    {
+      "id": 2266,
+      "event_id": 2266,
+      "type": "shot",
+      "time_s": 3411.4,
+      "label": "uncertain",
+      "confidence": 0.45,
+      "evidence": "right hoop: players converge and jump under rim 3412.2-3413.4s but shot release/ball flight around 3411.4s is not resolved; ball-track ~31px from rim"
+    },
+    {
+      "id": 2322,
+      "event_id": 2322,
+      "type": "rebound",
+      "time_s": 3412.6,
+      "label": "uncertain",
+      "confidence": 0.4,
+      "evidence": "follows uncertain shot 2266; rebound jump contest under right rim 3413.0-3413.8s but possession gain not resolved"
+    },
+    {
+      "id": 2267,
+      "event_id": 2267,
+      "type": "shot",
+      "time_s": 3611.1,
+      "label": "true",
+      "confidence": 0.75,
+      "evidence": "right wing 3pt jumper; ball-track reaches ~7.0px from rim at +1.1s and players react under rim; far-side detail limited"
+    },
+    {
+      "id": 2268,
+      "event_id": 2268,
+      "type": "shot",
+      "time_s": 3661.2,
+      "label": "true",
+      "confidence": 0.65,
+      "evidence": "right wing 3pt attempt; shooter motion and ball-track reaches ~6.3px from rim at +1.0s; visual frame detail limited on far side"
+    },
+    {
+      "id": 2269,
+      "event_id": 2269,
+      "type": "shot",
+      "time_s": 3678.1,
+      "label": "true",
+      "confidence": 0.75,
+      "evidence": "right close shot: players drive/jump under rim 3678.1-3680.1s and ball-track reaches ~4.0px from rim at +0.9s"
+    },
+    {
+      "id": 2270,
+      "event_id": 2270,
+      "type": "shot",
+      "time_s": 3832.1,
+      "label": "true",
+      "confidence": 0.7,
+      "evidence": "right wing/rim play: ball-track reaches ~5.2px from rim at event time and players collapse under rim 3832.1-3833.3s"
+    },
+    {
+      "id": 2298,
+      "event_id": 2298,
+      "type": "assist",
+      "time_s": 3832.1,
+      "label": "uncertain",
+      "confidence": 0.4,
+      "evidence": "linked to true shot 2270; full-frame strip 3827.1-3833.1s does not resolve the pass"
+    },
+    {
+      "id": 2271,
+      "event_id": 2271,
+      "type": "shot",
+      "time_s": 3846.5,
+      "label": "true",
+      "confidence": 0.75,
+      "evidence": "right baseline drive/layup: ball-track reaches ~4.3px from rim at +0.3s and close-range shot action visible 3846.5-3847.3s"
+    },
+    {
+      "id": 2299,
+      "event_id": 2299,
+      "type": "assist",
+      "time_s": 3846.5,
+      "label": "uncertain",
+      "confidence": 0.4,
+      "evidence": "linked to true shot 2271; full-frame strip 3841.5-3847.5s does not resolve the pass"
+    },
+    {
+      "id": 2272,
+      "event_id": 2272,
+      "type": "shot",
+      "time_s": 4048.5,
+      "label": "uncertain",
+      "confidence": 0.45,
+      "evidence": "right wing: jump/landing motion and players moving 4048.5-4049.7s but ball is not clearly resolved; ball-track ~17.7px from rim"
+    },
+    {
+      "id": 2323,
+      "event_id": 2323,
+      "type": "rebound",
+      "time_s": 4049.5,
+      "label": "false",
+      "confidence": 0.55,
+      "evidence": "follows uncertain shot 2272; frames 4048.5-4052.1s show players jogging/drifting with no clear rebound action or possession gain"
+    },
+    {
+      "id": 2273,
+      "event_id": 2273,
+      "type": "shot",
+      "time_s": 4098.4,
+      "label": "true",
+      "confidence": 0.95,
+      "evidence": "left hoop: orange ball clearly arcs high 4098.8s, hits rim 4099.2s and stays around rim 4099.6s; clear missed shot"
+    },
+    {
+      "id": 2274,
+      "event_id": 2274,
+      "type": "shot",
+      "time_s": 4138.1,
+      "label": "true",
+      "confidence": 0.8,
+      "evidence": "right wing: blue shooter jumps 4138.1-4138.5s, ball visible high above rim 4138.1s, players converge under rim 4138.9-4139.7s"
+    }
+  ],
+  "missed_true": [
+    {
+      "id": "m2400_2924",
+      "type": "shot",
+      "time_s": 2924.4,
+      "label": "true",
+      "confidence": 0.75,
+      "evidence": "left hoop: orange ball appears high above/right of rim 2924.6-2924.8s and descends into rim/backboard area; no current event between 2503.6 and 2979.1s"
+    },
+    {
+      "id": "m2400_2930",
+      "type": "shot",
+      "time_s": 2930.9,
+      "label": "true",
+      "confidence": 0.65,
+      "evidence": "right hoop: dark ball visible high above rim 2931.2-2931.6s descending toward rim with players converging under rim 2931.8-2932.0s; no current event nearby"
+    },
+    {
+      "id": "m2400_2953",
+      "type": "shot",
+      "time_s": 2953.2,
+      "label": "true",
+      "confidence": 0.7,
+      "evidence": "left hoop: dark ball clearly visible high above rim at 2953.5s and descends into rim-area scramble 2954.0s; no current event nearby"
+    },
+    {
+      "id": "m2400_3087",
+      "type": "shot",
+      "time_s": 3087.4,
+      "label": "true",
+      "confidence": 0.65,
+      "evidence": "left hoop: dark ball arcs high above rim 3087.5-3087.75s and descends toward rim; players react under rim 3088.5-3089.0s; no current event nearby"
+    },
+    {
+      "id": "m2400_3691",
+      "type": "shot",
+      "time_s": 3690.9,
+      "label": "true",
+      "confidence": 0.6,
+      "evidence": "right hoop: dark ball arcs above rim 3691.0-3691.3s; ball-track reaches ~4.9px from rim at 3691.9s and players converge under rim; no current event at that time"
+    },
+    {
+      "id": "m2400_4187",
+      "type": "shot",
+      "time_s": 4187.6,
+      "label": "true",
+      "confidence": 0.8,
+      "evidence": "left hoop: orange ball clearly arcs high 4187.75-4188.5s and descends toward left rim with players reacting under rim 4189.0s; no current event after 4138.1s"
+    }
+  ],
+  "summary": {
+    "current_events_labeled": 27,
+    "current_true": 16,
+    "current_false": 1,
+    "current_uncertain": 10,
+    "missed_true": 6,
+    "notes": "Primary precision/recall excludes uncertain labels. Missed-shot sweep: every ball-track rim visit within 30px of either hoop was clustered; all non-event clusters with min_d<=15px were inspected visually (25 windows), plus wider 15-30px candidates (e.g. ~2488, 2953, 3005, 3109, 3170, 3266, 3360, 3633, 3798, 3865). Inspected but ambiguous/unverified windows were not added as missed_true: ~2885 (close-range ball near rim), ~2960 (ball near camera/multiple ball-like objects), ~3233, ~3359, ~4077, ~4114, ~4123 (rim scrambles with no clear release/arc). Not an exhaustive frame-by-frame scan of all 30 minutes; ball-track gaps exist (some visible event balls were missed by tracker), so recall is not guaranteed exhaustive."
+  }
+}

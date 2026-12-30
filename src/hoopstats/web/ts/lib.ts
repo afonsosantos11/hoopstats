@@ -101,6 +101,16 @@
     if (band === 'low') return !high;
     return true;
   }
+  function matchesPlayerFilter(playerId: number | null | undefined, status: string | null | undefined): boolean {
+    if (!status || status === 'all') return true;
+    if (status === 'needs') return playerId == null;
+    if (status === 'has') return playerId != null;
+    return true;
+  }
+  function bulkRejectCandidates(events: HS.Event[] | null | undefined): HS.Event[] {
+    return (events || []).filter((e) => !!e && e.status === 'pending' &&
+      typeof e.confidence === 'number' && Number.isFinite(e.confidence) && e.confidence < AUTO_CONFIRM_THRESHOLD);
+  }
   function suggestPlayerFromReads(reads: HS.JerseyRead[] | null | undefined, teams: HS.Team[] | null | undefined, teamId: number | null): HS.Player | null {
     let top: HS.JerseyRead | null = null;
     let topConf = -Infinity;
@@ -376,7 +386,7 @@
     return { invalidate: () => { version += 1; }, teamOf, playerInfo };
   }
 
-  const api: HS.Lib = { createRosterLookup, esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, formatEta, pct, gameClock, fmtDate, eventLabel, reviewQueue, matchesConfidenceFilter, suggestPlayerFromReads, recentDecided, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, MANUAL_DEFS, rosterOption, lazyRosterSelectHtml };
+  const api: HS.Lib = { createRosterLookup, esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, formatEta, pct, gameClock, fmtDate, eventLabel, reviewQueue, matchesConfidenceFilter, matchesPlayerFilter, bulkRejectCandidates, suggestPlayerFromReads, recentDecided, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, MANUAL_DEFS, rosterOption, lazyRosterSelectHtml };
   root.HS_LIB = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -75,6 +75,9 @@ namespace HSApp {
     const conf = f.confidence || 'all';
     const confBands: [string, string][] = [['all', 'All'], ['low', 'Low (< 0.85)'], ['high', 'High (>= 0.85)']];
     const confOpts = confBands.map(([v, l]) => '<option value="' + v + '"' + (conf === v ? ' selected' : '') + '>' + l + '</option>').join('');
+    const player = f.player || 'all';
+    const playerBands: [string, string][] = [['all', 'All'], ['needs', 'Needs player'], ['has', 'Has player']];
+    const playerOpts = playerBands.map(([v, l]) => '<option value="' + v + '"' + (player === v ? ' selected' : '') + '>' + l + '</option>').join('');
     const home = gameSideTeam(g, 'home'), away = gameSideTeam(g, 'away');
     const teamOpts = '<option value="">All</option>' + [home, away].filter(Boolean).map((t) =>
       '<option value="' + t!.id + '"' + (String(f.team) === String(t!.id) ? ' selected' : '') + '>' + esc(t!.name) + '</option>').join('');
@@ -82,12 +85,17 @@ namespace HSApp {
     const lazyJump = list.length > QUEUE_WINDOW_THRESHOLD;
     const jump = list.length ? '<label class="dd-jump"><span>Jump to call</span><select class="dd-select" data-change="jump-call" data-focus-key="jump-call" aria-label="Jump to call"' + (lazyJump ? ' data-lazy-jump="1"' : '') + '>' +
       (lazyJump ? jumpOptionHtml(cur || list[0], true) : jumpOptionsHtml(list, cur ? cur.id : null)) + '</select></label>' : '';
+    const bulkCount = bulkRejectCandidates(list).length;
+    const bulkBusy = !!state.inflight.bulkReject;
+    const bulk = bulkCount ? '<button type="button" class="dd-btn line small dd-bulkreject" data-act="bulk-reject"' + (bulkBusy ? ' disabled' : '') + ' aria-label="Scratch ' + bulkCount + ' filtered calls below 0.85 confidence">' +
+      (bulkBusy ? 'Scratching…' : 'Scratch ' + bulkCount + ' low-conf') + '</button>' : '';
     return '<div class="dd-filters" role="group" aria-label="Filter pending calls">' +
       '<label class="dd-filter"><span>Period</span><select class="dd-select" data-change="filter-period" data-focus-key="filter-period" aria-label="Filter by period">' + periodOpts + '</select></label>' +
       '<label class="dd-filter"><span>Type</span><select class="dd-select" data-change="filter-group" data-focus-key="filter-group" aria-label="Filter by call type">' + groupOpts + '</select></label>' +
       '<label class="dd-filter"><span>Team</span><select class="dd-select" data-change="filter-team" data-focus-key="filter-team" aria-label="Filter by team">' + teamOpts + '</select></label>' +
+      '<label class="dd-filter"><span>Player</span><select class="dd-select" data-change="filter-player" data-focus-key="filter-player" aria-label="Filter by player status">' + playerOpts + '</select></label>' +
       '<label class="dd-filter"><span>Confidence</span><select class="dd-select" data-change="filter-confidence" data-focus-key="filter-confidence" aria-label="Filter by confidence">' + confOpts + '</select></label>' +
-      jump + '</div>';
+      bulk + jump + '</div>';
   }
 
   export interface QueueParts { info: string; queue: string; window: QueueWindow; }
@@ -320,7 +328,7 @@ namespace HSApp {
     if (!cur) {
       if (state.queue.length) {
         return '<div class="dd-flow">' + filterBar(null, visible) +
-          '<section class="dd-empty"><h1>No calls match these filters</h1><p>Try another period, type, team or confidence, or clear the filters to see every pending call.</p>' +
+          '<section class="dd-empty"><h1>No calls match these filters</h1><p>Try another period, type, team, player or confidence, or clear the filters to see every pending call.</p>' +
             '<div class="dd-emptybtns"><button type="button" class="dd-btn ink" data-act="clear-filters">Clear filters</button></div>' + anNote + '</section>' +
           manualAddForm() + editPanel() + decidedList() + manualList() +
         '</div>';
@@ -659,7 +667,12 @@ namespace HSApp {
         const readText = reads.length ? ' · jersey reads ' + reads.map((r) => '#' + esc(r.number) + ' (' + r.confidence.toFixed(2) + ')').join(', ') : '';
         const sharedPlayer = t.segments.length > 0 && t.segments.every((s) => s.player_id === t.segments[0].player_id) ? t.segments[0].player_id : null;
         const suggested = suggestPlayerFromReads(trackReads, rosterTeams, t.team_id);
-        const suggestHtml = suggested ? '<small class="dd-suggest">Suggested: ' + esc(suggested.name) + ' (#' + esc(suggested.number) + ')</small>' : '';
+        const suggestHtml = suggested
+          ? '<small class="dd-suggest">Suggested: ' + esc(suggested.name) + ' (#' + esc(suggested.number) + ')</small>' +
+            '<button type="button" class="dd-btn line small dd-suggestuse" data-act="use-suggestion" data-track="' + t.id + '" data-player="' + suggested.id + '"' +
+            (state.inflight['track:' + t.id] ? ' disabled' : '') +
+            ' aria-label="Assign whole track ' + t.id + ' to suggested player ' + esc(suggested.name) + '">Use suggestion</button>'
+          : '';
         const calls = Number(t.event_count || 0);
         const head = '<div class="dd-trackhead"><b>Track #' + t.id + '</b>' +
           '<small class="dd-trackmeta">' + calls + ' call' + (calls === 1 ? '' : 's') + ' · ' + fmtTime(Number(t.duration_s || 0)) + '</small>' +
@@ -691,7 +704,9 @@ namespace HSApp {
     const swapped = !!g.swap_teams;
     const scope = '<div class="dd-checkrow"><button type="button" class="dd-btn line small" data-act="identity-scope" aria-pressed="' + (state.identityCalledOnly ? 'true' : 'false') + '">' +
       (state.identityCalledOnly ? 'Showing tracks with calls' : 'Showing all player tracks') + '</button>' +
-      '<span class="dd-formnote">Switch between tracks that own calls and every player track.</span></div>';
+      '<button type="button" class="dd-btn line small" data-act="identity-oncourt" aria-pressed="' + (state.identityOnCourtOnly ? 'true' : 'false') + '">' +
+      (state.identityOnCourtOnly ? 'On-court only' : 'Include off-court') + '</button>' +
+      '<span class="dd-formnote">Filter by called tracks and by calibrated on-court foot positions.</span></div>';
     const swap = '<div class="dd-checkrow"><span class="dd-pill ' + (swapped ? 'warn' : '') + '">' + (swapped ? 'Home/away swapped' : 'Automatic jersey colours') + '</span>' +
       '<button type="button" class="dd-btn line small" data-act="swap-teams"' + (state.inflight.swapTeams ? ' disabled' : '') + '>' + icon('refresh') + 'Swap home/away teams</button></div>' +
       '<p class="dd-formnote" style="margin-bottom:8px">' + (swapped ? 'Home team is currently assigned to the opposite colour cluster. ' : '') + 'Use this if automatic jersey-colour clustering put players on the wrong team.</p>';

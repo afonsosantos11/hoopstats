@@ -293,6 +293,8 @@ declare namespace HS {
     eventLabel(ev: { type?: string; payload?: EventPayload } | null | undefined): string;
     reviewQueue(events: Event[]): Event[];
     matchesConfidenceFilter(confidence: number | null | undefined, band: string | null | undefined): boolean;
+    matchesPlayerFilter(playerId: number | null | undefined, status: string | null | undefined): boolean;
+    bulkRejectCandidates(events: Event[] | null | undefined): Event[];
     suggestPlayerFromReads(reads: JerseyRead[] | null | undefined, teams: Team[] | null | undefined, teamId: number | null): Player | null;
     recentDecided(events: Event[] | null | undefined, limit: number, includeAll?: boolean): { total: number; rows: Event[] };
     courtDims(standard?: string): CourtDims;

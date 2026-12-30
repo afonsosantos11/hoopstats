@@ -64,8 +64,14 @@ var HSApp;
             HSApp.paintSelection();
         }
         else if (act === 'clear-filters') {
-            HSApp.state.filters = { period: '', group: 'all', team: '', confidence: 'all' };
+            HSApp.state.filters = { period: '', group: 'all', team: '', confidence: 'all', player: 'all' };
             HSApp.paint();
+        }
+        else if (act === 'bulk-reject') {
+            await HSApp.bulkRejectLowConfidence();
+        }
+        else if (act === 'use-suggestion') {
+            await HSApp.assignTrackPlayer(Number(el.dataset.track), el.dataset.player || '');
         }
         else if (act === 'decide') {
             await HSApp.decide(el.dataset.decision);
@@ -237,6 +243,12 @@ var HSApp;
             await HSApp.refreshIdentity();
             HSApp.paint();
         }
+        else if (act === 'identity-oncourt') {
+            HSApp.state.identityOnCourtOnly = !HSApp.state.identityOnCourtOnly;
+            HSApp.state.identityPage = 0;
+            await HSApp.refreshIdentity();
+            HSApp.paint();
+        }
         else if (act === 'identity-prev') {
             if (HSApp.state.identityPage > 0) {
                 HSApp.state.identityPage -= 1;
@@ -326,6 +338,10 @@ var HSApp;
             HSApp.state.filters.team = el.value;
             HSApp.paint();
         }
+        else if (kind === 'filter-player') {
+            HSApp.state.filters.player = el.value;
+            HSApp.paint();
+        }
         else if (kind === 'filter-confidence') {
             HSApp.state.filters.confidence = el.value;
             HSApp.paint();
@@ -391,7 +407,7 @@ var HSApp;
         }
         const tag = (target && target.tagName) || '';
         const onCallControl = !!(target && target.matches &&
-            target.matches('select[data-change="filter-period"], select[data-change="filter-group"], select[data-change="filter-team"], select[data-change="filter-confidence"], select[data-change="jump-call"]'));
+            target.matches('select[data-change="filter-period"], select[data-change="filter-group"], select[data-change="filter-team"], select[data-change="filter-player"], select[data-change="filter-confidence"], select[data-change="jump-call"]'));
         if (tag === 'INPUT' || tag === 'TEXTAREA' || (tag === 'SELECT' && !onCallControl) || (target && target.isContentEditable))
             return;
         if (HSApp.state.view !== 'review' || !HSApp.state.gameId)

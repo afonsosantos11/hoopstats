@@ -180,7 +180,11 @@ namespace HSApp {
   }
 
   export async function assignTrackPlayer(trackId: number, playerId: string): Promise<void> {
-    if (!playerId) return;
+    if (!playerId || !Number.isFinite(trackId)) return;
+    const key = 'track:' + trackId;
+    if (state.inflight[key]) return;
+    state.inflight[key] = true;
+    paint();
     try {
       const updated = await api('/tracks/' + trackId + '/player', { method: 'PUT', body: JSON.stringify({ player_id: Number(playerId) }) });
       const applied = await applyIdentityPatch(() => {
@@ -192,8 +196,40 @@ namespace HSApp {
       if (!applied) await refreshIdentity();
       const p = playerInfo(Number(playerId));
       toast('Track assigned to ' + (p ? p.name : 'player'), 'ok');
-      paint();
     } catch (err) { toast(err.message || 'Could not assign the track', 'bad'); }
+    delete state.inflight[key];
+    paint();
+  }
+
+  export async function bulkRejectLowConfidence(): Promise<void> {
+    if (state.busy || state.inflight.bulkReject) return;
+    const candidates = bulkRejectCandidates(filteredQueue());
+    if (!candidates.length) return;
+    if (!window.confirm('Scratch ' + candidates.length + ' filtered call' + (candidates.length === 1 ? '' : 's') +
+      ' below 0.85 confidence? You can undo each one from the decided list.')) return;
+    state.busy = true;
+    state.inflight.bulkReject = true;
+    paint();
+    let rejected = 0;
+    try {
+      for (const ev of candidates) {
+        const res = await reviewWrite('/events/' + ev.id, { method: 'PATCH', body: JSON.stringify({ status: 'rejected' }) });
+        if (!res.current) break;
+        rejected += 1;
+      }
+      if (rejected) {
+        state.selectedId = null;
+        toast('Scratched ' + rejected + ' low-confidence call' + (rejected === 1 ? '' : 's'), 'ok');
+      }
+    } catch (err) {
+      toast(rejected
+        ? 'Scratched ' + rejected + ' of ' + candidates.length + ' calls before an error: ' + (err.message || 'request failed')
+        : (err.message || 'Could not scratch the calls'), 'bad');
+    } finally {
+      delete state.inflight.bulkReject;
+      state.busy = false;
+      paint();
+    }
   }
 
   export async function assignSegment(segmentId: string | undefined, playerId: string): Promise<void> {

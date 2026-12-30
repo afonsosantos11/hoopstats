@@ -222,8 +222,13 @@ var HSApp;
     }
     HSApp.assignPlayer = assignPlayer;
     async function assignTrackPlayer(trackId, playerId) {
-        if (!playerId)
+        if (!playerId || !Number.isFinite(trackId))
             return;
+        const key = 'track:' + trackId;
+        if (HSApp.state.inflight[key])
+            return;
+        HSApp.state.inflight[key] = true;
+        HSApp.paint();
         try {
             const updated = await HSApp.api('/tracks/' + trackId + '/player', { method: 'PUT', body: JSON.stringify({ player_id: Number(playerId) }) });
             const applied = await applyIdentityPatch(() => {
@@ -237,13 +242,51 @@ var HSApp;
                 await HSApp.refreshIdentity();
             const p = HSApp.playerInfo(Number(playerId));
             HSApp.toast('Track assigned to ' + (p ? p.name : 'player'), 'ok');
-            HSApp.paint();
         }
         catch (err) {
             HSApp.toast(err.message || 'Could not assign the track', 'bad');
         }
+        delete HSApp.state.inflight[key];
+        HSApp.paint();
     }
     HSApp.assignTrackPlayer = assignTrackPlayer;
+    async function bulkRejectLowConfidence() {
+        if (HSApp.state.busy || HSApp.state.inflight.bulkReject)
+            return;
+        const candidates = HSApp.bulkRejectCandidates(HSApp.filteredQueue());
+        if (!candidates.length)
+            return;
+        if (!window.confirm('Scratch ' + candidates.length + ' filtered call' + (candidates.length === 1 ? '' : 's') +
+            ' below 0.85 confidence? You can undo each one from the decided list.'))
+            return;
+        HSApp.state.busy = true;
+        HSApp.state.inflight.bulkReject = true;
+        HSApp.paint();
+        let rejected = 0;
+        try {
+            for (const ev of candidates) {
+                const res = await reviewWrite('/events/' + ev.id, { method: 'PATCH', body: JSON.stringify({ status: 'rejected' }) });
+                if (!res.current)
+                    break;
+                rejected += 1;
+            }
+            if (rejected) {
+                HSApp.state.selectedId = null;
+                HSApp.toast('Scratched ' + rejected + ' low-confidence call' + (rejected === 1 ? '' : 's'), 'ok');
+            }
+        }
+        catch (err) {
+            HSApp.toast(rejected
+                ? 'Scratched ' + rejected + ' of ' + candidates.length + ' calls before an error: ' + (err.message || 'request failed')
+                : (err.message || 'Could not scratch the calls'), 'bad');
+        }
+        finally {
+            delete HSApp.state.inflight.bulkReject;
+            HSApp.state.busy = false;
+            HSApp.paint();
+        }
+    }
+    HSApp.bulkRejectLowConfidence = bulkRejectLowConfidence;
     async function assignSegment(segmentId, playerId) {
         if (!playerId) {
             return;

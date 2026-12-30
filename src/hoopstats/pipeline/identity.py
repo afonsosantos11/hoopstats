@@ -25,7 +25,15 @@ JERSEY_MIN_READ_CONFIDENCE = 0.85
 JERSEY_MIN_SHARE = 0.6
 JERSEY_MIN_READS = 2
 JERSEY_CONFLICT_CONFIDENCE = 0.5
+SUGGESTION_MIN_READS = 2
+SUGGESTION_MIN_SHARE = 0.6
+SUGGESTION_MIN_CONFIDENCE = 0.6
+SUGGESTION_MIN_READ_CONFIDENCE = 0.5
+SUGGESTION_CONFLICT_CONFIDENCE = 0.5
 MIN_OCR_CROP_PX = 12
+OCR_UPSCALE = 3.0
+OCR_MIN_DIM_PX = 64
+OCR_BORDER_PX = 10
 
 NUMBER_RE = re.compile(r"[0-9]{1,2}")
 DEFAULT_JERSEY_WORKERS = max(1, min(8, os.cpu_count() or 1))
@@ -33,6 +41,13 @@ DEFAULT_JERSEY_WORKERS = max(1, min(8, os.cpu_count() or 1))
 
 @dataclass(frozen=True)
 class JerseyReading:
+    number: str
+    confidence: float
+
+
+@dataclass(frozen=True)
+class IdentitySuggestion:
+    player_id: int
     number: str
     confidence: float
 
@@ -396,6 +411,38 @@ class _TessPool:
             pass
 
 
+def _preprocess_crop(crop_bgr: np.ndarray) -> np.ndarray | None:
+    if (
+        crop_bgr is None
+        or crop_bgr.size == 0
+        or crop_bgr.ndim not in (2, 3)
+        or crop_bgr.shape[0] < MIN_OCR_CROP_PX
+        or crop_bgr.shape[1] < MIN_OCR_CROP_PX
+    ):
+        return None
+    if crop_bgr.ndim == 3:
+        channels = crop_bgr.shape[2]
+        if channels == 1:
+            crop_bgr = crop_bgr[:, :, 0]
+        elif channels == 4:
+            crop_bgr = cv2.cvtColor(crop_bgr, cv2.COLOR_BGRA2BGR)
+        elif channels != 3:
+            return None
+    scale = max(OCR_UPSCALE, OCR_MIN_DIM_PX / min(crop_bgr.shape[:2]))
+    resized = cv2.resize(crop_bgr, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+    gray = cv2.cvtColor(resized, cv2.COLOR_BGR2GRAY) if resized.ndim == 3 else resized
+    if min(gray.shape[:2]) >= 8:
+        gray = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
+    blurred = cv2.GaussianBlur(gray, (0, 0), 1.0)
+    sharpened = cv2.addWeighted(gray, 1.5, blurred, -0.5, 0)
+    _, binary = cv2.threshold(sharpened, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    if binary.mean() < 127:
+        binary = cv2.bitwise_not(binary)
+    return cv2.copyMakeBorder(
+        binary, OCR_BORDER_PX, OCR_BORDER_PX, OCR_BORDER_PX, OCR_BORDER_PX, cv2.BORDER_CONSTANT, value=255
+    )
+
+
 class TesseractJerseyReader:
     available = True
 
@@ -451,19 +498,9 @@ class TesseractJerseyReader:
             pass
 
     def read(self, crop_bgr: np.ndarray) -> JerseyReading | None:
-        if (
-            crop_bgr is None
-            or crop_bgr.size == 0
-            or crop_bgr.ndim < 2
-            or crop_bgr.shape[0] < MIN_OCR_CROP_PX
-            or crop_bgr.shape[1] < MIN_OCR_CROP_PX
-        ):
+        binary = _preprocess_crop(crop_bgr)
+        if binary is None:
             return None
-        crop = cv2.resize(crop_bgr, None, fx=3.0, fy=3.0, interpolation=cv2.INTER_CUBIC)
-        gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
-        _, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-        if binary.mean() < 127:
-            binary = cv2.bitwise_not(binary)
         pool = self._get_pool()
         if pool is not None:
             try:
@@ -515,6 +552,39 @@ def _valid_number(number) -> bool:
 
 def _finite(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def suggest_identity(
+    reads: list[dict], players_by_number: dict[str, list], team_id: int | None
+) -> IdentitySuggestion | None:
+    if len(reads) < SUGGESTION_MIN_READS:
+        return None
+    stats: dict[str, list] = {}
+    for read in reads:
+        number = read["number"]
+        confidence = read["confidence"]
+        if not _valid_number(number) or not _finite(confidence):
+            continue
+        entry = stats.setdefault(number, [0, 0.0])
+        entry[0] += 1
+        entry[1] += float(confidence)
+    total = sum(entry[0] for entry in stats.values())
+    if total < SUGGESTION_MIN_READS:
+        return None
+    top_number, (count, conf_sum) = max(stats.items(), key=lambda kv: (kv[1][0], kv[1][1] / kv[1][0]))
+    if (
+        count / total < SUGGESTION_MIN_SHARE
+        or conf_sum / count < SUGGESTION_MIN_CONFIDENCE
+        or any(read["number"] == top_number and read["confidence"] < SUGGESTION_MIN_READ_CONFIDENCE for read in reads)
+        or any(read["number"] != top_number and read["confidence"] >= SUGGESTION_CONFLICT_CONFIDENCE for read in reads)
+    ):
+        return None
+    matches = players_by_number.get(top_number, [])
+    if len(matches) > 1 and team_id is not None:
+        matches = [match for match in matches if match["team_id"] == team_id]
+    if len(matches) != 1:
+        return None
+    return IdentitySuggestion(int(matches[0]["id"]), top_number, min(1.0, conf_sum / count))
 
 
 def _variable_limit(conn) -> int:

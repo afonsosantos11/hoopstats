@@ -120,6 +120,19 @@
             return !high;
         return true;
     }
+    function matchesPlayerFilter(playerId, status) {
+        if (!status || status === 'all')
+            return true;
+        if (status === 'needs')
+            return playerId == null;
+        if (status === 'has')
+            return playerId != null;
+        return true;
+    }
+    function bulkRejectCandidates(events) {
+        return (events || []).filter((e) => !!e && e.status === 'pending' &&
+            typeof e.confidence === 'number' && Number.isFinite(e.confidence) && e.confidence < AUTO_CONFIRM_THRESHOLD);
+    }
     function suggestPlayerFromReads(reads, teams, teamId) {
         let top = null;
         let topConf = -Infinity;
@@ -387,7 +400,7 @@
         }
         return { invalidate: () => { version += 1; }, teamOf, playerInfo };
     }
-    const api = { createRosterLookup, esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, formatEta, pct, gameClock, fmtDate, eventLabel, reviewQueue, matchesConfidenceFilter, suggestPlayerFromReads, recentDecided, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, MANUAL_DEFS, rosterOption, lazyRosterSelectHtml };
+    const api = { createRosterLookup, esc, pad2, fmtTime, fmtTimeExact, parseClock, fmtMin, formatEta, pct, gameClock, fmtDate, eventLabel, reviewQueue, matchesConfidenceFilter, matchesPlayerFilter, bulkRejectCandidates, suggestPlayerFromReads, recentDecided, courtDims, courtFocusSVG, courtSVG, calLandmarks, calPreviewReady, calPreviewStatus, manualCallDef, MANUAL_DEFS, rosterOption, lazyRosterSelectHtml };
     root.HS_LIB = api;
     if (typeof module !== 'undefined' && module.exports)
         module.exports = api;

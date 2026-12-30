@@ -53,8 +53,12 @@ namespace HSApp {
       state.selectedId = Number(el.dataset.id);
       paintSelection();
     } else if (act === 'clear-filters') {
-      state.filters = { period: '', group: 'all', team: '', confidence: 'all' };
+      state.filters = { period: '', group: 'all', team: '', confidence: 'all', player: 'all' };
       paint();
+    } else if (act === 'bulk-reject') {
+      await bulkRejectLowConfidence();
+    } else if (act === 'use-suggestion') {
+      await assignTrackPlayer(Number(el.dataset.track), el.dataset.player || '');
     } else if (act === 'decide') {
       await decide(el.dataset.decision);
     } else if (act === 'undo-event') {
@@ -164,6 +168,11 @@ namespace HSApp {
       state.identityPage = 0;
       await refreshIdentity();
       paint();
+    } else if (act === 'identity-oncourt') {
+      state.identityOnCourtOnly = !state.identityOnCourtOnly;
+      state.identityPage = 0;
+      await refreshIdentity();
+      paint();
     } else if (act === 'identity-prev') {
       if (state.identityPage > 0) { state.identityPage -= 1; await refreshIdentity(); paint(); }
     } else if (act === 'identity-next') {
@@ -215,6 +224,7 @@ namespace HSApp {
     else if (kind === 'filter-period') { state.filters.period = el.value; paint(); }
     else if (kind === 'filter-group') { state.filters.group = el.value; paint(); }
     else if (kind === 'filter-team') { state.filters.team = el.value; paint(); }
+    else if (kind === 'filter-player') { state.filters.player = el.value; paint(); }
     else if (kind === 'filter-confidence') { state.filters.confidence = el.value; paint(); }
     else if (kind === 'jump-call') { if (el.hasAttribute('data-lazy-jump')) hydrateJumpSelect(el); state.selectedId = Number(el.value); paintSelection(); }
     else if (kind === 'cal-landmark') { state.cal.landmarkId = el.value; }
@@ -257,7 +267,7 @@ namespace HSApp {
     }
     const tag = (target && target.tagName) || '';
     const onCallControl = !!(target && target.matches &&
-      target.matches('select[data-change="filter-period"], select[data-change="filter-group"], select[data-change="filter-team"], select[data-change="filter-confidence"], select[data-change="jump-call"]'));
+      target.matches('select[data-change="filter-period"], select[data-change="filter-group"], select[data-change="filter-team"], select[data-change="filter-player"], select[data-change="filter-confidence"], select[data-change="jump-call"]'));
     if (tag === 'INPUT' || tag === 'TEXTAREA' || (tag === 'SELECT' && !onCallControl) || (target && target.isContentEditable)) return;
     if (state.view !== 'review' || !state.gameId) return;
     const key = e.key;

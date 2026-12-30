@@ -110,6 +110,21 @@ def test_rebound_after_miss():
     assert ev.related is not None and ev.related.type == "shot"
 
 
+def test_rebound_rejects_implausibly_long_parent_miss_flight():
+    player = _track(4, "player", [(t, *_box(200)) for t in (8.2, 8.4, 8.6)], team=20)
+    ball = _track(
+        3,
+        "ball",
+        [
+            (8.2, 196, 198, 204, 202),
+            (8.4, 198, 198, 202, 202),
+        ],
+    )
+    assert rebound.detect(_ctx([player, ball]), [_shot_ev(made=False, start_s=5.0, end_s=8.0)]) == []
+    plausible = rebound.detect(_ctx([player, ball]), [_shot_ev(made=False, start_s=5.0, end_s=7.0)])
+    assert len(plausible) == 1
+
+
 def test_rebound_gain_after_max_delay_is_rejected():
     player = _track(4, "player", [(t, *_box(200)) for t in (7.6, 7.8, 8.0)], team=20)
     ball = _track(

@@ -2,9 +2,17 @@ import sqlite3
 
 import pytest
 
-from hoopstats import games, rosters, tracks
+from hoopstats import calibration, games, rosters, tracks
 from hoopstats.db import open_db
 from hoopstats.errors import Invalid, NotFound
+from hoopstats.pipeline import tracking
+
+SQUARE = [
+    {"u": 100, "v": 500, "x": 0, "y": 0},
+    {"u": 900, "v": 500, "x": 28, "y": 0},
+    {"u": 900, "v": 100, "x": 28, "y": 15},
+    {"u": 100, "v": 100, "x": 0, "y": 15},
+]
 
 
 def _game(conn):
@@ -129,7 +137,7 @@ def test_identity_page_filters_paginates_and_caps_reads(conn):
     assert [t["id"] for t in page["tracks"]] == [p1["id"]]
     assert [s["start_s"] for s in page["tracks"][0]["segments"]] == [0, 30]
     assert [(r["number"], r["at_s"]) for r in page["reads"]] == [("23", 1), ("23", 2), ("23", 3)]
-    assert len(statements) <= 5, statements
+    assert len(statements) <= 6, statements
     second = tracks.list_identity_page(conn, g["id"], 1, 1)
     assert [t["id"] for t in second["tracks"]] == [p2["id"]]
     assert [(r["track_id"], r["number"]) for r in second["reads"]] == [(p2["id"], "11")]
@@ -279,6 +287,137 @@ def test_identity_page_called_only_filters_tracks(conn):
     assert tracks.list_identity_page(conn, g["id"], 0, 50, called_only=False)["total"] == 2
     with pytest.raises(Invalid):
         tracks.list_identity_page(conn, g["id"], called_only=1)  # type: ignore[arg-type]
+
+
+def test_identity_page_suggests_unique_roster_player_without_assigning(conn):
+    h, a, g = _game(conn)
+    ana = rosters.add_player(conn, h["id"], "Ana", "23")
+    rosters.add_player(conn, a["id"], "Bea", "11")
+    rosters.add_player(conn, h["id"], "Dee", "7")
+    eve = rosters.add_player(conn, a["id"], "Eve", "7")
+    unique = tracks.create_track(conn, g["id"], "player", 0, 10, team_id=a["id"])
+    team_resolved = tracks.create_track(conn, g["id"], "player", 0, 10, team_id=a["id"])
+    ambiguous = tracks.create_track(conn, g["id"], "player", 0, 10)
+    low = tracks.create_track(conn, g["id"], "player", 0, 10)
+    conflict = tracks.create_track(conn, g["id"], "player", 0, 10)
+    one_read = tracks.create_track(conn, g["id"], "player", 0, 10)
+    split = tracks.create_track(conn, g["id"], "player", 0, 10)
+    rows = [
+        (unique["id"], "23", 0.7, 1),
+        (unique["id"], "23", 0.8, 2),
+        (team_resolved["id"], "7", 0.9, 1),
+        (team_resolved["id"], "7", 0.8, 2),
+        (ambiguous["id"], "7", 0.9, 1),
+        (ambiguous["id"], "7", 0.9, 2),
+        (low["id"], "23", 0.55, 1),
+        (low["id"], "23", 0.55, 2),
+        (conflict["id"], "23", 0.9, 1),
+        (conflict["id"], "24", 0.5, 2),
+        (one_read["id"], "23", 0.9, 1),
+        (split["id"], "23", 0.9, 1),
+        (split["id"], "23", 0.9, 2),
+        (split["id"], "24", 0.1, 3),
+        (split["id"], "25", 0.1, 4),
+    ]
+    with conn:
+        conn.executemany("INSERT INTO jersey_reads (track_id, number, confidence, at_s) VALUES (?, ?, ?, ?)", rows)
+    page = tracks.list_identity_page(conn, g["id"], 0, 50)
+    by_id = {t["id"]: t for t in page["tracks"]}
+    assert (
+        by_id[unique["id"]]["suggested_player_id"],
+        by_id[unique["id"]]["suggested_number"],
+    ) == (ana["id"], "23")
+    assert by_id[unique["id"]]["suggested_confidence"] == pytest.approx(0.75)
+    assert by_id[team_resolved["id"]]["suggested_player_id"] == eve["id"]
+    for track in (ambiguous, low, conflict, one_read, split):
+        assert by_id[track["id"]]["suggested_player_id"] is None
+        assert by_id[track["id"]]["suggested_number"] is None
+        assert by_id[track["id"]]["suggested_confidence"] is None
+    assert all(segment["player_id"] is None for track in page["tracks"] for segment in track["segments"])
+
+
+def test_identity_page_on_court_fields_and_filter(conn, settings):
+    h, a, g = _game(conn)
+    calibration.set_game_calibration(conn, g["id"], points=SQUARE)
+    inside = tracks.create_track(conn, g["id"], "player", 0, 10, team_id=h["id"])
+    off = tracks.create_track(conn, g["id"], "player", 0, 10, team_id=h["id"])
+    mixed = tracks.create_track(conn, g["id"], "player", 0, 10, team_id=h["id"])
+
+    def tracked(db_track_id, boxes):
+        return tracking.TrackedTrack(
+            kind="player",
+            boxes=boxes,
+            color_samples=[],
+            crops=[],
+            team_id=h["id"],
+            db_track_id=db_track_id,
+        )
+
+    result = tracking.TrackingResult(
+        fps=10.0,
+        width=1000,
+        height=600,
+        frames=10,
+        tracks=[
+            tracked(inside["id"], [(0.0, 400, 200, 500, 400), (1.0, 410, 200, 510, 410)]),
+            tracked(off["id"], [(0.0, 400, 300, 500, 560)]),
+            tracked(
+                mixed["id"],
+                [
+                    (0.0, 400, 200, 500, 400),
+                    (1.0, 400, 300, 500, 560),
+                    (2.0, 400, 300, 500, 560),
+                    (3.0, 400, 300, 500, 560),
+                ],
+            ),
+        ],
+    )
+    tracking.write_artifact(settings, g["id"], result)
+    page = tracks.list_identity_page(conn, g["id"], 0, 50, settings=settings)
+    by_id = {t["id"]: t for t in page["tracks"]}
+    assert by_id[inside["id"]]["on_court"] is True
+    assert by_id[inside["id"]]["on_court_ratio"] == pytest.approx(1.0)
+    assert by_id[off["id"]]["on_court"] is False
+    assert by_id[off["id"]]["on_court_ratio"] == pytest.approx(0.0)
+    assert by_id[mixed["id"]]["on_court"] is False
+    assert by_id[mixed["id"]]["on_court_ratio"] == pytest.approx(0.25)
+    filtered = tracks.list_identity_page(conn, g["id"], 0, 50, on_court_only=True, settings=settings)
+    assert filtered["total"] == 1 and [t["id"] for t in filtered["tracks"]] == [inside["id"]]
+    unfiltered = tracks.list_identity_page(conn, g["id"], 0, 50, on_court_only=True)
+    assert unfiltered["total"] == 3
+    assert all(t["on_court"] is None and t["on_court_ratio"] is None for t in unfiltered["tracks"])
+    with pytest.raises(Invalid):
+        tracks.list_identity_page(conn, g["id"], on_court_only=1)  # type: ignore[arg-type]
+
+
+def test_identity_page_api_on_court_filter(client, settings):
+    h = client.post("/api/teams", json={"name": "H"}).json()
+    a = client.post("/api/teams", json={"name": "A"}).json()
+    g = client.post("/api/games", json={"title": "G", "home_team_id": h["id"], "away_team_id": a["id"]}).json()
+    conn = open_db(settings.data_dir)
+    calibration.set_game_calibration(conn, g["id"], points=SQUARE)
+    inside = tracks.create_track(conn, g["id"], "player", 0, 10)
+    off = tracks.create_track(conn, g["id"], "player", 0, 10)
+    tracking.write_artifact(
+        settings,
+        g["id"],
+        tracking.TrackingResult(
+            fps=10.0,
+            width=1000,
+            height=600,
+            frames=2,
+            tracks=[
+                tracking.TrackedTrack("player", [(0.0, 400, 200, 500, 400)], [], [], db_track_id=inside["id"]),
+                tracking.TrackedTrack("player", [(0.0, 400, 300, 500, 560)], [], [], db_track_id=off["id"]),
+            ],
+        ),
+    )
+    conn.close()
+    data = client.get(f"/api/games/{g['id']}/identity").json()
+    assert [(t["id"], t["on_court"]) for t in data["tracks"]] == [(inside["id"], True), (off["id"], False)]
+    filtered = client.get(f"/api/games/{g['id']}/identity?on_court_only=true")
+    assert filtered.status_code == 200
+    assert filtered.json()["total"] == 1 and filtered.json()["tracks"][0]["id"] == inside["id"]
 
 
 def test_identity_page_rejects_bad_params_and_missing_game(conn):

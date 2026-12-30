@@ -3,7 +3,7 @@ from pydantic import BaseModel, field_validator
 
 from hoopstats import tracks
 from hoopstats.api import schemas
-from hoopstats.api.deps import get_conn
+from hoopstats.api.deps import get_conn, get_settings
 from hoopstats.api.responses import JSONAPIRouter
 from hoopstats.pipeline import identity
 
@@ -44,9 +44,11 @@ def list_identity_page(
     offset: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=tracks.IDENTITY_MAX_LIMIT),
     called_only: bool = Query(False),
+    on_court_only: bool = Query(False),
     conn=Depends(get_conn),
+    settings=Depends(get_settings),
 ):
-    return tracks.list_identity_page(conn, game_id, offset, limit, called_only)
+    return tracks.list_identity_page(conn, game_id, offset, limit, called_only, on_court_only, settings)
 
 
 @router.get("/tracks/{track_id}", responses={200: {"model": schemas.TrackOut}})

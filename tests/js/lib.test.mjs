@@ -171,6 +171,33 @@ test('matchesConfidenceFilter splits calls at the 0.85 threshold and handles mis
   assert.equal(lib.matchesConfidenceFilter(0.5, 'all'), true);
 });
 
+test('matchesPlayerFilter separates calls needing a player from assigned calls', () => {
+  assert.equal(lib.matchesPlayerFilter(1, 'all'), true);
+  assert.equal(lib.matchesPlayerFilter(null, 'all'), true);
+  assert.equal(lib.matchesPlayerFilter(1, 'has'), true);
+  assert.equal(lib.matchesPlayerFilter(null, 'has'), false);
+  assert.equal(lib.matchesPlayerFilter(undefined, 'needs'), true);
+  assert.equal(lib.matchesPlayerFilter(1, 'needs'), false);
+  assert.equal(lib.matchesPlayerFilter(1, undefined), true);
+  assert.equal(lib.matchesPlayerFilter(null, 'weird'), true);
+});
+
+test('bulkRejectCandidates only returns pending finite calls strictly below 0.85', () => {
+  const ev = (id, extra = {}) => ({ id, status: 'pending', confidence: 0.5, ...extra });
+  const events = [
+    ev(1, { confidence: 0.84 }),
+    ev(2, { confidence: 0.85 }),
+    ev(3, { confidence: 0.95 }),
+    ev(4, { confidence: null }),
+    ev(5, { confidence: NaN }),
+    ev(6, { confidence: 0.2, status: 'confirmed' }),
+    ev(7, { confidence: 0.7 }),
+  ];
+  assert.deepEqual(lib.bulkRejectCandidates(events).map((e) => e.id), [1, 7]);
+  assert.deepEqual(lib.bulkRejectCandidates(null), []);
+  assert.deepEqual(lib.bulkRejectCandidates(undefined), []);
+});
+
 test('suggestPlayerFromReads uses the top read and resolves collisions by team', () => {
   const teams = [
     { id: 1, name: 'Home', players: [
