@@ -131,6 +131,20 @@ var HSApp;
         }
         HSApp.state.analysis = analysis;
     }
+    function pushUndoStep(kind, entries) {
+        if (!entries.length)
+            return 0;
+        const id = ++HSApp.runtime.undoSeq;
+        for (const entry of entries)
+            HSApp.runtime.undoBlocked.delete(entry.id);
+        HSApp.state.undoSteps.push({ id, kind, entries });
+        return id;
+    }
+    function removeUndoEntry(id) {
+        for (const step of HSApp.state.undoSteps)
+            step.entries = step.entries.filter((e) => e.id !== id);
+        HSApp.state.undoSteps = HSApp.state.undoSteps.filter((step) => step.entries.length > 0);
+    }
     async function decide(decision) {
         const cur = HSApp.currentPending();
         if (!cur || HSApp.state.busy)
@@ -139,11 +153,13 @@ var HSApp;
         const list = HSApp.filteredQueue();
         const idx = list.findIndex((q) => q.id === cur.id);
         const who = HSApp.playerInfo(cur.player_id);
+        const status = decision === 'confirm' ? 'confirmed' : 'rejected';
         try {
-            const res = await reviewWrite('/events/' + cur.id, { method: 'PATCH', body: JSON.stringify({ status: decision === 'confirm' ? 'confirmed' : 'rejected' }) });
+            const res = await reviewWrite('/events/' + cur.id, { method: 'PATCH', body: JSON.stringify({ status }) });
             if (!res.current)
                 return;
             HSApp.state.lastDecidedId = cur.id;
+            pushUndoStep('single', [{ id: cur.id, label: HSApp.eventLabel(cur), to: status }]);
             HSApp.toast((decision === 'confirm' ? 'Posted ' : 'Scratched ') + HSApp.eventLabel(cur) + (who ? ' — ' + who.name : ''), decision === 'confirm' ? 'ok' : 'bad', { label: 'Undo', act: 'undo-event', id: cur.id });
             HSApp.state.selectedId = null;
             const nextList = HSApp.filteredQueue();
@@ -164,6 +180,139 @@ var HSApp;
         }
     }
     HSApp.decide = decide;
+    async function decideBatch(decision) {
+        if (HSApp.state.busy)
+            return;
+        const selected = HSApp.batchEvents();
+        if (!selected.length)
+            return;
+        const status = decision === 'confirm' ? 'confirmed' : 'rejected';
+        const gid = HSApp.state.gameId;
+        HSApp.state.busy = true;
+        const entries = [];
+        let failures = 0;
+        let firstError = '';
+        try {
+            for (const ev of selected) {
+                const live = (HSApp.state.events || []).find((e) => e.id === ev.id);
+                if (!live || live.status !== 'pending')
+                    continue;
+                try {
+                    const res = await reviewWrite('/events/' + ev.id, { method: 'PATCH', body: JSON.stringify({ status }) });
+                    if (!res.current)
+                        break;
+                    entries.push({ id: ev.id, label: HSApp.eventLabel(ev), to: status });
+                }
+                catch (err) {
+                    failures += 1;
+                    if (!firstError)
+                        firstError = (err && err.message) || 'Could not update the call';
+                }
+            }
+            if (HSApp.state.gameId !== gid)
+                return;
+            const decided = new Set(entries.map((e) => e.id));
+            HSApp.state.batchIds = HSApp.state.batchIds.filter((id) => !decided.has(id));
+            if (entries.length) {
+                const stepId = pushUndoStep('batch', entries);
+                HSApp.state.lastDecidedId = entries[entries.length - 1].id;
+                if (HSApp.state.selectedId != null && decided.has(HSApp.state.selectedId))
+                    HSApp.state.selectedId = null;
+                const msg = entries.length + ' call' + (entries.length === 1 ? '' : 's') + (decision === 'confirm' ? ' posted' : ' scratched');
+                if (failures)
+                    HSApp.toast(msg + '; ' + failures + ' could not be updated — ' + firstError, 'bad', { label: 'Undo', act: 'undo-step', id: stepId });
+                else
+                    HSApp.toast(msg, decision === 'confirm' ? 'ok' : 'bad', { label: 'Undo', act: 'undo-step', id: stepId });
+                HSApp.paint();
+            }
+            else if (failures) {
+                HSApp.toast('No calls were updated — ' + firstError, 'bad');
+                HSApp.paint();
+            }
+        }
+        finally {
+            HSApp.state.busy = false;
+        }
+    }
+    HSApp.decideBatch = decideBatch;
+    async function undoLast(stepId) {
+        if (HSApp.state.busy)
+            return;
+        let step;
+        let index = -1;
+        if (stepId != null) {
+            index = HSApp.state.undoSteps.findIndex((s) => s.id === stepId);
+            if (index < 0)
+                return;
+            step = HSApp.state.undoSteps.splice(index, 1)[0];
+        }
+        else {
+            index = HSApp.state.undoSteps.length - 1;
+            step = HSApp.state.undoSteps.pop();
+        }
+        if (!step) {
+            const target = HSApp.lastDecidedTarget(HSApp.runtime.undoBlocked);
+            if (target)
+                await undoEvent(target.id);
+            return;
+        }
+        const gid = HSApp.state.gameId;
+        HSApp.state.busy = true;
+        const restored = [];
+        const skipped = [];
+        const remaining = [];
+        let firstError = '';
+        try {
+            for (let i = 0; i < step.entries.length; i++) {
+                const entry = step.entries[i];
+                const live = (HSApp.state.events || []).find((e) => e.id === entry.id);
+                if (!live || live.status !== entry.to) {
+                    skipped.push(entry.id);
+                    continue;
+                }
+                try {
+                    const res = await reviewWrite('/events/' + entry.id, { method: 'PATCH', body: JSON.stringify({ status: 'pending' }) });
+                    if (!res.current) {
+                        remaining.push(entry);
+                        remaining.push(...step.entries.slice(i + 1));
+                        break;
+                    }
+                    restored.push(entry.id);
+                }
+                catch (err) {
+                    remaining.push(entry);
+                    if (!firstError)
+                        firstError = (err && err.message) || 'Could not undo the decision';
+                }
+            }
+            if (HSApp.state.gameId !== gid)
+                return;
+            if (remaining.length)
+                HSApp.state.undoSteps.splice(Math.max(0, Math.min(index, HSApp.state.undoSteps.length)), 0, { id: step.id, kind: step.kind, entries: remaining });
+            if (HSApp.state.lastDecidedId != null && (restored.includes(HSApp.state.lastDecidedId) || skipped.includes(HSApp.state.lastDecidedId)))
+                HSApp.state.lastDecidedId = null;
+            for (const id of skipped)
+                HSApp.runtime.undoBlocked.add(id);
+            if (restored.length) {
+                HSApp.state.selectedId = restored[0];
+                if (step.kind === 'batch') {
+                    HSApp.toast('Restored ' + restored.length + ' call' + (restored.length === 1 ? '' : 's') + ' to the queue');
+                }
+                else {
+                    const restoredEvent = (HSApp.state.events || []).find((e) => e.id === restored[0]);
+                    HSApp.toast('Restored ' + (restoredEvent ? HSApp.eventLabel(restoredEvent) : (step.entries[0].label || 'Event')) + ' to the queue');
+                }
+            }
+            if (restored.length || skipped.length)
+                HSApp.paint();
+            if (firstError)
+                HSApp.toast(firstError, 'bad');
+        }
+        finally {
+            HSApp.state.busy = false;
+        }
+    }
+    HSApp.undoLast = undoLast;
     async function undoEvent(id) {
         if (!id || HSApp.state.busy)
             return;
@@ -175,6 +324,8 @@ var HSApp;
             const restored = ev || (HSApp.state.events || []).find((e) => e.id === id);
             if (restored && HSApp.state.lastDecidedId === restored.id)
                 HSApp.state.lastDecidedId = null;
+            HSApp.runtime.undoBlocked.delete(id);
+            removeUndoEntry(id);
             HSApp.state.selectedId = restored ? restored.id : id;
             HSApp.toast('Restored ' + HSApp.eventLabel(restored || { type: 'Event' }) + ' to the queue');
             HSApp.paint();
@@ -511,6 +662,9 @@ var HSApp;
                 HSApp.state.analysis = null;
                 HSApp.state.selectedId = null;
                 HSApp.state.lastDecidedId = null;
+                HSApp.state.batchIds = [];
+                HSApp.state.undoSteps = [];
+                HSApp.runtime.undoBlocked.clear();
                 HSApp.state.editId = null;
             }
             HSApp.state.gamesFormOpen = false;

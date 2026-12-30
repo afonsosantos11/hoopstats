@@ -39,7 +39,7 @@ var HSApp;
     HSApp.state = {
         teams: [], games: [], thresholds: {}, view: 'games', gameId: null,
         game: null, stats: null, queue: [], events: [], analysis: null,
-        tracks: [], reads: [], presets: [], selectedId: null, lastDecidedId: null,
+        tracks: [], reads: [], presets: [], selectedId: null, lastDecidedId: null, batchIds: [], undoSteps: [],
         gamesFormOpen: false, gamesVisible: HSApp.GAMES_PAGE_SIZE, rosterExpanded: {}, segmentsExpanded: {}, statsExpanded: {}, busy: false, editId: null, manualOpen: false, summaries: {},
         showAllDecided: false, decidedLimit: HSApp.REVIEW_LIST_PAGE_SIZE, manualShow: false, manualLimit: HSApp.REVIEW_LIST_PAGE_SIZE, presetsShowAll: false, rosterEditId: null, upload: null,
         filters: { period: '', group: 'all', team: '', confidence: 'all', player: 'all' },
@@ -60,6 +60,8 @@ var HSApp;
         reviewRefreshPendingGame: null,
         reviewRefreshPendingToken: 0,
         reviewRefreshInFlight: false,
+        undoSeq: 0,
+        undoBlocked: new Set(),
         routeSeq: 0,
         routeView: 'games',
         routeGameId: null,
@@ -260,6 +262,24 @@ var HSApp;
     HSApp.currentPending = currentPending;
     HSApp.QUEUE_WINDOW_THRESHOLD = 200;
     HSApp.QUEUE_WINDOW_SIZE = 50;
+    function batchEvents(visible) {
+        const pendingIds = new Set((HSApp.state.queue || []).map((e) => e.id));
+        if (HSApp.state.batchIds.some((id) => !pendingIds.has(id)))
+            HSApp.state.batchIds = HSApp.state.batchIds.filter((id) => pendingIds.has(id));
+        const selected = new Set(HSApp.state.batchIds);
+        return (visible || filteredQueue()).filter((e) => selected.has(e.id));
+    }
+    HSApp.batchEvents = batchEvents;
+    function toggleBatch(id) {
+        if (!Number.isFinite(id) || !(HSApp.state.queue || []).some((e) => e.id === id))
+            return;
+        const i = HSApp.state.batchIds.indexOf(id);
+        if (i >= 0)
+            HSApp.state.batchIds.splice(i, 1);
+        else
+            HSApp.state.batchIds.push(id);
+    }
+    HSApp.toggleBatch = toggleBatch;
     function queueWindowRange(visible, cur) {
         const total = visible.length;
         if (total <= HSApp.QUEUE_WINDOW_THRESHOLD)
@@ -387,13 +407,14 @@ var HSApp;
         return HSApp.recentDecided(HSApp.state.events, 4, true).rows;
     }
     HSApp.decidedCalls = decidedCalls;
-    function lastDecidedTarget() {
-        if (HSApp.state.lastDecidedId != null) {
+    function lastDecidedTarget(blocked) {
+        if (HSApp.state.lastDecidedId != null && !(blocked && blocked.has(HSApp.state.lastDecidedId))) {
             const e = (HSApp.state.events || []).find((x) => x.id === HSApp.state.lastDecidedId && x.status !== 'pending');
             if (e)
                 return e;
         }
-        return HSApp.recentDecided(HSApp.state.events, 1).rows[0] || null;
+        const recent = HSApp.recentDecided(HSApp.state.events, 1).rows[0] || null;
+        return recent && !(blocked && blocked.has(recent.id)) ? recent : null;
     }
     HSApp.lastDecidedTarget = lastDecidedTarget;
     function decidedList() {

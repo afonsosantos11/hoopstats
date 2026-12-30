@@ -104,25 +104,48 @@ var HSApp;
             bulk + jump + '</div>';
     }
     HSApp.filterBar = filterBar;
-    function queueCardHtml(q, on) {
+    function queueCardHtml(q, on, picked) {
         const p = HSApp.playerInfo(q.player_id);
         const who = p ? p.name : HSApp.teamName(HSApp.eventTeamId(q));
         const clock = HSApp.fmtTime(q.start_s);
         const conf = typeof q.confidence === 'number' ? '<b>' + q.confidence.toFixed(2) + '</b>' : '';
-        return '<button type="button" class="dd-qcard' + (on ? ' on' : '') + '" data-act="select-call" data-id="' + q.id + '"' + (on ? ' aria-current="true"' : '') + '>' +
+        const label = HSApp.eventLabel(q);
+        return '<div class="dd-qitem' + (picked ? ' picked' : '') + '">' +
+            '<button type="button" class="dd-qpick" data-act="toggle-batch" data-id="' + q.id + '" data-focus-key="batch-pick-' + q.id + '" aria-pressed="' + (picked ? 'true' : 'false') + '" aria-label="' + (picked ? 'Deselect ' : 'Select ') + HSApp.esc(label) + ' at ' + clock + ' for batch action">' + (picked ? HSApp.icon('check') : '') + '</button>' +
+            '<button type="button" class="dd-qcard' + (on ? ' on' : '') + '" data-act="select-call" data-id="' + q.id + '"' + (on ? ' aria-current="true"' : '') + '>' +
             '<span class="dd-qtop"><span>' + clock + '</span>' + conf + '</span>' +
-            '<b>' + HSApp.esc(HSApp.eventLabel(q)) + '</b><small>' + HSApp.esc(who) + '</small></button>';
+            '<b>' + HSApp.esc(label) + '</b><small>' + HSApp.esc(who) + '</small></button></div>';
     }
     function queueParts(list, cur) {
         if (!list.length)
             return { info: '', queue: '', window: { start: 0, end: 0, total: 0, windowed: false } };
         const w = HSApp.queueWindowRange(list, cur);
-        const cards = list.slice(w.start, w.end).map((q) => queueCardHtml(q, !!(cur && q.id === cur.id))).join('');
+        const picked = new Set(HSApp.batchEvents(list).map((e) => e.id));
+        const cards = list.slice(w.start, w.end).map((q) => queueCardHtml(q, !!(cur && q.id === cur.id), picked.has(q.id))).join('');
         const info = w.windowed ? '<p class="dd-queueinfo" role="status">Showing calls ' + (w.start + 1) + '–' + w.end + ' of ' + w.total + '. Use N/P or Jump to call to reach the rest.</p>' : '';
         const attrs = w.windowed ? ' data-window-start="' + w.start + '" data-window-end="' + w.end + '"' : '';
         return { info, queue: '<div class="dd-queue" aria-label="Open calls"' + attrs + '>' + cards + '</div>', window: w };
     }
     HSApp.queueParts = queueParts;
+    function batchBar(visible) {
+        const list = visible || HSApp.filteredQueue();
+        const selected = list.length ? HSApp.batchEvents(list) : [];
+        const count = selected.length;
+        const undoCount = (HSApp.state.undoSteps || []).length;
+        if (!list.length && !undoCount)
+            return '';
+        const actions = count
+            ? '<span class="dd-batchcount" role="status">' + count + ' selected</span>' +
+                '<button type="button" class="dd-btn ink small" data-act="batch-confirm">' + HSApp.icon('check') + 'Confirm selected</button>' +
+                '<button type="button" class="dd-btn line small" data-act="batch-reject">' + HSApp.icon('x') + 'Scratch selected</button>' +
+                '<button type="button" class="dd-btn line small" data-act="batch-clear">Clear</button>'
+            : (list.length ? '<span class="dd-batchhint">Select calls to confirm or scratch them together.</span>' : '');
+        const undo = undoCount
+            ? '<button type="button" class="dd-btn line small dd-batchundo" data-act="undo-last" aria-label="Undo last decision' + (undoCount > 1 ? ' (' + undoCount + ' steps in history)' : '') + '">Undo last' + (undoCount > 1 ? ' (' + undoCount + ')' : '') + '</button>'
+            : '';
+        return '<div class="dd-batch" role="group" aria-label="Batch actions">' + actions + undo + '</div>';
+    }
+    HSApp.batchBar = batchBar;
     function queueRow(cur, visible) {
         const parts = queueParts(visible || HSApp.filteredQueue(), cur);
         return parts.info + parts.queue;
@@ -324,13 +347,13 @@ var HSApp;
         const cur = HSApp.currentPending(visible);
         if (!cur) {
             if (HSApp.state.queue.length) {
-                return '<div class="dd-flow">' + filterBar(null, visible) +
+                return '<div class="dd-flow">' + filterBar(null, visible) + batchBar(visible) +
                     '<section class="dd-empty"><h1>No calls match these filters</h1><p>Try another period, type, team, player or confidence, or clear the filters to see every pending call.</p>' +
                     '<div class="dd-emptybtns"><button type="button" class="dd-btn ink" data-act="clear-filters">Clear filters</button></div>' + anNote + '</section>' +
                     HSApp.manualAddForm() + HSApp.editPanel() + HSApp.decidedList() + HSApp.manualList() +
                     '</div>';
             }
-            return '<div class="dd-flow">' +
+            return '<div class="dd-flow">' + batchBar(visible) +
                 '<section class="dd-empty"><span class="dd-emptyic" aria-hidden="true">' + HSApp.icon('check') + '</span>' +
                 '<h1>All caught up.</h1><p>Every pending call for ' + HSApp.esc(g.title) + ' has been posted or scratched, and the box score already reflects each decision.</p>' +
                 '<div class="dd-emptybtns"><a class="dd-btn ink" href="#/g/' + g.id + '/stats">Open box score</a><a class="dd-btn line" href="#/g/' + g.id + '/setup">Setup</a>' +
@@ -354,7 +377,7 @@ var HSApp;
             '<p class="dd-sub">' + parts.sub + '</p>' +
             '<div class="dd-frame"' + (g.video_path ? ' data-video-host' : '') + '>' + frame + '</div>' +
             '<div class="dd-callrow">' + parts.callrow + '</div>' +
-            filterBar(cur, visible) + queueRow(cur, visible) +
+            filterBar(cur, visible) + batchBar(visible) + queueRow(cur, visible) +
             HSApp.decidedList() + HSApp.manualList() +
             '<p class="dd-keys"><kbd>C</kbd> confirm · <kbd>R</kbd> reject · <kbd>N</kbd>/<kbd>P</kbd> step · <kbd>Z</kbd> undo<button type="button" class="dd-textbtn dd-addcallbtn" data-act="manual-toggle">' + HSApp.icon('plus') + 'Add a call by hand</button></p>' +
             HSApp.manualAddForm() + HSApp.editPanel() +

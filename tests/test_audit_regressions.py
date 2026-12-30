@@ -26,8 +26,10 @@ def test_upload_rejects_html_suffix_and_serves_nosniff(client, settings):
     r = client.post(
         f"/api/games/{g['id']}/video", files={"file": ("x.html", b"<script>alert(1)</script>", "text/html")}
     )
-    assert r.status_code == 200
-    assert r.json()["video_path"].endswith(".mp4")
+    assert r.status_code == 422
+    assert not (settings.data_dir / "games" / str(g["id"]) / "source.mp4").exists()
+    ok = client.post(f"/api/games/{g['id']}/video", files={"file": ("x.mp4", b"video", "video/mp4")})
+    assert ok.status_code == 200
     served = client.get(f"/api/games/{g['id']}/video")
     assert served.status_code == 200
     assert served.headers["content-type"].startswith("video/")

@@ -74,6 +74,54 @@ def test_events_api_roundtrip(client, settings):
     assert client.patch("/api/events/9999", json={"status": "rejected"}).status_code == 404
 
 
+def test_batch_confirm_reject_and_multi_step_undo_api(client, settings):
+    h = client.post("/api/teams", json={"name": "H"}).json()
+    a = client.post("/api/teams", json={"name": "A"}).json()
+    p = client.post(f"/api/teams/{h['id']}/players", json={"name": "Ana", "number": "23"}).json()
+    gid = client.post("/api/games", json={"title": "G", "home_team_id": h["id"], "away_team_id": a["id"]}).json()["id"]
+    conn = open_db(settings.data_dir)
+    try:
+        track = tracks.create_track(conn, gid, "player", 0, 600, team_id=h["id"])
+        tracks.assign_segment_player(conn, track["segments"][0]["id"], p["id"])
+        events.replace_pending_auto_events(
+            conn,
+            gid,
+            [
+                CandidateEvent("shot", 10, 0.2, "t", "1", {"made": True, "points": 3}, track_id=track["id"]),
+                CandidateEvent("shot", 20, 0.2, "t", "1", {"made": True, "points": 2}, track_id=track["id"]),
+                CandidateEvent("shot", 30, 0.2, "t", "1", {"made": True, "points": 2}, track_id=track["id"]),
+            ],
+            {"shot": 0.85},
+        )
+    finally:
+        conn.close()
+    pending = client.get(f"/api/games/{gid}/events", params={"status": "pending"}).json()
+    by_start = {e["start_s"]: e["id"] for e in pending}
+    assert set(by_start) == {10, 20, 30}
+    headers = {"X-HoopStats-Review-Delta": "1"}
+
+    for start in (10, 30):
+        r = client.patch(f"/api/events/{by_start[start]}", json={"status": "confirmed"}, headers=headers)
+        assert r.status_code == 200 and r.json()["delta"] == 1
+    r = client.patch(f"/api/events/{by_start[20]}", json={"status": "rejected"}, headers=headers)
+    assert r.status_code == 200 and r.json()["event"]["status"] == "rejected"
+    assert client.get(f"/api/games/{gid}/review").json() == []
+    assert client.get(f"/api/games/{gid}/stats").json()["teams"]["home"]["pts"] == 5
+
+    r = client.patch(f"/api/events/{by_start[20]}", json={"status": "pending"}, headers=headers)
+    assert r.status_code == 200 and r.json()["event"]["status"] == "pending"
+    assert [e["start_s"] for e in client.get(f"/api/games/{gid}/review").json()] == [20]
+    assert client.get(f"/api/games/{gid}/stats").json()["teams"]["home"]["pts"] == 5
+
+    for start in (10, 30):
+        r = client.patch(f"/api/events/{by_start[start]}", json={"status": "pending"}, headers=headers)
+        assert r.status_code == 200 and r.json()["event"]["status"] == "pending"
+    restored = client.get(f"/api/games/{gid}/events").json()
+    assert all(e["status"] == "pending" and e["decided_at"] is None for e in restored)
+    assert sorted(e["start_s"] for e in restored) == [10, 20, 30]
+    assert client.get(f"/api/games/{gid}/stats").json()["teams"]["home"]["pts"] == 0
+
+
 def test_events_api_rejects_non_finite_values_and_stays_healthy(client, settings):
     h = client.post("/api/teams", json={"name": "H"}).json()
     a = client.post("/api/teams", json={"name": "A"}).json()

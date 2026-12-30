@@ -65,6 +65,7 @@ var HSApp;
         }
         else if (act === 'clear-filters') {
             HSApp.state.filters = { period: '', group: 'all', team: '', confidence: 'all', player: 'all' };
+            HSApp.state.batchIds = [];
             HSApp.paint();
         }
         else if (act === 'bulk-reject') {
@@ -75,6 +76,26 @@ var HSApp;
         }
         else if (act === 'decide') {
             await HSApp.decide(el.dataset.decision);
+        }
+        else if (act === 'toggle-batch') {
+            HSApp.toggleBatch(Number(el.dataset.id));
+            HSApp.paint();
+        }
+        else if (act === 'batch-confirm') {
+            await HSApp.decideBatch('confirm');
+        }
+        else if (act === 'batch-reject') {
+            await HSApp.decideBatch('reject');
+        }
+        else if (act === 'batch-clear') {
+            HSApp.state.batchIds = [];
+            HSApp.paint();
+        }
+        else if (act === 'undo-last') {
+            await HSApp.undoLast();
+        }
+        else if (act === 'undo-step') {
+            await HSApp.undoLast(Number(el.dataset.id));
         }
         else if (act === 'undo-event') {
             await HSApp.undoEvent(Number(el.dataset.id));
@@ -328,22 +349,27 @@ var HSApp;
             await HSApp.assignSegment(el.dataset.segment, el.value);
         else if (kind === 'filter-period') {
             HSApp.state.filters.period = el.value;
+            HSApp.state.batchIds = [];
             HSApp.paint();
         }
         else if (kind === 'filter-group') {
             HSApp.state.filters.group = el.value;
+            HSApp.state.batchIds = [];
             HSApp.paint();
         }
         else if (kind === 'filter-team') {
             HSApp.state.filters.team = el.value;
+            HSApp.state.batchIds = [];
             HSApp.paint();
         }
         else if (kind === 'filter-player') {
             HSApp.state.filters.player = el.value;
+            HSApp.state.batchIds = [];
             HSApp.paint();
         }
         else if (kind === 'filter-confidence') {
             HSApp.state.filters.confidence = el.value;
+            HSApp.state.batchIds = [];
             HSApp.paint();
         }
         else if (kind === 'jump-call') {
@@ -417,9 +443,7 @@ var HSApp;
             return;
         if (key === 'z' || key === 'Z') {
             e.preventDefault();
-            const target = HSApp.lastDecidedTarget();
-            if (target)
-                void HSApp.undoEvent(target.id);
+            void HSApp.undoLast();
             return;
         }
         if (!HSApp.filteredQueue().length)
