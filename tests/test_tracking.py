@@ -2353,7 +2353,7 @@ def test_ball_stitching_skips_overlapping_and_distractor_tracks():
     assert len(tracking._stitch_ball_tracks(overlapping, fps=10.0, width=640)) == 2
 
     moving = ball_track([(0.0, 100, 100), (0.1, 130, 100), (0.2, 160, 100)])
-    continuation = ball_track([(0.7, 310, 100), (0.8, 340, 100), (0.9, 370, 100)])
+    continuation = ball_track([(0.9, 370, 100), (1.0, 400, 100), (1.1, 430, 100)])
     stitched = tracking._stitch_ball_tracks([moving, continuation], fps=10.0, width=640)
     assert len(stitched) == 1 and len(stitched[0].boxes) == 6
     near_last = ball_track([(0.7, 100, 100), (0.8, 100, 100), (0.9, 100, 100)])
