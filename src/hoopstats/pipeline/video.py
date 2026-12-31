@@ -197,6 +197,7 @@ def _iter_prefetched_frames(
         idx = start_frame
         produced = 0
         write_pos = 0
+        acquired = False
         try:
             while not stop.is_set():
                 if max_frames is not None and produced >= max_frames:
@@ -204,22 +205,29 @@ def _iter_prefetched_frames(
                     return
                 if not slots.acquire(timeout=0.1):
                     continue
+                acquired = True
                 if stop.is_set():
                     slots.release()
+                    acquired = False
                     return
                 buf = buffers[write_pos]
                 if not _read_frame(stream, buf):
                     slots.release()
+                    acquired = False
                     put(("eof",))
                     return
                 frame = np.frombuffer(buf, np.uint8).reshape(height, width, 3)
                 if not put(("frame", idx, idx / fps, frame)):
                     slots.release()
+                    acquired = False
                     return
+                acquired = False
                 write_pos = (write_pos + 1) % ring_size
                 idx += 1
                 produced += 1
         except BaseException as exc:
+            if acquired:
+                slots.release()
             if not stop.is_set():
                 put(("error", exc))
 
@@ -243,10 +251,6 @@ def _iter_prefetched_frames(
     finally:
         stop.set()
         if thread.is_alive():
-            try:
-                stream.close()
-            except OSError:
-                pass
             if proc.poll() is None:
                 proc.terminate()
             thread.join(timeout=2)
@@ -255,10 +259,6 @@ def _iter_prefetched_frames(
                     proc.kill()
                 thread.join(timeout=1)
         if proc.poll() is None:
-            try:
-                stream.close()
-            except OSError:
-                pass
             proc.terminate()
             try:
                 proc.wait(timeout=1)
@@ -285,9 +285,14 @@ def iter_frames(
 ) -> Iterator[tuple[int, float, np.ndarray]]:
     """Yield sampled BGR frames.
 
-    With ``buffer_pool > 0`` yielded frames are views into reused bytearrays;
-    callers must consume each frame before requesting more than ``buffer_pool``
-    later frames (or copy it).
+    With ``buffer_pool > 0`` or ``prefetch > 0`` yielded frames are views into
+    reused bytearrays. Without prefetch, callers must consume each frame before
+    requesting more than ``buffer_pool`` later frames (or copy it). With
+    prefetch, the producer can be up to ``prefetch`` frames ahead in a
+    ``max(buffer_pool, 2 * prefetch)`` ring, so a frame may be overwritten once
+    ``max(buffer_pool, 2 * prefetch) - prefetch`` later frames are requested
+    (for a ``2 * prefetch`` ring, after ``prefetch`` later frames); copy any
+    frame retained across batches.
     """
     if not math.isfinite(fps) or fps <= 0:
         raise Invalid("fps must be a finite positive number")
