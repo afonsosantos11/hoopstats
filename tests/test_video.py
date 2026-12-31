@@ -112,6 +112,97 @@ def test_iter_frames_early_close_does_not_wait_for_ffmpeg(clip):
     assert time.monotonic() - started < 5.0
 
 
+class _EOFStream:
+    def readinto(self, view):
+        return 0
+
+    def close(self):
+        pass
+
+
+class _FakeProc:
+    def __init__(self, stream, returncode):
+        self.stdout = stream
+        self.returncode = returncode
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+    def poll(self):
+        return self.returncode
+
+    def terminate(self):
+        pass
+
+    def kill(self):
+        pass
+
+
+def test_iter_prefetched_frames_raises_on_nonzero_exit():
+    proc = _FakeProc(_EOFStream(), returncode=1)
+    with pytest.raises(Invalid, match="video command failed"):
+        list(
+            video._iter_prefetched_frames(
+                proc,
+                fps=10.0,
+                width=8,
+                height=6,
+                frame_size=8 * 6 * 3,
+                max_frames=None,
+                start_frame=0,
+                buffer_pool=4,
+                prefetch=2,
+            )
+        )
+
+
+class _ExplodingStream:
+    def readinto(self, view):
+        raise RuntimeError("stream failed")
+
+    def close(self):
+        raise OSError("already closed")
+
+
+class _StubbornProc:
+    def __init__(self, stream):
+        self.stdout = stream
+        self.returncode = None
+
+    def wait(self, timeout=None):
+        if self.returncode is None:
+            raise subprocess.TimeoutExpired("ffmpeg", timeout)
+        return self.returncode
+
+    def poll(self):
+        return self.returncode
+
+    def terminate(self):
+        pass
+
+    def kill(self):
+        self.returncode = -9
+
+
+def test_iter_prefetched_frames_propagates_producer_errors_and_cleans_up():
+    proc = _StubbornProc(_ExplodingStream())
+    with pytest.raises(RuntimeError, match="stream failed"):
+        list(
+            video._iter_prefetched_frames(
+                proc,
+                fps=10.0,
+                width=8,
+                height=6,
+                frame_size=8 * 6 * 3,
+                max_frames=None,
+                start_frame=0,
+                buffer_pool=4,
+                prefetch=2,
+            )
+        )
+    assert proc.returncode == -9
+
+
 def _make_rate_video(path, rate, duration, *, output_ts_offset=None):
     cmd = [
         "ffmpeg",
