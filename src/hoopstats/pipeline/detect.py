@@ -1,3 +1,4 @@
+import hashlib
 import json
 import logging
 import math
@@ -118,14 +119,23 @@ def _resolve_model_source(model_name: str, model=None) -> Path | None:
     return None
 
 
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def _source_meta(path: Path | None) -> dict | None:
     if path is None:
         return None
     try:
         st = path.stat()
+        digest = _file_sha256(path)
     except OSError:
         return None
-    return {"path": str(path), "mtime_ns": st.st_mtime_ns, "size": st.st_size}
+    return {"path": str(path), "mtime_ns": st.st_mtime_ns, "size": st.st_size, "sha256": digest}
 
 
 class YoloDetector:
@@ -228,9 +238,14 @@ class YoloDetector:
             source_path = Path(stored_source["path"])
             try:
                 st = source_path.stat()
+                digest = _file_sha256(source_path)
             except OSError:
                 return True
-            if stored_source.get("mtime_ns") != st.st_mtime_ns or stored_source.get("size") != st.st_size:
+            stored_digest = stored_source.get("sha256")
+            if isinstance(stored_digest, str):
+                if stored_digest != digest:
+                    return False
+            elif stored_source.get("mtime_ns") != st.st_mtime_ns or stored_source.get("size") != st.st_size:
                 return False
         return True
 

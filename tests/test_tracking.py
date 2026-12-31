@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 import types
 from pathlib import Path
@@ -199,11 +200,18 @@ def test_yolo_tensorrt_engine_built_cached_and_reused(monkeypatch, tmp_path):
     assert calls["predict"][-1][0] == str(engine_path)
     assert "half" not in calls["predict"][-1][1]
 
+    stat = source.stat()
+    os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
     reused = detect.YoloDetector("yolo11n.pt", device="cuda:0", imgsz=640, tensorrt=True, engine_dir=engine_dir)
     assert reused.backend == "tensorrt"
     assert calls["init"][-1] == str(engine_path)
     assert len(calls["export"]) == 1
     assert len(calls["init"]) == 3
+
+    source.write_bytes(b"changed weights")
+    rebuilt = detect.YoloDetector("yolo11n.pt", device="cuda:0", imgsz=640, tensorrt=True, engine_dir=engine_dir)
+    assert rebuilt.backend == "tensorrt"
+    assert len(calls["export"]) == 2
 
 
 def test_yolo_tensorrt_export_failure_and_disable_fall_back_to_pytorch(monkeypatch, tmp_path):
