@@ -304,7 +304,7 @@ def iter_frames(
         or source_fps <= 0
     ):
         raise Invalid("source_fps must be a finite positive number")
-    cmd = ["ffmpeg", "-v", "error", "-hwaccel", "auto"]
+    cmd = ["ffmpeg", "-v", "error"]
     if start_frame:
         if source_fps is None:
             source_fps = probe_video(path).fps
