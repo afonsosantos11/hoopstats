@@ -1,5 +1,8 @@
+import json
 import math
 import sqlite3
+import threading
+from collections import OrderedDict
 
 from hoopstats.config import Settings
 from hoopstats.errors import Invalid, NotFound
@@ -101,61 +104,73 @@ def list_tracks(conn: sqlite3.Connection, game_id: int) -> list[dict]:
     ]
 
 
-def _on_court_ratios(game: dict, game_id: int, settings, track_ids: list[int]) -> dict[int, float] | None:
+_RATIO_CACHE_MAX_ENTRIES = 4
+_RATIO_CACHE: OrderedDict[tuple, dict[int, float]] = OrderedDict()
+_RATIO_CACHE_LOCK = threading.Lock()
+
+
+def on_court_ratios(game: dict, game_id: int, settings, track_ids: set[int] | list[int] | None = None):
+    """Return per-track on-court ratios, cached by artifact + calibration signatures."""
     if settings is None:
         return None
     calibration_data = game.get("calibration")
     if not isinstance(calibration_data, dict):
         return None
-    from hoopstats import calibration
-    from hoopstats.pipeline import geometry, tracking
+    from hoopstats.pipeline import geometry, state, tracking
 
+    artifact_path = tracking.artifact_path(settings, game_id)
     try:
-        artifact = tracking.load_artifact(settings, game_id)
-    except (Invalid, OSError, ValueError):
-        return None
-    if artifact is None:
-        return None
-    try:
-        views = geometry.calibration_views(calibration_data, game["court_standard"], artifact.width, artifact.height)
-    except Invalid:
-        return None
-    if not views:
-        return None
-    dimensions = COURT_STANDARDS.get(game["court_standard"])
-    if dimensions is None:
-        return None
-    court_length, court_width = dimensions
+        signature = []
+        for path in (artifact_path, *state.tracking_artifact_sidecar_paths(settings, game_id)):
+            st = path.stat()
+            signature.append((path.name, st.st_ino, st.st_mtime_ns, st.st_size, st.st_dev))
+        cache_key = (
+            game_id,
+            game["court_standard"],
+            json.dumps(calibration_data, sort_keys=True, separators=(",", ":")),
+            tuple(signature),
+        )
+    except (OSError, TypeError, ValueError):
+        cache_key = None
+    ratios: dict[int, float] | None = None
+    if cache_key is not None:
+        with _RATIO_CACHE_LOCK:
+            cached = _RATIO_CACHE.get(cache_key)
+            if cached is not None:
+                _RATIO_CACHE.move_to_end(cache_key)
+                ratios = cached
+    if ratios is None:
+        try:
+            artifact = tracking.load_artifact(settings, game_id)
+        except (Invalid, OSError, ValueError):
+            return None
+        if artifact is None:
+            return None
+        try:
+            views = geometry.calibration_views(
+                calibration_data, game["court_standard"], artifact.width, artifact.height
+            )
+        except Invalid:
+            return None
+        if not views:
+            return None
+        if COURT_STANDARDS.get(game["court_standard"]) is None:
+            return None
+        ratios = geometry.on_court_ratios(artifact.tracks, views, game["court_standard"])
+        if cache_key is not None:
+            with _RATIO_CACHE_LOCK:
+                _RATIO_CACHE[cache_key] = ratios
+                _RATIO_CACHE.move_to_end(cache_key)
+                while len(_RATIO_CACHE) > _RATIO_CACHE_MAX_ENTRIES:
+                    _RATIO_CACHE.popitem(last=False)
+    if track_ids is None:
+        return ratios
     wanted = set(track_ids)
-    ratios: dict[int, float] = {}
-    for track in artifact.tracks:
-        if track.kind != "player" or track.db_track_id not in wanted or not track.boxes:
-            continue
-        inside = 0
-        seen = 0
-        for box in track.boxes:
-            t = box[0]
-            view = None
-            for homography, _hoops, start_s, end_s in views:
-                if start_s <= t and (end_s is None or t < end_s):
-                    view = homography
-                    break
-            if view is None:
-                continue
-            u = (box[1] + box[3]) / 2.0
-            v = box[4]
-            try:
-                x, y = calibration.project(view, u, v)
-            except Invalid:
-                continue
-            if not (math.isfinite(x) and math.isfinite(y)):
-                continue
-            seen += 1
-            if 0.0 <= x <= court_length and 0.0 <= y <= court_width:
-                inside += 1
-        if seen:
-            ratios[track.db_track_id] = inside / seen
-    return ratios
+    return {track_id: ratio for track_id, ratio in ratios.items() if track_id in wanted}
+
+
+def _on_court_ratios(game: dict, game_id: int, settings, track_ids: list[int]) -> dict[int, float] | None:
+    return on_court_ratios(game, game_id, settings, track_ids)
 
 
 def list_identity_page(
@@ -202,7 +217,7 @@ def list_identity_page(
     ratios_checked = False
     if on_court_only:
         rows = conn.execute(base_sql, base_params).fetchall()
-        ratios = _on_court_ratios(game, game_id, settings, [row["id"] for row in rows])
+        ratios = on_court_ratios(game, game_id, settings)
         ratios_checked = True
         if ratios is not None:
             rows = [row for row in rows if ratios.get(row["id"], 0.0) >= ON_COURT_MIN_RATIO]
@@ -222,7 +237,7 @@ def list_identity_page(
         rows = conn.execute(base_sql + " LIMIT ? OFFSET ?", (*base_params, limit, offset)).fetchall()
     ids = [row["id"] for row in rows]
     if not ratios_checked and settings is not None and ids:
-        ratios = _on_court_ratios(game, game_id, settings, ids)
+        ratios = on_court_ratios(game, game_id, settings, ids)
     players_by_number: dict[str, list] = {}
     segments_by_track: dict[int, list[dict]] = {}
     reads_by_track: dict[int, list[dict]] = {}
@@ -240,15 +255,9 @@ def list_identity_page(
         ).fetchall()
         for segment in segment_rows:
             segments_by_track.setdefault(segment["track_id"], []).append(_segment_dict(segment))
-        # Compound SELECT cap is 500; IDENTITY_MAX_LIMIT (200) stays below it.
-        arms = " UNION ALL ".join(
-            "SELECT * FROM ("
-            "SELECT id, track_id, number, confidence, at_s FROM jersey_reads "
-            "WHERE track_id = ? ORDER BY at_s, id)"
-            for _ in ids
-        )
         read_rows = conn.execute(
-            f"SELECT id, track_id, number, confidence, at_s FROM ({arms}) ORDER BY track_id, at_s, id",  # nosec B608
+            "SELECT id, track_id, number, confidence, at_s FROM jersey_reads "
+            f"WHERE track_id IN ({placeholders}) ORDER BY track_id, at_s, id",  # nosec B608
             ids,
         ).fetchall()
         for read in read_rows:

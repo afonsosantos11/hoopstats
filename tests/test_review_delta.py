@@ -222,6 +222,48 @@ def test_review_delta_manual_add_delete_and_linked_shot_reject(client, conn):
     assert all(s["event_id"] != manual["id"] for s in state["stats"]["shots"])
 
 
+def test_review_delta_batch_updates_partial_failures_in_one_transaction(client, conn):
+    g, p1, p2, track = _seeded(conn)
+    gid = g["id"]
+    q = client.get(f"/api/games/{gid}/review").json()
+    shot = next(e for e in q if e["type"] == "shot")
+    assist = next(e for e in q if e["type"] == "assist")
+    with conn:
+        cur = conn.execute(
+            "INSERT INTO events (game_id, type, status, source, confidence, start_s, payload_json) "
+            "VALUES (?, 'rebound', 'pending', 'auto', 0.5, 40, '{}')",
+            (gid,),
+        )
+        bad_id = cur.lastrowid
+    before = _state(client, gid)
+    r = client.patch(
+        f"/api/games/{gid}/events/batch",
+        headers=DELTA,
+        json={
+            "updates": [
+                {"id": shot["id"], "changes": {"status": "confirmed"}},
+                {"id": assist["id"], "changes": {"status": "confirmed"}},
+                {"id": bad_id, "changes": {"status": "confirmed"}},
+                {"id": 999999, "changes": {"status": "rejected"}},
+            ]
+        },
+    )
+    assert r.status_code == 200, r.text
+    delta = r.json()
+    assert delta["delta"] == 1 and delta["game_id"] == gid
+    assert delta["updated_ids"] == [shot["id"], assist["id"]]
+    failed = {item["id"]: item["detail"] for item in delta["failed"]}
+    assert set(failed) == {bad_id, 999999}
+    assert "assign a player or team" in failed[bad_id]
+    applied = _apply_delta(before, delta)
+    after = _state(client, gid)
+    assert applied == after
+    statuses = {e["id"]: e["status"] for e in after["events"]}
+    assert statuses[shot["id"]] == statuses[assist["id"]] == "confirmed"
+    assert statuses[bad_id] == "pending"
+    assert after["stats"]["teams"]["home"]["fga"] == 1
+
+
 def test_review_delta_bad_writes_do_not_return_delta(client, conn):
     g, p1, p2, track = _seeded(conn)
     gid = g["id"]

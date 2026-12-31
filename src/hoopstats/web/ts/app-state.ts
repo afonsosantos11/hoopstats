@@ -257,6 +257,18 @@ namespace HSApp {
   }
 
   // ---------- lookups ----------
+  const eventIndexCache = new WeakMap<HS.Event[], Map<number, HS.Event>>();
+  export function eventById(id: number | null | undefined): HS.Event | null {
+    if (id == null) return null;
+    const events = state.events || [];
+    let index = eventIndexCache.get(events);
+    if (!index) {
+      index = new Map<number, HS.Event>();
+      for (const event of events) index.set(event.id, event);
+      eventIndexCache.set(events, index);
+    }
+    return index.get(id) || null;
+  }
   const rosterLookup = window.HS_LIB.createRosterLookup();
   export function invalidateRosterLookups(): void { rosterLookup.invalidate(); }
   // Roster edits replace state.teams; call invalidateRosterLookups() after in-place team/player edits.
@@ -294,8 +306,25 @@ namespace HSApp {
     if (!matchesPlayerFilter(q.player_id, f.player)) return false;
     return true;
   }
+  let filteredCache: {
+    queue: HS.Event[]; period: string | undefined; group: string | undefined; team: string | undefined;
+    confidence: string | undefined; player: string | undefined; thresholds: unknown; teams: unknown;
+    result: HS.Event[];
+  } | null = null;
   export function filteredQueue(): HS.Event[] {
-    return (state.queue || []).filter(matchesFilters);
+    const queue = state.queue || [];
+    const f = state.filters || ({} as typeof state.filters);
+    if (filteredCache && filteredCache.queue === queue && filteredCache.period === f.period &&
+        filteredCache.group === f.group && filteredCache.team === f.team && filteredCache.confidence === f.confidence &&
+        filteredCache.player === f.player && filteredCache.thresholds === state.thresholds && filteredCache.teams === state.teams) {
+      return filteredCache.result;
+    }
+    const result = queue.filter(matchesFilters);
+    filteredCache = {
+      queue, period: f.period, group: f.group, team: f.team, confidence: f.confidence, player: f.player,
+      thresholds: state.thresholds, teams: state.teams, result,
+    };
+    return result;
   }
   export function currentPending(visible?: HS.Event[]): HS.Event | null {
     const q = visible || filteredQueue();
@@ -410,7 +439,7 @@ namespace HSApp {
     if (!ev) return null;
     if (ev.type === 'shot') return shotPayload(ev);
     if (ev.related_event_id != null) {
-      const rel = state.events.find((e) => e.id === ev.related_event_id);
+      const rel = eventById(ev.related_event_id);
       return rel ? shotPayload(rel) : null;
     }
     return null;
@@ -421,8 +450,8 @@ namespace HSApp {
   }
   export function lastDecidedTarget(blocked?: Set<number>): HS.Event | null {
     if (state.lastDecidedId != null && !(blocked && blocked.has(state.lastDecidedId))) {
-      const e = (state.events || []).find((x) => x.id === state.lastDecidedId && x.status !== 'pending');
-      if (e) return e;
+      const e = eventById(state.lastDecidedId);
+      if (e && e.status !== 'pending') return e;
     }
     const recent = recentDecided(state.events, 1).rows[0] || null;
     return recent && !(blocked && blocked.has(recent.id)) ? recent : null;
@@ -478,7 +507,7 @@ namespace HSApp {
 
   // ---------- edit a decided call ----------
   export function editPanel(): string {
-    const ev = state.editId != null ? (state.events || []).find((e) => e.id === state.editId) : null;
+    const ev = state.editId != null ? eventById(state.editId) : null;
     if (!ev) { state.editId = null; return ''; }
     const p = ev.payload || {};
     const who = playerInfo(ev.player_id);

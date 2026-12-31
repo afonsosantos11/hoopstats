@@ -144,6 +144,7 @@ def detect(
     *,
     ball_samples: list[tuple[float, float, float]] | None = None,
     players: Players | None = None,
+    views: list[tuple[list[list[float]], list[geometry.HoopROI], float, float | None]] | None = None,
 ) -> list[DetectedEvent]:
     if ball_samples is None:
         ball_samples = geometry.ball_positions(ctx.tracks)
@@ -154,11 +155,12 @@ def detect(
     if players is None:
         players = geometry.player_timelines(ctx.tracks)
 
-    views = (
-        geometry.calibration_views(ctx.calibration, ctx.court_standard, ctx.width, ctx.height)
-        if isinstance(ctx.calibration, dict)
-        else []
-    )
+    if views is None:
+        views = (
+            geometry.calibration_views(ctx.calibration, ctx.court_standard, ctx.width, ctx.height)
+            if isinstance(ctx.calibration, dict)
+            else []
+        )
     events: list[DetectedEvent] = []
     box_at = geometry.box_at
     in_box = geometry.point_in_box

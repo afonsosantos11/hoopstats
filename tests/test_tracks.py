@@ -248,9 +248,10 @@ def test_identity_page_reads_query_uses_composite_index(conn):
         tracks.list_identity_page(conn, g["id"], 0, 50)
     finally:
         conn.set_trace_callback(None)
-    reads_sql = next(statement for statement in statements if "UNION ALL" in statement)
+    reads_sql = next(statement for statement in statements if "FROM jersey_reads" in statement)
+    assert "UNION ALL" not in reads_sql
     plan = [row["detail"] for row in conn.execute("EXPLAIN QUERY PLAN " + reads_sql)]
-    assert sum("SEARCH jersey_reads USING INDEX idx_jersey_reads_track_at" in detail for detail in plan) == 2
+    assert any("SEARCH jersey_reads USING INDEX idx_jersey_reads_track_at" in detail for detail in plan), plan
     assert not any("SCAN jersey_reads" in detail for detail in plan), plan
 
 

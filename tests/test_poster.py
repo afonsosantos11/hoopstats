@@ -78,7 +78,12 @@ def test_frame_extracts_jpeg_with_safe_args(client, settings, monkeypatch):
     assert r.status_code == 200 and r.content == JPEG
     assert r.headers["content-type"] == "image/jpeg"
     assert r.headers["x-content-type-options"] == "nosniff"
-    assert r.headers["cache-control"] == "no-store"
+    assert r.headers["cache-control"] == "private, max-age=0, must-revalidate"
+    assert r.headers["etag"].startswith('"')
+    conditioned = client.get(
+        f"/api/games/{gid}/frame.jpg", params={"t": 1.24}, headers={"If-None-Match": r.headers["etag"]}
+    )
+    assert conditioned.status_code == 304 and len(calls) == 1
     assert len(calls) == 1
     cmd, kwargs = calls[0]
     assert cmd == [
@@ -251,7 +256,7 @@ def test_frame_extraction_failure_falls_back_without_caching(client, settings, m
         assert r.status_code == 200 and r.content == games_api._POSTER_FALLBACK_JPEG
         assert r.headers["content-type"] == "image/jpeg"
         assert r.headers["x-content-type-options"] == "nosniff"
-        assert r.headers["cache-control"] == "no-store"
+        assert r.headers["cache-control"] == "private, max-age=0, must-revalidate"
     assert calls == 2
     assert not games_api._POSTER_CACHE and games_api._POSTER_CACHE_BYTES == 0
     assert games_api._POSTER_FALLBACK_JPEG.startswith(b"\xff\xd8")

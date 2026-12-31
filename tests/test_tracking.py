@@ -144,6 +144,115 @@ def test_yolo_adapter_reads_result_arrays_in_one_pass(monkeypatch):
     ]
 
 
+def test_yolo_tensorrt_engine_built_cached_and_reused(monkeypatch, tmp_path):
+    source = tmp_path / "yolo11n.pt"
+    source.write_bytes(b"weights")
+    engine_dir = tmp_path / "models"
+    calls = {"init": [], "export": [], "predict": []}
+
+    class FakeResult:
+        names = {0: "person", 32: "sports ball"}
+
+        class boxes:
+            xyxy = np.zeros((0, 4))
+            conf = np.zeros((0,))
+            cls = np.zeros((0,))
+
+    class FakeYOLO:
+        def __init__(self, name):
+            calls["init"].append(name)
+            self.name = name
+            self.ckpt_path = str(source) if name.endswith(".pt") else None
+            self.names = {0: "person", 32: "sports ball"}
+
+        def export(self, **kwargs):
+            calls["export"].append(kwargs)
+            out = tmp_path / "exported.engine"
+            out.write_bytes(b"trt-engine")
+            return str(out)
+
+        def predict(self, source_frames, **kwargs):
+            calls["predict"].append((self.name, kwargs))
+            count = len(source_frames) if isinstance(source_frames, list) else 1
+            return [FakeResult() for _ in range(count)]
+
+    module = types.ModuleType("ultralytics")
+    module.YOLO = FakeYOLO
+    cfg_module = types.ModuleType("ultralytics.cfg")
+    cfg_module.DEFAULT_CFG_DICT = {"quantize": None}
+    module.cfg = cfg_module
+    monkeypatch.setitem(sys.modules, "ultralytics", module)
+    monkeypatch.setitem(sys.modules, "ultralytics.cfg", cfg_module)
+    monkeypatch.setitem(sys.modules, "tensorrt", types.ModuleType("tensorrt"))
+
+    frame = np.zeros((10, 10, 3), np.uint8)
+    det = detect.YoloDetector("yolo11n.pt", device="cuda:0", imgsz=640, tensorrt=True, engine_dir=engine_dir)
+    engine_path = engine_dir / "yolo11n-640-cuda-0-fp16.engine"
+    assert det.backend == "tensorrt"
+    assert engine_path.is_file()
+    assert (engine_dir / "yolo11n-640-cuda-0-fp16.engine.json").is_file()
+    assert calls["export"] == [
+        {"format": "engine", "imgsz": 640, "device": "cuda:0", "dynamic": True, "batch": 16, "quantize": 16}
+    ]
+    assert calls["init"] == ["yolo11n.pt", str(engine_path)]
+    det.detect(frame)
+    assert calls["predict"][-1][0] == str(engine_path)
+    assert "half" not in calls["predict"][-1][1]
+
+    reused = detect.YoloDetector("yolo11n.pt", device="cuda:0", imgsz=640, tensorrt=True, engine_dir=engine_dir)
+    assert reused.backend == "tensorrt"
+    assert calls["init"][-1] == str(engine_path)
+    assert len(calls["export"]) == 1
+    assert len(calls["init"]) == 3
+
+
+def test_yolo_tensorrt_export_failure_and_disable_fall_back_to_pytorch(monkeypatch, tmp_path):
+    source = tmp_path / "yolo11n.pt"
+    source.write_bytes(b"weights")
+    calls = {"init": [], "export": []}
+
+    class FakeResult:
+        names = {0: "person", 32: "sports ball"}
+
+        class boxes:
+            xyxy = np.zeros((0, 4))
+            conf = np.zeros((0,))
+            cls = np.zeros((0,))
+
+    class FakeYOLO:
+        def __init__(self, name):
+            calls["init"].append(name)
+            self.ckpt_path = str(source) if name.endswith(".pt") else None
+            self.names = {0: "person", 32: "sports ball"}
+
+        def export(self, **kwargs):
+            calls["export"].append(kwargs)
+            raise RuntimeError("tensorrt build failed")
+
+        def predict(self, source_frames, **kwargs):
+            count = len(source_frames) if isinstance(source_frames, list) else 1
+            return [FakeResult() for _ in range(count)]
+
+    module = types.ModuleType("ultralytics")
+    module.YOLO = FakeYOLO
+    monkeypatch.setitem(sys.modules, "ultralytics", module)
+    monkeypatch.setitem(sys.modules, "tensorrt", types.ModuleType("tensorrt"))
+
+    det = detect.YoloDetector("yolo11n.pt", device="cuda:0", imgsz=640, tensorrt=True, engine_dir=tmp_path / "models")
+    assert det.backend == "pytorch"
+    assert len(calls["export"]) == 1
+    assert calls["init"][-1] == "yolo11n.pt"
+
+    calls["export"].clear()
+    monkeypatch.setattr(detect, "_tensorrt_available", lambda: False)
+    disabled = detect.YoloDetector(
+        "yolo11n.pt", device="cuda:0", imgsz=640, tensorrt=True, engine_dir=tmp_path / "models2"
+    )
+    assert disabled.backend == "pytorch" and calls["export"] == []
+    off = detect.YoloDetector("yolo11n.pt", device="cuda:0", imgsz=640, tensorrt=False, engine_dir=tmp_path / "models3")
+    assert off.backend == "pytorch" and calls["export"] == []
+
+
 def test_yolo_adapter_configurable_model_imgsz_and_ball_conf(monkeypatch):
     calls = {}
 
@@ -554,7 +663,8 @@ def test_v5_checkpoint_flat_roundtrip_and_layout(tmp_path):
         persisted_closed=persisted,
         version=tracking.FLAT_CHECKPOINT_VERSION,
     )
-    assert [shard["index"] for shard in shards] == [0, 1] and persisted == 2
+    assert [(shard["index"], shard["count"], shard["level"]) for shard in shards] == [(1, 2, 1)]
+    assert persisted == 2
     saved = json.loads(path.read_text())
     assert saved["version"] == 5 and saved["closed_count"] == 2
 
@@ -569,7 +679,7 @@ def test_v5_checkpoint_flat_roundtrip_and_layout(tmp_path):
 
     sidecar_keys = {"boxes", "colors", "crop_data", "crop_offsets", "crop_shapes"}
     shard_paths = sorted(tmp_path.glob("*.closed.*.npz"))
-    assert len(shard_paths) == 2
+    assert len(shard_paths) == 1
     for npz_path, expected_keys in (
         (path.with_suffix(".npz"), sidecar_keys),
         *((p, sidecar_keys | {"meta"}) for p in shard_paths),
@@ -628,8 +738,7 @@ def test_v4_checkpoint_still_loads_and_saves_in_legacy_format(tmp_path):
     "version",
     [tracking.CHECKPOINT_VERSION, tracking.FLAT_CHECKPOINT_VERSION, tracking.LEGACY_CHECKPOINT_VERSION],
 )
-def test_checkpoint_compacts_closed_shards(tmp_path, monkeypatch, version):
-    monkeypatch.setattr(tracking, "CHECKPOINT_SHARD_COMPACT_THRESHOLD", 3)
+def test_checkpoint_compacts_closed_shards(tmp_path, version):
     path = tmp_path / "tracking.partial.json"
     signature = {"video": "game.avi"}
     states = [
@@ -652,20 +761,19 @@ def test_checkpoint_compacts_closed_shards(tmp_path, monkeypatch, version):
         shards, persisted = tracking._save_checkpoint(
             path, payload, closed_shards=shards, persisted_closed=persisted, version=version
         )
-    assert [shard["index"] for shard in shards] == [0, 1]
-    assert all(tracking._checkpoint_shard_path(path, index).is_file() for index in (0, 1))
+    # Equal-level shards merge pairwise; two single-track shards collapse into one level-1 shard.
+    assert [(shard["index"], shard["count"], shard["level"]) for shard in shards] == [(1, 2, 1)]
+    assert tracking._checkpoint_shard_path(path, 1).is_file()
+    assert not tracking._checkpoint_shard_path(path, 0).exists()
 
     payload["closed"].append(states[2])
     shards, persisted = tracking._save_checkpoint(
         path, payload, closed_shards=shards, persisted_closed=persisted, version=version
     )
-    assert shards == [{"index": 2, "count": 3}] and persisted == 3
+    assert [(shard["index"], shard["count"], shard["level"]) for shard in shards] == [(1, 2, 1), (2, 1, 0)]
+    assert persisted == 3
     saved = json.loads(path.read_text())
     assert saved["version"] == version and saved["closed_shards"] == shards and saved["closed_count"] == 3
-    assert not any(tracking._checkpoint_shard_path(path, index).exists() for index in (0, 1))
-    assert [shard.name for shard in sorted(tmp_path.glob("*.closed.*.npz"))] == [
-        tracking._checkpoint_shard_path(path, 2).name
-    ]
     loaded = tracking._load_checkpoint(path, signature=signature, fps=10.0, width=320, height=240)
     assert loaded is not None
     for got, expected in zip(loaded["closed"], states[:3], strict=True):
@@ -675,7 +783,8 @@ def test_checkpoint_compacts_closed_shards(tmp_path, monkeypatch, version):
     shards, persisted = tracking._save_checkpoint(
         path, payload, closed_shards=shards, persisted_closed=persisted, version=version
     )
-    assert [shard["index"] for shard in shards] == [2, 3] and persisted == 4
+    assert [(shard["index"], shard["count"], shard["level"]) for shard in shards] == [(3, 4, 2)]
+    assert persisted == 4
     loaded = tracking._load_checkpoint(path, signature=signature, fps=10.0, width=320, height=240)
     assert loaded is not None
     for got, expected in zip(loaded["closed"], states, strict=True):
@@ -686,7 +795,6 @@ def test_checkpoint_compacts_closed_shards(tmp_path, monkeypatch, version):
 
 @pytest.mark.parametrize("failure", ["shard_write", "before_manifest", "after_manifest"])
 def test_checkpoint_compaction_crash_safety(tmp_path, monkeypatch, failure):
-    monkeypatch.setattr(tracking, "CHECKPOINT_SHARD_COMPACT_THRESHOLD", 2)
     path = tmp_path / "tracking.partial.json"
     signature = {"video": "game.avi"}
     states = [
@@ -734,7 +842,8 @@ def test_checkpoint_compaction_crash_safety(tmp_path, monkeypatch, failure):
     shards, persisted = tracking._save_checkpoint(
         path, payload, closed_shards=loaded["closed_shards"], persisted_closed=len(loaded["closed"])
     )
-    assert shards == [{"index": 1, "count": 2}] and persisted == 2
+    assert [(shard["index"], shard["count"], shard["level"]) for shard in shards] == [(1, 2, 1)]
+    assert persisted == 2
     assert [shard.name for shard in tmp_path.glob("*.closed.*.npz")] == [tracking._checkpoint_shard_path(path, 1).name]
     reloaded = tracking._load_checkpoint(path, signature=signature, fps=10.0, width=320, height=240)
     assert reloaded is not None and len(reloaded["open_states"]["player"]) == 1
@@ -744,8 +853,7 @@ def test_checkpoint_compaction_crash_safety(tmp_path, monkeypatch, failure):
     assert not list(tmp_path.iterdir())
 
 
-def test_checkpoint_ignores_orphans_and_cleans_stale_files(tmp_path, monkeypatch):
-    monkeypatch.setattr(tracking, "CHECKPOINT_SHARD_COMPACT_THRESHOLD", 3)
+def test_checkpoint_ignores_orphans_and_cleans_stale_files(tmp_path):
     path = tmp_path / "tracking.partial.json"
     signature = {"video": "game.avi"}
     states = [

@@ -21,11 +21,13 @@ function event(id, extra = {}) {
   };
 }
 
-function makeServer(initial) {
+function makeServer(initial, supportsBatch = false) {
   const server = {
     events: initial.map((e) => ({ ...e })),
     tracks: [],
     attempts: [],
+    batchCalls: [],
+    supportsBatch,
     pending: () => server.events.filter((e) => e.status === 'pending').length,
   };
   const respond = (data, status = 200) => ({
@@ -35,6 +37,38 @@ function makeServer(initial) {
   server.fetch = async (url, opts = {}) => {
     const u = String(url);
     const method = String(opts.method || 'GET').toUpperCase();
+    const batch = /^\/api\/games\/(\d+)\/events\/batch$/.exec(u);
+    if (method === 'PATCH' && batch && server.supportsBatch) {
+      const body = JSON.parse(opts.body || '{}');
+      const updates = Array.isArray(body.updates) ? body.updates : [];
+      server.batchCalls.push(updates);
+      const updatedIds = [];
+      const failed = [];
+      const changed = [];
+      for (const update of updates) {
+        const ev = server.events.find((e) => e.id === update.id);
+        const changes = update.changes || {};
+        if (!ev) { failed.push({ id: update.id, detail: 'event ' + update.id + ' not found' }); continue; }
+        if (changes.status === 'confirmed' && ev.player_id == null && ev.team_id == null) {
+          failed.push({ id: update.id, detail: 'assign a player or team before confirming' });
+          continue;
+        }
+        if ('status' in changes) {
+          ev.status = changes.status;
+          ev.decided_at = changes.status === 'pending' ? null : '2026-01-01T00:00:00Z';
+        }
+        updatedIds.push(update.id);
+        changed.push({ ...ev });
+      }
+      return respond({
+        delta: 1, game_id: Number(batch[1]), event: null, events: changed, deleted: [],
+        updated_ids: updatedIds, failed,
+        stats: {
+          pending_count: server.pending(), players: [],
+          teams: { home: {}, away: {} }, shots: { remove: [], add: [] },
+        },
+      });
+    }
     const m = /^\/api\/events\/(\d+)$/.exec(u);
     if (method === 'PATCH' && m) {
       const id = Number(m[1]);
@@ -193,6 +227,24 @@ test('batch confirm updates every selected call and records one undo step', asyn
   assert.equal(app.state.undoSteps.length, 1);
   assert.equal(app.state.undoSteps[0].kind, 'batch');
   eq(app.state.undoSteps[0].entries.map((e) => e.id), [1, 2]);
+});
+
+test('batch confirm and batch undo use one batch request each when available', async () => {
+  const server = makeServer([event(1), event(2), event(3)], true);
+  const { app } = makeContext(server);
+  app.toggleBatch(1);
+  app.toggleBatch(2);
+  await app.decideBatch('confirm');
+  assert.equal(server.batchCalls.length, 1);
+  eq(server.attempts, []);
+  eq(server.events.map((e) => e.status), ['confirmed', 'confirmed', 'pending']);
+  eq(app.state.queue.map((e) => e.id), [3]);
+  assert.equal(app.state.undoSteps.length, 1);
+  await app.undoLast();
+  assert.equal(server.batchCalls.length, 2);
+  eq(server.batchCalls[1].map((u) => u.id), [1, 2]);
+  eq(server.events.map((e) => e.status), ['pending', 'pending', 'pending']);
+  eq(app.state.queue.map((e) => e.id), [1, 2, 3]);
 });
 
 test('batch reject and multi-step undo reverse decisions in LIFO order', async () => {

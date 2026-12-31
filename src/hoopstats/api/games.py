@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import math
 import mimetypes
 import subprocess
@@ -23,7 +24,7 @@ _POSTER_MAX_WIDTH = 960
 _POSTER_TIMEOUT_S = 3.0
 _POSTER_TIME_STEP_S = 0.05
 _POSTER_MAX_ENTRIES = 512
-_POSTER_MAX_BYTES = 8 * 1024 * 1024
+_POSTER_MAX_BYTES = 64 * 1024 * 1024
 _POSTER_SEMAPHORE = threading.BoundedSemaphore(2)
 _POSTER_LOCK = threading.Lock()
 _POSTER_CACHE: OrderedDict[tuple[str, int, int, str], bytes] = OrderedDict()
@@ -219,6 +220,7 @@ def get_video(game_id: int, conn=Depends(get_conn), settings=Depends(get_setting
 @router.get("/games/{game_id}/frame.jpg")
 def get_frame(
     game_id: int,
+    request: Request,
     t: float = Query(...),
     conn=Depends(get_conn),
     settings=Depends(get_settings),
@@ -239,6 +241,14 @@ def get_frame(
         raise NotFound(f"video for game {game_id} is missing") from None
     t_key = round(t / _POSTER_TIME_STEP_S) * _POSTER_TIME_STEP_S
     key = (str(path), st.st_mtime_ns, st.st_size, f"{t_key:.3f}")
+    etag = '"' + hashlib.sha1(repr(key).encode()).hexdigest() + '"'
+    headers = {
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, max-age=0, must-revalidate",
+        "ETag": etag,
+    }
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
     data = _poster_cache_get(key)
     if data is None:
         data = _extract_poster_jpeg(path, t_key)
@@ -246,7 +256,6 @@ def get_frame(
             data = _POSTER_FALLBACK_JPEG
         else:
             _poster_cache_put(key, data)
-    headers = {"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"}
     return Response(content=data, media_type="image/jpeg", headers=headers)
 
 

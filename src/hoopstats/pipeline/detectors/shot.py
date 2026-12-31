@@ -92,17 +92,11 @@ def _find_shooter(
     if not window:
         return None
     best = None
-    box_at = geometry.box_at
     in_box = geometry.point_in_box
-    for track, times, boxes in _active_players(players, start_s, end_s):
-        if not times or times[0] > end_s or times[-1] < start_s:
-            continue
-        for t, cx, cy in window:
-            box = box_at(times, boxes, t)
-            if box is None:
-                continue
-            if in_box((cx, cy), box, EXPANDED_BOX_MARGIN) and (best is None or t > best[0]):
-                best = (t, track, times, boxes, box)
+    active = _active_players(players, start_s, end_s)
+    for t, cx, cy, (track, times, boxes), box in geometry.window_box_hits(active, window, allow_edge_tolerance=True):
+        if in_box((cx, cy), box, EXPANDED_BOX_MARGIN) and (best is None or t > best[0]):
+            best = (t, track, times, boxes, box)
     if best is None:
         return None
     return best[1], best[2], best[3], best[4], best[0]
@@ -311,23 +305,23 @@ def _find_possession_shooter(
         return None
     hits: dict[int, tuple[int, float, Player]] = {}
     candidates = _active_players(players, window_start, anchor_t)
-    for t, cx, cy in window:
-        for track, times, boxes in candidates:
-            box = geometry.box_at(times, boxes, t)
-            if box is None or not geometry.point_in_box((cx, cy), box, EXPANDED_BOX_MARGIN):
-                continue
-            count, first_t, player = hits.get(track.db_track_id, (0, t, (track, times, boxes)))
-            hits[track.db_track_id] = (count + 1, min(first_t, t), player)
+    for t, cx, cy, (track, times, boxes), box in geometry.window_box_hits(
+        candidates, window, allow_edge_tolerance=True
+    ):
+        if not geometry.point_in_box((cx, cy), box, EXPANDED_BOX_MARGIN):
+            continue
+        count, first_t, player = hits.get(track.db_track_id, (0, t, (track, times, boxes)))
+        hits[track.db_track_id] = (count + 1, min(first_t, t), player)
     # A single box crossing can be a flying ball passing over a player; possession needs multiple samples.
     plausible = [entry for entry in hits.values() if entry[0] >= 2]
     if not plausible:
         return None
     plausible.sort(key=lambda entry: (entry[1], -entry[0]))
     _count, first_t, (track, times, boxes) = plausible[0]
-    box = geometry.box_at(times, boxes, first_t)
-    if box is None:
+    first_box = geometry.box_at(times, boxes, first_t)
+    if first_box is None:
         return None
-    return track, box
+    return track, first_box
 
 
 def _free_throw_candidate_is_shooter(
@@ -476,6 +470,7 @@ def _process_visit(
     last: int,
     sample_sizes: dict[tuple[float, float, float], float],
     *,
+    extra_sample_sizes: dict[tuple[float, float, float], float] | None = None,
     extrapolated: bool = False,
     attribution_length: int | None = None,
 ) -> DetectedEvent | None:
@@ -504,7 +499,13 @@ def _process_visit(
             crossing_cx = cx_k + frac * (cx_next - cx_k)
             if abs(crossing_cx - hoop.u) <= hoop.radius_px:
                 crossing_size = (hoop.ball_diameter_px or hoop.radius_px) * MADE_MIN_CROSSING_SIZE_HOOP_FRACTION
-                if sample_sizes.get(trajectory[k + 1], 0.0) < crossing_size:
+                sample = trajectory[k + 1]
+                sample_size = (
+                    extra_sample_sizes.get(sample, sample_sizes.get(sample, 0.0))
+                    if extra_sample_sizes is not None
+                    else sample_sizes.get(sample, 0.0)
+                )
+                if sample_size < crossing_size:
                     continue
                 if k + 2 < len(trajectory) and trajectory[k + 2][2] < (
                     hoop.v - MADE_BOUNCE_CLEARANCE_FACTOR * hoop.radius_px
@@ -808,10 +809,12 @@ def detect(
     *,
     ball_samples: list[tuple[float, float, float]] | None = None,
     players: Players | None = None,
+    views: list[tuple[list[list[float]], list[geometry.HoopROI], float, float | None]] | None = None,
 ) -> list[DetectedEvent]:
-    if not isinstance(ctx.calibration, dict):
-        return []
-    views = _calibration_views(ctx.calibration, ctx.court_standard, ctx.width, ctx.height)
+    if views is None:
+        if not isinstance(ctx.calibration, dict):
+            return []
+        views = _calibration_views(ctx.calibration, ctx.court_standard, ctx.width, ctx.height)
     if not views:
         return []
     min_size = MIN_BALL_MEDIAN_SIZE_PX * ctx.width / BALL_SIZE_REFERENCE_WIDTH
@@ -992,9 +995,7 @@ def detect(
                         continue
                     extension, first_ext, last_ext, _enter_t = tail
                     extended = [*trajectory, *extension]
-                    extended_sizes = {sample: sample_sizes.get(sample, 0.0) for sample in extended}
-                    for sample in extension:
-                        extended_sizes[sample] = max(median_size, hoop.ball_diameter_px)
+                    extended_sizes = {sample: max(median_size, hoop.ball_diameter_px) for sample in extension}
                     first_idx = len(trajectory) + first_ext
                     last_idx = len(trajectory) + last_ext
                     event = _process_visit(
@@ -1006,7 +1007,8 @@ def detect(
                         all_samples,
                         first_idx,
                         last_idx,
-                        extended_sizes,
+                        sample_sizes,
+                        extra_sample_sizes=extended_sizes,
                         extrapolated=True,
                         attribution_length=len(trajectory),
                     )

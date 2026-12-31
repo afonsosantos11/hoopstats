@@ -1,5 +1,7 @@
 import gzip
 import re
+import threading
+from collections import OrderedDict
 
 import anyio.to_thread
 from starlette.datastructures import Headers, MutableHeaders
@@ -59,10 +61,13 @@ def _is_compressible_type(content_type: str) -> bool:
 class ResponseCompressionMiddleware:
     """Gzip text/JSON/static responses while leaving streams and binary assets untouched."""
 
-    def __init__(self, app: ASGIApp, *, minimum_size: int = 500, compresslevel: int = 6) -> None:
+    def __init__(self, app: ASGIApp, *, minimum_size: int = 500, compresslevel: int = 4) -> None:
         self.app = app
         self.minimum_size = minimum_size
         self.compresslevel = compresslevel
+        self._cache: OrderedDict[tuple[object, str, int], bytes] = OrderedDict()
+        self._cache_lock = threading.Lock()
+        self._cache_max_entries = 64
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -85,12 +90,27 @@ class ResponseCompressionMiddleware:
             body = b"".join(chunks)
             headers = MutableHeaders(scope=start_message)
             if len(body) >= self.minimum_size:
-                if len(body) >= THREAD_COMPRESSION_MINIMUM:
-                    compressed = await anyio.to_thread.run_sync(
-                        lambda: gzip.compress(body, compresslevel=self.compresslevel, mtime=0)
-                    )
-                else:
-                    compressed = gzip.compress(body, compresslevel=self.compresslevel, mtime=0)
+                etag = headers.get("etag")
+                cache_key = (scope["path"], etag, len(body)) if etag else None
+                compressed = None
+                if cache_key is not None:
+                    with self._cache_lock:
+                        compressed = self._cache.get(cache_key)
+                        if compressed is not None:
+                            self._cache.move_to_end(cache_key)
+                if compressed is None:
+                    if len(body) >= THREAD_COMPRESSION_MINIMUM:
+                        compressed = await anyio.to_thread.run_sync(
+                            lambda: gzip.compress(body, compresslevel=self.compresslevel, mtime=0)
+                        )
+                    else:
+                        compressed = gzip.compress(body, compresslevel=self.compresslevel, mtime=0)
+                    if cache_key is not None and len(compressed) < len(body):
+                        with self._cache_lock:
+                            self._cache[cache_key] = compressed
+                            self._cache.move_to_end(cache_key)
+                            while len(self._cache) > self._cache_max_entries:
+                                self._cache.popitem(last=False)
                 if len(compressed) < len(body):
                     headers["content-encoding"] = "gzip"
                     headers["content-length"] = str(len(compressed))

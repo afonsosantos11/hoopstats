@@ -156,13 +156,12 @@ def _library_candidates(binary: str) -> Iterator[str]:
     for lib_path in _ldd_libtesseract(os.path.abspath(resolved)):
         if fresh(lib_path):
             yield lib_path
-    if any(_is_elf(path) for path in paths):
-        found_lib = ctypes.util.find_library("tesseract")
-        if found_lib and fresh(found_lib):
-            yield found_lib
-        for name in _TESS_LIB_NAMES:
-            if fresh(name):
-                yield name
+    found_lib = ctypes.util.find_library("tesseract")
+    if found_lib and fresh(found_lib):
+        yield found_lib
+    for name in _TESS_LIB_NAMES:
+        if fresh(name):
+            yield name
 
 
 def _discover_tessdata(binary: str) -> str | None:
@@ -659,6 +658,7 @@ def record_reads_from_tracks(
     *,
     max_workers: int | None = None,
     progress: Callable[[int, int], None] | None = None,
+    track_ids: set[int] | None = None,
 ) -> int:
     workers = DEFAULT_JERSEY_WORKERS if max_workers is None else max_workers
     if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
@@ -668,6 +668,8 @@ def record_reads_from_tracks(
     items: list[tuple[int, float, np.ndarray]] = []
     for track in result.tracks:
         if track.kind != "player" or track.db_track_id is None:
+            continue
+        if track_ids is not None and track.db_track_id not in track_ids:
             continue
         for at_s, crop in track.crops:
             items.append((track.db_track_id, float(at_s), crop))

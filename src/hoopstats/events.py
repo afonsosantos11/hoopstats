@@ -2,6 +2,7 @@ import json
 import math
 import sqlite3
 from bisect import bisect_left, bisect_right
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Literal, cast
 
@@ -465,6 +466,7 @@ def update_event(
     changes: dict,
     *,
     thresholds: dict[str, float] | None = None,
+    commit: bool = True,
 ) -> dict:
     allowed = {"status", "payload", "start_s", "end_s", "player_id", "team_id"}
     unknown = set(changes) - allowed
@@ -567,7 +569,7 @@ def update_event(
         and any(field in changes for field in ("payload", "start_s", "end_s", "player_id", "team_id"))
     )
 
-    with conn:
+    with conn if commit else nullcontext():
         conn.execute(
             """
             UPDATE events
@@ -663,6 +665,48 @@ def update_event(
                             cleared.append(child["id"])
                 _set_linked_status(conn, cleared, "confirmed")
     return get_event(conn, event_id, game=game)
+
+
+def update_events_batch(
+    conn: sqlite3.Connection,
+    game_id: int,
+    updates: list[dict],
+    *,
+    thresholds: dict[str, float] | None = None,
+) -> tuple[list[dict], list[dict], list[dict], list[dict]]:
+    """Apply event updates in one transaction, skipping per-event validation failures."""
+    get_game(conn, game_id)
+    affected: set[int] = set()
+    for update in updates:
+        event_id = update["id"]
+        row = conn.execute("SELECT game_id FROM events WHERE id = ?", (event_id,)).fetchone()
+        if row is None or row["game_id"] != game_id:
+            continue
+        affected.update(affected_event_ids(conn, event_id))
+    before = events_by_ids(conn, game_id, sorted(affected))
+    updated_events: list[dict] = []
+    failed: list[dict] = []
+    with conn:
+        for update in updates:
+            event_id = update["id"]
+            changes = update["changes"]
+            row = conn.execute("SELECT game_id FROM events WHERE id = ?", (event_id,)).fetchone()
+            if row is None or row["game_id"] != game_id:
+                failed.append({"id": event_id, "detail": f"event {event_id} not found"})
+                continue
+            try:
+                conn.execute("SAVEPOINT batch_event")
+                updated = update_event(conn, event_id, changes, thresholds=thresholds, commit=False)
+                conn.execute("RELEASE SAVEPOINT batch_event")
+            except (Invalid, NotFound) as exc:
+                conn.execute("ROLLBACK TO SAVEPOINT batch_event")
+                conn.execute("RELEASE SAVEPOINT batch_event")
+                failed.append({"id": event_id, "detail": str(exc)})
+                continue
+            updated_events.append(updated)
+            affected.update(affected_event_ids(conn, event_id))
+    after = events_by_ids(conn, game_id, sorted(affected))
+    return updated_events, failed, before, after
 
 
 def delete_manual_event(conn: sqlite3.Connection, event_id: int) -> None:
@@ -867,7 +911,7 @@ def replace_pending_auto_events(
                         candidate.related_event_id,
                     )
                 )
-            chunk_rows = max(1, min(75, variable_limit // 11))
+            chunk_rows = max(1, variable_limit // 11)
             chunk_size = chunk_rows * 11
             for offset in range(0, len(insert_params), chunk_size):
                 insert_chunk = insert_params[offset : offset + chunk_size]

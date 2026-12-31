@@ -294,6 +294,35 @@ def test_record_reads_from_tracks(conn):
     assert identity.auto_assign_identities(conn, g["id"]) == {"assigned": 1, "unresolved": 0}
 
 
+def test_record_reads_filters_to_requested_tracks(conn):
+    g, h, a, p1, p2 = _setup(conn)
+    calls = []
+
+    class CountingReader:
+        available = True
+
+        def read(self, crop):
+            calls.append(int(crop.mean()))
+            return identity.JerseyReading("23", 0.9)
+
+    t1 = tracks.create_track(conn, g["id"], "player", 0, 10, team_id=h["id"])
+    t2 = tracks.create_track(conn, g["id"], "player", 10, 20, team_id=a["id"])
+    crop = np.full((8, 8, 3), 200, np.uint8)
+    result = tracking.TrackingResult(
+        fps=10.0,
+        width=320,
+        height=240,
+        frames=1,
+        tracks=[
+            tracking.TrackedTrack("player", [(0.0, 0, 0, 10, 10)], [], [(0.0, crop)], h["id"], t1["id"]),
+            tracking.TrackedTrack("player", [(0.0, 0, 0, 10, 10)], [], [(0.0, crop), (1.0, crop)], a["id"], t2["id"]),
+        ],
+    )
+    assert identity.record_reads_from_tracks(conn, g["id"], result, CountingReader(), track_ids={t1["id"]}) == 1
+    assert calls == [200]
+    assert [read["track_id"] for read in identity.list_jersey_reads(conn, g["id"])] == [t1["id"]]
+
+
 def test_record_reads_concurrent_with_progress_and_validation(conn):
     g, h, a, p1, p2 = _setup(conn)
 

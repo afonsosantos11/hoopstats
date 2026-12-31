@@ -12,6 +12,22 @@ TrackedBox = tuple[float, float, float, float, float]
 Players = list[geometry.PlayerTimeline] | geometry.PlayerTimelines
 
 
+def _player_window_hits(
+    window: list[tuple[float, float, float]],
+    cache: dict[int, list[tuple[float, float, float, tuple[float, float, float, float]]]],
+    player: geometry.PlayerTimeline,
+) -> list[tuple[float, float, float, tuple[float, float, float, float]]]:
+    key = player[0].db_track_id
+    hits = cache.get(key)
+    if hits is None:
+        hits = [
+            (t, cx, cy, box)
+            for t, cx, cy, _player, box in geometry.window_box_hits([player], window, allow_edge_tolerance=True)
+        ]
+        cache[key] = hits
+    return hits
+
+
 def detect(
     ctx: DetectorContext,
     shots: list[DetectedEvent],
@@ -35,7 +51,6 @@ def detect(
     )
 
     events: list[DetectedEvent] = []
-    box_at = geometry.box_at
     in_box = geometry.point_in_box
     for shot in shots:
         if shot.type != "shot" or shot.payload.get("made") is not True or shot.track_id is None:
@@ -47,16 +62,17 @@ def detect(
             shooter = player_by_id.get(shot.track_id)
         if shooter is None:
             continue
-        _shooter_track, shooter_times, shooter_boxes = shooter
         lookback_start = shot.start_s - LOOKBACK_S
         possession_start = shot.start_s - SHOT_POSSESSION_WINDOW_S
 
         window = geometry.window_samples(samples, lookback_start, shot.start_s)
-        shooter_hits = []
-        for t, cx, cy in window:
-            box = box_at(shooter_times, shooter_boxes, t)
-            if box is not None and in_box((cx, cy), box, EXPANDED_BOX_MARGIN):
-                shooter_hits.append(t)
+        hit_cache: dict[int, list[tuple[float, float, float, tuple[float, float, float, float]]]] = {}
+
+        shooter_hits = [
+            t
+            for t, cx, cy, box in _player_window_hits(window, hit_cache, shooter)
+            if in_box((cx, cy), box, EXPANDED_BOX_MARGIN)
+        ]
         candidates = indexed_players.active(lookback_start, shot.start_s) if indexed_players is not None else players
         best = None
         for track, times, boxes in candidates:
@@ -67,11 +83,9 @@ def detect(
             if not times or times[0] > shot.start_s or times[-1] < lookback_start:
                 continue
             t_m = None
-            for t, cx, cy in window:
-                box = box_at(times, boxes, t)
-                if box is not None and in_box((cx, cy), box, EXPANDED_BOX_MARGIN):
-                    if t_m is None or t > t_m:
-                        t_m = t
+            for t, cx, cy, box in _player_window_hits(window, hit_cache, (track, times, boxes)):
+                if in_box((cx, cy), box, EXPANDED_BOX_MARGIN) and (t_m is None or t > t_m):
+                    t_m = t
             if t_m is None:
                 continue
             received_t = None
@@ -83,14 +97,11 @@ def detect(
             if received_t is not None:
                 opp_candidates = indexed_players.active(t_m, received_t) if indexed_players is not None else players
                 contested = False
-                for t, cx, cy in window:
-                    if not (t_m < t < received_t):
+                for opp in opp_candidates:
+                    if opp[0].team_id is None or opp[0].team_id == shot.team_id:
                         continue
-                    for opp_track, opp_times, opp_boxes in opp_candidates:
-                        if opp_track.team_id is None or opp_track.team_id == shot.team_id:
-                            continue
-                        opp_box = box_at(opp_times, opp_boxes, t)
-                        if opp_box is not None and in_box((cx, cy), opp_box, EXPANDED_BOX_MARGIN):
+                    for t, cx, cy, box in _player_window_hits(window, hit_cache, opp):
+                        if t_m < t < received_t and in_box((cx, cy), box, EXPANDED_BOX_MARGIN):
                             contested = True
                             break
                     if contested:

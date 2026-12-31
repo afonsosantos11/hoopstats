@@ -90,7 +90,7 @@ def test_all_api_operations_bypass_jsonable_encoder(settings, monkeypatch):
             for method in operations
             if method.upper() in {"GET", "POST", "PUT", "PATCH", "DELETE"}
         }
-        assert len(all_ops) == 47
+        assert len(all_ops) == 48
 
         def fail_encoder(*args, **kwargs):
             raise AssertionError("jsonable_encoder must not run for plain-data endpoints")
@@ -177,6 +177,11 @@ def test_all_api_operations_bypass_jsonable_encoder(settings, monkeypatch):
             "PATCH",
             f"/api/events/{event['id']}",
             json={"payload": {"made": True, "points": 3, "x": 2.5}},
+        )
+        call(
+            "PATCH",
+            f"/api/games/{game_id}/events/batch",
+            json={"updates": [{"id": event["id"], "changes": {"status": "confirmed"}}]},
         )
         call("DELETE", f"/api/events/{extra_event['id']}", expected=204)
         call(

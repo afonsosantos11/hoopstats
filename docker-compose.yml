@@ -3,7 +3,10 @@ services:
     build:
       context: .
       args:
-        INSTALL_CV: ${INSTALL_CV:-false}
+        INSTALL_CV: ${INSTALL_CV:-true}
+        INSTALL_TENSORRT: ${INSTALL_TENSORRT:-true}
+    devices:
+      - nvidia.com/gpu=all
     ports:
       - "8000:8000"
     volumes:

@@ -823,7 +823,7 @@ def test_yolo_inference_failure_is_recorded_and_worker_continues(conn, settings,
     state.start_analysis(conn, good["id"])
     assert worker.run_once() is True
     assert state.get_processing(conn, good["id"])["status"] == "done"
-    assert len(models) == 2 and models[1].calls > 0
+    assert len(models) == 1 and models[0].calls > 2
 
 
 def test_multiple_workers_process_queued_jobs_concurrently_without_duplicates(conn, settings, monkeypatch):
