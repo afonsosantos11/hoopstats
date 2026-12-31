@@ -23,8 +23,8 @@ RUN if [ "$INSTALL_CV" = "true" ]; then \
             exit 1; \
         fi; \
         uv pip install --python /app/.venv/bin/python --no-cache \
-            tensorrt "onnx>=1.12.0,<2.0.0" "onnxruntime-gpu[cuda]" "onnxslim>=0.1.82" \
-            "nvidia-modelopt[onnx]>=0.48"; \
+            "tensorrt==11.5.0.63" "onnx==1.21.0" "onnxruntime-gpu[cuda]==1.30.0" \
+            "onnxslim==0.1.101" "nvidia-modelopt[onnx]==0.49.0"; \
     fi
 
 COPY src ./src
