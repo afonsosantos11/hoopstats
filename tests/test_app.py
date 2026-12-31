@@ -105,6 +105,47 @@ def test_connection_pool_caps_and_discards_connections(tmp_path):
         pass
     else:
         raise AssertionError("discarded connection remained usable")
+    pool.close_all()
+
+
+def test_get_conn_discards_connection_when_rollback_fails():
+    from types import SimpleNamespace
+
+    from hoopstats.api.deps import get_conn
+
+    class FakeConn:
+        in_transaction = True
+
+        def rollback(self):
+            raise RuntimeError("rollback failed")
+
+    class FakePool:
+        def __init__(self):
+            self.conn = FakeConn()
+            self.discarded = []
+            self.released = []
+
+        def checkout(self):
+            return self.conn
+
+        def discard(self, conn):
+            self.discarded.append(conn)
+
+        def release(self, conn):
+            self.released.append(conn)
+
+    pool = FakePool()
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(db_pool=pool)))
+    dependency = get_conn(request)
+    assert next(dependency) is pool.conn
+    try:
+        next(dependency)
+    except RuntimeError as exc:
+        assert str(exc) == "rollback failed"
+    else:
+        raise AssertionError("rollback failure was not raised")
+    assert pool.discarded == [pool.conn]
+    assert pool.released == []
 
 
 def test_rosters_router_imports_without_app():

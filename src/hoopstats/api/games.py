@@ -5,6 +5,7 @@ import mimetypes
 import subprocess
 import threading
 from collections import OrderedDict
+from contextlib import closing
 from pathlib import Path
 
 from fastapi import Depends, File, Query, Request, UploadFile
@@ -15,6 +16,7 @@ from hoopstats import games
 from hoopstats.api import schemas
 from hoopstats.api.deps import get_conn, get_settings, get_worker
 from hoopstats.api.responses import JSONAPIRouter
+from hoopstats.db import open_db
 from hoopstats.errors import Conflict, Invalid, NotFound
 from hoopstats.pipeline import state
 
@@ -206,8 +208,9 @@ def upload_video(
 
 
 @router.get("/games/{game_id}/video")
-def get_video(game_id: int, conn=Depends(get_conn), settings=Depends(get_settings)):
-    game = games.get_game(conn, game_id)
+def get_video(game_id: int, settings=Depends(get_settings)):
+    with closing(open_db(settings.data_dir, initialize=False, wal_normal=settings.sqlite_wal_normal)) as conn:
+        game = games.get_game(conn, game_id)
     if not game["video_path"]:
         raise NotFound(f"game {game_id} has no video")
     path = settings.data_dir / game["video_path"]

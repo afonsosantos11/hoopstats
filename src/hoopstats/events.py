@@ -676,7 +676,14 @@ def update_events_batch(
 ) -> tuple[list[dict], list[dict], list[dict], list[dict]]:
     """Apply event updates in one transaction, skipping per-event validation failures."""
     get_game(conn, game_id)
-    deduped = {update["id"]: update for update in updates}
+    deduped: dict[int, dict] = {}
+    for update in updates:
+        event_id = update["id"]
+        existing = deduped.get(event_id)
+        if existing is None:
+            deduped[event_id] = {"id": event_id, "changes": dict(update["changes"])}
+        else:
+            existing["changes"].update(update["changes"])
     ordered_updates = list(deduped.values())
     affected: set[int] = set()
     updated_events: list[dict] = []

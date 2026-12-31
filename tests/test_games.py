@@ -40,6 +40,28 @@ def test_create_game_validation(conn):
         games.get_game(conn, 999)
 
 
+def test_get_video_closes_lookup_connection_before_streaming(monkeypatch, settings):
+    from fastapi.responses import FileResponse
+
+    from hoopstats.api import games as games_api
+
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    path = settings.data_dir / "clip.mp4"
+    path.write_bytes(b"video")
+    closed = []
+
+    class FakeConn:
+        def close(self):
+            closed.append(True)
+
+    monkeypatch.setattr(games_api, "open_db", lambda *args, **kwargs: FakeConn())
+    monkeypatch.setattr(games_api.games, "get_game", lambda conn, game_id: {"video_path": "clip.mp4"})
+    response = games_api.get_video(7, settings=settings)
+    assert isinstance(response, FileResponse)
+    assert response.path == path
+    assert closed == [True]
+
+
 def test_periods_validation_and_lookup(conn):
     h, a = _teams(conn)
     g = games.create_game(conn, "G", h["id"], a["id"])

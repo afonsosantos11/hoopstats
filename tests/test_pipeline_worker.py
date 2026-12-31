@@ -1,5 +1,6 @@
 import json
 import math
+import os
 import tempfile
 import time
 from pathlib import Path
@@ -1397,7 +1398,11 @@ def test_worker_detector_cache_sees_model_weight_changes(monkeypatch, settings, 
     weights.write_bytes(b"v2 longer weights")
     second = factory(device="cpu")
     assert second is not first
-    assert len(created) == 2
+    stat = weights.stat()
+    os.utime(weights, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+    third = factory(device="cpu")
+    assert third is not second
+    assert len(created) == 3
 
 
 def test_worker_reuses_jersey_reader_across_games(conn, settings):

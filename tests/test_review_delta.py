@@ -269,11 +269,13 @@ def test_batch_update_dedupes_ids_and_limits_updates(client, conn):
     gid = g["id"]
     shot = next(e for e in client.get(f"/api/games/{gid}/review").json() if e["type"] == "shot")
     update = {"id": shot["id"], "changes": {"status": "confirmed"}}
-    r = client.patch(f"/api/games/{gid}/events/batch", headers=DELTA, json={"updates": [update, update]})
+    later = {"id": shot["id"], "changes": {"status": "rejected"}}
+    r = client.patch(f"/api/games/{gid}/events/batch", headers=DELTA, json={"updates": [update, later]})
     assert r.status_code == 200, r.text
     delta = r.json()
     assert delta["updated_ids"] == [shot["id"]]
-    assert len([e for e in delta["events"] if e["id"] == shot["id"]]) == 1
+    shot_events = [e for e in delta["events"] if e["id"] == shot["id"]]
+    assert len(shot_events) == 1 and shot_events[0]["status"] == "rejected"
     too_many = client.patch(f"/api/games/{gid}/events/batch", headers=DELTA, json={"updates": [update] * 1001})
     assert too_many.status_code == 422
 

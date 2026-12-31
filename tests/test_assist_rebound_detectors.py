@@ -371,6 +371,15 @@ def test_run_all_registers_detectors_and_relations(monkeypatch):
     assert captured["rebound_views"] is captured["shot_views"]
 
 
+def test_rebound_uses_passed_calibration_views(monkeypatch):
+    cal, _near_x, rebounder, ball = _near_rebound_tracks()
+    ctx = _calibrated_ctx(cal, rebounder, ball)
+    views = geometry.calibration_views(cal, "FIBA", 640, 420)
+    monkeypatch.setattr(geometry, "calibration_views", lambda *args, **kwargs: pytest.fail("recomputed views"))
+    got = rebound.detect(ctx, [_shot_ev(made=False, end_s=5.0, hoop=(1.575, 7.5))], views=views)
+    assert len(got) == 1
+
+
 def test_rebound_window_starts_when_shot_reaches_rim():
     player = _track(4, "player", [(t, *_box(200)) for t in (5.1, 5.2, 5.8, 5.9)], team=20)
     flight = _track(
