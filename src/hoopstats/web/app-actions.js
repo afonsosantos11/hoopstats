@@ -30,30 +30,7 @@ var HSApp;
             return false;
         }
     }
-    async function reviewWrite(path, init) {
-        const gid = HSApp.state.gameId;
-        const seq = HSApp.runtime.renderSeq;
-        HSApp.runtime.reviewWrites += 1;
-        let data;
-        try {
-            const headers = Object.assign({}, init.headers || {}, HSApp.REVIEW_DELTA_HEADERS);
-            data = await HSApp.api(path, Object.assign({}, init, { headers }));
-        }
-        catch (err) {
-            HSApp.runtime.reviewWrites -= 1;
-            if (err && err.message === 'Cannot reach the HoopStats server.')
-                HSApp.invalidateShell();
-            const stillReview = seq === HSApp.runtime.renderSeq
-                ? (gid != null && HSApp.state.gameId === gid && HSApp.state.view === 'review')
-                : (gid != null && reviewRouteGame() === gid);
-            // A lost response may still have committed server-side; keep this marker until a reconcile succeeds.
-            if (err && err.message === 'Cannot reach the HoopStats server.' && gid != null && stillReview)
-                HSApp.markReviewRefreshPending(gid);
-            HSApp.flushReviewRefreshPending();
-            throw err;
-        }
-        HSApp.runtime.reviewWrites -= 1;
-        HSApp.invalidateShell();
+    async function finishReviewData(data, seq, gid) {
         const currentSeq = HSApp.runtime.renderSeq;
         if (data && data.delta === 1) {
             const dataGid = Number(data.game_id);
@@ -100,6 +77,88 @@ var HSApp;
         }
         HSApp.flushReviewRefreshPending();
         return { event: data && data.event !== undefined ? data.event : data, data, applied: false, current };
+    }
+    async function reviewWrite(path, init) {
+        const gid = HSApp.state.gameId;
+        const seq = HSApp.runtime.renderSeq;
+        HSApp.runtime.reviewWrites += 1;
+        let data;
+        try {
+            const headers = Object.assign({}, init.headers || {}, HSApp.REVIEW_DELTA_HEADERS);
+            data = await HSApp.api(path, Object.assign({}, init, { headers }));
+        }
+        catch (err) {
+            HSApp.runtime.reviewWrites -= 1;
+            if (err && err.message === 'Cannot reach the HoopStats server.')
+                HSApp.invalidateShell();
+            const stillReview = seq === HSApp.runtime.renderSeq
+                ? (gid != null && HSApp.state.gameId === gid && HSApp.state.view === 'review')
+                : (gid != null && reviewRouteGame() === gid);
+            // A lost response may still have committed server-side; keep this marker until a reconcile succeeds.
+            if (err && err.message === 'Cannot reach the HoopStats server.' && gid != null && stillReview)
+                HSApp.markReviewRefreshPending(gid);
+            HSApp.flushReviewRefreshPending();
+            throw err;
+        }
+        HSApp.runtime.reviewWrites -= 1;
+        HSApp.invalidateShell();
+        return finishReviewData(data, seq, gid);
+    }
+    async function reviewSequentialBatch(updates) {
+        const failed = [];
+        const updatedIds = [];
+        let current = true;
+        for (const update of updates) {
+            try {
+                const res = await reviewWrite('/events/' + update.id, { method: 'PATCH', body: JSON.stringify(update.changes) });
+                if (!res.current) {
+                    current = false;
+                    break;
+                }
+                updatedIds.push(update.id);
+            }
+            catch (err) {
+                failed.push({ id: update.id, detail: (err && err.message) || 'request failed' });
+            }
+        }
+        return { current, applied: updatedIds.length > 0, failed, updatedIds };
+    }
+    async function reviewBatchWrite(gid, updates) {
+        const seq = HSApp.runtime.renderSeq;
+        HSApp.runtime.reviewWrites += 1;
+        let data;
+        try {
+            const headers = Object.assign({}, HSApp.REVIEW_DELTA_HEADERS);
+            data = await HSApp.api('/games/' + gid + '/events/batch', {
+                method: 'PATCH', headers, body: JSON.stringify({ updates }),
+            });
+        }
+        catch (err) {
+            HSApp.runtime.reviewWrites -= 1;
+            const msg = (err && err.message) || '';
+            if (/unexpected request|not found|404|405|method not allowed/i.test(msg)) {
+                return reviewSequentialBatch(updates);
+            }
+            if (msg === 'Cannot reach the HoopStats server.')
+                HSApp.invalidateShell();
+            const stillReview = seq === HSApp.runtime.renderSeq
+                ? (gid != null && HSApp.state.gameId === gid && HSApp.state.view === 'review')
+                : (gid != null && reviewRouteGame() === gid);
+            // Any failed batch write may still have changed server state; reconcile if the view stays live.
+            if (stillReview && gid != null)
+                HSApp.markReviewRefreshPending(gid);
+            HSApp.flushReviewRefreshPending();
+            throw err;
+        }
+        HSApp.runtime.reviewWrites -= 1;
+        HSApp.invalidateShell();
+        const result = await finishReviewData(data, seq, gid);
+        return {
+            current: result.current,
+            applied: result.applied,
+            failed: Array.isArray(data && data.failed) ? data.failed : [],
+            updatedIds: Array.isArray(data && data.updated_ids) ? data.updated_ids : [],
+        };
     }
     function applyGameResponse(gid, seq, game) {
         HSApp.invalidateShell();
@@ -193,21 +252,35 @@ var HSApp;
         let failures = 0;
         let firstError = '';
         try {
+            const updates = [];
+            const liveById = new Map();
             for (const ev of selected) {
-                const live = (HSApp.state.events || []).find((e) => e.id === ev.id);
+                const live = HSApp.eventById(ev.id);
                 if (!live || live.status !== 'pending')
                     continue;
+                updates.push({ id: ev.id, changes: { status } });
+                liveById.set(ev.id, live);
+            }
+            if (updates.length) {
+                let result;
                 try {
-                    const res = await reviewWrite('/events/' + ev.id, { method: 'PATCH', body: JSON.stringify({ status }) });
-                    if (!res.current)
-                        break;
-                    entries.push({ id: ev.id, label: HSApp.eventLabel(ev), to: status });
+                    result = await reviewBatchWrite(gid, updates);
                 }
                 catch (err) {
-                    failures += 1;
-                    if (!firstError)
-                        firstError = (err && err.message) || 'Could not update the call';
+                    HSApp.toast((err && err.message) || 'Could not update the calls', 'bad');
+                    return;
                 }
+                if (!result.current)
+                    return;
+                const updated = new Set(result.updatedIds);
+                for (const update of updates) {
+                    if (!updated.has(update.id))
+                        continue;
+                    const live = liveById.get(update.id);
+                    entries.push({ id: live.id, label: HSApp.eventLabel(live), to: status });
+                }
+                failures = result.failed.length;
+                firstError = failures ? (result.failed[0].detail || 'Could not update the call') : '';
             }
             if (HSApp.state.gameId !== gid)
                 return;
@@ -263,26 +336,36 @@ var HSApp;
         const remaining = [];
         let firstError = '';
         try {
-            for (let i = 0; i < step.entries.length; i++) {
-                const entry = step.entries[i];
-                const live = (HSApp.state.events || []).find((e) => e.id === entry.id);
+            const eligible = [];
+            for (const entry of step.entries) {
+                const live = HSApp.eventById(entry.id);
                 if (!live || live.status !== entry.to) {
                     skipped.push(entry.id);
                     continue;
                 }
+                eligible.push(entry);
+            }
+            if (eligible.length) {
                 try {
-                    const res = await reviewWrite('/events/' + entry.id, { method: 'PATCH', body: JSON.stringify({ status: 'pending' }) });
-                    if (!res.current) {
-                        remaining.push(entry);
-                        remaining.push(...step.entries.slice(i + 1));
-                        break;
+                    const result = await reviewBatchWrite(gid, eligible.map((entry) => ({ id: entry.id, changes: { status: 'pending' } })));
+                    if (!result.current) {
+                        remaining.push(...eligible);
                     }
-                    restored.push(entry.id);
+                    else {
+                        const updated = new Set(result.updatedIds);
+                        for (const entry of eligible) {
+                            if (updated.has(entry.id))
+                                restored.push(entry.id);
+                            else
+                                remaining.push(entry);
+                        }
+                        if (result.failed.length)
+                            firstError = result.failed[0].detail || 'Could not undo the decision';
+                    }
                 }
                 catch (err) {
-                    remaining.push(entry);
-                    if (!firstError)
-                        firstError = (err && err.message) || 'Could not undo the decision';
+                    remaining.push(...eligible);
+                    firstError = (err && err.message) || 'Could not undo the decision';
                 }
             }
             if (HSApp.state.gameId !== gid)
@@ -299,7 +382,7 @@ var HSApp;
                     HSApp.toast('Restored ' + restored.length + ' call' + (restored.length === 1 ? '' : 's') + ' to the queue');
                 }
                 else {
-                    const restoredEvent = (HSApp.state.events || []).find((e) => e.id === restored[0]);
+                    const restoredEvent = HSApp.eventById(restored[0]);
                     HSApp.toast('Restored ' + (restoredEvent ? HSApp.eventLabel(restoredEvent) : (step.entries[0].label || 'Event')) + ' to the queue');
                 }
             }
@@ -321,7 +404,7 @@ var HSApp;
             const { event: ev, current } = await reviewWrite('/events/' + id, { method: 'PATCH', body: JSON.stringify({ status: 'pending' }) });
             if (!current)
                 return;
-            const restored = ev || (HSApp.state.events || []).find((e) => e.id === id);
+            const restored = ev || HSApp.eventById(id);
             if (restored && HSApp.state.lastDecidedId === restored.id)
                 HSApp.state.lastDecidedId = null;
             HSApp.runtime.undoBlocked.delete(id);
@@ -421,19 +504,26 @@ var HSApp;
         let firstError = '';
         let interrupted = false;
         try {
-            for (const ev of candidates) {
-                try {
-                    const res = await reviewWrite('/events/' + ev.id, { method: 'PATCH', body: JSON.stringify({ status: 'rejected' }) });
-                    if (!res.current) {
-                        interrupted = true;
-                        break;
-                    }
-                    entries.push({ id: ev.id, label: HSApp.eventLabel(ev), to: 'rejected' });
+            let result;
+            try {
+                result = await reviewBatchWrite(gid, candidates.map((ev) => ({ id: ev.id, changes: { status: 'rejected' } })));
+            }
+            catch (err) {
+                firstError = (err && err.message) || 'request failed';
+                result = { current: true, applied: false, failed: [], updatedIds: [] };
+            }
+            if (!result.current) {
+                interrupted = true;
+            }
+            else {
+                const byId = new Map(candidates.map((ev) => [ev.id, ev]));
+                for (const id of result.updatedIds) {
+                    const ev = byId.get(id);
+                    if (ev)
+                        entries.push({ id: ev.id, label: HSApp.eventLabel(ev), to: 'rejected' });
                 }
-                catch (err) {
-                    firstError = (err && err.message) || 'request failed';
-                    break;
-                }
+                if (result.failed.length)
+                    firstError = result.failed[0].detail || 'request failed';
             }
             if (HSApp.state.gameId !== gid)
                 return;
@@ -546,7 +636,7 @@ var HSApp;
     async function updateCallResult(eventId, field, value) {
         if (!eventId || HSApp.state.busy)
             return;
-        const ev = (HSApp.state.events || []).find((e) => e.id === eventId);
+        const ev = HSApp.eventById(eventId);
         if (!ev)
             return;
         const payload = Object.assign({}, ev.payload || {});
@@ -573,7 +663,7 @@ var HSApp;
     async function updateCallTeam(eventId, teamId) {
         if (!eventId || HSApp.state.busy)
             return;
-        const ev = (HSApp.state.events || []).find((e) => e.id === eventId);
+        const ev = HSApp.eventById(eventId);
         if (!ev)
             return;
         const id = teamId === '' ? null : Number(teamId);
@@ -652,7 +742,7 @@ var HSApp;
         if (!id || HSApp.state.busy)
             return;
         if (confirmFirst) {
-            const e = (HSApp.state.events || []).find((x) => x.id === id);
+            const e = HSApp.eventById(id);
             if (!window.confirm('Delete this manual call' + (e ? ' (' + HSApp.eventLabel(e) + ')' : '') + '?'))
                 return;
         }
@@ -1218,7 +1308,7 @@ var HSApp;
             }
             else if (kind === 'edit-event') {
                 const id = Number(form.dataset.id);
-                const ev = (HSApp.state.events || []).find((x) => x.id === id);
+                const ev = HSApp.eventById(id);
                 if (!ev) {
                     HSApp.toast('That call no longer exists.', 'bad');
                     return;

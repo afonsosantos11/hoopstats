@@ -110,6 +110,7 @@ class Settings:
     ball_max_center_dist: float | None = DEFAULT_BALL_MAX_CENTER_DIST
     ball_max_misses: int = DEFAULT_BALL_MAX_MISSES
     motion_ball: bool = True
+    track_tensorrt: bool = True
     sqlite_wal_normal: bool = False
     max_upload_bytes: int = DEFAULT_MAX_UPLOAD_BYTES
 
@@ -132,6 +133,7 @@ class Settings:
             ball_max_center_dist=_env_optional_float("HOOPSTATS_BALL_MAX_DIST"),
             ball_max_misses=_env_positive_int("HOOPSTATS_BALL_MAX_MISSES", DEFAULT_BALL_MAX_MISSES),
             motion_ball=_env_bool("HOOPSTATS_MOTION_BALL", True),
+            track_tensorrt=_env_bool("HOOPSTATS_TRACK_TENSORRT", True),
             sqlite_wal_normal=_env_bool("HOOPSTATS_SQLITE_WAL_NORMAL", False),
             max_upload_bytes=_env_positive_int("HOOPSTATS_MAX_UPLOAD_BYTES", DEFAULT_MAX_UPLOAD_BYTES),
         )

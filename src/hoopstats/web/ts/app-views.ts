@@ -169,7 +169,7 @@ namespace HSApp {
     if (shot) facts.push(hoopDistance(shot.x, shot.y).toFixed(2) + ' m from the hoop');
     else if (focus) facts.push('Linked shot ' + hoopDistance(focus.x, focus.y).toFixed(2) + ' m from the hoop');
     if (cur.detector) facts.push('Detector ' + cur.detector + (cur.detector_version ? ' v' + cur.detector_version : ''));
-    const rel = cur.related_event_id != null ? state.events.find((e) => e.id === cur.related_event_id) : null;
+    const rel = cur.related_event_id != null ? eventById(cur.related_event_id) : null;
     let linked = '';
     if (rel) {
       const rp = playerInfo(rel.player_id);

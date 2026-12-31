@@ -65,6 +65,20 @@ uv sync --extra cv
 uv run uvicorn hoopstats.api.app:app --reload
 ```
 
+Docker builds default to CPU only; use
+`docker build --build-arg INSTALL_CV=true [--build-arg INSTALL_TENSORRT=true] -t hoopstats .`
+(`INSTALL_TENSORRT=true` requires `INSTALL_CV=true`). `docker-compose.yml` stays
+CPU-capable; enable the NVIDIA build and CDI passthrough with the GPU override:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build
+```
+
+That builds `INSTALL_CV=true`, `INSTALL_TENSORRT=true`, requests
+`nvidia.com/gpu=all`, and persists TensorRT engines in the `hoopstats-data`
+volume under `/app/data/models`. The plain compose file still runs without a
+GPU (and without CV/TensorRT installed unless requested via build args).
+
 ### Tracking performance (GPU, batching, frame rate)
 
 Tracking is the slow stage (10 fps sampling through YOLO). It uses the first
@@ -89,13 +103,23 @@ Environment knobs (read at startup):
 | `HOOPSTATS_BALL_MAX_DIST` | auto (`60 px` at `640 px` width) | max ball center jump in pixels between sampled frames before starting a new ball track; the default scales with video width |
 | `HOOPSTATS_BALL_MAX_MISSES` | `3` | missed sampled frames tolerated before a ball track is closed; post-tracking stitching is independent and only bridges closed gaps longer than the default 3-miss tolerance up to 2 s |
 | `HOOPSTATS_MOTION_BALL` | `true` | add a fast OpenCV motion+colour ball candidate detector on top of YOLO; accepts `1/true/yes/on` or `0/false/no/off` |
+| `HOOPSTATS_TRACK_TENSORRT` | `true` | on CUDA with `tensorrt` installed, build/reuse a cached FP16 TensorRT engine under `$HOOPSTATS_DATA_DIR/models`; falls back to PyTorch if export fails. Set `false` to force PyTorch |
+
+On an NVIDIA GPU, installing the `tensorrt` package into the same environment
+enables automatic TensorRT FP16 export: the first analysis for a model/imgsz/device
+builds a cached `.engine` under `$HOOPSTATS_DATA_DIR/models` (one-time, can take a
+minute), subsequent runs reuse it, and any export/load failure falls back to the
+PyTorch detector. The engine is rebuilt if the model weights or image size change.
 
 The worker log prints the chosen device and detector options
-(`YOLO detector yolo11n.pt on cuda:0 (imgsz=640, ball_conf=0.10)`),
+(`YOLO detector yolo11n.pt on cuda:0 (imgsz=640, ball_conf=0.10, backend=...`),
 and the Setup screen's progress bar advances through the tracking stage
 (30% → 75%) as frames are processed rather than sitting at 30% until it ends.
 The identity stage (jersey-number OCR) runs its Tesseract calls in parallel
-(up to 8 workers) and reports progress from 80% → 89%. OCR crops are enlarged,
+(up to 8 workers) and reports progress from 80% → 89%. When calibration views
+are available, OCR runs first on on-court tracks (so auto-assigned teams reach
+the event detectors) and then on off-court tracks that produced candidate
+calls. OCR crops are enlarged,
 converted to grayscale, CLAHE-contrasted, sharpened, Otsu-thresholded and
 border-padded before Tesseract. Auto-assignment requires at least two reads for
 the same number, at least 60% agree, average confidence ≥ `0.90`, every read for
@@ -172,7 +196,7 @@ is found; otherwise the same torch silently falls back to CPU.
 
 Open <http://127.0.0.1:8000/> for the web UI and <http://127.0.0.1:8000/docs> for the interactive API docs. Data (SQLite database and uploaded videos) goes to `data/` by default; set `HOOPSTATS_DATA_DIR` to change it.
 
-SQLite runs in WAL mode with `synchronous=FULL` by default, keeping committed transactions durable across power loss. Set `HOOPSTATS_SQLITE_WAL_NORMAL=true` to opt into `synchronous=NORMAL` for much faster commits: writes stay consistent and durable across application crashes, but recent committed transactions may be rolled back after power loss or an OS crash. The option applies only when WAL mode is active; rollback-mode databases stay at `synchronous=FULL`.
+SQLite runs in WAL mode with `synchronous=FULL` by default, keeping committed transactions durable across power loss. Set `HOOPSTATS_SQLITE_WAL_NORMAL=true` to opt into `synchronous=NORMAL` for faster commits: writes stay consistent and durable across application crashes, but recent committed transactions may be rolled back after power loss or an OS crash. The option applies only when WAL mode is active; rollback-mode databases stay at `synchronous=FULL`.
 
 The API covers teams and rosters, games and video upload, period markers, calibration presets, tracks and segments, manual and automatic events, the review queue, derived stats (`GET /api/games/{id}/stats`), game exports and background analysis.
 
@@ -279,6 +303,8 @@ analysis on **Setup**.
 
 API additions for the UI: `GET /api/config`, `GET /api/games/{id}/video` (range
 capable), `DELETE /api/games/{id}` (also removes the game's files),
+`PATCH /api/games/{id}/events/batch` (transactional batch updates with per-event
+failure reporting),
 `PATCH /api/teams/{id}` (rename; 409 on duplicate name),
 `DELETE /api/teams/{id}` (409 while a game uses the team),
 `DELETE /api/players/{id}`, `PATCH /api/presets/{id}` (rename; 409 on

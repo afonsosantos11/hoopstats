@@ -51,7 +51,6 @@ CHECKPOINT_VERSION = 6
 FLAT_CHECKPOINT_VERSION = 5
 LEGACY_CHECKPOINT_VERSION = 4
 CHECKPOINT_INTERVAL_S = 5.0
-CHECKPOINT_SHARD_COMPACT_THRESHOLD = 8
 OPEN_LOG_MAGIC = b"HSOPEN06"
 _OPEN_LOG_HEADER = struct.Struct("<8sQ")
 
@@ -103,7 +102,7 @@ class _ArtifactCacheEntry:
     sidecar_signature: tuple[int, int, int, int] | None
 
 
-_ARTIFACT_CACHE_MAX_ENTRIES = 1
+_ARTIFACT_CACHE_MAX_ENTRIES = 8
 _ARTIFACT_CACHE_LOCK = threading.Lock()
 # Cached artifacts are shared read-only; callers must not mutate tracks or boxes.
 _ARTIFACT_CACHE: OrderedDict[tuple[Path, int, int, int, int], _ArtifactCacheEntry] = OrderedDict()
@@ -364,13 +363,20 @@ def _save_closed_shards(
 ) -> tuple[list[dict], int]:
     shards = list(shards)
     persisted_closed += len(new_closed)
-    resulting_shards = len(shards) + int(bool(new_closed))
-    if resulting_shards >= CHECKPOINT_SHARD_COMPACT_THRESHOLD and resulting_shards > 1:
-        next_index = max((shard["index"] for shard in shards), default=-1) + 1
-        shards = [write_shard(path, next_index, closed[:persisted_closed])]
-    elif new_closed:
-        next_index = max((shard["index"] for shard in shards), default=-1) + 1
-        shards.append(write_shard(path, next_index, new_closed))
+    if not new_closed:
+        return shards, persisted_closed
+    next_index = max((shard["index"] for shard in shards), default=-1) + 1
+    pending = new_closed
+    level = 0
+    # Size-tiered compaction: merge adjacent equal-level shards only, keeping total rewrite work O(N log N).
+    while shards and shards[-1].get("level", 0) == level:
+        left = shards.pop()
+        start = sum(int(existing.get("count", 0)) for existing in shards)
+        pending = closed[start : start + int(left["count"]) + len(pending)]
+        level += 1
+    merged = dict(write_shard(path, next_index, pending))
+    merged["level"] = level
+    shards.append(merged)
     return shards, persisted_closed
 
 
@@ -1409,12 +1415,17 @@ def _predicted_box(
     return (lx0 + dx, ly0 + dy, lx1 + dx, ly1 + dy)
 
 
+_MISSING = object()
+
+
 def _player_score(
     state_dict: dict,
     last_box: tuple[float, float, float, float],
     bbox: tuple[float, float, float, float],
     feature: np.ndarray | None,
     t: float | None = None,
+    *,
+    predicted_box: tuple[float, float, float, float] | None | object = _MISSING,
 ) -> float | None:
     """Score a player detection against a live track.
 
@@ -1426,27 +1437,45 @@ def _player_score(
     cx, cy = (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2
     last_cx, last_cy = (last_box[0] + last_box[2]) / 2, (last_box[1] + last_box[3]) / 2
     dist = math.hypot(cx - last_cx, cy - last_cy)
-    if t is not None:
-        predicted = _predicted_box(state_dict["boxes"], t)
-        if predicted is not None:
-            px, py = (predicted[0] + predicted[2]) / 2, (predicted[1] + predicted[3]) / 2
-            dist = min(dist, math.hypot(cx - px, cy - py))
+    if predicted_box is _MISSING:
+        predicted = _predicted_box(state_dict["boxes"], t) if t is not None else None
+    elif isinstance(predicted_box, tuple):
+        predicted = predicted_box
+    else:
+        predicted = None
+    if predicted is not None:
+        px, py = (predicted[0] + predicted[2]) / 2, (predicted[1] + predicted[3]) / 2
+        dist = min(dist, math.hypot(cx - px, cy - py))
     height = max(last_box[3] - last_box[1], bbox[3] - bbox[1], 8.0)
     if dist > PLAYER_MAX_JUMP_FACTOR * height:
         return None
     score = 0.5 * _iou(last_box, bbox) + 1.0 / (1.0 + 2.0 * dist / height)
     if feature is not None and state_dict["color_samples"]:
-        distance = float(np.linalg.norm(feature - state_dict["color_samples"][-1]))
+        last = state_dict["color_samples"][-1]
+        dx = float(feature[0]) - float(last[0])
+        dy = float(feature[1]) - float(last[1])
+        dz = float(feature[2]) - float(last[2])
+        distance = math.sqrt(dx * dx + dy * dy + dz * dz)
         score += PLAYER_COLOR_WEIGHT / (1.0 + distance / PLAYER_COLOR_SCALE)
     return score
 
 
-def _sample_player(state_dict: dict, frame: np.ndarray, bbox: tuple[float, float, float, float], t: float) -> None:
-    crop = _torso_crop(frame, bbox)
+def _sample_player(
+    state_dict: dict,
+    frame: np.ndarray,
+    bbox: tuple[float, float, float, float],
+    t: float,
+    *,
+    crop: np.ndarray | None | object = _MISSING,
+    feature: np.ndarray | None | object = _MISSING,
+) -> None:
+    if crop is _MISSING:
+        crop = _torso_crop(frame, bbox)
     if crop is None:
         return
+    assert isinstance(crop, np.ndarray)
     if state_dict["last_color_t"] is None or t - state_dict["last_color_t"] >= COLOR_SAMPLE_INTERVAL_S:
-        state_dict["color_samples"].append(_lab_mean(crop))
+        state_dict["color_samples"].append(_lab_mean(crop) if feature is _MISSING else feature)
         state_dict["last_color_t"] = t
     if (state_dict["last_crop_t"] is None or t - state_dict["last_crop_t"] >= JERSEY_SAMPLE_INTERVAL_S) and len(
         state_dict["crops"]
@@ -1704,22 +1733,30 @@ def track_video(
                 bbox = _valid_bbox(det.bbox)
                 if bbox is not None:
                     detections[det.label].append(bbox)
+            player_crops = []
             player_features = []
             for bbox in detections["player"]:
                 crop = _torso_crop(frame, bbox)
+                player_crops.append(crop)
                 player_features.append(_lab_mean(crop) if crop is not None else None)
             for kind in ("player", "ball"):
                 kind_states = open_states[kind]
+                if kind == "player":
+                    predicted_boxes = [_predicted_box(st["boxes"], t) for st in kind_states]
+                else:
+                    predicted_centers = [_predicted_center(st["boxes"], t) for st in kind_states]
                 pairs = []
                 for di, bbox in enumerate(detections[kind]):
                     for si, st in enumerate(kind_states):
                         last = st["boxes"][-1][1:]
                         if kind == "player":
-                            score = _player_score(st, last, bbox, player_features[di], t)
+                            score = _player_score(
+                                st, last, bbox, player_features[di], t, predicted_box=predicted_boxes[si]
+                            )
                             if score is None:
                                 continue
                         else:
-                            predicted_x, predicted_y = _predicted_center(st["boxes"], t)
+                            predicted_x, predicted_y = predicted_centers[si]
                             cx, cy = (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2
                             dist = min(
                                 math.hypot(cx - predicted_x, cy - predicted_y),
@@ -1742,7 +1779,7 @@ def track_video(
                     st["boxes"].append((t, *bbox))
                     st["misses"] = 0
                     if kind == "player":
-                        _sample_player(st, frame, bbox, t)
+                        _sample_player(st, frame, bbox, t, crop=player_crops[di], feature=player_features[di])
                 remaining = []
                 for si, st in enumerate(kind_states):
                     if si in matched_states:
@@ -1760,7 +1797,7 @@ def track_video(
                         continue
                     st = _new_state(kind, t, bbox)
                     if kind == "player":
-                        _sample_player(st, frame, bbox, t)
+                        _sample_player(st, frame, bbox, t, crop=player_crops[di], feature=player_features[di])
                     remaining.append(st)
                 open_states[kind] = remaining
         if progress is not None:
@@ -1961,7 +1998,7 @@ def store_tracks(conn, game_id: int, result: TrackingResult) -> None:
         spans.append((start_s, end_s))
     getlimit = getattr(conn, "getlimit", None)
     variable_limit = getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER) if getlimit is not None else 999
-    chunk_rows = max(1, min(75, variable_limit // 3))
+    chunk_rows = max(1, variable_limit // 3)
     track_sql_cache: dict[int, str] = {}
     ids: list[int] = []
     with conn:

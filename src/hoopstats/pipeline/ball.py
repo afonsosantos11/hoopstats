@@ -65,6 +65,7 @@ _IOU_MATCH = 0.1
 _CONF_BASE = 0.35
 _CONF_STEP = 0.1
 _CONF_MAX = 0.8
+_KERNEL = np.ones((3, 3), dtype=np.uint8)
 
 
 @dataclass
@@ -179,7 +180,10 @@ class MotionBallDetector:
             return []
         diff = cv2.absdiff(self._prev_gray, gray)
         self._prev_gray = gray
-        candidates = self._extract_candidates(frame_bgr, diff, scale, persons)
+        if diff.size == 0 or int(diff.max()) < _MOTION_DIFF:
+            candidates = []
+        else:
+            candidates = self._extract_candidates(frame_bgr, diff, scale, persons)
         return self._update_tracks(candidates, scale)
 
     @staticmethod
@@ -200,7 +204,6 @@ class MotionBallDetector:
         height, width = frame_bgr.shape[:2]
         scan_y = max(1, int(height * _SCAN_FRACTION))
         hsv = cv2.cvtColor(frame_bgr[:scan_y, :, :3], cv2.COLOR_BGR2HSV)
-        kernel = np.ones((3, 3), dtype=np.uint8)
         out: list[_Candidate] = []
 
         def collect(
@@ -236,13 +239,6 @@ class MotionBallDetector:
                 if area / (w * h) < min_fill:
                     continue
                 sub = labels[y : y + h, x : x + w] == index
-                contours, _ = cv2.findContours(sub.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-                perimeter = sum(cv2.arcLength(contour, True) for contour in contours)
-                if perimeter <= 0.0:
-                    continue
-                circularity = 4.0 * math.pi * area / (perimeter * perimeter)
-                if circularity < min_circularity:
-                    continue
                 if diff is not None:
                     diff_crop = diff[y + y_offset : y + y_offset + h, x + x_offset : x + x_offset + w]
                     moving = np.count_nonzero(sub & (diff_crop >= _MOTION_DIFF))
@@ -253,6 +249,13 @@ class MotionBallDetector:
                 cx = float(centroids[index][0] + x_offset)
                 cy = float(centroids[index][1] + y_offset)
                 if MotionBallDetector._inside_person((cx, cy), person_boxes):
+                    continue
+                contours, _ = cv2.findContours(sub.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                perimeter = sum(cv2.arcLength(contour, True) for contour in contours)
+                if perimeter <= 0.0:
+                    continue
+                circularity = 4.0 * math.pi * area / (perimeter * perimeter)
+                if circularity < min_circularity:
                     continue
                 out.append(
                     _Candidate(
@@ -268,8 +271,8 @@ class MotionBallDetector:
                 )
 
         orange_mask = cv2.inRange(hsv, _HSV_LOWER, _HSV_UPPER)
-        orange_mask = cv2.morphologyEx(orange_mask, cv2.MORPH_OPEN, kernel)
-        orange_mask = cv2.morphologyEx(orange_mask, cv2.MORPH_CLOSE, kernel)
+        orange_mask = cv2.morphologyEx(orange_mask, cv2.MORPH_OPEN, _KERNEL)
+        orange_mask = cv2.morphologyEx(orange_mask, cv2.MORPH_CLOSE, _KERNEL)
         orange_min = max(6.0, _MIN_AREA * scale * scale)
         collect(
             orange_mask,
@@ -286,13 +289,10 @@ class MotionBallDetector:
         dark_y = max(1, int(height * _DARK_ROI_Y1))
         dark_x = max(0, int(width * _DARK_ROI_X0))
         dark_hsv = hsv[:dark_y, dark_x:, :]
-        value = dark_hsv[:, :, 2]
-        saturation = dark_hsv[:, :, 1]
-        hue = dark_hsv[:, :, 0]
-        excluded = (saturation >= _DARK_ORANGE_SAT) & (hue <= _DARK_ORANGE_MAX_HUE)
-        dark_mask: np.ndarray = np.zeros_like(value, dtype=np.uint8)
-        dark_mask[(value >= _DARK_MIN_V) & (value <= _DARK_MAX_V) & ~excluded] = 255
-        dark_mask = cv2.morphologyEx(dark_mask, cv2.MORPH_OPEN, kernel)
+        value_mask = cv2.inRange(dark_hsv, (0, 0, _DARK_MIN_V), (179, 255, _DARK_MAX_V))
+        excluded = cv2.inRange(dark_hsv, (0, _DARK_ORANGE_SAT, 0), (_DARK_ORANGE_MAX_HUE, 255, 255))
+        dark_mask = cv2.bitwise_and(value_mask, cv2.bitwise_not(excluded))
+        dark_mask = cv2.morphologyEx(dark_mask, cv2.MORPH_OPEN, _KERNEL)
         before_dark = len(out)
         dark_min = max(4.0, _DARK_MIN_AREA * scale * scale)
         collect(

@@ -247,6 +247,114 @@ def test_interrupted_tracking_resumes_from_checkpoint(conn, settings):
     assert len(tracks.list_tracks(conn, g["id"])) == 3
 
 
+def test_run_analysis_ocrs_only_on_court_tracks(conn, settings, monkeypatch):
+    from hoopstats.pipeline import runner
+
+    g, h, a, ana, bea = _fixture_game(conn, settings)
+    _manual_calibration(conn, g["id"])
+    red = np.full((8, 8, 3), (0, 0, 230), np.uint8)
+    blue = np.full((8, 8, 3), (230, 0, 0), np.uint8)
+    on_court_boxes = [(0.0, 190, 100, 250, 160), (0.1, 195, 100, 255, 160)]
+    off_court_boxes = [(0.0, 900, 100, 960, 160), (0.1, 905, 100, 965, 160)]
+    ball_boxes = [(0.0, 300, 100, 308, 108), (0.1, 310, 100, 318, 108), (0.2, 320, 100, 328, 108)]
+    result = tracking.TrackingResult(
+        fps=10.0,
+        width=W,
+        height=H,
+        frames=10,
+        tracks=[
+            tracking.TrackedTrack(
+                "player",
+                on_court_boxes,
+                [np.array([200.0, 100.0, 50.0])],
+                [(0.0, red), (1.0, red)],
+            ),
+            tracking.TrackedTrack(
+                "player",
+                off_court_boxes,
+                [np.array([50.0, 100.0, 200.0])],
+                [(0.0, blue), (1.0, blue)],
+            ),
+            tracking.TrackedTrack("ball", ball_boxes, [], []),
+        ],
+    )
+
+    def fake_track_video(frames, detector, **kwargs):
+        return result
+
+    monkeypatch.setattr(tracking, "track_video", fake_track_video)
+    state.start_analysis(conn, g["id"])
+    runner.run_analysis(conn, settings, g["id"], detector_factory=E2EDetector, jersey_reader_factory=ColorReader)
+    assert state.get_processing(conn, g["id"])["status"] == "done"
+    artifact = tracking.load_artifact(settings, g["id"])
+    assert artifact is not None
+    on_court_id = next(t.db_track_id for t in artifact.tracks if t.kind == "player" and t.boxes[0][1] < 640)
+    off_court_id = next(t.db_track_id for t in artifact.tracks if t.kind == "player" and t.boxes[0][1] >= 640)
+    reads = identity.list_jersey_reads(conn, g["id"])
+    assert reads and {read["track_id"] for read in reads} == {on_court_id}
+    assert off_court_id not in {read["track_id"] for read in reads}
+    player_tracks = {track["id"]: track for track in tracks.list_tracks(conn, g["id"]) if track["kind"] == "player"}
+    assert player_tracks[on_court_id]["segments"][0]["player_id"] == ana["id"]
+    assert all(segment["player_id"] is None for segment in player_tracks[off_court_id]["segments"])
+
+
+def test_run_analysis_does_not_pre_ocr_off_court_tracks_when_calibrated(conn, settings, monkeypatch):
+    from hoopstats.pipeline import runner
+
+    g, h, a, ana, bea = _fixture_game(conn, settings)
+    _manual_calibration(conn, g["id"])
+    blue = np.full((8, 8, 3), (230, 0, 0), np.uint8)
+    off_court_boxes = [(0.0, 900, 100, 960, 160), (0.1, 905, 100, 965, 160)]
+    result = tracking.TrackingResult(
+        fps=10.0,
+        width=W,
+        height=H,
+        frames=10,
+        tracks=[
+            tracking.TrackedTrack(
+                "player", off_court_boxes, [np.array([50.0, 100.0, 200.0])], [(0.0, blue), (1.0, blue)]
+            )
+        ],
+    )
+
+    monkeypatch.setattr(tracking, "track_video", lambda frames, detector, **kwargs: result)
+    state.start_analysis(conn, g["id"])
+    runner.run_analysis(conn, settings, g["id"], detector_factory=E2EDetector, jersey_reader_factory=ColorReader)
+    assert state.get_processing(conn, g["id"])["status"] == "done"
+    assert identity.list_jersey_reads(conn, g["id"]) == []
+    player_tracks = [track for track in tracks.list_tracks(conn, g["id"]) if track["kind"] == "player"]
+    assert all(segment["player_id"] is None for track in player_tracks for segment in track["segments"])
+
+
+def test_run_analysis_ocrs_tracks_without_calibration(conn, settings, monkeypatch):
+    from hoopstats.pipeline import runner
+
+    g, h, a, ana, bea = _fixture_game(conn, settings)
+    red = np.full((8, 8, 3), (0, 0, 230), np.uint8)
+    player_boxes = [(0.0, 190, 100, 250, 160), (0.1, 195, 100, 255, 160)]
+    ball_boxes = [(0.0, 300, 100, 308, 108), (0.1, 310, 100, 318, 108), (0.2, 320, 100, 328, 108)]
+    result = tracking.TrackingResult(
+        fps=10.0,
+        width=W,
+        height=H,
+        frames=10,
+        tracks=[
+            tracking.TrackedTrack("player", player_boxes, [np.array([200.0, 100.0, 50.0])], [(0.0, red), (1.0, red)]),
+            tracking.TrackedTrack("ball", ball_boxes, [], []),
+        ],
+    )
+
+    monkeypatch.setattr(tracking, "track_video", lambda frames, detector, **kwargs: result)
+    state.start_analysis(conn, g["id"])
+    runner.run_analysis(conn, settings, g["id"], detector_factory=E2EDetector, jersey_reader_factory=ColorReader)
+    assert state.get_processing(conn, g["id"])["status"] == "done"
+    assert games.get_game(conn, g["id"])["capabilities"]["detectors"]["shot"] is False
+    reads = identity.list_jersey_reads(conn, g["id"])
+    assert reads and {read["number"] for read in reads} == {"23"}
+    player_tracks = [track for track in tracks.list_tracks(conn, g["id"]) if track["kind"] == "player"]
+    assert any(segment["player_id"] == ana["id"] for track in player_tracks for segment in track["segments"])
+
+
 def test_tracking_progress_batches_and_custom_fps(conn, settings, monkeypatch):
     from dataclasses import replace
 
@@ -823,7 +931,7 @@ def test_yolo_inference_failure_is_recorded_and_worker_continues(conn, settings,
     state.start_analysis(conn, good["id"])
     assert worker.run_once() is True
     assert state.get_processing(conn, good["id"])["status"] == "done"
-    assert len(models) == 2 and models[1].calls > 0
+    assert len(models) == 1 and models[0].calls > 2
 
 
 def test_multiple_workers_process_queued_jobs_concurrently_without_duplicates(conn, settings, monkeypatch):
@@ -1243,6 +1351,31 @@ def test_track_team_api_correction_survives_redetect(conn, settings):
     assert len(new_shots) == 1 and new_shots[0]["team_id"] == corrected_team
     raw_team = conn.execute("SELECT team_id FROM events WHERE type = 'shot'").fetchone()["team_id"]
     assert raw_team == corrected_team
+
+
+def test_worker_detector_cache_is_bounded_lru(monkeypatch, settings):
+    import hoopstats.pipeline.worker as worker_module
+
+    created = []
+
+    def fake_factory(device=None, model_name=None, imgsz=None, ball_conf=None, tensorrt=None, engine_dir=None):
+        detector = object()
+        created.append(detector)
+        return detector
+
+    monkeypatch.setattr(detect, "default_detector_factory", fake_factory)
+    monkeypatch.setattr(worker_module, "_DETECTOR_CACHE_MAX_ENTRIES", 2)
+    worker = PipelineWorker(settings, detector_factory=fake_factory, jersey_reader_factory=identity.NullJerseyReader)
+    factory = worker._get_detector_factory()
+    first = factory(device="cpu", ball_conf=0.1)
+    second = factory(device="cpu", ball_conf=0.2)
+    assert factory(device="cpu", ball_conf=0.1) is first
+    third = factory(device="cpu", ball_conf=0.3)
+    assert len(worker._detectors) == 2
+    assert second not in worker._detectors.values()
+    assert factory(device="cpu", ball_conf=0.1) is first
+    assert factory(device="cpu", ball_conf=0.3) is third
+    assert len(created) == 3
 
 
 def test_worker_reuses_jersey_reader_across_games(conn, settings):

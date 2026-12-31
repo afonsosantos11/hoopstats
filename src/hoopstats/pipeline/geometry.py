@@ -409,6 +409,64 @@ def calibration_views(
     return [(homography, hoops, start_s, None)] if hoops else []
 
 
+def on_court_ratios(
+    tracks: Iterable[ArtifactTrack],
+    views: list[tuple[list[list[float]], list[HoopROI], float, float | None]],
+    court_standard: str,
+) -> dict[int, float]:
+    """Vectorized fraction of each player track's boxes projecting inside the court."""
+    dimensions = COURT_STANDARDS.get(court_standard)
+    if dimensions is None or not views:
+        return {}
+    court_length, court_width = dimensions
+    ratios: dict[int, float] = {}
+    for track in tracks:
+        if track.kind != "player" or not track.boxes:
+            continue
+        boxes = np.asarray(track.boxes, dtype=np.float64)
+        if boxes.ndim != 2 or boxes.shape[1] != 5 or boxes.shape[0] == 0:
+            continue
+        times = boxes[:, 0]
+        u = (boxes[:, 1] + boxes[:, 3]) * 0.5
+        v = boxes[:, 4]
+        seen = np.zeros(boxes.shape[0], dtype=bool)
+        inside = np.zeros(boxes.shape[0], dtype=bool)
+        unassigned = np.ones(boxes.shape[0], dtype=bool)
+        for homography, _hoops, start_s, end_s in views:
+            in_view = times >= start_s
+            if end_s is not None:
+                in_view &= times < end_s
+            mask = in_view & unassigned
+            if not mask.any():
+                continue
+            unassigned[mask] = False
+            indices = np.flatnonzero(mask)
+            us = u[mask]
+            vs = v[mask]
+            h = np.asarray(homography, dtype=np.float64)
+            if h.shape != (3, 3):
+                continue
+            denom = h[2, 0] * us + h[2, 1] * vs + h[2, 2]
+            valid = np.abs(denom) >= 1e-12
+            if not valid.any():
+                continue
+            xs = np.full(us.shape, np.nan, dtype=np.float64)
+            ys = np.full(us.shape, np.nan, dtype=np.float64)
+            d = denom[valid]
+            uu = us[valid]
+            vv = vs[valid]
+            xs[valid] = (h[0, 0] * uu + h[0, 1] * vv + h[0, 2]) / d
+            ys[valid] = (h[1, 0] * uu + h[1, 1] * vv + h[1, 2]) / d
+            finite = valid & np.isfinite(xs) & np.isfinite(ys)
+            seen[indices[finite]] = True
+            in_bounds = finite & (xs >= 0.0) & (xs <= court_length) & (ys >= 0.0) & (ys <= court_width)
+            inside[indices[in_bounds]] = True
+        total_seen = int(np.count_nonzero(seen))
+        if total_seen:
+            ratios[track.db_track_id] = int(np.count_nonzero(inside)) / total_seen
+    return ratios
+
+
 class BallSamples(list[tuple[float, float, float]]):
     """Ball positions plus the per-track data derived from the same scan."""
 
@@ -525,16 +583,49 @@ def box_at(times: list[float], boxes: list[tuple], t: float) -> tuple[float, flo
 def window_box_hits(
     players: Iterable[PlayerTimeline],
     window: list[tuple[float, float, float]],
+    *,
+    allow_edge_tolerance: bool = False,
 ) -> Iterator[tuple[float, float, float, PlayerTimeline, tuple[float, float, float, float]]]:
     """Yield each earliest nearest box for every player covering a window sample."""
+    if not window:
+        return
+    player_list = list(players)
+    sorted_window = all(window[i][0] >= window[i - 1][0] for i in range(1, len(window)))
+    if not sorted_window:
+        for t, cx, cy in window:
+            for player in player_list:
+                times = player[1]
+                if not times or (not allow_edge_tolerance and (times[0] > t or times[-1] < t)):
+                    continue
+                box = box_at(times, player[2], t)
+                if box is not None:
+                    yield t, cx, cy, player, box
+        return
+    pointers = [bisect_left(player[1], window[0][0]) if player[1] else 0 for player in player_list]
     for t, cx, cy in window:
-        for player in players:
+        for index, player in enumerate(player_list):
             times = player[1]
-            if not times or times[0] > t or times[-1] < t:
+            if not times or (not allow_edge_tolerance and (times[0] > t or times[-1] < t)):
                 continue
-            box = box_at(times, player[2], t)
-            if box is not None:
-                yield t, cx, cy, player, box
+            boxes = player[2]
+            pos = pointers[index]
+            while pos < len(times) and times[pos] < t:
+                pos += 1
+            pointers[index] = pos
+            count = len(boxes)
+            best = None
+            best_dt = math.inf
+            if pos > 0 and pos - 1 < count:
+                dt = abs(times[pos - 1] - t)
+                if dt <= BOX_TIME_TOLERANCE_S and dt < best_dt:
+                    best = boxes[pos - 1][1:]
+                    best_dt = dt
+            if pos < count:
+                dt = abs(times[pos] - t)
+                if dt <= BOX_TIME_TOLERANCE_S and dt < best_dt:
+                    best = boxes[pos][1:]
+            if best is not None:
+                yield t, cx, cy, player, best
 
 
 def _is_stationary_ball_track(track: ArtifactTrack) -> bool:

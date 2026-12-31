@@ -1,0 +1,8 @@
+services:
+  hoopstats:
+    build:
+      args:
+        INSTALL_CV: "true"
+        INSTALL_TENSORRT: "true"
+    devices:
+      - nvidia.com/gpu=all

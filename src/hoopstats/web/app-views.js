@@ -169,7 +169,7 @@ var HSApp;
             facts.push('Linked shot ' + HSApp.hoopDistance(focus.x, focus.y).toFixed(2) + ' m from the hoop');
         if (cur.detector)
             facts.push('Detector ' + cur.detector + (cur.detector_version ? ' v' + cur.detector_version : ''));
-        const rel = cur.related_event_id != null ? HSApp.state.events.find((e) => e.id === cur.related_event_id) : null;
+        const rel = cur.related_event_id != null ? HSApp.eventById(cur.related_event_id) : null;
         let linked = '';
         if (rel) {
             const rp = HSApp.playerInfo(rel.player_id);

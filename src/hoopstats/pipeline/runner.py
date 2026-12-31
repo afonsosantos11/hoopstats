@@ -5,7 +5,7 @@ import statistics
 import time
 from dataclasses import replace
 
-from hoopstats import calibration, events, games
+from hoopstats import calibration, events, games, tracks
 from hoopstats.config import Settings
 from hoopstats.errors import Invalid
 from hoopstats.events import CandidateEvent
@@ -25,6 +25,8 @@ def _build_detector(
     model_name: str | None = None,
     imgsz: int | None = None,
     ball_conf: float | None = None,
+    tensorrt: bool | None = None,
+    engine_dir=None,
 ):
     """Build a detector from a factory, passing only the options it accepts.
 
@@ -38,6 +40,8 @@ def _build_detector(
         "model_name": model_name,
         "imgsz": imgsz,
         "ball_conf": ball_conf,
+        "tensorrt": tensorrt,
+        "engine_dir": engine_dir,
     }
     wanted = {name: value for name, value in wanted.items() if value is not None}
     if not wanted:
@@ -237,6 +241,8 @@ def run_analysis(
         model_name=track_model,
         imgsz=track_imgsz,
         ball_conf=track_ball_conf,
+        tensorrt=settings.track_tensorrt,
+        engine_dir=settings.data_dir / "models",
     )
     if settings.motion_ball and isinstance(detector, detect.YoloDetector):
         detector = ball.MotionBallDetector(detector)
@@ -283,7 +289,13 @@ def run_analysis(
 
     result = tracking.track_video(
         lambda start_frame: video.iter_frames(
-            path, track_fps, info.width, info.height, start_frame=start_frame, source_fps=info.fps
+            path,
+            track_fps,
+            info.width,
+            info.height,
+            start_frame=start_frame,
+            source_fps=info.fps,
+            buffer_pool=batch_size,
         ),
         detector,
         fps=track_fps,
@@ -316,9 +328,11 @@ def run_analysis(
         home_team_id, away_team_id = away_team_id, home_team_id
     tracking.classify_teams(result, home_team_id=home_team_id, away_team_id=away_team_id)
     tracking.store_tracks(conn, game_id, result)
+    artifact = tracking.reconcile_artifact_teams(conn, game_id, tracking.artifact_from_result(result))
 
-    state.mark_stage(conn, game_id, "identity", 0.8)
     reader = jersey_reader_factory()
+    game = games.get_game(conn, game_id)
+    state.mark_stage(conn, game_id, "identity", 0.8)
     identity_last = {"at": 0.0, "value": 0.8}
 
     def on_identity_progress(done: int, total: int) -> None:
@@ -332,12 +346,27 @@ def run_analysis(
         identity_last["value"] = value
         state.mark_stage(conn, game_id, "identity", round(value, 4))
 
-    identity.record_reads_from_tracks(conn, game_id, result, reader, progress=on_identity_progress)
+    # OCR on-court players first so auto-assigned teams are available to detectors.
+    on_court_ids: set[int] = set()
+    has_views = False
+    if isinstance(game["calibration"], dict):
+        views = geometry.calibration_views(game["calibration"], game["court_standard"], artifact.width, artifact.height)
+        if views:
+            has_views = True
+            ratios = geometry.on_court_ratios(artifact.tracks, views, game["court_standard"])
+            on_court_ids = {track_id for track_id, ratio in ratios.items() if ratio >= tracks.ON_COURT_MIN_RATIO}
+    if has_views:
+        pre_ocr_ids = on_court_ids
+    else:
+        pre_ocr_ids = {
+            track.db_track_id for track in result.tracks if track.kind == "player" and track.db_track_id is not None
+        }
+    identity.record_reads_from_tracks(
+        conn, game_id, result, reader, progress=on_identity_progress, track_ids=pre_ocr_ids
+    )
     identity.auto_assign_identities(conn, game_id)
-    artifact = tracking.write_result_artifact(conn, settings, game_id, result)
+    artifact = tracking.reconcile_artifact_teams(conn, game_id, artifact)
 
-    state.mark_stage(conn, game_id, "detecting", 0.9)
-    game = games.get_game(conn, game_id)
     caps = build_capabilities(
         calibration=game["calibration"],
         camera_moved=moved,
@@ -362,8 +391,17 @@ def run_analysis(
         height=artifact.height,
         tracks=artifact.tracks,
     )
+    state.mark_stage(conn, game_id, "detecting", 0.9)
     candidates = detectors.run_all(ctx) if caps["detectors"]["shot"] else []
     candidates = exclude_decided(conn, game_id, candidates)
+
+    # Off-court player tracks that produced calls still get OCR before artifact write.
+    candidate_ids = {candidate.track_id for candidate in candidates if candidate.track_id is not None}
+    remaining_ids = candidate_ids - pre_ocr_ids
+    if remaining_ids:
+        identity.record_reads_from_tracks(conn, game_id, result, reader, track_ids=remaining_ids)
+        identity.auto_assign_identities(conn, game_id)
+    artifact = tracking.write_result_artifact(conn, settings, game_id, result)
     events.replace_pending_auto_events(conn, game_id, candidates, settings.thresholds, confirm=False)
     games.set_capabilities(conn, game_id, caps)
     state.finish_job(conn, game_id)

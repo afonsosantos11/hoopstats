@@ -1,12 +1,14 @@
 import logging
 import sqlite3
 import threading
+from collections import OrderedDict
 
 from hoopstats.config import Settings
 from hoopstats.db import open_db
 from hoopstats.pipeline import detect, identity, runner, state
 
 logger = logging.getLogger(__name__)
+_DETECTOR_CACHE_MAX_ENTRIES = 4
 
 
 class PipelineWorker:
@@ -18,9 +20,10 @@ class PipelineWorker:
         jersey_reader_factory=identity.default_jersey_reader,
     ) -> None:
         self.settings = settings
-        self._detector_factory = detector_factory
         self._jersey_reader_factory = jersey_reader_factory
         self._jersey_reader = None
+        self._detector_factory = detector_factory
+        self._detectors: OrderedDict[tuple, object] = OrderedDict()
         self._lock = threading.Lock()
         self._run_lock = threading.Lock()
         self._stop = threading.Event()
@@ -33,6 +36,32 @@ class PipelineWorker:
         if self._jersey_reader is None:
             self._jersey_reader = self._jersey_reader_factory()
         return self._jersey_reader
+
+    def _get_detector_factory(self):
+        # Reuse real YOLO models across games; custom/test factories keep per-job construction.
+        if self._detector_factory is not detect.default_detector_factory:
+            return self._detector_factory
+
+        def cached(device=None, model_name=None, imgsz=None, ball_conf=None, tensorrt=None, engine_dir=None):
+            key = (device, model_name, imgsz, ball_conf, tensorrt, engine_dir)
+            detector = self._detectors.get(key)
+            if detector is None:
+                detector = detect.default_detector_factory(
+                    device=device,
+                    model_name=model_name,
+                    imgsz=imgsz,
+                    ball_conf=ball_conf,
+                    tensorrt=tensorrt,
+                    engine_dir=engine_dir,
+                )
+                self._detectors[key] = detector
+                if len(self._detectors) > _DETECTOR_CACHE_MAX_ENTRIES:
+                    self._detectors.popitem(last=False)
+            else:
+                self._detectors.move_to_end(key)
+            return detector
+
+        return cached
 
     def run_once(self) -> bool:
         with self._run_lock:
@@ -52,7 +81,7 @@ class PipelineWorker:
                     conn,
                     self.settings,
                     game_id,
-                    detector_factory=self._detector_factory,
+                    detector_factory=self._get_detector_factory(),
                     jersey_reader_factory=self._get_jersey_reader,
                 )
             else:

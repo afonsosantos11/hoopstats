@@ -187,8 +187,24 @@ var HSApp;
     }
     HSApp.toast = toast;
     // ---------- lookups ----------
+    const eventIndexCache = new WeakMap();
+    function eventById(id) {
+        if (id == null)
+            return null;
+        const events = HSApp.state.events || [];
+        let index = eventIndexCache.get(events);
+        if (!index) {
+            index = new Map();
+            for (const event of events)
+                index.set(event.id, event);
+            eventIndexCache.set(events, index);
+        }
+        return index.get(id) || null;
+    }
+    HSApp.eventById = eventById;
     const rosterLookup = window.HS_LIB.createRosterLookup();
-    function invalidateRosterLookups() { rosterLookup.invalidate(); }
+    let filteredCache = null;
+    function invalidateRosterLookups() { rosterLookup.invalidate(); filteredCache = null; }
     HSApp.invalidateRosterLookups = invalidateRosterLookups;
     // Roster edits replace state.teams; call invalidateRosterLookups() after in-place team/player edits.
     function setTeams(teams) {
@@ -249,7 +265,19 @@ var HSApp;
     }
     HSApp.matchesFilters = matchesFilters;
     function filteredQueue() {
-        return (HSApp.state.queue || []).filter(matchesFilters);
+        const queue = HSApp.state.queue || [];
+        const f = HSApp.state.filters || {};
+        if (filteredCache && filteredCache.queue === queue && filteredCache.period === f.period &&
+            filteredCache.group === f.group && filteredCache.team === f.team && filteredCache.confidence === f.confidence &&
+            filteredCache.player === f.player && filteredCache.thresholds === HSApp.state.thresholds && filteredCache.teams === HSApp.state.teams) {
+            return filteredCache.result;
+        }
+        const result = queue.filter(matchesFilters);
+        filteredCache = {
+            queue, period: f.period, group: f.group, team: f.team, confidence: f.confidence, player: f.player,
+            thresholds: HSApp.state.thresholds, teams: HSApp.state.teams, result,
+        };
+        return result;
     }
     HSApp.filteredQueue = filteredQueue;
     function currentPending(visible) {
@@ -401,7 +429,7 @@ var HSApp;
         if (ev.type === 'shot')
             return shotPayload(ev);
         if (ev.related_event_id != null) {
-            const rel = HSApp.state.events.find((e) => e.id === ev.related_event_id);
+            const rel = eventById(ev.related_event_id);
             return rel ? shotPayload(rel) : null;
         }
         return null;
@@ -413,8 +441,8 @@ var HSApp;
     HSApp.decidedCalls = decidedCalls;
     function lastDecidedTarget(blocked) {
         if (HSApp.state.lastDecidedId != null && !(blocked && blocked.has(HSApp.state.lastDecidedId))) {
-            const e = (HSApp.state.events || []).find((x) => x.id === HSApp.state.lastDecidedId && x.status !== 'pending');
-            if (e)
+            const e = eventById(HSApp.state.lastDecidedId);
+            if (e && e.status !== 'pending')
                 return e;
         }
         const recent = HSApp.recentDecided(HSApp.state.events, 1).rows[0] || null;
@@ -478,7 +506,7 @@ var HSApp;
     HSApp.manualList = manualList;
     // ---------- edit a decided call ----------
     function editPanel() {
-        const ev = HSApp.state.editId != null ? (HSApp.state.events || []).find((e) => e.id === HSApp.state.editId) : null;
+        const ev = HSApp.state.editId != null ? eventById(HSApp.state.editId) : null;
         if (!ev) {
             HSApp.state.editId = null;
             return '';

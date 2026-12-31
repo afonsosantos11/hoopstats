@@ -278,7 +278,23 @@ class ReviewDeltaOut(StrictModel):
     stats: ReviewStatsDeltaOut
 
 
+class EventBatchFailureOut(StrictModel):
+    id: int
+    detail: str
+
+
+class EventBatchDeltaOut(ReviewDeltaOut):
+    updated_ids: list[int]
+    failed: list[EventBatchFailureOut]
+
+
+class EventBatchOut(StrictModel):
+    events: list[EventOut]
+    failed: list[EventBatchFailureOut]
+
+
 EventMutationOut = EventOut | ReviewDeltaOut
+EventBatchMutationOut = EventBatchOut | EventBatchDeltaOut
 
 
 class ReviewStateOut(StrictModel):

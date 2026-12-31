@@ -170,11 +170,20 @@ def iter_frames(
     max_frames: int | None = None,
     start_frame: int = 0,
     source_fps: float | None = None,
+    buffer_pool: int = 0,
 ) -> Iterator[tuple[int, float, np.ndarray]]:
+    """Yield sampled BGR frames.
+
+    With ``buffer_pool > 0`` yielded frames are views into reused bytearrays;
+    callers must consume each frame before requesting more than ``buffer_pool``
+    later frames (or copy it).
+    """
     if not math.isfinite(fps) or fps <= 0:
         raise Invalid("fps must be a finite positive number")
     if isinstance(start_frame, bool) or not isinstance(start_frame, int) or start_frame < 0:
         raise Invalid("start_frame must be a non-negative integer")
+    if isinstance(buffer_pool, bool) or not isinstance(buffer_pool, int) or buffer_pool < 0:
+        raise Invalid("buffer_pool must be a non-negative integer")
     if source_fps is not None and (
         isinstance(source_fps, bool)
         or not isinstance(source_fps, (int, float))
@@ -219,12 +228,13 @@ def iter_frames(
         raise Invalid("ffmpeg/ffprobe not found on PATH") from None
     assert proc.stdout is not None
     frame_size = width * height * 3
+    buffers = [bytearray(frame_size) for _ in range(buffer_pool)] if buffer_pool else None
     idx = start_frame
     yielded = 0
     reached_limit = False
     try:
         while max_frames is None or yielded < max_frames:
-            buf = bytearray(frame_size)
+            buf = buffers[yielded % buffer_pool] if buffers is not None else bytearray(frame_size)
             if not _read_frame(proc.stdout, buf):
                 break
             frame = np.frombuffer(buf, np.uint8).reshape(height, width, 3)

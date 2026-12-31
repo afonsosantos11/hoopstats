@@ -43,6 +43,15 @@ class EventPatch(BaseModel):
         return _reject_bool(value)
 
 
+class EventBatchUpdate(BaseModel):
+    id: int
+    changes: EventPatch
+
+
+class EventBatchIn(BaseModel):
+    updates: list[EventBatchUpdate]
+
+
 def _wants_delta(request: Request) -> bool:
     return request.headers.get("x-hoopstats-review-delta") == "1"
 
@@ -112,6 +121,30 @@ def update_event(
     updated = events.update_event(conn, event_id, changes, thresholds=settings.thresholds)
     after = events.events_by_ids(conn, game_id, affected)
     return _delta_response(conn, game_id, updated, before, after, [])
+
+
+@router.patch("/games/{game_id}/events/batch", responses={200: {"model": schemas.EventBatchMutationOut}})
+def update_events_batch(
+    game_id: int,
+    body: EventBatchIn,
+    request: Request,
+    conn=Depends(get_conn),
+    settings=Depends(get_settings),
+):
+    updates = [
+        {
+            "id": item.id,
+            "changes": {key: getattr(item.changes, key) for key in item.changes.model_fields_set},
+        }
+        for item in body.updates
+    ]
+    updated, failed, before, after = events.update_events_batch(conn, game_id, updates, thresholds=settings.thresholds)
+    if not _wants_delta(request):
+        return {"events": updated, "failed": failed}
+    payload = _delta_response(conn, game_id, None, before, after, [])
+    payload["updated_ids"] = [event["id"] for event in updated]
+    payload["failed"] = failed
+    return payload
 
 
 @router.delete(

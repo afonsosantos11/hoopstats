@@ -1,4 +1,5 @@
 import math
+from bisect import bisect_left, bisect_right
 from typing import Any
 
 from hoopstats.events import CandidateEvent
@@ -15,13 +16,14 @@ LIVE_WINDOW_BEFORE_S = 0.5
 LIVE_WINDOW_AFTER_S = 2.0
 
 
-def _scene_players(ctx: DetectorContext, players, seconds: tuple[float, float]) -> tuple[int | None, Any]:
+def _scene_players(ctx: DetectorContext, players, seconds: tuple[float, float], views=None) -> tuple[int | None, Any]:
     start_s, end_s = seconds
-    views = (
-        geometry.calibration_views(ctx.calibration, ctx.court_standard, ctx.width, ctx.height)
-        if isinstance(ctx.calibration, dict)
-        else []
-    )
+    if views is None:
+        views = (
+            geometry.calibration_views(ctx.calibration, ctx.court_standard, ctx.width, ctx.height)
+            if isinstance(ctx.calibration, dict)
+            else []
+        )
     if not views:
         return None, None
     homography = None
@@ -42,10 +44,9 @@ def _scene_players(ctx: DetectorContext, players, seconds: tuple[float, float]) 
             continue
         inside = 0
         seen = 0
-        for box in boxes:
-            t = box[0]
-            if t < start_s or t > end_s:
-                continue
+        lo = bisect_left(times, start_s)
+        hi = bisect_right(times, end_s)
+        for box in boxes[lo:hi]:
             seen += 1
             u = (box[1] + box[3]) / 2.0
             v = box[4]
@@ -79,7 +80,14 @@ def _shots_conflict(first: DetectedEvent, second: DetectedEvent) -> bool:
     return first.hoop_x is not None and first.hoop_x == second.hoop_x
 
 
-def _filter_shots(ctx: DetectorContext, candidates: list[DetectedEvent], players) -> list[DetectedEvent]:
+def _filter_shots(ctx: DetectorContext, candidates: list[DetectedEvent], players, views=None) -> list[DetectedEvent]:
+    if views is None:
+        views = (
+            geometry.calibration_views(ctx.calibration, ctx.court_standard, ctx.width, ctx.height)
+            if isinstance(ctx.calibration, dict)
+            else []
+        )
+    live_gate_enabled = sum(1 for track in ctx.tracks if track.kind == "player") >= LIVE_GATE_MIN_TRACKS
     kept: list[DetectedEvent] = []
     for event in candidates:
         if event.type == "shot" and event.hoop_x is not None and event.hoop_y is not None:
@@ -87,12 +95,12 @@ def _filter_shots(ctx: DetectorContext, candidates: list[DetectedEvent], players
             if isinstance(x, (int, float)) and isinstance(y, (int, float)):
                 if math.hypot(x - event.hoop_x, y - event.hoop_y) > shot.MAX_PLAUSIBLE_SHOT_DISTANCE_M:
                     continue
-        if (
-            event.type in ("shot", "free_throw")
-            and sum(1 for track in ctx.tracks if track.kind == "player") >= LIVE_GATE_MIN_TRACKS
-        ):
+        if event.type in ("shot", "free_throw") and live_gate_enabled:
             count, homography = _scene_players(
-                ctx, players, (event.start_s - LIVE_WINDOW_BEFORE_S, event.start_s + LIVE_WINDOW_AFTER_S)
+                ctx,
+                players,
+                (event.start_s - LIVE_WINDOW_BEFORE_S, event.start_s + LIVE_WINDOW_AFTER_S),
+                views,
             )
             if homography is not None and count is not None and count < MIN_LIVE_PLAYERS:
                 continue
@@ -112,8 +120,13 @@ def _filter_shots(ctx: DetectorContext, candidates: list[DetectedEvent], players
 def run_all(ctx: DetectorContext) -> list[CandidateEvent]:
     ball_samples = geometry.ball_positions(ctx.tracks)
     players = geometry.player_timelines(ctx.tracks)
-    shots = shot.detect(ctx, ball_samples=ball_samples, players=players)
-    shots = _filter_shots(ctx, shots, players)
+    views = (
+        geometry.calibration_views(ctx.calibration, ctx.court_standard, ctx.width, ctx.height)
+        if isinstance(ctx.calibration, dict)
+        else []
+    )
+    shots = shot.detect(ctx, ball_samples=ball_samples, players=players, views=views)
+    shots = _filter_shots(ctx, shots, players, views=views)
     assists = assist.detect(ctx, shots, ball_samples=ball_samples, players=players)
     rebounds = rebound.detect(ctx, shots, ball_samples=ball_samples, players=players)
     verified = {id(event) for event in shots}

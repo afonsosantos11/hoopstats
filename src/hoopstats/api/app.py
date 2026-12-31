@@ -6,7 +6,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from hoopstats.api import calibration, compression, events, games, identity, pipeline, rosters, schemas, stats
+from hoopstats.api import calibration, compression, deps, events, games, identity, pipeline, rosters, schemas, stats
 from hoopstats.config import Settings
 from hoopstats.db import init_db, open_db
 from hoopstats.errors import Conflict, Invalid, NotFound, PayloadTooLarge
@@ -36,11 +36,15 @@ def create_app(settings: Settings | None = None, *, worker: PipelineWorker | Non
         getattr(resolved_worker, "start", lambda: None)()
         yield
         getattr(resolved_worker, "stop", lambda: None)()
+        pool = getattr(_app.state, "db_pool", None)
+        if pool is not None:
+            pool.close_all()
 
     app = FastAPI(lifespan=lifespan)
     app.add_middleware(compression.ResponseCompressionMiddleware)
     app.state.settings = resolved_settings
     app.state.worker = resolved_worker
+    app.state.db_pool = deps.ConnectionPool(resolved_settings)
 
     @app.exception_handler(NotFound)
     def not_found(request: Request, exc: NotFound):

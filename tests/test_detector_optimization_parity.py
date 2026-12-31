@@ -1195,21 +1195,20 @@ def test_tail_extension_sample_sizes_match_full_copy_and_default(monkeypatch):
     args, kwargs, result = calls[0]
     hoop = args[1]
     extended = args[4]
-    restricted_sizes = args[8]
+    base_sizes = args[8]
+    extra_sizes = kwargs["extra_sample_sizes"]
     attribution_length = kwargs["attribution_length"]
     original_trajectory = extended[:attribution_length]
     extension = extended[attribution_length:]
     median_size = prepared.trajectories[0][1]
     extension_size = max(median_size, hoop.ball_diameter_px)
-    expected_sizes = {sample: prepared.sample_sizes.get(sample, 0.0) for sample in extended}
-    for sample in extension:
-        expected_sizes[sample] = extension_size
-    assert restricted_sizes == expected_sizes
-    assert set(restricted_sizes) == set(extended)
+    assert base_sizes == prepared.sample_sizes
+    assert extra_sizes == {sample: extension_size for sample in extension}
     full_sizes = dict(prepared.sample_sizes)
     for sample in extension:
         full_sizes[sample] = extension_size
-    full_result = real_process_visit(*args[:8], full_sizes, **kwargs)
+    full_kwargs = {key: value for key, value in kwargs.items() if key != "extra_sample_sizes"}
+    full_result = real_process_visit(*args[:8], full_sizes, **full_kwargs)
     assert full_result == result
     assert events == [full_result]
 
@@ -1226,17 +1225,15 @@ def test_tail_extension_sample_sizes_match_full_copy_and_default(monkeypatch):
     assert len(calls) == 1
     variant_args, variant_kwargs, variant_result = calls[0]
     variant_sizes = variant_args[8]
-    expected_variant = {sample: modified_sizes.get(sample, 0.0) for sample in extended}
-    for sample in extension:
-        expected_variant[sample] = extension_size
-    assert variant_sizes == expected_variant
-    assert variant_sizes[original_trajectory[0]] == 0.0
-    assert variant_sizes[original_trajectory[1]] == 0.0
-    assert not (set(variant_sizes) & set(unrelated))
+    assert variant_sizes == modified_sizes
+    assert variant_kwargs["extra_sample_sizes"] == {sample: extension_size for sample in extension}
+    assert variant_sizes.get(original_trajectory[0], 0.0) == 0.0
+    assert variant_sizes.get(original_trajectory[1], 0.0) == 0.0
     full_variant_sizes = dict(modified_sizes)
     for sample in extension:
         full_variant_sizes[sample] = extension_size
-    full_variant_result = real_process_visit(*variant_args[:8], full_variant_sizes, **variant_kwargs)
+    full_variant_kwargs = {key: value for key, value in variant_kwargs.items() if key != "extra_sample_sizes"}
+    full_variant_result = real_process_visit(*variant_args[:8], full_variant_sizes, **full_variant_kwargs)
     assert full_variant_result == variant_result == events[0]
 
 

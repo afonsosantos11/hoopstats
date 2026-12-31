@@ -107,7 +107,8 @@
             .sort((a, b) => (importance(b) - importance(a)) || (a.start_s - b.start_s) || (a.id - b.id));
     }
     function decidedOrder(a, b) {
-        return String(b.decided_at || '').localeCompare(String(a.decided_at || '')) || b.id - a.id;
+        const ad = String(a.decided_at || ''), bd = String(b.decided_at || '');
+        return ad === bd ? b.id - a.id : (ad < bd ? 1 : -1);
     }
     const DEFAULT_CONFIDENCE_THRESHOLD = 0.85;
     function confidenceThreshold(type, thresholds) {

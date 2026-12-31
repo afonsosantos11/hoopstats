@@ -4,6 +4,7 @@ services:
       context: .
       args:
         INSTALL_CV: ${INSTALL_CV:-false}
+        INSTALL_TENSORRT: ${INSTALL_TENSORRT:-false}
     ports:
       - "8000:8000"
     volumes:
