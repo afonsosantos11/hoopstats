@@ -43,7 +43,13 @@ class PipelineWorker:
             return self._detector_factory
 
         def cached(device=None, model_name=None, imgsz=None, ball_conf=None, tensorrt=None, engine_dir=None):
-            key = (device, model_name, imgsz, ball_conf, tensorrt, engine_dir)
+            source = detect._resolve_model_source(model_name or detect.DEFAULT_TRACK_MODEL)
+            try:
+                st = source.stat() if source is not None else None
+            except OSError:
+                st = None
+            source_sig = (str(source), st.st_mtime_ns, st.st_size) if source is not None and st is not None else None
+            key = (device, model_name, imgsz, ball_conf, tensorrt, engine_dir, source_sig)
             detector = self._detectors.get(key)
             if detector is None:
                 detector = detect.default_detector_factory(

@@ -70,6 +70,43 @@ def test_connection_pool_exclusive_checkout_and_close(tmp_path):
         raise AssertionError("released connection was re-queued after close")
 
 
+def test_connection_pool_caps_and_discards_connections(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from hoopstats.api.deps import ConnectionPool
+    from hoopstats.config import Settings
+
+    pool = ConnectionPool(Settings(data_dir=tmp_path / "cap"), max_connections=2)
+    barrier = threading.Barrier(4)
+    lock = threading.Lock()
+    peak = [0]
+
+    def use(_index):
+        barrier.wait()
+        conn = pool.checkout()
+        try:
+            with lock:
+                peak[0] = max(peak[0], len(pool._connections))
+            assert conn.execute("SELECT 1").fetchone()[0] == 1
+        finally:
+            pool.release(conn)
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        list(executor.map(use, range(4)))
+    assert peak[0] <= 2
+    assert len(pool._connections) <= 2
+
+    conn = pool.checkout()
+    pool.discard(conn)
+    assert conn not in pool._connections
+    try:
+        conn.execute("SELECT 1")
+    except Exception:
+        pass
+    else:
+        raise AssertionError("discarded connection remained usable")
+
+
 def test_rosters_router_imports_without_app():
     result = subprocess.run(
         [sys.executable, "-c", "import hoopstats.api.rosters"],

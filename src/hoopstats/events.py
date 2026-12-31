@@ -676,20 +676,22 @@ def update_events_batch(
 ) -> tuple[list[dict], list[dict], list[dict], list[dict]]:
     """Apply event updates in one transaction, skipping per-event validation failures."""
     get_game(conn, game_id)
+    deduped = {update["id"]: update for update in updates}
+    ordered_updates = list(deduped.values())
     affected: set[int] = set()
-    for update in updates:
-        event_id = update["id"]
-        row = conn.execute("SELECT game_id FROM events WHERE id = ?", (event_id,)).fetchone()
-        if row is None or row["game_id"] != game_id:
-            continue
-        affected.update(affected_event_ids(conn, event_id))
-    before = events_by_ids(conn, game_id, sorted(affected))
     updated_events: list[dict] = []
     failed: list[dict] = []
     with conn:
         if not conn.in_transaction:
             conn.execute("BEGIN IMMEDIATE")
-        for update in updates:
+        for update in ordered_updates:
+            event_id = update["id"]
+            row = conn.execute("SELECT game_id FROM events WHERE id = ?", (event_id,)).fetchone()
+            if row is None or row["game_id"] != game_id:
+                continue
+            affected.update(affected_event_ids(conn, event_id))
+        before = events_by_ids(conn, game_id, sorted(affected))
+        for update in ordered_updates:
             event_id = update["id"]
             changes = update["changes"]
             row = conn.execute("SELECT game_id FROM events WHERE id = ?", (event_id,)).fetchone()
@@ -707,7 +709,7 @@ def update_events_batch(
                 continue
             updated_events.append(updated)
             affected.update(affected_event_ids(conn, event_id))
-    after = events_by_ids(conn, game_id, sorted(affected))
+        after = events_by_ids(conn, game_id, sorted(affected))
     return updated_events, failed, before, after
 
 

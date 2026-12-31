@@ -48,8 +48,11 @@ class EventBatchUpdate(BaseModel):
     changes: EventPatch
 
 
+_MAX_BATCH_UPDATES = 1000
+
+
 class EventBatchIn(BaseModel):
-    updates: list[EventBatchUpdate]
+    updates: list[EventBatchUpdate] = Field(max_length=_MAX_BATCH_UPDATES)
 
 
 def _wants_delta(request: Request) -> bool:

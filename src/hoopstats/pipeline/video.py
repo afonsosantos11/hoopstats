@@ -177,63 +177,64 @@ def _iter_prefetched_frames(
 ) -> Iterator[tuple[int, float, np.ndarray]]:
     assert proc.stdout is not None
     stream = proc.stdout
-    # Two batches of buffers: one held by the consumer while the producer fills the next.
-    ring_size = max(buffer_pool, prefetch * 2)
-    buffers = [bytearray(frame_size) for _ in range(ring_size)]
-    slots = threading.Semaphore(prefetch)
-    items: queue.Queue = queue.Queue(maxsize=prefetch)
     stop = threading.Event()
-
-    def put(item) -> bool:
-        while not stop.is_set():
-            try:
-                items.put(item, timeout=0.1)
-                return True
-            except queue.Full:
-                continue
-        return False
-
-    def producer() -> None:
-        idx = start_frame
-        produced = 0
-        write_pos = 0
-        acquired = False
-        try:
-            while not stop.is_set():
-                if max_frames is not None and produced >= max_frames:
-                    put(("limit",))
-                    return
-                if not slots.acquire(timeout=0.1):
-                    continue
-                acquired = True
-                if stop.is_set():
-                    slots.release()
-                    acquired = False
-                    return
-                buf = buffers[write_pos]
-                if not _read_frame(stream, buf):
-                    slots.release()
-                    acquired = False
-                    put(("eof",))
-                    return
-                frame = np.frombuffer(buf, np.uint8).reshape(height, width, 3)
-                if not put(("frame", idx, idx / fps, frame)):
-                    slots.release()
-                    acquired = False
-                    return
-                acquired = False
-                write_pos = (write_pos + 1) % ring_size
-                idx += 1
-                produced += 1
-        except BaseException as exc:
-            if acquired:
-                slots.release()
-            if not stop.is_set():
-                put(("error", exc))
-
-    thread = threading.Thread(target=producer, name="hoopstats-video-prefetch", daemon=True)
-    thread.start()
+    thread: threading.Thread | None = None
     try:
+        # Two batches of buffers: one held by the consumer while the producer fills the next.
+        ring_size = max(buffer_pool, prefetch * 2)
+        buffers = [bytearray(frame_size) for _ in range(ring_size)]
+        slots = threading.Semaphore(prefetch)
+        items: queue.Queue = queue.Queue(maxsize=prefetch)
+
+        def put(item) -> bool:
+            while not stop.is_set():
+                try:
+                    items.put(item, timeout=0.1)
+                    return True
+                except queue.Full:
+                    continue
+            return False
+
+        def producer() -> None:
+            idx = start_frame
+            produced = 0
+            write_pos = 0
+            acquired = False
+            try:
+                while not stop.is_set():
+                    if max_frames is not None and produced >= max_frames:
+                        put(("limit",))
+                        return
+                    if not slots.acquire(timeout=0.1):
+                        continue
+                    acquired = True
+                    if stop.is_set():
+                        slots.release()
+                        acquired = False
+                        return
+                    buf = buffers[write_pos]
+                    if not _read_frame(stream, buf):
+                        slots.release()
+                        acquired = False
+                        put(("eof",))
+                        return
+                    frame = np.frombuffer(buf, np.uint8).reshape(height, width, 3)
+                    if not put(("frame", idx, idx / fps, frame)):
+                        slots.release()
+                        acquired = False
+                        return
+                    acquired = False
+                    write_pos = (write_pos + 1) % ring_size
+                    idx += 1
+                    produced += 1
+            except BaseException as exc:
+                if acquired:
+                    slots.release()
+                if not stop.is_set():
+                    put(("error", exc))
+
+        thread = threading.Thread(target=producer, name="hoopstats-video-prefetch", daemon=True)
+        thread.start()
         while True:
             kind, *rest = items.get()
             if kind == "frame":
@@ -250,7 +251,7 @@ def _iter_prefetched_frames(
                 raise rest[0]
     finally:
         stop.set()
-        if thread.is_alive():
+        if thread is not None and thread.is_alive():
             if proc.poll() is None:
                 proc.terminate()
             thread.join(timeout=2)

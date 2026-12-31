@@ -110,6 +110,12 @@ enables automatic TensorRT FP16 export: the first analysis for a model/imgsz/dev
 builds a cached `.engine` under `$HOOPSTATS_DATA_DIR/models` (one-time, can take a
 minute), subsequent runs reuse it, and any export/load failure falls back to the
 PyTorch detector. The engine is rebuilt if the model weights or image size change.
+For a newly built or unvalidated engine, the first available 1–4 frames are run
+through both TensorRT and PyTorch; if detections mismatch beyond tolerance, the
+detector logs a warning and falls back to PyTorch for that run. Passing engines
+are marked validated in the sidecar metadata beside the `.engine`; if the
+PyTorch reference model cannot be loaded, the TensorRT engine stays active
+without validation.
 
 The worker log prints the chosen device and detector options
 (`YOLO detector yolo11n.pt on cuda:0 (imgsz=640, ball_conf=0.10, backend=...`),

@@ -169,10 +169,6 @@ def on_court_ratios(game: dict, game_id: int, settings, track_ids: set[int] | li
     return {track_id: ratio for track_id, ratio in ratios.items() if track_id in wanted}
 
 
-def _on_court_ratios(game: dict, game_id: int, settings, track_ids: list[int]) -> dict[int, float] | None:
-    return on_court_ratios(game, game_id, settings, track_ids)
-
-
 def list_identity_page(
     conn: sqlite3.Connection,
     game_id: int,

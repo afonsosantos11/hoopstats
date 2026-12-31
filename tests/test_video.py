@@ -90,6 +90,20 @@ def test_iter_frames_prefetch_matches_sequential_and_supports_limits(clip):
     assert [i for i, _, _ in limited] == [0, 1, 2, 3]
     assert list(video.iter_frames(clip, 5.0, 160, 120, max_frames=0, prefetch=2)) == []
 
+    for start, max_frames in ((6, 100), (13, None), (len(expected) + 5, None)):
+        expected_tail = [(idx, t, frame.copy()) for idx, t, frame in expected[start:]]
+        if max_frames is not None:
+            expected_tail = expected_tail[:max_frames]
+        got_tail = []
+        for idx, t, frame in video.iter_frames(
+            clip, 5.0, 160, 120, start_frame=start, max_frames=max_frames, prefetch=2, buffer_pool=3
+        ):
+            got_tail.append((idx, t, frame.copy()))
+        assert [i for i, _, _ in got_tail] == [i for i, _, _ in expected_tail]
+        assert [t for _, t, _ in got_tail] == pytest.approx([t for _, t, _ in expected_tail])
+        for (_, _, actual), (_, _, want) in zip(got_tail, expected_tail, strict=True):
+            assert np.array_equal(actual, want)
+
     with pytest.raises(Invalid):
         next(video.iter_frames(clip, 5.0, 160, 120, prefetch=-1))
     for bad in (True, 1.5, "2"):
@@ -239,7 +253,8 @@ class _DoneProc:
         pass
 
 
-def test_iter_prefetched_frames_retains_frames_for_documented_prefetch_window():
+@pytest.mark.parametrize(("buffer_pool", "prefetch", "later"), [(6, 3, 2), (8, 2, 5)])
+def test_iter_prefetched_frames_retains_frames_for_documented_prefetch_window(buffer_pool, prefetch, later):
     frame_size = 8 * 6 * 3
     data = [bytes([index]) * frame_size for index in range(10)]
     proc = _DoneProc(_FrameStream(data))
@@ -251,14 +266,13 @@ def test_iter_prefetched_frames_retains_frames_for_documented_prefetch_window():
         frame_size=frame_size,
         max_frames=None,
         start_frame=0,
-        buffer_pool=6,
-        prefetch=3,
+        buffer_pool=buffer_pool,
+        prefetch=prefetch,
     )
     first_idx, _, first = next(frames)
     expected = first.copy()
-    second = next(frames)
-    third = next(frames)
-    assert (first_idx, second[0], third[0]) == (0, 1, 2)
+    seen = [next(frames)[0] for _ in range(later)]
+    assert first_idx == 0 and seen == list(range(1, later + 1))
     assert np.array_equal(first, expected)
     frames.close()
 
@@ -328,6 +342,63 @@ def test_iter_prefetched_frames_terminates_process_before_closing_stream():
     assert stream.blocked.wait(timeout=2)
     frames.close()
     assert proc.terminated
+
+
+class _TrackedStream:
+    def __init__(self):
+        self.closed = False
+
+    def close(self):
+        self.closed = True
+
+
+class _RunningProc:
+    def __init__(self, stream):
+        self.stdout = stream
+        self.returncode = None
+        self.terminated = False
+
+    def poll(self):
+        return self.returncode
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+    def terminate(self):
+        self.terminated = True
+        self.returncode = -15
+
+    def kill(self):
+        self.terminate()
+
+
+class _StartFailThread:
+    def start(self):
+        raise RuntimeError("cannot start producer")
+
+    def is_alive(self):
+        return False
+
+
+def test_iter_prefetched_frames_setup_failure_cleans_up_process(monkeypatch):
+    stream = _TrackedStream()
+    proc = _RunningProc(stream)
+    monkeypatch.setattr(video.threading, "Thread", lambda *args, **kwargs: _StartFailThread())
+    with pytest.raises(RuntimeError, match="cannot start producer"):
+        list(
+            video._iter_prefetched_frames(
+                proc,
+                fps=10.0,
+                width=8,
+                height=6,
+                frame_size=8 * 6 * 3,
+                max_frames=None,
+                start_frame=0,
+                buffer_pool=4,
+                prefetch=2,
+            )
+        )
+    assert proc.terminated and stream.closed
 
 
 def _make_rate_video(path, rate, duration, *, output_ts_offset=None):

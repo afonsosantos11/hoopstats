@@ -264,6 +264,20 @@ def test_review_delta_batch_updates_partial_failures_in_one_transaction(client, 
     assert after["stats"]["teams"]["home"]["fga"] == 1
 
 
+def test_batch_update_dedupes_ids_and_limits_updates(client, conn):
+    g, p1, p2, track = _seeded(conn)
+    gid = g["id"]
+    shot = next(e for e in client.get(f"/api/games/{gid}/review").json() if e["type"] == "shot")
+    update = {"id": shot["id"], "changes": {"status": "confirmed"}}
+    r = client.patch(f"/api/games/{gid}/events/batch", headers=DELTA, json={"updates": [update, update]})
+    assert r.status_code == 200, r.text
+    delta = r.json()
+    assert delta["updated_ids"] == [shot["id"]]
+    assert len([e for e in delta["events"] if e["id"] == shot["id"]]) == 1
+    too_many = client.patch(f"/api/games/{gid}/events/batch", headers=DELTA, json={"updates": [update] * 1001})
+    assert too_many.status_code == 422
+
+
 def test_batch_update_rolls_back_on_unexpected_error(conn, monkeypatch):
     g, p1, p2 = setup_game(conn)
     first = events.create_manual_event(conn, g["id"], "shot", 10.0, {"made": True, "points": 2}, player_id=p1["id"])

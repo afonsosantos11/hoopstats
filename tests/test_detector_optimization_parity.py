@@ -548,7 +548,7 @@ def _old_event(event_type, start_s, confidence, player, related):
     )
 
 
-def _old_rebound_detect(ctx, shots, *, ball_samples=None, players=None):
+def _old_rebound_detect(ctx, shots, *, ball_samples=None, players=None, views=None):
     if ball_samples is None:
         ball_samples = geometry.ball_positions(ctx.tracks)
     samples = _old_samples(ball_samples)
@@ -556,11 +556,12 @@ def _old_rebound_detect(ctx, shots, *, ball_samples=None, players=None):
         return []
     if players is None:
         players = geometry.player_timelines(ctx.tracks)
-    views = (
-        geometry.calibration_views(ctx.calibration, ctx.court_standard, ctx.width, ctx.height)
-        if isinstance(ctx.calibration, dict)
-        else []
-    )
+    if views is None:
+        views = (
+            geometry.calibration_views(ctx.calibration, ctx.court_standard, ctx.width, ctx.height)
+            if isinstance(ctx.calibration, dict)
+            else []
+        )
     events = []
     for shot_ev in shots:
         if shot_ev.type not in ("shot", "free_throw") or shot_ev.payload.get("made") is not False:
