@@ -1,5 +1,6 @@
 import shutil
 import subprocess
+import threading
 import time
 
 import numpy as np
@@ -73,12 +74,260 @@ def test_iter_frames_yields_writable_independent_frames(clip):
     assert second.sum() > 0
 
 
+def test_iter_frames_prefetch_matches_sequential_and_supports_limits(clip):
+    expected = [(idx, t, frame.copy()) for idx, t, frame in video.iter_frames(clip, 5.0, 160, 120)]
+    got = []
+    for idx, t, frame in video.iter_frames(clip, 5.0, 160, 120, prefetch=3, buffer_pool=6):
+        got.append((idx, t, frame.copy()))
+    assert [i for i, _, _ in got] == [i for i, _, _ in expected]
+    assert [t for _, t, _ in got] == pytest.approx([t for _, t, _ in expected])
+    for (_, _, actual), (_, _, want) in zip(got, expected, strict=True):
+        assert np.array_equal(actual, want)
+
+    limited = []
+    for idx, t, frame in video.iter_frames(clip, 5.0, 160, 120, max_frames=4, prefetch=2):
+        limited.append((idx, t, frame.copy()))
+    assert [i for i, _, _ in limited] == [0, 1, 2, 3]
+    assert list(video.iter_frames(clip, 5.0, 160, 120, max_frames=0, prefetch=2)) == []
+
+    with pytest.raises(Invalid):
+        next(video.iter_frames(clip, 5.0, 160, 120, prefetch=-1))
+    for bad in (True, 1.5, "2"):
+        with pytest.raises(Invalid):
+            next(video.iter_frames(clip, 5.0, 160, 120, prefetch=bad))
+
+
+def test_iter_frames_prefetch_early_close_does_not_wait_for_ffmpeg(clip):
+    started = time.monotonic()
+    frames = video.iter_frames(clip, 5.0, 160, 120, prefetch=4)
+    next(frames)
+    frames.close()
+    assert time.monotonic() - started < 5.0
+
+
 def test_iter_frames_early_close_does_not_wait_for_ffmpeg(clip):
     started = time.monotonic()
     frames = video.iter_frames(clip, 5.0, 160, 120)
     next(frames)
     frames.close()
     assert time.monotonic() - started < 5.0
+
+
+class _EOFStream:
+    def readinto(self, view):
+        return 0
+
+    def close(self):
+        pass
+
+
+class _FakeProc:
+    def __init__(self, stream, returncode):
+        self.stdout = stream
+        self.returncode = returncode
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+    def poll(self):
+        return self.returncode
+
+    def terminate(self):
+        pass
+
+    def kill(self):
+        pass
+
+
+def test_iter_prefetched_frames_raises_on_nonzero_exit():
+    proc = _FakeProc(_EOFStream(), returncode=1)
+    with pytest.raises(Invalid, match="video command failed"):
+        list(
+            video._iter_prefetched_frames(
+                proc,
+                fps=10.0,
+                width=8,
+                height=6,
+                frame_size=8 * 6 * 3,
+                max_frames=None,
+                start_frame=0,
+                buffer_pool=4,
+                prefetch=2,
+            )
+        )
+
+
+class _ExplodingStream:
+    def readinto(self, view):
+        raise RuntimeError("stream failed")
+
+    def close(self):
+        raise OSError("already closed")
+
+
+class _StubbornProc:
+    def __init__(self, stream):
+        self.stdout = stream
+        self.returncode = None
+
+    def wait(self, timeout=None):
+        if self.returncode is None:
+            raise subprocess.TimeoutExpired("ffmpeg", timeout)
+        return self.returncode
+
+    def poll(self):
+        return self.returncode
+
+    def terminate(self):
+        pass
+
+    def kill(self):
+        self.returncode = -9
+
+
+def test_iter_prefetched_frames_propagates_producer_errors_and_cleans_up():
+    proc = _StubbornProc(_ExplodingStream())
+    with pytest.raises(RuntimeError, match="stream failed"):
+        list(
+            video._iter_prefetched_frames(
+                proc,
+                fps=10.0,
+                width=8,
+                height=6,
+                frame_size=8 * 6 * 3,
+                max_frames=None,
+                start_frame=0,
+                buffer_pool=4,
+                prefetch=2,
+            )
+        )
+    assert proc.returncode == -9
+
+
+class _FrameStream:
+    def __init__(self, frames):
+        self._frames = frames
+        self._index = 0
+
+    def readinto(self, view):
+        if self._index >= len(self._frames):
+            return 0
+        data = self._frames[self._index]
+        self._index += 1
+        view[: len(data)] = data
+        return len(data)
+
+    def close(self):
+        pass
+
+
+class _DoneProc:
+    def __init__(self, stream):
+        self.stdout = stream
+        self.returncode = 0
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+    def poll(self):
+        return self.returncode
+
+    def terminate(self):
+        pass
+
+    def kill(self):
+        pass
+
+
+def test_iter_prefetched_frames_retains_frames_for_documented_prefetch_window():
+    frame_size = 8 * 6 * 3
+    data = [bytes([index]) * frame_size for index in range(10)]
+    proc = _DoneProc(_FrameStream(data))
+    frames = video._iter_prefetched_frames(
+        proc,
+        fps=10.0,
+        width=8,
+        height=6,
+        frame_size=frame_size,
+        max_frames=None,
+        start_frame=0,
+        buffer_pool=6,
+        prefetch=3,
+    )
+    first_idx, _, first = next(frames)
+    expected = first.copy()
+    second = next(frames)
+    third = next(frames)
+    assert (first_idx, second[0], third[0]) == (0, 1, 2)
+    assert np.array_equal(first, expected)
+    frames.close()
+
+
+class _BlockingStream:
+    def __init__(self, first_frame):
+        self._first = first_frame
+        self._first_pending = True
+        self.blocked = threading.Event()
+        self.release = threading.Event()
+        self.terminated = threading.Event()
+
+    def readinto(self, view):
+        if self._first_pending:
+            self._first_pending = False
+            view[: len(self._first)] = self._first
+            return len(self._first)
+        self.blocked.set()
+        self.release.wait(timeout=5)
+        return 0
+
+    def close(self):
+        assert self.terminated.is_set(), "stream closed before process termination"
+
+
+class _BlockingProc:
+    def __init__(self, stream):
+        self.stdout = stream
+        self.returncode = None
+        self.terminated = False
+
+    def poll(self):
+        return self.returncode
+
+    def wait(self, timeout=None):
+        if self.returncode is None:
+            raise subprocess.TimeoutExpired("ffmpeg", timeout)
+        return self.returncode
+
+    def terminate(self):
+        self.terminated = True
+        self.stdout.terminated.set()
+        self.stdout.release.set()
+        self.returncode = -15
+
+    def kill(self):
+        self.terminate()
+
+
+def test_iter_prefetched_frames_terminates_process_before_closing_stream():
+    frame_size = 8 * 6 * 3
+    stream = _BlockingStream(bytes(frame_size))
+    proc = _BlockingProc(stream)
+    frames = video._iter_prefetched_frames(
+        proc,
+        fps=10.0,
+        width=8,
+        height=6,
+        frame_size=frame_size,
+        max_frames=None,
+        start_frame=0,
+        buffer_pool=4,
+        prefetch=2,
+    )
+    first_idx, _, _ = next(frames)
+    assert first_idx == 0
+    assert stream.blocked.wait(timeout=2)
+    frames.close()
+    assert proc.terminated
 
 
 def _make_rate_video(path, rate, duration, *, output_ts_offset=None):
