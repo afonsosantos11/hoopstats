@@ -33,6 +33,32 @@ def test_open_db_usable_from_other_thread(settings):
     assert not errors, errors
 
 
+def test_connection_pool_exclusive_checkout_and_close(tmp_path):
+    from hoopstats.api.deps import ConnectionPool
+    from hoopstats.config import Settings
+
+    pool = ConnectionPool(Settings(data_dir=tmp_path))
+    first = pool.checkout()
+    second = pool.checkout()
+    assert first is not second
+    pool.release(first)
+    assert pool.checkout() is first
+    pool.release(second)
+    pool.close_all()
+    try:
+        pool.checkout()
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("closed pool accepted checkout")
+    try:
+        first.execute("SELECT 1")
+    except Exception:
+        pass
+    else:
+        raise AssertionError("closed connection remained usable")
+
+
 def test_rosters_router_imports_without_app():
     result = subprocess.run(
         [sys.executable, "-c", "import hoopstats.api.rosters"],

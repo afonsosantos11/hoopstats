@@ -199,6 +199,8 @@ def test_yolo_tensorrt_engine_built_cached_and_reused(monkeypatch, tmp_path):
     det.detect(frame)
     assert calls["predict"][-1][0] == str(engine_path)
     assert "half" not in calls["predict"][-1][1]
+    meta = json.loads((engine_dir / "yolo11n-640-cuda-0-fp16.engine.json").read_text())
+    assert meta["validated"] is False
 
     stat = source.stat()
     os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
@@ -259,6 +261,16 @@ def test_yolo_tensorrt_export_failure_and_disable_fall_back_to_pytorch(monkeypat
     assert disabled.backend == "pytorch" and calls["export"] == []
     off = detect.YoloDetector("yolo11n.pt", device="cuda:0", imgsz=640, tensorrt=False, engine_dir=tmp_path / "models3")
     assert off.backend == "pytorch" and calls["export"] == []
+
+
+def test_tensorrt_parity_check_requires_conclusive_evidence():
+    box = (0.0, 0.0, 10.0, 10.0)
+    player = detect.Detection("player", box, 0.9)
+    assert detect._parity_check([[]], [[]])[0] is None
+    assert detect._parity_check([[player]], [[player]])[0] is None
+    assert detect._parity_check([[player]], [[]])[0] is False
+    assert detect._parity_check([[]], [[player]])[0] is False
+    assert detect._parity_check([[player, player]], [[player, player]])[0] is True
 
 
 def test_yolo_tensorrt_parity_failure_falls_back_to_pytorch(monkeypatch, tmp_path):

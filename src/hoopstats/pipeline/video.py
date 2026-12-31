@@ -172,6 +172,12 @@ def iter_frames(
     source_fps: float | None = None,
     buffer_pool: int = 0,
 ) -> Iterator[tuple[int, float, np.ndarray]]:
+    """Yield sampled BGR frames.
+
+    With ``buffer_pool > 0`` yielded frames are views into reused bytearrays;
+    callers must consume each frame before requesting more than ``buffer_pool``
+    later frames (or copy it).
+    """
     if not math.isfinite(fps) or fps <= 0:
         raise Invalid("fps must be a finite positive number")
     if isinstance(start_frame, bool) or not isinstance(start_frame, int) or start_frame < 0:

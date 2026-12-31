@@ -264,6 +264,34 @@ def test_review_delta_batch_updates_partial_failures_in_one_transaction(client, 
     assert after["stats"]["teams"]["home"]["fga"] == 1
 
 
+def test_batch_update_rolls_back_on_unexpected_error(conn, monkeypatch):
+    g, p1, p2 = setup_game(conn)
+    first = events.create_manual_event(conn, g["id"], "shot", 10.0, {"made": True, "points": 2}, player_id=p1["id"])
+    second = events.create_manual_event(conn, g["id"], "rebound", 12.0, {}, player_id=p1["id"])
+    original = events.update_event
+    calls = {"count": 0}
+
+    def flaky(c, event_id, changes, **kwargs):
+        calls["count"] += 1
+        if calls["count"] == 2:
+            raise RuntimeError("unexpected failure")
+        return original(c, event_id, changes, **kwargs)
+
+    monkeypatch.setattr(events, "update_event", flaky)
+    with pytest.raises(RuntimeError, match="unexpected failure"):
+        events.update_events_batch(
+            conn,
+            g["id"],
+            [
+                {"id": first["id"], "changes": {"status": "rejected"}},
+                {"id": second["id"], "changes": {"status": "rejected"}},
+            ],
+            thresholds={},
+        )
+    assert events.get_event(conn, first["id"])["status"] == "confirmed"
+    assert events.get_event(conn, second["id"])["status"] == "confirmed"
+
+
 def test_review_delta_bad_writes_do_not_return_delta(client, conn):
     g, p1, p2, track = _seeded(conn)
     gid = g["id"]

@@ -353,8 +353,11 @@ def run_analysis(
         if views:
             ratios = geometry.on_court_ratios(artifact.tracks, views, game["court_standard"])
             on_court_ids = {track_id for track_id, ratio in ratios.items() if ratio >= tracks.ON_COURT_MIN_RATIO}
+    pre_ocr_ids = on_court_ids or {
+        track.db_track_id for track in result.tracks if track.kind == "player" and track.db_track_id is not None
+    }
     identity.record_reads_from_tracks(
-        conn, game_id, result, reader, progress=on_identity_progress, track_ids=on_court_ids
+        conn, game_id, result, reader, progress=on_identity_progress, track_ids=pre_ocr_ids
     )
     identity.auto_assign_identities(conn, game_id)
     artifact = tracking.reconcile_artifact_teams(conn, game_id, artifact)
@@ -389,7 +392,7 @@ def run_analysis(
 
     # Off-court player tracks that produced calls still get OCR before artifact write.
     candidate_ids = {candidate.track_id for candidate in candidates if candidate.track_id is not None}
-    remaining_ids = candidate_ids - on_court_ids
+    remaining_ids = candidate_ids - pre_ocr_ids
     if remaining_ids:
         identity.record_reads_from_tracks(conn, game_id, result, reader, track_ids=remaining_ids)
         identity.auto_assign_identities(conn, game_id)

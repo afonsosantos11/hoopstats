@@ -298,6 +298,35 @@ def test_run_analysis_ocrs_only_on_court_tracks(conn, settings, monkeypatch):
     assert all(segment["player_id"] is None for segment in player_tracks[off_court_id]["segments"])
 
 
+def test_run_analysis_ocrs_tracks_without_calibration(conn, settings, monkeypatch):
+    from hoopstats.pipeline import runner
+
+    g, h, a, ana, bea = _fixture_game(conn, settings)
+    red = np.full((8, 8, 3), (0, 0, 230), np.uint8)
+    player_boxes = [(0.0, 190, 100, 250, 160), (0.1, 195, 100, 255, 160)]
+    ball_boxes = [(0.0, 300, 100, 308, 108), (0.1, 310, 100, 318, 108), (0.2, 320, 100, 328, 108)]
+    result = tracking.TrackingResult(
+        fps=10.0,
+        width=W,
+        height=H,
+        frames=10,
+        tracks=[
+            tracking.TrackedTrack("player", player_boxes, [np.array([200.0, 100.0, 50.0])], [(0.0, red), (1.0, red)]),
+            tracking.TrackedTrack("ball", ball_boxes, [], []),
+        ],
+    )
+
+    monkeypatch.setattr(tracking, "track_video", lambda frames, detector, **kwargs: result)
+    state.start_analysis(conn, g["id"])
+    runner.run_analysis(conn, settings, g["id"], detector_factory=E2EDetector, jersey_reader_factory=ColorReader)
+    assert state.get_processing(conn, g["id"])["status"] == "done"
+    assert games.get_game(conn, g["id"])["capabilities"]["detectors"]["shot"] is False
+    reads = identity.list_jersey_reads(conn, g["id"])
+    assert reads and {read["number"] for read in reads} == {"23"}
+    player_tracks = [track for track in tracks.list_tracks(conn, g["id"]) if track["kind"] == "player"]
+    assert any(segment["player_id"] == ana["id"] for track in player_tracks for segment in track["segments"])
+
+
 def test_tracking_progress_batches_and_custom_fps(conn, settings, monkeypatch):
     from dataclasses import replace
 

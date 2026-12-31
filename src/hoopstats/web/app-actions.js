@@ -104,7 +104,7 @@ var HSApp;
         HSApp.invalidateShell();
         return finishReviewData(data, seq, gid);
     }
-    async function reviewSequentialBatch(updates, continueOnError) {
+    async function reviewSequentialBatch(updates) {
         const failed = [];
         const updatedIds = [];
         let current = true;
@@ -119,13 +119,11 @@ var HSApp;
             }
             catch (err) {
                 failed.push({ id: update.id, detail: (err && err.message) || 'request failed' });
-                if (!continueOnError)
-                    break;
             }
         }
         return { current, applied: updatedIds.length > 0, failed, updatedIds };
     }
-    async function reviewBatchWrite(gid, updates, continueOnError = true) {
+    async function reviewBatchWrite(gid, updates) {
         const seq = HSApp.runtime.renderSeq;
         HSApp.runtime.reviewWrites += 1;
         let data;
@@ -139,14 +137,15 @@ var HSApp;
             HSApp.runtime.reviewWrites -= 1;
             const msg = (err && err.message) || '';
             if (/unexpected request|not found|404|405|method not allowed/i.test(msg)) {
-                return reviewSequentialBatch(updates, continueOnError);
+                return reviewSequentialBatch(updates);
             }
             if (msg === 'Cannot reach the HoopStats server.')
                 HSApp.invalidateShell();
             const stillReview = seq === HSApp.runtime.renderSeq
                 ? (gid != null && HSApp.state.gameId === gid && HSApp.state.view === 'review')
                 : (gid != null && reviewRouteGame() === gid);
-            if (msg === 'Cannot reach the HoopStats server.' && stillReview && gid != null)
+            // Any failed batch write may still have changed server state; reconcile if the view stays live.
+            if (stillReview && gid != null)
                 HSApp.markReviewRefreshPending(gid);
             HSApp.flushReviewRefreshPending();
             throw err;
@@ -263,7 +262,14 @@ var HSApp;
                 liveById.set(ev.id, live);
             }
             if (updates.length) {
-                const result = await reviewBatchWrite(gid, updates);
+                let result;
+                try {
+                    result = await reviewBatchWrite(gid, updates);
+                }
+                catch (err) {
+                    HSApp.toast((err && err.message) || 'Could not update the calls', 'bad');
+                    return;
+                }
                 if (!result.current)
                     return;
                 const updated = new Set(result.updatedIds);
@@ -340,20 +346,26 @@ var HSApp;
                 eligible.push(entry);
             }
             if (eligible.length) {
-                const result = await reviewBatchWrite(gid, eligible.map((entry) => ({ id: entry.id, changes: { status: 'pending' } })));
-                if (!result.current) {
-                    remaining.push(...eligible);
-                }
-                else {
-                    const updated = new Set(result.updatedIds);
-                    for (const entry of eligible) {
-                        if (updated.has(entry.id))
-                            restored.push(entry.id);
-                        else
-                            remaining.push(entry);
+                try {
+                    const result = await reviewBatchWrite(gid, eligible.map((entry) => ({ id: entry.id, changes: { status: 'pending' } })));
+                    if (!result.current) {
+                        remaining.push(...eligible);
                     }
-                    if (result.failed.length)
-                        firstError = result.failed[0].detail || 'Could not undo the decision';
+                    else {
+                        const updated = new Set(result.updatedIds);
+                        for (const entry of eligible) {
+                            if (updated.has(entry.id))
+                                restored.push(entry.id);
+                            else
+                                remaining.push(entry);
+                        }
+                        if (result.failed.length)
+                            firstError = result.failed[0].detail || 'Could not undo the decision';
+                    }
+                }
+                catch (err) {
+                    remaining.push(...eligible);
+                    firstError = (err && err.message) || 'Could not undo the decision';
                 }
             }
             if (HSApp.state.gameId !== gid)
@@ -492,7 +504,14 @@ var HSApp;
         let firstError = '';
         let interrupted = false;
         try {
-            const result = await reviewBatchWrite(gid, candidates.map((ev) => ({ id: ev.id, changes: { status: 'rejected' } })), false);
+            let result;
+            try {
+                result = await reviewBatchWrite(gid, candidates.map((ev) => ({ id: ev.id, changes: { status: 'rejected' } })));
+            }
+            catch (err) {
+                firstError = (err && err.message) || 'request failed';
+                result = { current: true, applied: false, failed: [], updatedIds: [] };
+            }
             if (!result.current) {
                 interrupted = true;
             }

@@ -67,11 +67,17 @@ uv run uvicorn hoopstats.api.app:app --reload
 
 Docker builds default to CPU only; use
 `docker build --build-arg INSTALL_CV=true [--build-arg INSTALL_TENSORRT=true] -t hoopstats .`
-(`INSTALL_TENSORRT=true` requires `INSTALL_CV=true`). `docker-compose.yml` enables
-`INSTALL_CV`, `INSTALL_TENSORRT`, and NVIDIA CDI device passthrough
-(`nvidia.com/gpu=all`) by default, persisting TensorRT engines in the
-`hoopstats-data` volume under `/app/data/models`. Without GPU passthrough
-(`--gpus all` / NVIDIA runtime or CDI device), the container runs on CPU.
+(`INSTALL_TENSORRT=true` requires `INSTALL_CV=true`). `docker-compose.yml` stays
+CPU-capable; enable the NVIDIA build and CDI passthrough with the GPU override:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build
+```
+
+That builds `INSTALL_CV=true`, `INSTALL_TENSORRT=true`, requests
+`nvidia.com/gpu=all`, and persists TensorRT engines in the `hoopstats-data`
+volume under `/app/data/models`. The plain compose file still runs without a
+GPU (and without CV/TensorRT installed unless requested via build args).
 
 ### Tracking performance (GPU, batching, frame rate)
 

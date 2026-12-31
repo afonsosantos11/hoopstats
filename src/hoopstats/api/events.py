@@ -123,7 +123,7 @@ def update_event(
     return _delta_response(conn, game_id, updated, before, after, [])
 
 
-@router.patch("/games/{game_id}/events/batch", responses={200: {"model": schemas.EventBatchDeltaOut}})
+@router.patch("/games/{game_id}/events/batch", responses={200: {"model": schemas.EventBatchMutationOut}})
 def update_events_batch(
     game_id: int,
     body: EventBatchIn,

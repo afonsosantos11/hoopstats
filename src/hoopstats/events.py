@@ -687,6 +687,8 @@ def update_events_batch(
     updated_events: list[dict] = []
     failed: list[dict] = []
     with conn:
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
         for update in updates:
             event_id = update["id"]
             changes = update["changes"]

@@ -27,6 +27,7 @@ function makeServer(initial, supportsBatch = false) {
     tracks: [],
     attempts: [],
     batchCalls: [],
+    batchFailureStatus: 0,
     supportsBatch,
     pending: () => server.events.filter((e) => e.status === 'pending').length,
   };
@@ -39,6 +40,9 @@ function makeServer(initial, supportsBatch = false) {
     const method = String(opts.method || 'GET').toUpperCase();
     const batch = /^\/api\/games\/(\d+)\/events\/batch$/.exec(u);
     if (method === 'PATCH' && batch && server.supportsBatch) {
+      if (server.batchFailureStatus) {
+        return respond({ detail: 'server boom' }, server.batchFailureStatus);
+      }
       const body = JSON.parse(opts.body || '{}');
       const updates = Array.isArray(body.updates) ? body.updates : [];
       server.batchCalls.push(updates);
@@ -245,6 +249,17 @@ test('batch confirm and batch undo use one batch request each when available', a
   eq(server.batchCalls[1].map((u) => u.id), [1, 2]);
   eq(server.events.map((e) => e.status), ['pending', 'pending', 'pending']);
   eq(app.state.queue.map((e) => e.id), [1, 2, 3]);
+});
+
+test('batch server error shows a toast and leaves local state unchanged', async () => {
+  const server = makeServer([event(1), event(2)], true);
+  server.batchFailureStatus = 500;
+  const { app, toasts } = makeContext(server);
+  app.toggleBatch(1);
+  await app.decideBatch('confirm');
+  eq(server.events.map((e) => e.status), ['pending', 'pending']);
+  assert.equal(app.state.undoSteps.length, 0);
+  assert.match(toasts().at(-1).text, /server boom/);
 });
 
 test('batch reject and multi-step undo reverse decisions in LIFO order', async () => {

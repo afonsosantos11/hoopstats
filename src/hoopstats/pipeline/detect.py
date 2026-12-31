@@ -1,4 +1,5 @@
 import hashlib
+import importlib.metadata
 import json
 import logging
 import math
@@ -152,11 +153,36 @@ def _iou_box(a: tuple[float, float, float, float], b: tuple[float, float, float,
     return inter / union if union > 0.0 else 0.0
 
 
+def _engine_environment(device: str) -> dict:
+    def version(name: str) -> str | None:
+        try:
+            return importlib.metadata.version(name)
+        except Exception:
+            return None
+
+    gpu_name = None
+    if device.startswith("cuda"):
+        try:
+            import torch
+
+            if torch.cuda.is_available():
+                index = int(device.split(":", 1)[1]) if ":" in device else 0
+                gpu_name = str(torch.cuda.get_device_name(index))
+        except Exception:
+            pass
+    return {
+        "tensorrt": version("tensorrt"),
+        "ultralytics": version("ultralytics"),
+        "gpu": gpu_name,
+    }
+
+
 def _parity_check(
     pt_batches: Sequence[Sequence[Detection]], trt_batches: Sequence[Sequence[Detection]]
-) -> tuple[bool, str]:
+) -> tuple[bool | None, str]:
     parts = []
     ok = True
+    pt_all = trt_all = 0
     for label in ("player", "ball"):
         pt_total = trt_total = matched = 0
         min_iou = 1.0
@@ -180,22 +206,32 @@ def _parity_check(
                     used.add(best_index)
                     matched += 1
                     min_iou = min(min_iou, best_iou)
+        pt_all += pt_total
+        trt_all += trt_total
         if pt_total == 0 and trt_total == 0:
             continue
         missing = pt_total - matched
         extra = trt_total - matched
         max_total = max(pt_total, trt_total)
-        allowed_missing = max(1, math.ceil(0.1 * pt_total))
-        allowed_extra = max(1, math.ceil(0.1 * trt_total))
-        label_ok = missing <= allowed_missing and extra <= allowed_extra
-        if max_total >= 5 and matched / max_total < 0.8:
+        if pt_total == 0 or trt_total == 0:
             label_ok = False
-        if matched == 0 and max_total > 1:
-            label_ok = False
+        else:
+            allowed_missing = 0 if pt_total <= 2 else max(1, math.ceil(0.1 * pt_total))
+            allowed_extra = 0 if trt_total <= 2 else max(1, math.ceil(0.1 * trt_total))
+            label_ok = missing <= allowed_missing and extra <= allowed_extra
+            if max_total >= 5 and matched / max_total < 0.8:
+                label_ok = False
         ok = ok and label_ok
         iou_text = "n/a" if matched == 0 else f"{min_iou:.3f}"
         parts.append(f"{label}: matched={matched}/{max_total} missing={missing} extra={extra} min_iou={iou_text}")
-    return ok, "; ".join(parts) if parts else "no detections"
+    report = "; ".join(parts) if parts else "no detections"
+    if pt_all == 0 and trt_all == 0:
+        return None, report
+    if not ok:
+        return False, report
+    if pt_all < 2:
+        return None, f"inconclusive ({report})"
+    return True, report
 
 
 class YoloDetector:
@@ -246,7 +282,7 @@ class YoloDetector:
                     self._model = YOLO(str(engine_path))
                     self.backend = "tensorrt"
                     meta = self._read_engine_meta(engine_path) or {}
-                    self._engine_needs_validation = meta.get("validated") is False
+                    self._engine_needs_validation = meta.get("validated") is not True
                     logger.info("Loaded TensorRT engine %s for %s on %s", engine_path, model_name, self.device)
                 except Exception as exc:
                     logger.warning("Could not load TensorRT engine %s (%s); rebuilding/falling back", engine_path, exc)
@@ -291,6 +327,7 @@ class YoloDetector:
             "device": self.device,
             "half": True,
             "dynamic": True,
+            "environment": _engine_environment(self.device),
             "source": _source_meta(_resolve_model_source(self.model_name, model)),
         }
 
@@ -303,23 +340,31 @@ class YoloDetector:
         if not isinstance(meta, dict) or meta.get("version") != 1:
             return False
         expected = self._engine_meta()
-        for key in ("model", "imgsz", "device", "half", "dynamic"):
+        for key in ("model", "imgsz", "device", "half", "dynamic", "environment"):
             if meta.get(key) != expected[key]:
                 return False
         stored_source = meta.get("source")
-        if isinstance(stored_source, dict) and isinstance(stored_source.get("path"), str):
-            source_path = Path(stored_source["path"])
-            try:
-                st = source_path.stat()
-                digest = _file_sha256(source_path)
-            except OSError:
-                return True
+        expected_source = expected.get("source")
+        if stored_source is None:
+            return expected_source is None
+        if not isinstance(stored_source, dict) or not isinstance(stored_source.get("path"), str):
+            return False
+        source_path = Path(stored_source["path"])
+        try:
+            st = source_path.stat()
+            digest = _file_sha256(source_path)
+        except OSError:
+            expected_digest = expected_source.get("sha256") if isinstance(expected_source, dict) else None
             stored_digest = stored_source.get("sha256")
-            if isinstance(stored_digest, str):
-                if stored_digest != digest:
-                    return False
-            elif stored_source.get("mtime_ns") != st.st_mtime_ns or stored_source.get("size") != st.st_size:
+            if isinstance(expected_digest, str) and isinstance(stored_digest, str):
+                return expected_digest == stored_digest
+            return True
+        stored_digest = stored_source.get("sha256")
+        if isinstance(stored_digest, str):
+            if stored_digest != digest:
                 return False
+        elif stored_source.get("mtime_ns") != st.st_mtime_ns or stored_source.get("size") != st.st_size:
+            return False
         return True
 
     def _write_engine_meta(self, engine_path: Path, meta: dict) -> None:
@@ -502,6 +547,9 @@ class YoloDetector:
             self._fallback_to_pytorch()
             return
         ok, report = _parity_check(pt_batches, trt_batches)
+        if ok is None:
+            logger.info("TensorRT parity check inconclusive (%s); will retry", report)
+            return
         self._engine_needs_validation = False
         if not ok:
             logger.warning("TensorRT parity check failed (%s); falling back to PyTorch", report)

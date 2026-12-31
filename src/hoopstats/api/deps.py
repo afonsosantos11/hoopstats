@@ -1,3 +1,4 @@
+import queue
 import threading
 
 from fastapi import Request
@@ -7,27 +8,50 @@ from hoopstats.db import open_db
 
 
 class ConnectionPool:
-    """One reusable SQLite connection per request-worker thread, closed on app shutdown."""
+    """Exclusive checkout pool of reusable SQLite connections, closed on app shutdown."""
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
-        self._local = threading.local()
+        self._available: queue.LifoQueue = queue.LifoQueue()
         self._lock = threading.Lock()
         self._connections: list = []
+        self._closed = False
 
-    def get(self):
-        conn = getattr(self._local, "conn", None)
-        if conn is None:
-            conn = open_db(self.settings.data_dir, initialize=False, wal_normal=self.settings.sqlite_wal_normal)
-            self._local.conn = conn
-            with self._lock:
-                self._connections.append(conn)
+    def checkout(self):
+        while True:
+            try:
+                return self._available.get_nowait()
+            except queue.Empty:
+                break
+        conn = open_db(self.settings.data_dir, initialize=False, wal_normal=self.settings.sqlite_wal_normal)
+        with self._lock:
+            if self._closed:
+                conn.close()
+                raise RuntimeError("database pool is closed")
+            self._connections.append(conn)
         return conn
+
+    def release(self, conn) -> None:
+        with self._lock:
+            closed = self._closed
+        if closed:
+            try:
+                conn.close()
+            except Exception:
+                pass
+            return
+        self._available.put(conn)
 
     def close_all(self) -> None:
         with self._lock:
+            self._closed = True
             connections = self._connections
             self._connections = []
+        while True:
+            try:
+                self._available.get_nowait()
+            except queue.Empty:
+                break
         for conn in connections:
             try:
                 conn.close()
@@ -53,9 +77,17 @@ def get_conn(request: Request):
         finally:
             conn.close()
         return
-    conn = pool.get()
+    conn = pool.checkout()
     try:
         yield conn
     finally:
-        if conn.in_transaction:
-            conn.rollback()
+        try:
+            if conn.in_transaction:
+                conn.rollback()
+        except Exception:
+            try:
+                conn.close()
+            except Exception:
+                pass
+            raise
+        pool.release(conn)
