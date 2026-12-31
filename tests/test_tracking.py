@@ -274,7 +274,8 @@ def test_tensorrt_parity_check_requires_conclusive_evidence():
     assert detect._parity_check([[player, player]], [[player, player]])[0] is True
 
 
-def test_yolo_tensorrt_parity_failure_falls_back_to_pytorch(monkeypatch, tmp_path):
+@pytest.mark.parametrize("frame_count", [2, 4])
+def test_yolo_tensorrt_parity_failure_falls_back_to_pytorch(monkeypatch, tmp_path, frame_count):
     source = tmp_path / "yolo11n.pt"
     source.write_bytes(b"weights")
     engine_dir = tmp_path / "models"
@@ -324,7 +325,7 @@ def test_yolo_tensorrt_parity_failure_falls_back_to_pytorch(monkeypatch, tmp_pat
 
     det = detect.YoloDetector("yolo11n.pt", device="cuda:0", imgsz=640, tensorrt=True, engine_dir=engine_dir)
     assert det.backend == "tensorrt"
-    assert det.detect_batch([np.zeros((10, 10, 3), np.uint8)] * 4) == [[], [], [], []]
+    assert det.detect_batch([np.zeros((10, 10, 3), np.uint8)] * frame_count) == [[] for _ in range(frame_count)]
     assert det.backend == "pytorch"
     meta = json.loads((engine_dir / "yolo11n-640-cuda-0-fp16.engine.json").read_text())
     assert meta["validated"] is False

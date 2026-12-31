@@ -65,7 +65,7 @@ class ResponseCompressionMiddleware:
         self.app = app
         self.minimum_size = minimum_size
         self.compresslevel = compresslevel
-        self._cache: OrderedDict[tuple[object, str, int], bytes] = OrderedDict()
+        self._cache: OrderedDict[tuple[object, ...], bytes] = OrderedDict()
         self._cache_lock = threading.Lock()
         self._cache_max_entries = 64
 
@@ -91,7 +91,19 @@ class ResponseCompressionMiddleware:
             headers = MutableHeaders(scope=start_message)
             if len(body) >= self.minimum_size:
                 etag = headers.get("etag")
-                cache_key = (scope["path"], etag, len(body)) if etag else None
+                cache_key = (
+                    (
+                        scope["method"],
+                        scope["path"],
+                        scope.get("query_string", b""),
+                        int(start_message["status"]),
+                        headers.get("content-type", ""),
+                        etag,
+                        len(body),
+                    )
+                    if etag
+                    else None
+                )
                 compressed = None
                 if cache_key is not None:
                     with self._cache_lock:

@@ -270,7 +270,12 @@ namespace HSApp {
     return index.get(id) || null;
   }
   const rosterLookup = window.HS_LIB.createRosterLookup();
-  export function invalidateRosterLookups(): void { rosterLookup.invalidate(); }
+  let filteredCache: {
+    queue: HS.Event[]; period: string | undefined; group: string | undefined; team: string | undefined;
+    confidence: string | undefined; player: string | undefined; thresholds: unknown; teams: unknown;
+    result: HS.Event[];
+  } | null = null;
+  export function invalidateRosterLookups(): void { rosterLookup.invalidate(); filteredCache = null; }
   // Roster edits replace state.teams; call invalidateRosterLookups() after in-place team/player edits.
   export function setTeams(teams: HS.Team[] | null | undefined): void {
     state.teams = teams || [];
@@ -306,11 +311,6 @@ namespace HSApp {
     if (!matchesPlayerFilter(q.player_id, f.player)) return false;
     return true;
   }
-  let filteredCache: {
-    queue: HS.Event[]; period: string | undefined; group: string | undefined; team: string | undefined;
-    confidence: string | undefined; player: string | undefined; thresholds: unknown; teams: unknown;
-    result: HS.Event[];
-  } | null = null;
   export function filteredQueue(): HS.Event[] {
     const queue = state.queue || [];
     const f = state.filters || ({} as typeof state.filters);

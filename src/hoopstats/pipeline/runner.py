@@ -349,14 +349,19 @@ def run_analysis(
 
     # OCR on-court players first so auto-assigned teams are available to detectors.
     on_court_ids: set[int] = set()
+    has_views = False
     if isinstance(game["calibration"], dict):
         views = geometry.calibration_views(game["calibration"], game["court_standard"], artifact.width, artifact.height)
         if views:
+            has_views = True
             ratios = geometry.on_court_ratios(artifact.tracks, views, game["court_standard"])
             on_court_ids = {track_id for track_id, ratio in ratios.items() if ratio >= tracks.ON_COURT_MIN_RATIO}
-    pre_ocr_ids = on_court_ids or {
-        track.db_track_id for track in result.tracks if track.kind == "player" and track.db_track_id is not None
-    }
+    if has_views:
+        pre_ocr_ids = on_court_ids
+    else:
+        pre_ocr_ids = {
+            track.db_track_id for track in result.tracks if track.kind == "player" and track.db_track_id is not None
+        }
     identity.record_reads_from_tracks(
         conn, game_id, result, reader, progress=on_identity_progress, track_ids=pre_ocr_ids
     )

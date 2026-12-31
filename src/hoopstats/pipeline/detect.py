@@ -532,14 +532,14 @@ class YoloDetector:
         self._engine_needs_validation = False
         self._validation_frames = []
 
-    def _validate_engine(self, frames: Sequence[np.ndarray]) -> None:
+    def _validate_engine(self, frames: Sequence[np.ndarray], *, allow_partial: bool = False) -> None:
         if not self._engine_needs_validation or self.backend != "tensorrt":
             return
         for frame in frames:
             if len(self._validation_frames) >= 4:
                 break
             self._validation_frames.append(frame.copy())
-        if len(self._validation_frames) < 4:
+        if len(self._validation_frames) < 4 and not allow_partial:
             return
         sample = self._validation_frames
         if self._pt_model is None:
@@ -568,7 +568,8 @@ class YoloDetector:
             return
         ok, report = _parity_check(pt_batches, trt_batches)
         if ok is None:
-            self._validation_frames = []
+            if len(self._validation_frames) >= 4:
+                self._validation_frames = []
             logger.info("TensorRT parity check inconclusive (%s); will retry", report)
             return
         self._validation_frames = []
@@ -589,7 +590,7 @@ class YoloDetector:
         logger.info("TensorRT parity check passed (%s)", report)
 
     def detect(self, frame_bgr: np.ndarray) -> list[Detection]:
-        self._validate_engine([frame_bgr])
+        self._validate_engine([frame_bgr], allow_partial=True)
         result = self._predict(frame_bgr)[0]
         return self._to_detections(result)
 
@@ -597,7 +598,7 @@ class YoloDetector:
         if not frames:
             return []
         batch = list(frames)
-        self._validate_engine(batch)
+        self._validate_engine(batch, allow_partial=len(batch) < 4)
         if self.backend == "tensorrt" and len(batch) > _TENSORRT_MAX_BATCH:
             results = []
             for start in range(0, len(batch), _TENSORRT_MAX_BATCH):

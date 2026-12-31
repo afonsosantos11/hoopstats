@@ -8,7 +8,7 @@ from starlette.datastructures import Headers
 from hoopstats.api.compression import ResponseCompressionMiddleware
 
 
-def _call_asgi(app, *, method="GET", path="/data", headers=None):
+def _call_asgi(app, *, method="GET", path="/data", query_string=b"", headers=None):
     messages = []
     header_items = [(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()]
 
@@ -26,7 +26,7 @@ def _call_asgi(app, *, method="GET", path="/data", headers=None):
         "scheme": "http",
         "path": path,
         "raw_path": path.encode(),
-        "query_string": b"",
+        "query_string": query_string,
         "root_path": "",
         "headers": header_items,
         "client": ("127.0.0.1", 12345),
@@ -256,6 +256,35 @@ def test_middleware_keeps_existing_vary_and_removes_etag_when_compressing():
     assert "etag" not in headers
     assert headers["x-custom"] == "yes"
     assert gzip.decompress(wire) == body
+
+
+def test_middleware_caches_compressed_responses_by_full_response_identity():
+    body = b"cache identity " * 100
+
+    async def app(scope, receive, send):
+        query = scope["query_string"]
+        status = 201 if query == b"created=1" else 200
+        content_type = "application/json" if query == b"json=1" else "text/plain"
+        etag = b'"v2"' if query == b"new=1" else b'"v1"'
+        await send(
+            {
+                "type": "http.response.start",
+                "status": status,
+                "headers": [
+                    (b"content-type", content_type.encode()),
+                    (b"etag", etag),
+                    (b"content-length", str(len(body)).encode()),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": body, "more_body": False})
+
+    middleware = ResponseCompressionMiddleware(app)
+    for query in (b"", b"", b"created=1", b"json=1", b"new=1"):
+        _, wire, headers = _call_asgi(middleware, path="/data", query_string=query, headers={"Accept-Encoding": "gzip"})
+        assert headers["content-encoding"] == "gzip"
+        assert gzip.decompress(wire) == body
+    assert len(middleware._cache) == 4
 
 
 def test_middleware_handles_threshold_and_skips_preencoded_partial_and_binary():
