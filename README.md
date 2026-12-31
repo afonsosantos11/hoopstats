@@ -116,7 +116,10 @@ The worker log prints the chosen device and detector options
 and the Setup screen's progress bar advances through the tracking stage
 (30% → 75%) as frames are processed rather than sitting at 30% until it ends.
 The identity stage (jersey-number OCR) runs its Tesseract calls in parallel
-(up to 8 workers) and reports progress from 80% → 89%. OCR crops are enlarged,
+(up to 8 workers) and reports progress from 80% → 89%. When calibration views
+are available, OCR runs first on on-court tracks (so auto-assigned teams reach
+the event detectors) and then on off-court tracks that produced candidate
+calls. OCR crops are enlarged,
 converted to grayscale, CLAHE-contrasted, sharpened, Otsu-thresholded and
 border-padded before Tesseract. Auto-assignment requires at least two reads for
 the same number, at least 60% agree, average confidence ≥ `0.90`, every read for
@@ -300,6 +303,8 @@ analysis on **Setup**.
 
 API additions for the UI: `GET /api/config`, `GET /api/games/{id}/video` (range
 capable), `DELETE /api/games/{id}` (also removes the game's files),
+`PATCH /api/games/{id}/events/batch` (transactional batch updates with per-event
+failure reporting),
 `PATCH /api/teams/{id}` (rename; 409 on duplicate name),
 `DELETE /api/teams/{id}` (409 while a game uses the team),
 `DELETE /api/players/{id}`, `PATCH /api/presets/{id}` (rename; 409 on

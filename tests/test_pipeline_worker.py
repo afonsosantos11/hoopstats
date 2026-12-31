@@ -298,6 +298,34 @@ def test_run_analysis_ocrs_only_on_court_tracks(conn, settings, monkeypatch):
     assert all(segment["player_id"] is None for segment in player_tracks[off_court_id]["segments"])
 
 
+def test_run_analysis_does_not_pre_ocr_off_court_tracks_when_calibrated(conn, settings, monkeypatch):
+    from hoopstats.pipeline import runner
+
+    g, h, a, ana, bea = _fixture_game(conn, settings)
+    _manual_calibration(conn, g["id"])
+    blue = np.full((8, 8, 3), (230, 0, 0), np.uint8)
+    off_court_boxes = [(0.0, 900, 100, 960, 160), (0.1, 905, 100, 965, 160)]
+    result = tracking.TrackingResult(
+        fps=10.0,
+        width=W,
+        height=H,
+        frames=10,
+        tracks=[
+            tracking.TrackedTrack(
+                "player", off_court_boxes, [np.array([50.0, 100.0, 200.0])], [(0.0, blue), (1.0, blue)]
+            )
+        ],
+    )
+
+    monkeypatch.setattr(tracking, "track_video", lambda frames, detector, **kwargs: result)
+    state.start_analysis(conn, g["id"])
+    runner.run_analysis(conn, settings, g["id"], detector_factory=E2EDetector, jersey_reader_factory=ColorReader)
+    assert state.get_processing(conn, g["id"])["status"] == "done"
+    assert identity.list_jersey_reads(conn, g["id"]) == []
+    player_tracks = [track for track in tracks.list_tracks(conn, g["id"]) if track["kind"] == "player"]
+    assert all(segment["player_id"] is None for track in player_tracks for segment in track["segments"])
+
+
 def test_run_analysis_ocrs_tracks_without_calibration(conn, settings, monkeypatch):
     from hoopstats.pipeline import runner
 

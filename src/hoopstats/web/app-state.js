@@ -203,7 +203,8 @@ var HSApp;
     }
     HSApp.eventById = eventById;
     const rosterLookup = window.HS_LIB.createRosterLookup();
-    function invalidateRosterLookups() { rosterLookup.invalidate(); }
+    let filteredCache = null;
+    function invalidateRosterLookups() { rosterLookup.invalidate(); filteredCache = null; }
     HSApp.invalidateRosterLookups = invalidateRosterLookups;
     // Roster edits replace state.teams; call invalidateRosterLookups() after in-place team/player edits.
     function setTeams(teams) {
@@ -263,7 +264,6 @@ var HSApp;
         return true;
     }
     HSApp.matchesFilters = matchesFilters;
-    let filteredCache = null;
     function filteredQueue() {
         const queue = HSApp.state.queue || [];
         const f = HSApp.state.filters || {};

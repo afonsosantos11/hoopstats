@@ -113,6 +113,16 @@ test('player filter narrows filteredQueue to calls with or without a player', ()
   assert.equal(app.filteredQueue().length, 3);
 });
 
+test('roster invalidation clears the cached filtered queue', () => {
+  const app = loadApp();
+  app.state.queue = [{ ...events(1)[0], team_id: 2 }];
+  app.state.filters = { period: '', group: 'all', team: '1', confidence: 'all', player: 'all' };
+  assert.deepEqual(app.filteredQueue().map((e) => e.id), [1]);
+  app.state.teams[0].players = [];
+  app.invalidateRosterLookups();
+  assert.deepEqual(app.filteredQueue(), []);
+});
+
 test('review filter bar exposes player status and a guarded low-confidence bulk action', () => {
   const app = loadFullApp();
   app.state.queue = [
