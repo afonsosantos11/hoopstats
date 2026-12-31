@@ -70,6 +70,84 @@ def test_connection_pool_exclusive_checkout_and_close(tmp_path):
         raise AssertionError("released connection was re-queued after close")
 
 
+def test_connection_pool_caps_and_discards_connections(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from hoopstats.api.deps import ConnectionPool
+    from hoopstats.config import Settings
+
+    pool = ConnectionPool(Settings(data_dir=tmp_path / "cap"), max_connections=2)
+    barrier = threading.Barrier(4)
+    lock = threading.Lock()
+    peak = [0]
+
+    def use(_index):
+        barrier.wait()
+        conn = pool.checkout()
+        try:
+            with lock:
+                peak[0] = max(peak[0], len(pool._connections))
+            assert conn.execute("SELECT 1").fetchone()[0] == 1
+        finally:
+            pool.release(conn)
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        list(executor.map(use, range(4)))
+    assert peak[0] <= 2
+    assert len(pool._connections) <= 2
+
+    conn = pool.checkout()
+    pool.discard(conn)
+    assert conn not in pool._connections
+    try:
+        conn.execute("SELECT 1")
+    except Exception:
+        pass
+    else:
+        raise AssertionError("discarded connection remained usable")
+    pool.close_all()
+
+
+def test_get_conn_discards_connection_when_rollback_fails():
+    from types import SimpleNamespace
+
+    from hoopstats.api.deps import get_conn
+
+    class FakeConn:
+        in_transaction = True
+
+        def rollback(self):
+            raise RuntimeError("rollback failed")
+
+    class FakePool:
+        def __init__(self):
+            self.conn = FakeConn()
+            self.discarded = []
+            self.released = []
+
+        def checkout(self):
+            return self.conn
+
+        def discard(self, conn):
+            self.discarded.append(conn)
+
+        def release(self, conn):
+            self.released.append(conn)
+
+    pool = FakePool()
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(db_pool=pool)))
+    dependency = get_conn(request)
+    assert next(dependency) is pool.conn
+    try:
+        next(dependency)
+    except RuntimeError as exc:
+        assert str(exc) == "rollback failed"
+    else:
+        raise AssertionError("rollback failure was not raised")
+    assert pool.discarded == [pool.conn]
+    assert pool.released == []
+
+
 def test_rosters_router_imports_without_app():
     result = subprocess.run(
         [sys.executable, "-c", "import hoopstats.api.rosters"],

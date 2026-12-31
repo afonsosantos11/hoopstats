@@ -350,14 +350,34 @@ def test_run_all_registers_detectors_and_relations(monkeypatch):
     )
     import hoopstats.pipeline.detectors as pkg
 
-    monkeypatch.setattr(pkg.shot, "detect", lambda c, **kwargs: [shot_ev])
+    captured = {}
+
+    def fake_shot(c, **kwargs):
+        captured["shot_views"] = kwargs.get("views")
+        return [shot_ev]
+
+    def fake_rebound(c, shots, **kwargs):
+        captured["rebound_views"] = kwargs.get("views")
+        return [rebound_ev]
+
+    monkeypatch.setattr(pkg.shot, "detect", fake_shot)
     monkeypatch.setattr(pkg.assist, "detect", lambda c, shots, **kwargs: [assist_ev])
-    monkeypatch.setattr(pkg.rebound, "detect", lambda c, shots, **kwargs: [rebound_ev])
+    monkeypatch.setattr(pkg.rebound, "detect", fake_rebound)
     out = pkg.run_all(ctx)
     assert [c.type for c in out] == ["shot", "assist", "rebound"]
     assert all(isinstance(c, CandidateEvent) for c in out)
     assert out[0].related_index is None
     assert out[1].related_index == 0 and out[2].related_index == 0
+    assert captured["rebound_views"] is captured["shot_views"]
+
+
+def test_rebound_uses_passed_calibration_views(monkeypatch):
+    cal, _near_x, rebounder, ball = _near_rebound_tracks()
+    ctx = _calibrated_ctx(cal, rebounder, ball)
+    views = geometry.calibration_views(cal, "FIBA", 640, 420)
+    monkeypatch.setattr(geometry, "calibration_views", lambda *args, **kwargs: pytest.fail("recomputed views"))
+    got = rebound.detect(ctx, [_shot_ev(made=False, end_s=5.0, hoop=(1.575, 7.5))], views=views)
+    assert len(got) == 1
 
 
 def test_rebound_window_starts_when_shot_reaches_rim():

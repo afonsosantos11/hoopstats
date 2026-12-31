@@ -1,5 +1,6 @@
 import json
 import math
+import os
 import tempfile
 import time
 from pathlib import Path
@@ -1375,6 +1376,32 @@ def test_worker_detector_cache_is_bounded_lru(monkeypatch, settings):
     assert second not in worker._detectors.values()
     assert factory(device="cpu", ball_conf=0.1) is first
     assert factory(device="cpu", ball_conf=0.3) is third
+    assert len(created) == 3
+
+
+def test_worker_detector_cache_sees_model_weight_changes(monkeypatch, settings, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    weights = tmp_path / "yolo11n.pt"
+    weights.write_bytes(b"v1")
+    created = []
+
+    def fake_factory(device=None, model_name=None, imgsz=None, ball_conf=None, tensorrt=None, engine_dir=None):
+        detector = object()
+        created.append(detector)
+        return detector
+
+    monkeypatch.setattr(detect, "default_detector_factory", fake_factory)
+    worker = PipelineWorker(settings, detector_factory=fake_factory, jersey_reader_factory=identity.NullJerseyReader)
+    factory = worker._get_detector_factory()
+    first = factory(device="cpu")
+    assert factory(device="cpu") is first
+    weights.write_bytes(b"v2 longer weights")
+    second = factory(device="cpu")
+    assert second is not first
+    stat = weights.stat()
+    os.utime(weights, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+    third = factory(device="cpu")
+    assert third is not second
     assert len(created) == 3
 
 

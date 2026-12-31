@@ -110,6 +110,14 @@ enables automatic TensorRT FP16 export: the first analysis for a model/imgsz/dev
 builds a cached `.engine` under `$HOOPSTATS_DATA_DIR/models` (one-time, can take a
 minute), subsequent runs reuse it, and any export/load failure falls back to the
 PyTorch detector. The engine is rebuilt if the model weights or image size change.
+For a newly built or unvalidated engine, parity is checked on up to 4 sampled
+frames (1–4 per attempt, retrying in 4-frame windows while evidence is
+inconclusive): the same frames run through both TensorRT and PyTorch, and
+detections must match within tolerance. On mismatch the detector logs a warning
+and switches its cached detector to PyTorch for the rest of the process; passing
+engines are marked validated in the sidecar metadata beside the `.engine`. If
+the PyTorch reference model cannot be loaded, the TensorRT engine stays active
+without validation.
 
 The worker log prints the chosen device and detector options
 (`YOLO detector yolo11n.pt on cuda:0 (imgsz=640, ball_conf=0.10, backend=...`),
@@ -304,7 +312,7 @@ analysis on **Setup**.
 API additions for the UI: `GET /api/config`, `GET /api/games/{id}/video` (range
 capable), `DELETE /api/games/{id}` (also removes the game's files),
 `PATCH /api/games/{id}/events/batch` (transactional batch updates with per-event
-failure reporting),
+failure reporting, up to 1000 updates per request),
 `PATCH /api/teams/{id}` (rename; 409 on duplicate name),
 `DELETE /api/teams/{id}` (409 while a game uses the team),
 `DELETE /api/players/{id}`, `PATCH /api/presets/{id}` (rename; 409 on
