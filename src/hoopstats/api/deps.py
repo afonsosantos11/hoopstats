@@ -18,11 +18,13 @@ class ConnectionPool:
         self._closed = False
 
     def checkout(self):
-        while True:
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("database pool is closed")
             try:
                 return self._available.get_nowait()
             except queue.Empty:
-                break
+                pass
         conn = open_db(self.settings.data_dir, initialize=False, wal_normal=self.settings.sqlite_wal_normal)
         with self._lock:
             if self._closed:
@@ -33,25 +35,27 @@ class ConnectionPool:
 
     def release(self, conn) -> None:
         with self._lock:
-            closed = self._closed
+            if self._closed:
+                closed = True
+            else:
+                self._available.put(conn)
+                closed = False
         if closed:
             try:
                 conn.close()
             except Exception:
                 pass
-            return
-        self._available.put(conn)
 
     def close_all(self) -> None:
         with self._lock:
             self._closed = True
             connections = self._connections
             self._connections = []
-        while True:
-            try:
-                self._available.get_nowait()
-            except queue.Empty:
-                break
+            while True:
+                try:
+                    self._available.get_nowait()
+                except queue.Empty:
+                    break
         for conn in connections:
             try:
                 conn.close()

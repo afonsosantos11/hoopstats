@@ -58,6 +58,17 @@ def test_connection_pool_exclusive_checkout_and_close(tmp_path):
     else:
         raise AssertionError("closed connection remained usable")
 
+    late_pool = ConnectionPool(Settings(data_dir=tmp_path / "late"))
+    late_conn = late_pool.checkout()
+    late_pool.close_all()
+    late_pool.release(late_conn)
+    try:
+        late_pool.checkout()
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("released connection was re-queued after close")
+
 
 def test_rosters_router_imports_without_app():
     result = subprocess.run(

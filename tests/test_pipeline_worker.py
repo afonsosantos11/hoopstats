@@ -1325,6 +1325,31 @@ def test_track_team_api_correction_survives_redetect(conn, settings):
     assert raw_team == corrected_team
 
 
+def test_worker_detector_cache_is_bounded_lru(monkeypatch, settings):
+    import hoopstats.pipeline.worker as worker_module
+
+    created = []
+
+    def fake_factory(device=None, model_name=None, imgsz=None, ball_conf=None, tensorrt=None, engine_dir=None):
+        detector = object()
+        created.append(detector)
+        return detector
+
+    monkeypatch.setattr(detect, "default_detector_factory", fake_factory)
+    monkeypatch.setattr(worker_module, "_DETECTOR_CACHE_MAX_ENTRIES", 2)
+    worker = PipelineWorker(settings, detector_factory=fake_factory, jersey_reader_factory=identity.NullJerseyReader)
+    factory = worker._get_detector_factory()
+    first = factory(device="cpu", ball_conf=0.1)
+    second = factory(device="cpu", ball_conf=0.2)
+    assert factory(device="cpu", ball_conf=0.1) is first
+    third = factory(device="cpu", ball_conf=0.3)
+    assert len(worker._detectors) == 2
+    assert second not in worker._detectors.values()
+    assert factory(device="cpu", ball_conf=0.1) is first
+    assert factory(device="cpu", ball_conf=0.3) is third
+    assert len(created) == 3
+
+
 def test_worker_reuses_jersey_reader_across_games(conn, settings):
     first, *_ = _fixture_game(conn, settings)
     second, *_ = _fixture_game(conn, settings)

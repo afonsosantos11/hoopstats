@@ -5,6 +5,7 @@ import logging
 import math
 import os
 import shutil
+import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -274,6 +275,7 @@ class YoloDetector:
         self._model = None
         self._pt_model = None
         self._engine_needs_validation = False
+        self._validation_frames: list[np.ndarray] = []
         can_tensorrt = self.tensorrt and self.device.startswith("cuda") and self.model_name.endswith(".pt")
         if can_tensorrt:
             engine_path = self._engine_path()
@@ -349,29 +351,38 @@ class YoloDetector:
             return expected_source is None
         if not isinstance(stored_source, dict) or not isinstance(stored_source.get("path"), str):
             return False
+        expected_digest = expected_source.get("sha256") if isinstance(expected_source, dict) else None
+        stored_digest = stored_source.get("sha256")
         source_path = Path(stored_source["path"])
         try:
             st = source_path.stat()
             digest = _file_sha256(source_path)
         except OSError:
-            expected_digest = expected_source.get("sha256") if isinstance(expected_source, dict) else None
-            stored_digest = stored_source.get("sha256")
             if isinstance(expected_digest, str) and isinstance(stored_digest, str):
                 return expected_digest == stored_digest
-            return True
-        stored_digest = stored_source.get("sha256")
+            return expected_digest is None
         if isinstance(stored_digest, str):
             if stored_digest != digest:
                 return False
         elif stored_source.get("mtime_ns") != st.st_mtime_ns or stored_source.get("size") != st.st_size:
             return False
+        if isinstance(expected_digest, str) and expected_digest != digest:
+            return False
         return True
 
     def _write_engine_meta(self, engine_path: Path, meta: dict) -> None:
         meta_path = self._engine_meta_path(engine_path)
-        tmp = meta_path.with_name(meta_path.name + ".tmp")
-        tmp.write_text(json.dumps(meta, allow_nan=False))
-        tmp.replace(meta_path)
+        tmp: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                "w", dir=meta_path.parent, prefix=f".{meta_path.name}.", suffix=".tmp", delete=False
+            ) as fh:
+                tmp = Path(fh.name)
+                fh.write(json.dumps(meta, allow_nan=False))
+            tmp.replace(meta_path)
+        finally:
+            if tmp is not None:
+                tmp.unlink(missing_ok=True)
 
     def _export_tensorrt(self, YOLO) -> None:
         engine_path = self._engine_path()
@@ -406,7 +417,10 @@ class YoloDetector:
             self._model = loaded
             self.backend = "tensorrt"
             self._engine_needs_validation = True
-            self._write_engine_meta(engine_path, meta)
+            try:
+                self._write_engine_meta(engine_path, meta)
+            except Exception as exc:
+                logger.warning("Could not persist TensorRT engine metadata for %s (%s)", engine_path, exc)
             logger.info("Built TensorRT FP16 engine %s for %s on %s", engine_path, self.model_name, self.device)
         except Exception as exc:
             logger.warning(
@@ -516,13 +530,18 @@ class YoloDetector:
         self._pt_model = None
         self.backend = "pytorch"
         self._engine_needs_validation = False
+        self._validation_frames = []
 
     def _validate_engine(self, frames: Sequence[np.ndarray]) -> None:
         if not self._engine_needs_validation or self.backend != "tensorrt":
             return
-        sample = list(frames[:4])
-        if not sample:
+        for frame in frames:
+            if len(self._validation_frames) >= 4:
+                break
+            self._validation_frames.append(frame.copy())
+        if len(self._validation_frames) < 4:
             return
+        sample = self._validation_frames
         if self._pt_model is None:
             try:
                 self._pt_model = self._yolo_cls(self.model_name)
@@ -533,6 +552,7 @@ class YoloDetector:
                     exc,
                 )
                 self._engine_needs_validation = False
+                self._validation_frames = []
                 return
         try:
             pt_batches = [
@@ -548,18 +568,23 @@ class YoloDetector:
             return
         ok, report = _parity_check(pt_batches, trt_batches)
         if ok is None:
+            self._validation_frames = []
             logger.info("TensorRT parity check inconclusive (%s); will retry", report)
             return
+        self._validation_frames = []
         self._engine_needs_validation = False
         if not ok:
             logger.warning("TensorRT parity check failed (%s); falling back to PyTorch", report)
             self._fallback_to_pytorch()
             return
-        engine_path = self._engine_path()
-        meta = self._read_engine_meta(engine_path)
-        if meta is not None:
-            meta["validated"] = True
-            self._write_engine_meta(engine_path, meta)
+        try:
+            engine_path = self._engine_path()
+            meta = self._read_engine_meta(engine_path)
+            if meta is not None:
+                meta["validated"] = True
+                self._write_engine_meta(engine_path, meta)
+        except Exception as exc:
+            logger.warning("Could not persist TensorRT validation metadata (%s)", exc)
         self._pt_model = None
         logger.info("TensorRT parity check passed (%s)", report)
 

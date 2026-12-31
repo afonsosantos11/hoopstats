@@ -146,6 +146,7 @@ def test_yolo_adapter_reads_result_arrays_in_one_pass(monkeypatch):
 
 
 def test_yolo_tensorrt_engine_built_cached_and_reused(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
     source = tmp_path / "yolo11n.pt"
     source.write_bytes(b"weights")
     engine_dir = tmp_path / "models"
@@ -323,7 +324,7 @@ def test_yolo_tensorrt_parity_failure_falls_back_to_pytorch(monkeypatch, tmp_pat
 
     det = detect.YoloDetector("yolo11n.pt", device="cuda:0", imgsz=640, tensorrt=True, engine_dir=engine_dir)
     assert det.backend == "tensorrt"
-    assert det.detect(np.zeros((10, 10, 3), np.uint8)) == []
+    assert det.detect_batch([np.zeros((10, 10, 3), np.uint8)] * 4) == [[], [], [], []]
     assert det.backend == "pytorch"
     meta = json.loads((engine_dir / "yolo11n-640-cuda-0-fp16.engine.json").read_text())
     assert meta["validated"] is False
