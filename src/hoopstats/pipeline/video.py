@@ -1,6 +1,8 @@
 import json
 import math
+import queue
 import subprocess
+import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -161,6 +163,114 @@ _SEEK_PREROLL_S = 1.0
 _SEEK_PREROLL_FRAMES = 2.0
 
 
+def _iter_prefetched_frames(
+    proc: subprocess.Popen,
+    *,
+    fps: float,
+    width: int,
+    height: int,
+    frame_size: int,
+    max_frames: int | None,
+    start_frame: int,
+    buffer_pool: int,
+    prefetch: int,
+) -> Iterator[tuple[int, float, np.ndarray]]:
+    assert proc.stdout is not None
+    stream = proc.stdout
+    # Two batches of buffers: one held by the consumer while the producer fills the next.
+    ring_size = max(buffer_pool, prefetch * 2)
+    buffers = [bytearray(frame_size) for _ in range(ring_size)]
+    slots = threading.Semaphore(prefetch)
+    items: queue.Queue = queue.Queue(maxsize=prefetch)
+    stop = threading.Event()
+
+    def put(item) -> bool:
+        while not stop.is_set():
+            try:
+                items.put(item, timeout=0.1)
+                return True
+            except queue.Full:
+                continue
+        return False
+
+    def producer() -> None:
+        idx = start_frame
+        produced = 0
+        write_pos = 0
+        try:
+            while not stop.is_set():
+                if max_frames is not None and produced >= max_frames:
+                    put(("limit",))
+                    return
+                if not slots.acquire(timeout=0.1):
+                    continue
+                if stop.is_set():
+                    slots.release()
+                    return
+                buf = buffers[write_pos]
+                if not _read_frame(stream, buf):
+                    slots.release()
+                    put(("eof",))
+                    return
+                frame = np.frombuffer(buf, np.uint8).reshape(height, width, 3)
+                if not put(("frame", idx, idx / fps, frame)):
+                    slots.release()
+                    return
+                write_pos = (write_pos + 1) % ring_size
+                idx += 1
+                produced += 1
+        except BaseException as exc:
+            if not stop.is_set():
+                put(("error", exc))
+
+    thread = threading.Thread(target=producer, name="hoopstats-video-prefetch", daemon=True)
+    thread.start()
+    try:
+        while True:
+            kind, *rest = items.get()
+            if kind == "frame":
+                slots.release()
+                yield rest[0], rest[1], rest[2]
+            elif kind == "eof":
+                proc.wait()
+                if proc.returncode != 0:
+                    raise Invalid("video command failed")
+                break
+            elif kind == "limit":
+                break
+            else:
+                raise rest[0]
+    finally:
+        stop.set()
+        if thread.is_alive():
+            try:
+                stream.close()
+            except OSError:
+                pass
+            if proc.poll() is None:
+                proc.terminate()
+            thread.join(timeout=2)
+            if thread.is_alive():
+                if proc.poll() is None:
+                    proc.kill()
+                thread.join(timeout=1)
+        if proc.poll() is None:
+            try:
+                stream.close()
+            except OSError:
+                pass
+            proc.terminate()
+            try:
+                proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        try:
+            stream.close()
+        except OSError:
+            pass
+
+
 def iter_frames(
     path: Path,
     fps: float,
@@ -171,6 +281,7 @@ def iter_frames(
     start_frame: int = 0,
     source_fps: float | None = None,
     buffer_pool: int = 0,
+    prefetch: int = 0,
 ) -> Iterator[tuple[int, float, np.ndarray]]:
     """Yield sampled BGR frames.
 
@@ -184,6 +295,8 @@ def iter_frames(
         raise Invalid("start_frame must be a non-negative integer")
     if isinstance(buffer_pool, bool) or not isinstance(buffer_pool, int) or buffer_pool < 0:
         raise Invalid("buffer_pool must be a non-negative integer")
+    if isinstance(prefetch, bool) or not isinstance(prefetch, int) or prefetch < 0:
+        raise Invalid("prefetch must be a non-negative integer")
     if source_fps is not None and (
         isinstance(source_fps, bool)
         or not isinstance(source_fps, (int, float))
@@ -228,6 +341,19 @@ def iter_frames(
         raise Invalid("ffmpeg/ffprobe not found on PATH") from None
     assert proc.stdout is not None
     frame_size = width * height * 3
+    if prefetch:
+        yield from _iter_prefetched_frames(
+            proc,
+            fps=fps,
+            width=width,
+            height=height,
+            frame_size=frame_size,
+            max_frames=max_frames,
+            start_frame=start_frame,
+            buffer_pool=buffer_pool,
+            prefetch=prefetch,
+        )
+        return
     buffers = [bytearray(frame_size) for _ in range(buffer_pool)] if buffer_pool else None
     idx = start_frame
     yielded = 0

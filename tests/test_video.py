@@ -73,6 +73,37 @@ def test_iter_frames_yields_writable_independent_frames(clip):
     assert second.sum() > 0
 
 
+def test_iter_frames_prefetch_matches_sequential_and_supports_limits(clip):
+    expected = [(idx, t, frame.copy()) for idx, t, frame in video.iter_frames(clip, 5.0, 160, 120)]
+    got = []
+    for idx, t, frame in video.iter_frames(clip, 5.0, 160, 120, prefetch=3, buffer_pool=6):
+        got.append((idx, t, frame.copy()))
+    assert [i for i, _, _ in got] == [i for i, _, _ in expected]
+    assert [t for _, t, _ in got] == pytest.approx([t for _, t, _ in expected])
+    for (_, _, actual), (_, _, want) in zip(got, expected, strict=True):
+        assert np.array_equal(actual, want)
+
+    limited = []
+    for idx, t, frame in video.iter_frames(clip, 5.0, 160, 120, max_frames=4, prefetch=2):
+        limited.append((idx, t, frame.copy()))
+    assert [i for i, _, _ in limited] == [0, 1, 2, 3]
+    assert list(video.iter_frames(clip, 5.0, 160, 120, max_frames=0, prefetch=2)) == []
+
+    with pytest.raises(Invalid):
+        next(video.iter_frames(clip, 5.0, 160, 120, prefetch=-1))
+    for bad in (True, 1.5, "2"):
+        with pytest.raises(Invalid):
+            next(video.iter_frames(clip, 5.0, 160, 120, prefetch=bad))
+
+
+def test_iter_frames_prefetch_early_close_does_not_wait_for_ffmpeg(clip):
+    started = time.monotonic()
+    frames = video.iter_frames(clip, 5.0, 160, 120, prefetch=4)
+    next(frames)
+    frames.close()
+    assert time.monotonic() - started < 5.0
+
+
 def test_iter_frames_early_close_does_not_wait_for_ffmpeg(clip):
     started = time.monotonic()
     frames = video.iter_frames(clip, 5.0, 160, 120)
