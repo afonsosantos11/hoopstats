@@ -138,6 +138,66 @@ def _source_meta(path: Path | None) -> dict | None:
     return {"path": str(path), "mtime_ns": st.st_mtime_ns, "size": st.st_size, "sha256": digest}
 
 
+def _iou_box(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
+    x0 = max(a[0], b[0])
+    y0 = max(a[1], b[1])
+    x1 = min(a[2], b[2])
+    y1 = min(a[3], b[3])
+    inter = max(0.0, x1 - x0) * max(0.0, y1 - y0)
+    if inter <= 0.0:
+        return 0.0
+    area_a = max(0.0, a[2] - a[0]) * max(0.0, a[3] - a[1])
+    area_b = max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1])
+    union = area_a + area_b - inter
+    return inter / union if union > 0.0 else 0.0
+
+
+def _parity_check(
+    pt_batches: Sequence[Sequence[Detection]], trt_batches: Sequence[Sequence[Detection]]
+) -> tuple[bool, str]:
+    parts = []
+    ok = True
+    for label in ("player", "ball"):
+        pt_total = trt_total = matched = 0
+        min_iou = 1.0
+        for pt_dets, trt_dets in zip(pt_batches, trt_batches, strict=True):
+            pt_label = [det for det in pt_dets if det.label == label]
+            trt_label = [det for det in trt_dets if det.label == label]
+            pt_total += len(pt_label)
+            trt_total += len(trt_label)
+            used: set[int] = set()
+            for pt_det in pt_label:
+                best_iou = 0.0
+                best_index = -1
+                for index, trt_det in enumerate(trt_label):
+                    if index in used:
+                        continue
+                    score = _iou_box(pt_det.bbox, trt_det.bbox)
+                    if score > best_iou:
+                        best_iou = score
+                        best_index = index
+                if best_index >= 0 and best_iou >= 0.5:
+                    used.add(best_index)
+                    matched += 1
+                    min_iou = min(min_iou, best_iou)
+        if pt_total == 0 and trt_total == 0:
+            continue
+        missing = pt_total - matched
+        extra = trt_total - matched
+        max_total = max(pt_total, trt_total)
+        allowed_missing = max(1, math.ceil(0.1 * pt_total))
+        allowed_extra = max(1, math.ceil(0.1 * trt_total))
+        label_ok = missing <= allowed_missing and extra <= allowed_extra
+        if max_total >= 5 and matched / max_total < 0.8:
+            label_ok = False
+        if matched == 0 and max_total > 1:
+            label_ok = False
+        ok = ok and label_ok
+        iou_text = "n/a" if matched == 0 else f"{min_iou:.3f}"
+        parts.append(f"{label}: matched={matched}/{max_total} missing={missing} extra={extra} min_iou={iou_text}")
+    return ok, "; ".join(parts) if parts else "no detections"
+
+
 class YoloDetector:
     def __init__(
         self,
@@ -170,11 +230,14 @@ class YoloDetector:
         self.imgsz = imgsz
         self.person_conf = float(person_conf)
         self.ball_conf = float(ball_conf)
+        self._yolo_cls = YOLO
         self.device = resolve_device(device)
         self.tensorrt = tensorrt
         self.engine_dir = Path(engine_dir) if engine_dir is not None else None
         self.backend = "pytorch"
         self._model = None
+        self._pt_model = None
+        self._engine_needs_validation = False
         can_tensorrt = self.tensorrt and self.device.startswith("cuda") and self.model_name.endswith(".pt")
         if can_tensorrt:
             engine_path = self._engine_path()
@@ -182,12 +245,15 @@ class YoloDetector:
                 try:
                     self._model = YOLO(str(engine_path))
                     self.backend = "tensorrt"
+                    meta = self._read_engine_meta(engine_path) or {}
+                    self._engine_needs_validation = meta.get("validated") is False
                     logger.info("Loaded TensorRT engine %s for %s on %s", engine_path, model_name, self.device)
                 except Exception as exc:
                     logger.warning("Could not load TensorRT engine %s (%s); rebuilding/falling back", engine_path, exc)
                     self._model = None
         if self._model is None:
             self._model = YOLO(model_name)
+            self._pt_model = self._model
             if can_tensorrt and _tensorrt_available():
                 self._export_tensorrt(YOLO)
         self._classes = _target_classes(getattr(self._model, "names", None))
@@ -209,6 +275,13 @@ class YoloDetector:
 
     def _engine_meta_path(self, engine_path: Path) -> Path:
         return engine_path.with_suffix(".engine.json")
+
+    def _read_engine_meta(self, engine_path: Path) -> dict | None:
+        try:
+            meta = json.loads(self._engine_meta_path(engine_path).read_text())
+        except (OSError, ValueError):
+            return None
+        return meta if isinstance(meta, dict) else None
 
     def _engine_meta(self, model=None) -> dict:
         return {
@@ -282,9 +355,12 @@ class YoloDetector:
                     engine_path.unlink()
                 shutil.move(str(exported_path), str(engine_path))
             meta = self._engine_meta(model)
+            meta["validated"] = False
             loaded = YOLO(str(engine_path))
+            self._pt_model = model
             self._model = loaded
             self.backend = "tensorrt"
+            self._engine_needs_validation = True
             self._write_engine_meta(engine_path, meta)
             logger.info("Built TensorRT FP16 engine %s for %s on %s", engine_path, self.model_name, self.device)
         except Exception as exc:
@@ -352,7 +428,7 @@ class YoloDetector:
             out.append(Detection(label=label, bbox=(x0, y0, x1, y1), confidence=confidence))
         return out
 
-    def _predict(self, frames):
+    def _predict_with(self, model, frames, *, half_precision: bool):
         # YOLO keeps only boxes above conf, so use the lower threshold and filter per class above.
         kwargs = {
             "verbose": False,
@@ -361,7 +437,7 @@ class YoloDetector:
             "device": self.device,
             "classes": self._classes,
         }
-        if self.device.startswith("cuda") and self.backend != "tensorrt":
+        if half_precision and self.device.startswith("cuda"):
             if _export_supports_quantize():
                 kwargs["quantize"] = 16
             else:
@@ -375,11 +451,72 @@ class YoloDetector:
             else:
                 self._torch = torch
         if self._torch is None:
-            return self._model.predict(frames, **kwargs)
+            return model.predict(frames, **kwargs)
         with self._torch.inference_mode():
-            return self._model.predict(frames, **kwargs)
+            return model.predict(frames, **kwargs)
+
+    def _predict(self, frames):
+        return self._predict_with(self._model, frames, half_precision=self.backend != "tensorrt")
+
+    def _fallback_to_pytorch(self) -> None:
+        model = self._pt_model
+        if model is None:
+            try:
+                model = self._yolo_cls(self.model_name)
+            except Exception:
+                logger.exception("Could not load PyTorch model %s after TensorRT parity failure", self.model_name)
+                self._engine_needs_validation = False
+                return
+        self._model = model
+        self._pt_model = None
+        self.backend = "pytorch"
+        self._engine_needs_validation = False
+
+    def _validate_engine(self, frames: Sequence[np.ndarray]) -> None:
+        if not self._engine_needs_validation or self.backend != "tensorrt":
+            return
+        sample = list(frames[:4])
+        if not sample:
+            return
+        if self._pt_model is None:
+            try:
+                self._pt_model = self._yolo_cls(self.model_name)
+            except Exception as exc:
+                logger.warning(
+                    "Could not load PyTorch model %s to validate TensorRT engine (%s); keeping engine",
+                    self.model_name,
+                    exc,
+                )
+                self._engine_needs_validation = False
+                return
+        try:
+            pt_batches = [
+                self._to_detections(result)
+                for result in self._predict_with(self._pt_model, sample, half_precision=True)
+            ]
+            trt_batches = [
+                self._to_detections(result) for result in self._predict_with(self._model, sample, half_precision=False)
+            ]
+        except Exception as exc:
+            logger.warning("TensorRT parity validation failed to run (%s); falling back to PyTorch", exc)
+            self._fallback_to_pytorch()
+            return
+        ok, report = _parity_check(pt_batches, trt_batches)
+        self._engine_needs_validation = False
+        if not ok:
+            logger.warning("TensorRT parity check failed (%s); falling back to PyTorch", report)
+            self._fallback_to_pytorch()
+            return
+        engine_path = self._engine_path()
+        meta = self._read_engine_meta(engine_path)
+        if meta is not None:
+            meta["validated"] = True
+            self._write_engine_meta(engine_path, meta)
+        self._pt_model = None
+        logger.info("TensorRT parity check passed (%s)", report)
 
     def detect(self, frame_bgr: np.ndarray) -> list[Detection]:
+        self._validate_engine([frame_bgr])
         result = self._predict(frame_bgr)[0]
         return self._to_detections(result)
 
@@ -387,6 +524,7 @@ class YoloDetector:
         if not frames:
             return []
         batch = list(frames)
+        self._validate_engine(batch)
         if self.backend == "tensorrt" and len(batch) > _TENSORRT_MAX_BATCH:
             results = []
             for start in range(0, len(batch), _TENSORRT_MAX_BATCH):

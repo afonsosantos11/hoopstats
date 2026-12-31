@@ -35,7 +35,7 @@ def test_settings_defaults(monkeypatch):
     assert s.ball_max_misses == 3
     assert s.motion_ball is True
     assert s.track_tensorrt is True
-    assert s.sqlite_wal_normal is True
+    assert s.sqlite_wal_normal is False
     assert s.max_upload_bytes == 10 * 1024 * 1024 * 1024
 
 

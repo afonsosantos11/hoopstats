@@ -332,6 +332,33 @@ def run_analysis(
 
     reader = jersey_reader_factory()
     game = games.get_game(conn, game_id)
+    state.mark_stage(conn, game_id, "identity", 0.8)
+    identity_last = {"at": 0.0, "value": 0.8}
+
+    def on_identity_progress(done: int, total: int) -> None:
+        # Identity covers 80%..89% of the job; write at most ~2x per second.
+        frac = done / total if total else 1.0
+        value = 0.8 + 0.09 * frac
+        now = time.monotonic()
+        if frac < 1.0 and (value <= identity_last["value"] + 0.002 or now - identity_last["at"] < 0.5):
+            return
+        identity_last["at"] = now
+        identity_last["value"] = value
+        state.mark_stage(conn, game_id, "identity", round(value, 4))
+
+    # OCR on-court players first so auto-assigned teams are available to detectors.
+    on_court_ids: set[int] = set()
+    if isinstance(game["calibration"], dict):
+        views = geometry.calibration_views(game["calibration"], game["court_standard"], artifact.width, artifact.height)
+        if views:
+            ratios = geometry.on_court_ratios(artifact.tracks, views, game["court_standard"])
+            on_court_ids = {track_id for track_id, ratio in ratios.items() if ratio >= tracks.ON_COURT_MIN_RATIO}
+    identity.record_reads_from_tracks(
+        conn, game_id, result, reader, progress=on_identity_progress, track_ids=on_court_ids
+    )
+    identity.auto_assign_identities(conn, game_id)
+    artifact = tracking.reconcile_artifact_teams(conn, game_id, artifact)
+
     caps = build_capabilities(
         calibration=game["calibration"],
         camera_moved=moved,
@@ -356,37 +383,16 @@ def run_analysis(
         height=artifact.height,
         tracks=artifact.tracks,
     )
-    state.mark_stage(conn, game_id, "detecting", 0.8)
+    state.mark_stage(conn, game_id, "detecting", 0.9)
     candidates = detectors.run_all(ctx) if caps["detectors"]["shot"] else []
     candidates = exclude_decided(conn, game_id, candidates)
 
-    # Detectors never read jersey assignments; OCR only called and on-court player tracks.
-    state.mark_stage(conn, game_id, "identity", 0.8)
-    identity_last = {"at": 0.0, "value": 0.8}
-
-    def on_identity_progress(done: int, total: int) -> None:
-        # Identity covers 80%..89% of the job; write at most ~2x per second.
-        frac = done / total if total else 1.0
-        value = 0.8 + 0.09 * frac
-        now = time.monotonic()
-        if frac < 1.0 and (value <= identity_last["value"] + 0.002 or now - identity_last["at"] < 0.5):
-            return
-        identity_last["at"] = now
-        identity_last["value"] = value
-        state.mark_stage(conn, game_id, "identity", round(value, 4))
-
-    ocr_track_ids = {candidate.track_id for candidate in candidates if candidate.track_id is not None}
-    ratios = None
-    if isinstance(game["calibration"], dict):
-        views = geometry.calibration_views(game["calibration"], game["court_standard"], artifact.width, artifact.height)
-        if views:
-            ratios = geometry.on_court_ratios(artifact.tracks, views, game["court_standard"])
-    if ratios is not None:
-        ocr_track_ids.update(track_id for track_id, ratio in ratios.items() if ratio >= tracks.ON_COURT_MIN_RATIO)
-    identity.record_reads_from_tracks(
-        conn, game_id, result, reader, progress=on_identity_progress, track_ids=ocr_track_ids
-    )
-    identity.auto_assign_identities(conn, game_id)
+    # Off-court player tracks that produced calls still get OCR before artifact write.
+    candidate_ids = {candidate.track_id for candidate in candidates if candidate.track_id is not None}
+    remaining_ids = candidate_ids - on_court_ids
+    if remaining_ids:
+        identity.record_reads_from_tracks(conn, game_id, result, reader, track_ids=remaining_ids)
+        identity.auto_assign_identities(conn, game_id)
     artifact = tracking.write_result_artifact(conn, settings, game_id, result)
     events.replace_pending_auto_events(conn, game_id, candidates, settings.thresholds, confirm=False)
     games.set_capabilities(conn, game_id, caps)

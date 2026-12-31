@@ -261,6 +261,62 @@ def test_yolo_tensorrt_export_failure_and_disable_fall_back_to_pytorch(monkeypat
     assert off.backend == "pytorch" and calls["export"] == []
 
 
+def test_yolo_tensorrt_parity_failure_falls_back_to_pytorch(monkeypatch, tmp_path):
+    source = tmp_path / "yolo11n.pt"
+    source.write_bytes(b"weights")
+    engine_dir = tmp_path / "models"
+
+    def empty_result():
+        return types.SimpleNamespace(
+            names={0: "person", 32: "sports ball"},
+            boxes=types.SimpleNamespace(xyxy=np.zeros((0, 4)), conf=np.zeros((0,)), cls=np.zeros((0,))),
+        )
+
+    def mismatched_result():
+        return types.SimpleNamespace(
+            names={0: "person", 32: "sports ball"},
+            boxes=types.SimpleNamespace(
+                xyxy=np.array(
+                    [[10.0, 10.0, 30.0, 50.0], [40.0, 10.0, 60.0, 50.0], [70.0, 10.0, 90.0, 50.0]], dtype=float
+                ),
+                conf=np.array([0.9, 0.9, 0.9]),
+                cls=np.zeros(3),
+            ),
+        )
+
+    class FakeYOLO:
+        def __init__(self, name):
+            self.name = name
+            self.ckpt_path = str(source) if name.endswith(".pt") else None
+            self.names = {0: "person", 32: "sports ball"}
+
+        def export(self, **kwargs):
+            out = tmp_path / "exported.engine"
+            out.write_bytes(b"trt-engine")
+            return str(out)
+
+        def predict(self, source_frames, **kwargs):
+            count = len(source_frames) if isinstance(source_frames, list) else 1
+            result = mismatched_result() if self.name.endswith(".engine") else empty_result()
+            return [result for _ in range(count)]
+
+    module = types.ModuleType("ultralytics")
+    module.YOLO = FakeYOLO
+    cfg_module = types.ModuleType("ultralytics.cfg")
+    cfg_module.DEFAULT_CFG_DICT = {"quantize": None}
+    module.cfg = cfg_module
+    monkeypatch.setitem(sys.modules, "ultralytics", module)
+    monkeypatch.setitem(sys.modules, "ultralytics.cfg", cfg_module)
+    monkeypatch.setitem(sys.modules, "tensorrt", types.ModuleType("tensorrt"))
+
+    det = detect.YoloDetector("yolo11n.pt", device="cuda:0", imgsz=640, tensorrt=True, engine_dir=engine_dir)
+    assert det.backend == "tensorrt"
+    assert det.detect(np.zeros((10, 10, 3), np.uint8)) == []
+    assert det.backend == "pytorch"
+    meta = json.loads((engine_dir / "yolo11n-640-cuda-0-fp16.engine.json").read_text())
+    assert meta["validated"] is False
+
+
 def test_yolo_adapter_configurable_model_imgsz_and_ball_conf(monkeypatch):
     calls = {}
 

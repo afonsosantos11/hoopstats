@@ -187,7 +187,7 @@ is found; otherwise the same torch silently falls back to CPU.
 
 Open <http://127.0.0.1:8000/> for the web UI and <http://127.0.0.1:8000/docs> for the interactive API docs. Data (SQLite database and uploaded videos) goes to `data/` by default; set `HOOPSTATS_DATA_DIR` to change it.
 
-SQLite runs in WAL mode with `synchronous=NORMAL` by default for fast commits: writes stay consistent and durable across application crashes, but recent committed transactions may be rolled back after power loss or an OS crash. Set `HOOPSTATS_SQLITE_WAL_NORMAL=false` to force `synchronous=FULL` and keep committed transactions durable across power loss. The option applies only when WAL mode is active; rollback-mode databases stay at `synchronous=FULL`.
+SQLite runs in WAL mode with `synchronous=FULL` by default, keeping committed transactions durable across power loss. Set `HOOPSTATS_SQLITE_WAL_NORMAL=true` to opt into `synchronous=NORMAL` for faster commits: writes stay consistent and durable across application crashes, but recent committed transactions may be rolled back after power loss or an OS crash. The option applies only when WAL mode is active; rollback-mode databases stay at `synchronous=FULL`.
 
 The API covers teams and rosters, games and video upload, period markers, calibration presets, tracks and segments, manual and automatic events, the review queue, derived stats (`GET /api/games/{id}/stats`), game exports and background analysis.
 
