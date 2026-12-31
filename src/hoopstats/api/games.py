@@ -241,7 +241,7 @@ def get_frame(
         raise NotFound(f"video for game {game_id} is missing") from None
     t_key = round(t / _POSTER_TIME_STEP_S) * _POSTER_TIME_STEP_S
     key = (str(path), st.st_mtime_ns, st.st_size, f"{t_key:.3f}")
-    etag = '"' + hashlib.sha1(repr(key).encode()).hexdigest() + '"'
+    etag = '"' + hashlib.sha256(repr(key).encode()).hexdigest() + '"'
     headers = {
         "X-Content-Type-Options": "nosniff",
         "Cache-Control": "private, max-age=0, must-revalidate",
